@@ -24,13 +24,36 @@ where
     }
 }
 
+#[test]
+fn stateless_runner_revision_survives_listener_turnover_and_only_changes_for_its_inputs() {
+    let wakes=Wakeups::default();
+    let runner=RunnerId::new();
+    let other=RunnerId::new();
+    let channel=wakes.channel(runner);
+    assert_eq!(wakes.revision(runner),0);
+    drop(channel);
+    wakes.wake(runner);
+    assert_eq!(wakes.revision(runner),1);
+    assert_eq!(wakes.revision(other),0);
+    let _next=wakes.channel(runner);
+    assert_eq!(wakes.revision(runner),1);
+    wakes.wake_all();
+    assert_eq!(wakes.revision(runner),2);
+}
+
 /// A hint, not a second queue: commands and ownership live in the Store.
 #[derive(Default)]
 pub(crate) struct Wakeups {
-    channels: Mutex<BTreeMap<RunnerId, Weak<Notify>>>,
+    channels: Mutex<BTreeMap<RunnerId, RunnerWakeup>>,
     pub(crate) events: Notify,
     pub(crate) sync: crate::sync_work::SyncWork,
     background: Mutex<BTreeMap<String, Arc<Notify>>>,
+}
+
+#[derive(Default)]
+struct RunnerWakeup {
+    channel: Weak<Notify>,
+    revision: u64,
 }
 
 impl Wakeups {
@@ -44,24 +67,32 @@ impl Wakeups {
 
     pub(crate) fn channel(&self, runner: RunnerId) -> Arc<Notify> {
         let mut channels = self.channels.lock().unwrap();
-        channels.retain(|_, channel| channel.strong_count() > 0);
-        if let Some(channel) = channels.get(&runner).and_then(Weak::upgrade) {
+        let entry=channels.entry(runner).or_default();
+        if let Some(channel) = entry.channel.upgrade() {
             return channel;
         }
         let channel = Arc::new(Notify::new());
-        channels.insert(runner, Arc::downgrade(&channel));
+        entry.channel=Arc::downgrade(&channel);
         channel
     }
 
+    pub(crate) fn revision(&self,runner:RunnerId)->u64 {
+        self.channels.lock().unwrap().entry(runner).or_default().revision
+    }
+
     pub(crate) fn wake(&self, runner: RunnerId) {
-        if let Some(channel) = self.channels.lock().unwrap().get(&runner).and_then(Weak::upgrade) {
+        let mut channels=self.channels.lock().unwrap();
+        let entry=channels.entry(runner).or_default();
+        entry.revision=entry.revision.wrapping_add(1);
+        if let Some(channel) = entry.channel.upgrade() {
             channel.notify_waiters();
         }
     }
 
     pub(crate) fn wake_all(&self) {
-        for channel in self.channels.lock().unwrap().values().filter_map(Weak::upgrade) {
-            channel.notify_waiters();
+        for entry in self.channels.lock().unwrap().values_mut() {
+            entry.revision=entry.revision.wrapping_add(1);
+            if let Some(channel)=entry.channel.upgrade() {channel.notify_waiters();}
         }
     }
 }

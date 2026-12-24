@@ -1559,12 +1559,29 @@ fn append_event(tx: &Connection, kind: &str, id: &str, payload: &impl Serialize)
     structured_storage::insert_event(tx, kind, id, &serde_json::to_value(payload)?)
 }
 fn event(tx: &Transaction<'_>, kind: &str, id: String, payload: &impl Serialize) -> Result<()> {
-    append_event(tx, kind, &id, payload)?;
+    let payload=serde_json::to_value(payload)?;
+    structured_storage::insert_event(tx,kind,&id,&payload)?;
     tx.wake_events_on_commit();
+    // Workstream/command events already carry their execution owner. Other
+    // command inputs (answers, compaction, steering) identify the command.
+    // This closes the old timer-only wakeup gap without polling or waking
+    // unrelated runners for a session-local input.
+    if matches!(kind,"stream.updated"|"stream.control.retry"|"question.updated")
+        || kind=="session.compaction" && payload["state"]=="requested" {
+        if let Some(runner)=payload["runner_id"].as_str().and_then(|id|id.parse().ok()) {
+            tx.wake_runner_on_commit(runner);
+        } else if let Some(command)=payload["command_id"].as_str() {
+            let runner:Option<String>=tx.query_row("SELECT runner_id FROM commands WHERE id=$1",
+                [command],|row|row.get(0)).optional()?;
+            if let Some(runner)=runner {
+                tx.wake_runner_on_commit(runner.parse().map_err(|_|StoreError::Internal)?);
+            }
+        }
+    }
     if crate::sync_work::project_event(kind) && kind != "project.sync" {
         tx.wake_sync_on_commit();
     }
-    if matches!(kind, "project.updated" | "project.session_limit") {
+    if matches!(kind, "project.updated" | "project.session_limit" | "models.factory_changed" | "models.project_changed") {
         tx.wake_all_on_commit();
     }
     Ok(())

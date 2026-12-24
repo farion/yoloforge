@@ -382,8 +382,27 @@ async fn commands(
     lanes: &mut dispatch::Lanes,
 ) -> Result<()> {
     lanes.collect(health).await?;
-    let wait = if known.is_empty() && lanes.is_empty() { 10 } else { 1 };
-    let pending = client.pending_channel(args.id, registration, wait, known).await?;
+    let wakeup=lanes.wakeup();
+    let changed=wakeup.notified();
+    let retry=lanes.retry_deadline();
+    let update=tokio::select! {
+        response=lanes.receive(client,args.id,registration,known)=>Some(response),
+        _=changed=>None,
+        _=async {
+            if let Some(deadline)=retry {tokio::time::sleep_until(deadline.into()).await;}
+            else {std::future::pending::<()>().await;}
+        }=>None,
+    };
+    if let Some(update)=update {
+        match update {
+            Ok((commands,revision))=>lanes.received(commands,revision),
+            Err(error)=>{lanes.receive_failed();return Err(error.into());},
+        }
+    }
+    // Keep an in-flight long poll while native events or lane completions wake
+    // individual command passes. A transport deadline is not a work trigger.
+    lanes.collect(health).await?;
+    let pending=lanes.pending();
     startup_readiness.retain(&pending);
     for command in lanes.order(&pending, known) {
         lanes.admit(client, journal, args, registration, health, startup_readiness, command)?;
@@ -550,12 +569,13 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
     startup_readiness: &startup::Readiness,
     live_output: &mut std::collections::HashMap<CommandId, factory_opencode::LiveOutput>,
     command: RunnerCommand,
-) -> Result<bool> {
-    let Some(_claim) = journal.claim_command(&command) else { return Ok(false); };
+) -> Result<dispatch::PassState> {
+    let Some(_claim) = journal.claim_command(&command) else { return Ok(dispatch::PassState::Retry); };
+    let mut disposition=dispatch::PassState::Waiting;
     let pickup_ms = startup::unix_ms();
     let pass_started = std::time::Instant::now();
         let operation = format!("Command {}", command.id);
-        let outcome = async {
+        let outcome:Result<bool> = async {
         anyhow::ensure!(
             command.runner_id == args.id,
             "server returned a different runner's command"
@@ -568,6 +588,7 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
         let args = &effective;
         if record.recovery_required {
             if recovery::restore_controller(journal,&mut record,args).await? {
+                disposition=dispatch::PassState::Again;
                 // This lane was admitted as observation-only. Execute only
                 // after the next admission protects its actual workspace.
                 return Ok(true);
@@ -643,11 +664,11 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
         }
         if record.command.kind == CommandKind::RunAgent && record.result.is_none() {
             if containment::ready(&record, args).await.is_err() {
+                disposition=dispatch::PassState::Retry;
                 client.observe_agent(args.id,registration,record.command.id,&ObserveAgent {ownership_epoch:record.command.ownership_epoch,progress:AgentProgress {session_id:record.command.session_id(),message_id:agent_message_id(record.command.id),phase:AgentPhase::Unknown,summary:"Contained runtime unavailable, changed or frozen; no external write attempted".into()}}).await?;
                 return Ok(true);
             }
-            if archive::streams_live_output(&record.command)
-                && !live_output.contains_key(&record.command.id)
+            if !live_output.contains_key(&record.command.id)
             {
                 if let Some(native) = args.opencode_registration.as_ref()
                     .and_then(|path| OpenCodeClient::from_registration(path).ok())
@@ -661,6 +682,7 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
                 let progress = match agent::step_with_startup(journal, &mut record, args, Some((client, registration)), &startup, &mut checked_open_code).await {
                     Ok(progress) => progress,
                     Err(error) if error.downcast_ref::<factory_opencode::ObservationReadFailed>().is_some() => {
+                        disposition=dispatch::PassState::Retry;
                         // Retry this same journal/session on the next round-robin poll.
                         // No synthetic progress, command result, prompt replay or
                         // process restart: the managed native turn keeps running.
@@ -1031,7 +1053,7 @@ async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
         Ok(true)
         }.await;
         health.command(&operation, &outcome);
-        outcome
+        outcome.map(|_|disposition)
 }
 async fn opencode_status(path: &Option<PathBuf>) -> OpenCodeStatus {
     let Some(path) = path else {

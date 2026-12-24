@@ -2,10 +2,25 @@ use super::OpenCodeClient;
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 use std::{
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak, atomic::{AtomicU64, Ordering}},
     time::Duration,
 };
-use tokio::{sync::oneshot, task::JoinHandle};
+use tokio::{sync::{oneshot, Notify}, task::JoinHandle};
+
+#[derive(Default)]
+struct Changes {
+    revision: AtomicU64,
+    wakeup: Mutex<Option<Weak<Notify>>>,
+}
+
+impl Changes {
+    fn changed(&self) {
+        self.revision.fetch_add(1,Ordering::Release);
+        if let Some(wakeup)=self.wakeup.lock().unwrap().as_ref().and_then(Weak::upgrade) {
+            wakeup.notify_one();
+        }
+    }
+}
 
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 
@@ -29,8 +44,7 @@ impl OpenCodeClient {
         let state = Arc::new(Mutex::new(Fragments::default()));
         let (ready, wait) = oneshot::channel();
         let task = tokio::spawn(observe(
-            self.endpoint().to_owned(),
-            self.registration.password.clone(),
+            self.clone(),
             session.to_owned(),
             state.clone(),
             ready,
@@ -57,6 +71,14 @@ impl OpenCodeClient {
 }
 
 impl LiveOutput {
+    pub fn revision(&self)->u64 {
+        self.state.lock().unwrap().changes.revision.load(Ordering::Acquire)
+    }
+
+    pub fn wake_on_change(&self,wakeup:&Arc<Notify>) {
+        *self.state.lock().unwrap().changes.wakeup.lock().unwrap()=Some(Arc::downgrade(wakeup));
+    }
+
     pub async fn page(&self, client: &OpenCodeClient, session: &str) -> Result<Vec<Value>> {
         let mut messages = client.live_archive_page(session).await?;
         // Use the newest deltas, including those received during the HTTP read.
@@ -70,8 +92,7 @@ impl LiveOutput {
 }
 
 async fn observe(
-    endpoint: String,
-    password: String,
+    native: OpenCodeClient,
     session: String,
     state: Arc<Mutex<Fragments>>,
     ready: oneshot::Sender<()>,
@@ -85,27 +106,15 @@ async fn observe(
     else {
         return;
     };
-    let path = format!("{}/api/event", endpoint.trim_end_matches('/'));
+    let path = format!("{}/api/event", native.endpoint().trim_end_matches('/'));
     let request = client
         .get(path)
-        .basic_auth("opencode", Some(password))
-        .header("accept", "text/event-stream")
-        .query(
-            &[
-                "session.step.started",
-                "session.text.started",
-                "session.text.delta",
-                "session.text.ended",
-                "session.reasoning.started",
-                "session.reasoning.delta",
-                "session.reasoning.ended",
-            ]
-            .map(|kind| ("types", kind)),
-        );
+        .basic_auth("opencode", Some(&native.registration.password))
+        .header("accept", "text/event-stream");
     let mut ready = Some(ready);
     loop {
         if let Some(request) = request.try_clone() {
-            let _ = read_feed(request, &session, &state, &mut ready).await;
+            let _ = read_feed(request, &session, &state, &mut ready,Some(&native)).await;
         }
         // Deltas are not replayed after disconnect. Keep the visible prefix,
         // but don't append again until a fresh start identifies a new block.
@@ -114,6 +123,7 @@ async fn observe(
             state.connected = false;
             state.text.ordinal = None;
             state.reasoning.ordinal = None;
+            state.changes.changed();
         }
         drop(ready.take());
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -125,6 +135,7 @@ async fn read_feed(
     session: &str,
     state: &Mutex<Fragments>,
     ready: &mut Option<oneshot::Sender<()>>,
+    native: Option<&OpenCodeClient>,
 ) -> Result<()> {
     let mut response = request.send().await?.error_for_status()?;
     ensure!(
@@ -155,6 +166,13 @@ async fn read_feed(
                 let event: Value =
                     serde_json::from_slice(&data).context("Invalid OpenCode event")?;
                 if event["type"] == "server.connected" {
+                    if let Some(native)=native {
+                        // Subscribe first, then recover the existing family.
+                        // Events arriving during recovery remain in this feed.
+                        let family=session_family(native,session).await?;
+                        state.lock().unwrap().family=family;
+                    }
+                    state.lock().unwrap().changes.changed();
                     if let Some(ready) = ready.take() {
                         let _ = ready.send(());
                     }
@@ -174,12 +192,37 @@ async fn read_feed(
     Ok(())
 }
 
+async fn session_family(client:&OpenCodeClient,root:&str)->Result<std::collections::BTreeSet<String>> {
+    let mut family=std::collections::BTreeSet::from([root.to_owned()]);
+    let mut pending=std::collections::VecDeque::from([root.to_owned()]);
+    while let Some(parent)=pending.pop_front() {
+        let mut cursor=None;
+        loop {
+            let (children,next)=client.session_children(&parent,cursor.as_deref()).await?;
+            for child in children {
+                let id=child["id"].as_str().context("Native child session has no identity")?;
+                if family.insert(id.to_owned()) {pending.push_back(id.to_owned());}
+            }
+            match next {
+                Some(next)=>{
+                    ensure!(cursor.as_ref()!=Some(&next),"Native child session cursor did not advance");
+                    cursor=Some(next);
+                },
+                None=>break,
+            }
+        }
+    }
+    Ok(family)
+}
+
 #[derive(Clone, Default)]
 struct Fragments {
     message: String,
     connected: bool,
     text: Part,
     reasoning: Part,
+    changes: Arc<Changes>,
+    family: std::collections::BTreeSet<String>,
 }
 
 #[derive(Clone, Default)]
@@ -194,6 +237,17 @@ struct Part {
 impl Fragments {
     fn apply(&mut self, session: &str, event: &Value) {
         let data = &event["data"];
+        let kind=event["type"].as_str().unwrap_or("");
+        let target=data["sessionID"].as_str().or_else(||data["form"]["sessionID"].as_str());
+        if kind=="session.created" && data["parentID"].as_str()
+            .is_some_and(|parent|parent==session || self.family.contains(parent)) {
+            if let Some(id)=target {self.family.insert(id.to_owned());}
+        }
+        let global=matches!(kind,"location.shutdown"|"config.updated"|"model.updated"|"provider.updated"|
+            "credential.updated"|"credential.switched"|"integration.updated"|"mcp.status.changed");
+        if global || (kind!="session.viewed" && target.is_some_and(|id|id==session || self.family.contains(id))) {
+            self.changes.changed();
+        }
         if data["sessionID"] != session {
             return;
         }
@@ -207,6 +261,8 @@ impl Fragments {
             if self.message != id {
                 *self = Self {
                     message: id.to_owned(),
+                    changes:self.changes.clone(),
+                    family:self.family.clone(),
                     ..Self::default()
                 };
             }
@@ -291,6 +347,33 @@ mod tests {
     use super::*;
     use axum::{body::Body, response::Response, routing::get, Json, Router};
     use serde_json::json;
+
+    #[tokio::test]
+    async fn native_changes_are_session_scoped_include_children_and_preserve_processing_revisions() {
+        let state=Arc::new(Mutex::new(Fragments::default()));
+        let live=LiveOutput {endpoint:String::new(),session:"root".into(),state:state.clone(),
+            task:tokio::spawn(std::future::pending())};
+        let wakeup=Arc::new(Notify::new());
+        live.wake_on_change(&wakeup);
+        let before=live.revision();
+        state.lock().unwrap().apply("root",&json!({"type":"session.status","data":{"sessionID":"other"}}));
+        assert_eq!(live.revision(),before);
+        state.lock().unwrap().apply("root",&json!({"type":"session.viewed","data":{"sessionID":"root"}}));
+        assert_eq!(live.revision(),before,"A UI view is not new execution work");
+        state.lock().unwrap().apply("root",&json!({"type":"session.created","data":{"sessionID":"child","parentID":"root"}}));
+        assert!(live.revision()>before);
+        tokio::time::timeout(Duration::from_millis(50),wakeup.notified()).await.unwrap();
+        let processing=live.revision();
+        state.lock().unwrap().apply("root",&json!({"type":"form.created","data":{"form":{"sessionID":"child"}}}));
+        assert!(live.revision()>processing,"A child event arriving during a pass must survive its acknowledgement");
+        let revision=live.revision();
+        state.lock().unwrap().apply("root",&json!({"type":"session.step.started",
+            "data":{"sessionID":"root","assistantMessageID":"message-1"}}));
+        state.lock().unwrap().apply("root",&json!({"type":"session.step.started",
+            "data":{"sessionID":"root","assistantMessageID":"message-2"}}));
+        assert!(live.revision()>revision,"Starting a text block must not replace the wakeup/revision owner");
+        assert!(state.lock().unwrap().family.contains("child"));
+    }
 
     fn event(kind: &str, session: &str, id: &str, ordinal: u64, delta: &str) -> Value {
         json!({"type":kind,"data":{"sessionID":session,"assistantMessageID":id,"ordinal":ordinal,"delta":delta}})
@@ -462,6 +545,7 @@ mod tests {
             "ses_live",
             &state,
             &mut None,
+            None,
         )
         .await
         .unwrap();

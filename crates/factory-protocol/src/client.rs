@@ -2017,11 +2017,22 @@ impl FactoryClient {
     }
 
     /// Keep a receive request open even when there are known active commands.
-    /// Its deadline also schedules the next observation of those commands.
+    /// The deadline reconciles transport/assignment state; callers with native
+    /// events do not treat an unchanged response as another execution pass.
     pub async fn pending_channel(
         &self, runner: RunnerId, registration: RegistrationId, seconds: u8,
         known: &[CommandId],
     ) -> Result<Vec<RunnerCommand>, ClientError> {
+        self.pending_channel_update(runner,registration,seconds,known).await.map(|(commands,_)|commands)
+    }
+
+    /// The revision belongs to the existing runner wakeup channel. It also
+    /// covers inputs outside RunnerCommand, such as a resume or queued answer.
+    /// None means an older server: retain its reconciliation semantics.
+    pub async fn pending_channel_update(
+        &self, runner: RunnerId, registration: RegistrationId, seconds:u8,
+        known:&[CommandId],
+    )->Result<(Vec<RunnerCommand>,Option<u64>),ClientError> {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds.into());
         let ids = known.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
         let response = self.http
@@ -2032,11 +2043,13 @@ impl FactoryClient {
                 .timeout(Duration::from_secs(u64::from(seconds) + 5))
                 .send().await;
         let legacy = response.as_ref().is_ok_and(|r| !r.headers().contains_key("x-factory-command-wakeup"));
+        let revision=response.as_ref().ok().and_then(|response|
+            response.headers().get("x-factory-command-revision")?.to_str().ok()?.parse().ok());
         let commands: Vec<RunnerCommand> = Self::decode(response).await?;
         if legacy && !known.is_empty() && commands.iter().all(|c| known.contains(&c.id)) {
             tokio::time::sleep_until(deadline).await;
         }
-        Ok(commands)
+        Ok((commands,revision))
     }
     pub async fn acknowledge(
         &self,

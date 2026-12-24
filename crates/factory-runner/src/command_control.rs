@@ -159,9 +159,9 @@ mod tests {
             if result.is_some() {
                 deliver_retained(&factory,&journal,record.clone(),&args,RegistrationId::new()).await.unwrap();
             } else {
-                assert!(crate::process_command(&factory,&journal,&args,RegistrationId::new(),
+                assert_eq!(crate::process_command(&factory,&journal,&args,RegistrationId::new(),
                     &crate::health::Health::default(),&crate::startup::Readiness::default(),
-                    &mut Default::default(),command.clone()).await.unwrap());
+                    &mut Default::default(),command.clone()).await.unwrap(),crate::dispatch::PassState::Waiting);
             }
             record=journal.record(command.id).unwrap().unwrap();
             assert_eq!(record.result,result,"A pause must not discard a pending result");

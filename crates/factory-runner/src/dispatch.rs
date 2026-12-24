@@ -6,7 +6,11 @@ use std::{collections::HashMap, sync::Arc};
 mod policy;
 
 type Output = HashMap<CommandId, factory_opencode::LiveOutput>;
-type Pass = (Result<bool>, Output);
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(super) enum PassState { Waiting, Again, Retry }
+type Pass = (Result<PassState>, Output);
+type Receive=std::pin::Pin<Box<dyn std::future::Future<Output=
+    std::result::Result<(Vec<RunnerCommand>,Option<u64>),ClientError>>+Send>>;
 
 struct Lane {
     scope: Scope,
@@ -74,11 +78,49 @@ pub(super) struct Lanes {
     publication_retry_after: HashMap<CommandId, std::time::Instant>,
     rejected_state: HashMap<CommandId,(CommandState,u64,Option<AgentProgress>)>,
     output: Output,
+    changed: Arc<tokio::sync::Notify>,
+    observed: HashMap<CommandId,(RunnerCommand,Option<u64>)>,
+    pending: Vec<RunnerCommand>,
+    receive: Option<Receive>,
+    factory_revision: Option<u64>,
     next: usize,
 }
 
 impl Lanes {
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool { self.active.is_empty() }
+    pub fn wakeup(&self)->Arc<tokio::sync::Notify> {self.changed.clone()}
+
+    pub fn receive(&mut self,client:&FactoryClient,runner:RunnerId,registration:RegistrationId,
+        known:&[CommandId])->&mut Receive {
+        self.receive.get_or_insert_with(|| {
+            let client=client.clone();
+            let known=known.to_vec();
+            Box::pin(async move {client.pending_channel_update(runner,registration,20,&known).await})
+        })
+    }
+
+    pub fn received(&mut self,commands:Vec<RunnerCommand>,revision:Option<u64>) {
+        self.receive=None;
+        if revision.is_none() || self.factory_revision!=revision {
+            self.observed.clear();
+            self.publication_retry_after.clear();
+        }
+        self.factory_revision=revision;
+        self.pending=commands;
+    }
+
+    pub fn receive_failed(&mut self) {self.receive=None;}
+    pub fn pending(&self)->Vec<RunnerCommand> {self.pending.clone()}
+    pub fn retry_deadline(&self)->Option<std::time::Instant> {
+        self.publication_retry_after.values().copied().min()
+    }
+
+    fn unchanged(&self,command:&RunnerCommand)->bool {
+        command.kind==CommandKind::RunAgent && command.state==CommandState::Accepted
+            && self.observed.get(&command.id).is_some_and(|(previous,revision)|
+                previous==command && *revision==self.output.get(&command.id).map(|live|live.revision()))
+    }
     fn awaits_reconciliation(&mut self,command:&RunnerCommand)->bool {
         let current=(command.state,command.ownership_epoch,command.agent_progress.clone());
         if self.rejected_state.get(&command.id)==Some(&current) {return true;}
@@ -111,6 +153,7 @@ impl Lanes {
             if !retained {health.command(&format!("Command {id}"),&Ok::<_,anyhow::Error>(()));}
             retained
         });
+        self.observed.retain(|id,_|pending.iter().any(|command|command.id==*id));
     }
 
     pub async fn collect(&mut self, health: &health::Health) -> Result<()> {
@@ -131,16 +174,25 @@ impl Lanes {
         for id in finished {
             let lane = self.active.remove(&id).expect("finished lane");
             let (result, output) = lane.task.await?;
+            for live in output.values() {live.wake_on_change(&self.changed);}
             self.output.extend(output);
             health.command(&format!("Command {id}"), &result);
             if publication::is_approved_publication(&lane.scope.command) && result.is_err() {
                 // Backoff occupies no execution lane, worktree or model turn.
                 self.publication_retry_after.insert(id,
                     std::time::Instant::now()+Duration::from_secs(15));
+            } else if result.is_err() || matches!(result,Ok(PassState::Retry)) {
+                self.publication_retry_after.insert(id,
+                    std::time::Instant::now()+Duration::from_secs(3));
             } else {
                 self.publication_retry_after.remove(&id);
             }
+            if matches!(result,Ok(PassState::Again|PassState::Retry)) {
+                self.observed.remove(&id);
+            }
+            if matches!(result,Ok(PassState::Again)) {self.changed.notify_one();}
             if let Err(error) = result {
+                self.observed.remove(&id);
                 if matches!(error.downcast_ref::<ClientError>(),Some(ClientError::Http {
                     code:Some(ErrorCode::WorkTransitionRejected|ErrorCode::WorkOwnershipChanged),..
                 })) {
@@ -174,6 +226,8 @@ impl Lanes {
         if self.publication_retry_after.get(&command.id).is_some_and(|until|*until>std::time::Instant::now()) {
             return Ok(());
         }
+        self.publication_retry_after.remove(&command.id);
+        if self.unchanged(command) {return Ok(());}
         let scope = Scope { command: command.clone(),
             plan: if factory_protocol::directs::is_chat(command)
                 || factory_protocol::directs::uses_checkout(command) { None }
@@ -193,15 +247,18 @@ impl Lanes {
                     && self.reported_wait.get(&command.id)!=Some(&report.progress) {
                     self.reported_wait.insert(command.id,report.progress.clone());
                     let (client,runner,id)=(client.clone(),args.id,command.id);
-                    self.wait_reports.insert(id,lifecycle::spawn(async move {
+                    let task=lifecycle::spawn(async move {
                         client.observe_agent_report(runner,registration,id,&report).await?;
                         Ok(())
-                    }));
+                    });
+                    task.notify_when_finished(&self.changed);
+                    self.wait_reports.insert(id,task);
                 }
             }
             return Ok(());
         }
         self.reported_wait.remove(&command.id);
+        self.observed.insert(command.id,(command.clone(),self.output.get(&command.id).map(|live|live.revision())));
         let (client, args, health, readiness) = (client.clone(), args.clone(), health.clone(), readiness.clone());
         let journal = journal.maintenance_lane()?;
         let mut output = Output::new();
@@ -210,7 +267,7 @@ impl Lanes {
         self.start(scope, move |cancelled| tokio::runtime::Handle::current().block_on(async move {
             let result = tokio::select! {
                 biased;
-                _ = cancelled => Ok(false),
+                _ = cancelled => Ok(PassState::Waiting),
                 result = Box::pin(process_command(&client, &journal, &args, registration,
                     &health, &readiness, &mut output, command)) => result,
             };
@@ -225,6 +282,7 @@ impl Lanes {
         let id = scope.command.id;
         let (stop, cancelled) = tokio::sync::oneshot::channel();
         let task = spawn_maintenance(move || job(cancelled));
+        task.notify_when_finished(&self.changed);
         self.active.insert(id, Lane { scope, task, _stop: stop });
     }
 }
@@ -243,6 +301,42 @@ fn wait_report(command:&RunnerCommand, reason:policy::Blocker)->factory_protocol
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unchanged_accepted_commands_sleep_until_a_factory_input_or_command_change() {
+        let mut command=scope(ProjectId::new(),"worktrees/paused").command;
+        command.state=CommandState::Accepted;
+        let mut lanes=Lanes::default();
+        lanes.received(vec![command.clone()],Some(7));
+        lanes.observed.insert(command.id,(command.clone(),None));
+        for _ in 0..100 {assert!(lanes.unchanged(&command));}
+        // A transport timeout re-reading the same revision is not new work.
+        lanes.received(vec![command.clone()],Some(7));
+        assert!(lanes.unchanged(&command));
+        // A resume/answer can change an input without changing RunnerCommand.
+        lanes.received(vec![command.clone()],Some(8));
+        assert!(!lanes.unchanged(&command));
+        lanes.observed.insert(command.id,(command.clone(),None));
+        let mut reassigned=command.clone();reassigned.ownership_epoch+=1;
+        assert!(!lanes.unchanged(&reassigned));
+        lanes.received(vec![command.clone()],None);
+        assert!(!lanes.unchanged(&command),"Older servers keep their reconciliation semantics");
+    }
+
+    #[tokio::test]
+    async fn command_receive_preserves_the_existing_wakeup_and_optional_revision_headers() {
+        use axum::{routing::get,Json,Router};
+        let router=Router::new().route("/v1/runners/{runner}/commands",get(||async {
+            ([("x-factory-command-wakeup","1"),("x-factory-command-revision","42")],Json(Vec::<RunnerCommand>::new()))
+        }));
+        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address=listener.local_addr().unwrap();
+        let server=tokio::spawn(async move {axum::serve(listener,router).await.unwrap()});
+        let client=FactoryClient::new(&format!("http://{address}"),"test-command-wakeup-token-at-least-32").unwrap();
+        let (commands,revision)=client.pending_channel_update(RunnerId::new(),RegistrationId::new(),0,&[]).await.unwrap();
+        assert!(commands.is_empty());assert_eq!(revision,Some(42));
+        server.abort();
+    }
+
     #[test]
     fn permanent_conflicts_wait_for_changed_state_without_reserving_other_work() {
         let mut command=scope(ProjectId::new(),"worktrees/rejected").command;
@@ -363,7 +457,7 @@ mod tests {
         lanes.start(slow, move |_| {
             entered.send(()).unwrap();
             blocked.recv().unwrap();
-            (Ok(true), Output::new())
+            (Ok(PassState::Waiting), Output::new())
         });
         waiting.await.unwrap();
         let chat = checkout_chat(project);
@@ -376,7 +470,7 @@ mod tests {
         let (started, received) = tokio::sync::oneshot::channel();
         lanes.start(chat, move |_| {
             started.send(()).unwrap();
-            (Ok(true), Output::new())
+            (Ok(PassState::Waiting), Output::new())
         });
         let started = tokio::time::timeout(Duration::from_secs(2), received).await;
         // Release even when the assertion fails: never strand a blocking worker.
@@ -458,7 +552,7 @@ mod tests {
         let (release, blocked) = std::sync::mpsc::channel();
         lanes.start(preparation, move |_| {
             blocked.recv().unwrap();
-            (Ok(true), Output::new())
+            (Ok(PassState::Waiting), Output::new())
         });
         assert_eq!(lanes.blocker(&chat), Some(policy::Blocker::Preparation));
         release.send(()).unwrap();
@@ -469,7 +563,7 @@ mod tests {
         }).await.unwrap();
         lanes.collect(&health::Health::default()).await.unwrap();
         assert!(lanes.blocker(&chat).is_none());
-        lanes.start(chat, |_| (Ok(true), Output::new()));
+        lanes.start(chat, |_| (Ok(PassState::Waiting), Output::new()));
         for (_, lane) in lanes.active.drain() { lane.task.await.unwrap().0.unwrap(); }
     }
 

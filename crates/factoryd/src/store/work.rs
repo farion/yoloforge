@@ -1216,6 +1216,9 @@ impl Store {
     pub(crate) fn command_wakeup(&self, runner: RunnerId) -> std::sync::Arc<tokio::sync::Notify> {
         self.0.work_wakeups.channel(runner)
     }
+    pub(crate) fn command_work_revision(&self,runner:RunnerId)->u64 {
+        self.0.work_wakeups.revision(runner)
+    }
 
     pub(crate) fn pending_with_direct_support(&self, runner: RunnerId, directs: bool) -> Result<Vec<RunnerCommand>> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;

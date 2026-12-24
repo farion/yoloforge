@@ -5,7 +5,7 @@ use std::{
     collections::HashMap,
     future::Future,
     pin::Pin,
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Mutex, Weak, atomic::{AtomicBool, Ordering}},
     task::{Context, Poll},
 };
 use tokio::{sync::{oneshot, Notify}, task::{AbortHandle, JoinError, JoinHandle}};
@@ -109,11 +109,31 @@ fn register() -> Option<Completion> {
 pub(crate) struct Task<T> {
     result: oneshot::Receiver<std::result::Result<T, JoinError>>,
     abort: AbortHandle,
+    completion: Arc<Ready>,
+}
+
+#[derive(Default)]
+struct Ready {
+    delivered: AtomicBool,
+    wakeup: Mutex<Option<Weak<Notify>>>,
+}
+
+impl Ready {
+    fn deliver(&self) {
+        self.delivered.store(true,Ordering::Release);
+        if let Some(wakeup)=self.wakeup.lock().unwrap().as_ref().and_then(Weak::upgrade) {
+            wakeup.notify_one();
+        }
+    }
 }
 
 impl<T> Task<T> {
     pub(crate) fn abort(&self) { self.abort.abort(); }
-    pub(crate) fn is_finished(&self) -> bool { self.abort.is_finished() }
+    pub(crate) fn is_finished(&self) -> bool { self.completion.delivered.load(Ordering::Acquire) }
+    pub(crate) fn notify_when_finished(&self,wakeup:&Arc<Notify>) {
+        *self.completion.wakeup.lock().unwrap()=Some(Arc::downgrade(wakeup));
+        if self.is_finished() {wakeup.notify_one();}
+    }
 }
 
 impl<T> Future for Task<T> {
@@ -131,6 +151,8 @@ fn supervise<T: Send + 'static>(
 ) -> Task<T> {
     let abort = task.abort_handle();
     let (send, result) = oneshot::channel();
+    let delivered=Arc::new(Ready::default());
+    let completion_signal=delivered.clone();
     if let Some(completion) = &completion {
         let mut state = completion.group.state.lock().unwrap();
         if state.stopping { task.abort(); }
@@ -151,9 +173,10 @@ fn supervise<T: Send + 'static>(
             }
         }
         let _ = send.send(outcome);
+        completion_signal.deliver();
         drop(completion);
     });
-    Task { result, abort }
+    Task { result, abort, completion:delivered }
 }
 
 #[track_caller]
@@ -220,6 +243,19 @@ pub(crate) async fn scope<T>(future: impl Future<Output = Result<T>>) -> Result<
 mod tests {
     use super::*;
     use std::{sync::atomic::{AtomicUsize, Ordering}, time::Duration};
+
+    #[tokio::test]
+    async fn completion_wakes_only_after_the_join_result_is_available_and_survives_late_subscription() {
+        let early=Arc::new(Notify::new());
+        let task=spawn(async {17});
+        task.notify_when_finished(&early);
+        tokio::time::timeout(Duration::from_secs(1),early.notified()).await.unwrap();
+        assert!(task.is_finished());
+        let late=Arc::new(Notify::new());
+        task.notify_when_finished(&late);
+        tokio::time::timeout(Duration::from_millis(50),late.notified()).await.unwrap();
+        assert_eq!(task.await.unwrap(),17);
+    }
 
     struct Active(Arc<AtomicUsize>);
     impl Drop for Active {

@@ -558,9 +558,12 @@ pub(super) async fn pending_commands(
                 )),
         }
     }, |commands, woken| commands.iter().any(|command| !known.contains(&command.id))
-        || (woken && !commands.is_empty())).await;
+        || (woken && (!commands.is_empty() || !known.is_empty()))).await;
     match result {
-        Ok(commands) => ([("x-factory-command-wakeup", "1")], Json(commands)).into_response(),
+        Ok(commands) => ([
+            ("x-factory-command-wakeup", "1".to_owned()),
+            ("x-factory-command-revision",app.store.command_work_revision(id).to_string()),
+        ], Json(commands)).into_response(),
         Err(response) => response,
     }
 }
