@@ -31,6 +31,20 @@ def function(path, name):
 
 
 class ReadBoundaries(unittest.TestCase):
+    def test_background_events_preserve_history_and_shared_metadata_invalidation(self):
+        events = function("crates/factoryd/src/store/event_replay.rs", "event_schema")
+        status_only = source("crates/factoryd/src/store/usage_totals.rs").split(
+            "const STATUS_ONLY_EVENTS:", 1)[1].split("];", 1)[0]
+        stable = source("crates/factoryd/src/store/desktop_reads.rs").split(
+            "const SHARED_STABLE_EVENTS:", 1)[1].split("];", 1)[0]
+        for kind in ("desktop.aggregates", "direct.attention"):
+            self.assertRegex(events, rf'"{re.escape(kind)}"[^\n]*=> &\["Revision"\]')
+            self.assertIn(f'"{kind}"', status_only)
+        self.assertNotIn('"desktop.aggregates"', stable,
+                         "Changed picker observations must invalidate reused shared metadata")
+        self.assertIn('"direct.attention"', stable,
+                      "Chat attention is read from fresh navigation, not shared picker metadata")
+
     def test_presence_and_navigation_only_consume_independent_background_observations(self):
         presence = function("crates/factoryd/src/desktop.rs", "presence")
         for forbidden in ("spawn_blocking", "project_sync_overview(", "runner_activity(", "active_release_runners("):
@@ -374,7 +388,11 @@ class ReadBoundaries(unittest.TestCase):
         self.assertEqual(body.count(".prepare("), 1)
         for forbidden in ("archive_messages_by_sequences", "load_layout", "pending_turn_decision"):
             self.assertNotIn(forbidden, body)
-        self.assertIn("DECISION_FACTS_SQL", body)
+        self.assertIn("FROM direct_decision_cache", body)
+        self.assertNotIn("DECISION_FACTS_SQL", body)
+        worker = source("crates/factoryd/src/store/direct_decisions.rs")
+        self.assertIn("evaluate_decisions(&tx,&current)", worker)
+        self.assertIn("WHERE command_id=$1 AND revision=$2", worker)
 
     def test_overview_and_comparison_use_observations(self):
         body = function("crates/factoryd/src/store/desktop_reads.rs", "desktop_view_with_online")
@@ -477,9 +495,14 @@ class ReadBoundaries(unittest.TestCase):
                 '        }', store)
             self.assertTrue(source(f"crates/factoryd/postgres/{current}_{name}.sql"))
         version = int(re.search(r"pub const SCHEMA_VERSION: u32 = (\d+);", store)[1])
-        self.assertGreaterEqual(version, 173)
+        self.assertGreaterEqual(version, 174)
         self.assertIn('if version == 172 {\n'
                       '            tx.execute_batch(include_str!("../postgres/173_scoped_scheduler_purge_lookup.sql"))?;', store)
+        self.assertIn('if version == 173 {\n'
+                      '            tx.execute_batch(include_str!("../postgres/174_direct_decision_work.sql"))?;\n'
+                      '            tx.execute_batch("UPDATE factory_schema SET version=174")?;\n'
+                      '            version=174;\n'
+                      '        }', store)
         self.assertIn('if version == 161 {\n'
                       '            tx.execute_batch(include_str!("../postgres/162_conversation_order.sql"))?;', store)
         self.assertIn("if version == 158 {\n"

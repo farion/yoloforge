@@ -9,6 +9,8 @@ pub const SCROLL_CAPABILITY: &str = "bidirectional-desktop-scroll-v1";
 pub const TAB_ACTIVITY_CAPABILITY: &str = "desktop-tab-activity-v1";
 pub const TAB_STATUS_CAPABILITY: &str = "desktop-tab-status-v1";
 pub const PAGE_CONTEXT_CAPABILITY: &str = "overview-page-context-v1";
+pub const SHARED_METADATA_CAPABILITY: &str = "shared-desktop-metadata-v1";
+pub const SHARED_UNCHANGED: &str = "shared-desktop-metadata-unchanged-v1";
 
 /// Stored integration activity for a tile; never triggers Git or OpenCode work.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -308,6 +310,11 @@ pub struct IntentCounts {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ViewQuery {
+    /// Reuse only this scope's project picker/runner names from this server boot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared_since: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared_boot: Option<factory_core::BootId>,
     /// Continuation of an Overview whose shared metadata was already fetched.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub overview_page_only: bool,

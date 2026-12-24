@@ -96,6 +96,9 @@ where
     Ok((head, peer))
 }
 
+#[path = "shared_metadata.rs"]
+mod shared_metadata;
+
 pub enum Event {
     Statistics(crate::statistics::Target, RequestId, Result<factory_core::statistics::Statistics,String>),
     StatisticsChanged(String),
@@ -692,6 +695,7 @@ impl Backend {
             let mut first = true;
             let mut window=crate::scroll_window::Window::default();
             let mut search_query=String::new();
+            let mut shared_metadata=shared_metadata::Shared::default();
             loop {
                 if !first {
                     let delay = if online && live_presence {
@@ -719,8 +723,9 @@ impl Backend {
                         }
                     }
                 }
+                let request=shared_metadata.prepare(&query);
                 let result=tokio::select! {
-                    result=read_desktop_view(&query, |request| {
+                    result=read_desktop_view(&request, |request| {
                         let client = &client;
                         async move { client.desktop_view(&request).await }
                     })=>result,
@@ -731,6 +736,10 @@ impl Backend {
                     }
                 };
                 if *scope.borrow()!=query { first=true; continue; }
+                let result=result.and_then(|(mut view,peer)| {
+                    if shared_metadata.receive(&query,&mut view) {Ok((view,peer))}
+                    else {Err(ClientError::InvalidResponse)}
+                });
                 match result {
                     Ok((view, peer)) => {
                         if !view.snapshot.server_capabilities.iter().any(|c| c == factory_core::INTENT_STATE_CAPABILITY) {

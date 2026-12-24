@@ -1401,11 +1401,12 @@ async fn indexed_desktop_view_json(
 ) -> Response {
     indexed_desktop_response(app,query).await
 }
-async fn indexed_desktop_response(app: App,query: factory_protocol::desktop_reads::ViewQuery) -> Response {
+async fn indexed_desktop_response(app: App,mut query: factory_protocol::desktop_reads::ViewQuery) -> Response {
+    if query.shared_boot!=Some(app.boot_id) {query.shared_since=None;}
     let started=std::time::Instant::now();
     let gate = app.snapshot_work.clone();
     match gate.run(move || {
-        let _diagnostics=read_diagnostics::Request::new("desktop_view",started);
+        let _diagnostics=read_diagnostics::Request::new("desktop_view",started).view(&query.view);
         let online = app.registry.blocking_read().entries.iter()
             .filter(|(_, entry)| entry.connection() == ConnectionState::Online)
             .map(|(id, _)| id.to_string()).collect::<Vec<_>>();
@@ -1428,6 +1429,10 @@ async fn indexed_desktop_response(app: App,query: factory_protocol::desktop_read
         }
         snapshot.server_capabilities.push(factory_protocol::desktop_reads::CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::desktop_reads::PAGE_CONTEXT_CAPABILITY.into());
+        snapshot.server_capabilities.push(factory_protocol::desktop_reads::SHARED_METADATA_CAPABILITY.into());
+        if read.shared_unchanged {
+            snapshot.server_capabilities.push(factory_protocol::desktop_reads::SHARED_UNCHANGED.into());
+        }
         snapshot.server_capabilities.push(factory_protocol::desktop_reads::SCROLL_CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::desktop_reads::TAB_ACTIVITY_CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::project_sync::INTEGRATION_CAPABILITY.into());

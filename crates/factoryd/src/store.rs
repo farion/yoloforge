@@ -36,7 +36,7 @@ pub enum StoreError {
     ReadProjectionPending,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 173;
+pub const SCHEMA_VERSION: u32 = 174;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -777,6 +777,11 @@ impl Store {
             tx.execute_batch("UPDATE factory_schema SET version=173")?;
             version=173;
         }
+        if version == 173 {
+            tx.execute_batch(include_str!("../postgres/174_direct_decision_work.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=174")?;
+            version=174;
+        }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         intent_state::ensure_contract(&tx)
             .map_err(|error|anyhow::anyhow!("Current Intent state contract installation failed: {error:?}"))?;
@@ -827,7 +832,6 @@ impl Store {
         sync_path.push(".project-sync");
         let store=Self(Arc::new(pool), Arc::new(tokio::sync::Notify::new()), Arc::new(sync_path.into()), Some(Arc::new(vault)),
             Default::default(), Default::default());
-        store.refresh_token_totals().map_err(|error|anyhow::anyhow!("Token aggregation failed: {error:?}"))?;
         Ok(store)
     }
 

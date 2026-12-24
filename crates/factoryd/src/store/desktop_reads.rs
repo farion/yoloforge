@@ -3,6 +3,15 @@ use super::*;
 use factory_protocol::desktop_reads::*;
 use factory_protocol::project_agents::DirectAssignment;
 use std::collections::BTreeSet;
+// These cannot change project metadata, ticket status/deadline, picker
+// membership, runner names or observed validation scripts. Unknown kinds force
+// a full shared refresh; navigation/context facts are always read afresh.
+const SHARED_STABLE_EVENTS: &[&str]=&[
+    "command.updated","question.created","question.updated","statistics.updated","direct.attention",
+];
+const SHARED_VALIDATION_SQL:&str="WITH recent AS MATERIALIZED (
+    SELECT kind FROM events WHERE sequence>$1 AND sequence<=$2 ORDER BY sequence LIMIT 257)
+    SELECT count(*)>256 OR COALESCE(bool_or(kind<>ALL($3::text[])),false) FROM recent";
 
 /// Legacy Intents may only retain their delivery command as the execution pin.
 /// Load its explicit source chain, never unrelated commands from the stream.
@@ -208,6 +217,7 @@ const QUESTION_META_COLS: &str = "q.id,q.command_id,q.session_id,q.revision::tex
         (SELECT factory_native_text(title) FROM question_form_fields WHERE question_id=q.id AND field_position=0)),321) AS first_question";
 
 pub struct DesktopRead {
+    pub shared_unchanged: bool,
     pub runner_offline: bool,
     pub overview_counts: Option<OverviewCounts>,
     pub activity_counts: Option<ActivityCounts>,
@@ -260,10 +270,20 @@ impl Store {
         let mut navigation=None;
         let mut navigation_intent_counts=None;
         let mut project_picker = std::collections::BTreeMap::new();
+        let mut shared_unchanged=false;
         if !query.overview_page_only {
+            let _phase=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Shared);
             let db = self.0.read().map_err(|_| StoreError::Internal)?;
             timing.acquired();
             snapshot.cursor = db.query_row("SELECT COALESCE(MAX(sequence),0) FROM events",[],|row| row.get(0))?;
+            if let Some(after)=query.shared_since.filter(|after|*after<=snapshot.cursor
+                && (query.project.is_some() || matches!(query.view.as_str(),"overview"|"infrastructure"))) {
+                let changed:bool=db.query_row(SHARED_VALIDATION_SQL,
+                    params![after,snapshot.cursor,SHARED_STABLE_EVENTS.iter().map(|kind|(*kind).to_owned()).collect::<Vec<_>>()],
+                    |row|row.get(0))?;
+                shared_unchanged=!changed;
+            }
+            if !shared_unchanged {
             snapshot.runner_names = super::runner_identities::names(&db)?;
             // Project selection metadata. Original project settings are fetched
             // only for the selected project, not for every project in the list.
@@ -290,6 +310,7 @@ impl Store {
                     project_picker.insert(project.id,entry);
                     Ok(project)
                 }).collect::<pg::Result<Vec<_>>>()?;
+            }
             if let Some(project)=query.navigation_project.or(query.project) {
                 navigation=observed.as_ref().and_then(|value|value.aggregates.navigation(project,query.overview_project));
                 navigation_intent_counts=observed.as_ref().and_then(|value|value.aggregates.counts.get(&project)).cloned();
@@ -304,6 +325,7 @@ impl Store {
                     db.query_row("SELECT head FROM project_sync WHERE project_id=$1",
                         [project.to_string()], |row| row.get::<_,Option<String>>(0)).optional()?.flatten()
                 };
+                if shared_unchanged {project_picker.entry(project).or_default();}
                 if let Some(entry) = project_picker.get_mut(&project) {
                     entry.validation_script = head.as_deref().and_then(|head|
                         self.observed_script(project, head));
@@ -324,6 +346,7 @@ impl Store {
             }
         }
         if matches!(query.view.as_str(),""|"overview"|"tasks") {
+            let _phase=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Page);
             {
                 let page = self.intent_list_selected(project,IntentQuery { bucket:query.bucket,q:query.q.clone(),
                     before_time:query.before_key,before_id:query.before_id.as_ref()
@@ -354,10 +377,11 @@ impl Store {
             snapshot.token_totals=self.list_token_totals(
                 &list_rows.iter().map(|row|row.id).collect::<Vec<_>>(),&[])?;
             snapshot.tickets.clear();
-            return Ok(DesktopRead {overview_counts,activity_counts,direct_counts,navigation,project_picker,snapshot,rows:list_rows,next,previous,next_sequence,counts,runner_offline});
+            return Ok(DesktopRead {shared_unchanged,overview_counts,activity_counts,direct_counts,navigation,project_picker,snapshot,rows:list_rows,next,previous,next_sequence,counts,runner_offline});
         }
         {
             let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+            let _phase=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Context);
             let tx = db.read_transaction()?;
             let ids = snapshot.tickets.iter().filter_map(|t| t.execution_command)
                 .map(|id| id.to_string()).collect::<Vec<_>>();
@@ -559,7 +583,7 @@ impl Store {
             }
         }
         snapshot.tickets.clear();
-        Ok(DesktopRead {overview_counts,activity_counts,direct_counts,navigation,project_picker,snapshot,rows:list_rows,next,previous,next_sequence,counts,runner_offline})
+        Ok(DesktopRead {shared_unchanged,overview_counts,activity_counts,direct_counts,navigation,project_picker,snapshot,rows:list_rows,next,previous,next_sequence,counts,runner_offline})
     }
 
     pub fn desktop_project_detail(&self,id: ProjectId) -> Result<Project> {
@@ -1117,6 +1141,19 @@ fn stateless_intent_counts_join_canonical_archive_membership_once() {
     assert!(INTENT_COUNTS_SQL.contains("hashtextextended(t.id,t.revision)"));
     assert!(INTENT_COUNTS_SQL.contains("JOIN active_projects"));
     assert!(INTENT_COUNTS_SQL.contains("deleted_intents"));
+}
+
+#[test]
+fn stateless_shared_metadata_is_bounded_and_unknown_events_invalidate() {
+    assert!(SHARED_VALIDATION_SQL.contains("LIMIT 257"));
+    assert!(SHARED_VALIDATION_SQL.contains("count(*)>256"));
+    assert!(SHARED_VALIDATION_SQL.contains("kind<>ALL"));
+    for kind in ["ticket.updated","ticket.created","task.deleted","project.sync","project.updated",
+        "device.enrolled","device.created","desktop.aggregates","future.event"] {
+        assert!(!SHARED_STABLE_EVENTS.contains(&kind),"{kind} must invalidate shared metadata");
+    }
+    let route=include_str!("../lib.rs");
+    assert!(route.contains("if query.shared_boot!=Some(app.boot_id) {query.shared_since=None;}"));
 }
 
 fn intent_page(mut rows: Vec<IntentRow>,limit: usize,reverse: bool) -> IntentPage {

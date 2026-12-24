@@ -1,6 +1,12 @@
 use super::*;
 use serde_json::json;
 
+#[test]
+fn stateless_direct_attention_history_uses_the_revision_contract() {
+    assert_eq!(event_variant("direct.attention",&json!(1)).unwrap(),"Revision");
+    assert!(event_variant("direct.attention",&json!({"unsupported":true})).is_err());
+}
+
 fn assert_exact(actual: &V, expected: &V) {
     assert!(native_value_exact_eq(actual,expected),"{actual:?} != {expected:?}");
 }
