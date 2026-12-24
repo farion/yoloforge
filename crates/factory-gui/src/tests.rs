@@ -5231,7 +5231,7 @@ fn sidebar_shows_only_intent_drafts_and_working_agents() {
             assert!(rect.contains_rect(plus));
             assert_eq!(plus.x_range(), action(crate::tr!("+ Chat")).x_range());
             for (label, icon) in [
-                (crate::tr!("+ Intent"), egui_phosphor::regular::LIST_CHECKS),
+                (crate::tr!("+ Intent"), egui_phosphor::regular::PLUS),
                 (crate::tr!("+ Chat"), egui_phosphor::regular::CHAT_CIRCLE),
             ] {
                 assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text)
