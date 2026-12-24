@@ -280,6 +280,8 @@ impl RunnerDetails<'_> {
     }
 
     fn icon_color(&self) -> Color32 {
+        // Runner health is global. Project checkout state belongs only to the
+        // separate sync bar and must not recolor the same runner per window.
         match self.connection {
             ConnectionState::Unreachable => return MUTED,
             ConnectionState::Suspect => return AMBER,
@@ -291,13 +293,12 @@ impl RunnerDetails<'_> {
             color
         } else if self.working() {
             BLUE
-        } else if self.sync == Some(RunnerSync::Blocked)
-            || matches!(self.runner.opencode, OpenCodeStatus::Unsupported { .. }) {
+        } else if matches!(self.runner.opencode, OpenCodeStatus::Unsupported { .. }) {
             RED
         } else if self.runner.opencode == OpenCodeStatus::Unavailable {
             // Health probes repeat automatically; this is not stopped recovery.
             AMBER
-        } else if self.sync == Some(RunnerSync::Pending) || self.runner.opencode == OpenCodeStatus::NotConfigured {
+        } else if self.runner.opencode == OpenCodeStatus::NotConfigured {
             AMBER
         } else {
             GREEN
@@ -902,6 +903,72 @@ mod tests {
         Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].opencode =
             OpenCodeStatus::Unsupported { version: "0.0".into() };
         assert_eq!(read(&app), RED);
+    }
+
+    #[test]
+    fn runner_header_health_is_global_while_sync_bars_remain_project_scoped() {
+        let mut app = crate::tests::fixture();
+        let current = app.settings.project.unwrap();
+        let pending = ProjectId::new();
+        let blocked = ProjectId::new();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.commands.clear();
+        let mut presence = DesktopPresence {
+            runner_work: Some(BTreeMap::new()), server_resources: None, instances: vec![], clients: vec![],
+            runners: snapshot.runners.clone(), runner_activity: Some(BTreeMap::new()),
+            project_sync: Some([(blocked, project_sync::HeaderProject {
+                conflicted: true, ..Default::default()
+            })].into()),
+        };
+        let runner = &mut presence.runners[0];
+        runner.connection = ConnectionState::Online;
+        runner.opencode = OpenCodeStatus::Ready { version: "1.0".into() };
+        runner.issues.clear();
+        runner.resources = None;
+        runner.release_running = false;
+        runner.project_sync = None;
+        runner.project_sync_status = [
+            (current, project_sync::ProjectStatus { confirmed: true, ..Default::default() }),
+            (pending, project_sync::ProjectStatus::default()),
+            (blocked, project_sync::ProjectStatus::default()),
+        ].into();
+        let runner_id = runner.id;
+        let ctx = app.backend.context().clone();
+        for (connection, runtime, issue, expected) in [
+            (ConnectionState::Online, OpenCodeStatus::Ready { version: "1.0".into() }, None, GREEN),
+            (ConnectionState::Online, OpenCodeStatus::Unavailable, None, AMBER),
+            (ConnectionState::Online, OpenCodeStatus::NotConfigured, None, AMBER),
+            (ConnectionState::Online, OpenCodeStatus::Unsupported { version: "0.0".into() }, None, RED),
+            (ConnectionState::Online, OpenCodeStatus::Ready { version: "1.0".into() }, Some(false), RED),
+            (ConnectionState::Online, OpenCodeStatus::Ready { version: "1.0".into() }, Some(true), AMBER),
+            (ConnectionState::Suspect, OpenCodeStatus::Ready { version: "1.0".into() }, None, AMBER),
+            (ConnectionState::Unreachable, OpenCodeStatus::Ready { version: "1.0".into() }, None, MUTED),
+        ] {
+            presence.runners[0].connection = connection;
+            presence.runners[0].opencode = runtime;
+            presence.runners[0].issues = issue.into_iter().map(|retrying| factory_protocol::RunnerIssue {
+                retrying: Some(retrying), operation: "Command".into(), message: "Storage unavailable".into(),
+            }).collect();
+            app.backend.emit_for_test(Event::Presence(presence.clone()));
+            app.receive();
+            let _ = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    for (project, sync) in [
+                        (None, None),
+                        (Some(current), Some(SyncBar::Current)),
+                        (Some(pending), Some(SyncBar::Technical)),
+                        (Some(blocked), Some(SyncBar::Technical)),
+                    ] {
+                        let (_, item) = header_runners(ui, &app, project).into_iter()
+                            .find(|(id, _)| *id == runner_id).unwrap();
+                        assert_eq!(item.icon_color, expected, "project {project:?}");
+                        assert!(!item.pulse_icon);
+                        assert_eq!(item.sync, if connection == ConnectionState::Online { sync }
+                            else { project.map(|_| SyncBar::Unknown) });
+                    }
+                });
+            });
+        }
     }
 
     #[test]

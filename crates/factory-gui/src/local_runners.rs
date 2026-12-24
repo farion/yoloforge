@@ -493,6 +493,7 @@ async fn start_and_confirm(_client: &FactoryClient, runner: &LocalRunner) -> Res
         }
     }
     let expected = if find_process(runner, &runner.root()?)?.is_none() {
+        wait_for_runner_release(&runner.root()?).await?;
         let instance = InstanceId::new();
         start_instance(runner, Some(instance))?;
         Some(instance)
@@ -571,7 +572,7 @@ async fn stop(runner: &LocalRunner) -> Result<()> {
         if endpoint.request("ping").is_ok() {
             endpoint.request("stop")?;
             for _ in 0..50 {
-                if endpoint.request("ping").is_err() {
+                if runner_locks_released(&root)? {
                     return Ok(());
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -635,17 +636,90 @@ pub fn busy(snapshot: &Snapshot, id: RunnerId) -> bool {
     })
 }
 
-async fn wait_for_journal_release(root: &Path) -> Result<()> {
-    let path = root.join("runner.lock");
+fn runner_locks_released(root: &Path) -> Result<bool> {
+    // The journal can be dropped before the old process finishes draining and
+    // releasing its Factory registration. Its control lock remains held until
+    // then. A failed ping (or a free journal alone) does not authorize a spawn.
+    let mut locks = Vec::new();
+    for name in ["runner.lock", "runner-control.lock"] {
+        let path = root.join(name);
+        let lock = match fs::OpenOptions::new().read(true).write(true).open(&path) {
+            Ok(lock) => lock,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error).with_context(|| path.display().to_string()),
+        };
+        match lock.try_lock() {
+            Ok(()) => locks.push(lock),
+            Err(fs::TryLockError::WouldBlock) => return Ok(false),
+            Err(fs::TryLockError::Error(error)) =>
+                return Err(error).with_context(|| path.display().to_string()),
+        }
+    }
+    Ok(true)
+}
+
+async fn wait_for_runner_release(root: &Path) -> Result<()> {
     for _ in 0..50 {
-        let lock = fs::OpenOptions::new().read(true).write(true).open(&path)?;
-        if lock.try_lock().is_ok() {
-            lock.unlock()?;
+        if runner_locks_released(root)? {
             return Ok(());
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    bail!("{}", crate::tr!("Runner-Journal ist noch belegt; kein zweiter Runner gestartet"))
+    bail!("{}", crate::tr!("Runner-Journal oder Runner-Steuerung ist noch belegt; kein zweiter Runner gestartet"))
+}
+
+#[test]
+fn replacement_waits_for_control_lock_even_after_journal_release() {
+    let root = tempfile::tempdir().unwrap();
+    let journal = fs::File::create(root.path().join("runner.lock")).unwrap();
+    let control = fs::File::create(root.path().join("runner-control.lock")).unwrap();
+    journal.lock().unwrap();
+    control.lock().unwrap();
+    assert!(!runner_locks_released(root.path()).unwrap());
+    drop(journal);
+    assert!(!runner_locks_released(root.path()).unwrap(),
+        "Journal release precedes control release during Runner departure");
+    drop(control);
+    assert!(runner_locks_released(root.path()).unwrap());
+    assert!(runner_locks_released(root.path()).unwrap(),
+        "Probing must release its own locks");
+}
+
+#[test]
+fn replacement_checks_journal_without_requiring_a_control_file() {
+    let root = tempfile::tempdir().unwrap();
+    assert!(runner_locks_released(root.path()).unwrap());
+    let journal = fs::File::create(root.path().join("runner.lock")).unwrap();
+    journal.lock().unwrap();
+    assert!(!runner_locks_released(root.path()).unwrap());
+    drop(journal);
+    assert!(runner_locks_released(root.path()).unwrap());
+}
+
+#[test]
+fn runner_lock_io_errors_are_not_reported_as_release() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("runner-control.lock")).unwrap();
+    assert!(runner_locks_released(root.path()).is_err());
+}
+
+#[tokio::test]
+async fn restart_wait_remains_pending_until_control_release() {
+    let root = tempfile::tempdir().unwrap();
+    let journal = fs::File::create(root.path().join("runner.lock")).unwrap();
+    let control = fs::File::create(root.path().join("runner-control.lock")).unwrap();
+    control.lock().unwrap();
+    // The old Runner has already dropped its journal, but is still departing.
+    drop(journal);
+    let waiting = wait_for_runner_release(root.path());
+    tokio::pin!(waiting);
+    tokio::select! {
+        biased;
+        result = &mut waiting => panic!("Replacement started before control release: {result:?}"),
+        _ = std::future::ready(()) => {}
+    }
+    drop(control);
+    waiting.await.unwrap();
 }
 
 async fn restart(runner: &LocalRunner) -> Result<()> {
@@ -661,7 +735,7 @@ async fn restart(runner: &LocalRunner) -> Result<()> {
         return Ok(());
     }
     stop(runner).await?;
-    if root.join("runner.lock").exists() { wait_for_journal_release(&root).await?; }
+    wait_for_runner_release(&root).await?;
     start_instance(runner, Some(instance))?;
     confirm_start(runner, Some(instance)).await?;
     Ok(())

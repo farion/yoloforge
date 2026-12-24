@@ -6,6 +6,33 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ConnectionHeaderTest {
+    @Test public void runnerHealthIsGlobalWhileSyncBarsRemainProjectScoped() throws Exception {
+        JSONObject runner=new JSONObject().put("id","r").put("name","Runner")
+            .put("connection","online").put("last_seen_unix_ms",1000)
+            .put("opencode",new JSONObject().put("status","ready"))
+            .put("project_sync_status",new JSONObject()
+                .put("current",new JSONObject().put("applied","head").put("confirmed",true))
+                .put("pending",new JSONObject()).put("blocked",new JSONObject()));
+        JSONObject snapshot=new JSONObject().put("runners",new JSONArray().put(runner))
+            .put("runner_activity",new JSONObject())
+            .put("project_sync",new JSONObject()
+                .put("current",new JSONObject().put("head","head"))
+                .put("pending",new JSONObject().put("repairs",new JSONObject().put("r",new JSONObject())))
+                .put("blocked",new JSONObject().put("blocked",new JSONObject().put("r","Storage unavailable"))));
+        var projects=java.util.List.of("current","pending","blocked");
+        var statuses=java.util.List.of(ProjectSync.Status.CURRENT,ProjectSync.Status.QUEUED,ProjectSync.Status.RETRYING);
+        for(boolean online:new boolean[]{true,false}) {
+            for(int i=0;i<projects.size();i++) {
+                String project=projects.get(i);
+                var sync=new ProjectSync(snapshot,project,online);
+                var item=ConnectionHeader.items(snapshot,snapshot,sync,project,online,"Online",FactoryStyle.GREEN,1000).get(1);
+                assertEquals(online?FactoryStyle.GREEN:FactoryStyle.MUTED,item.color());
+                assertEquals(online?"Online":"Offline",item.info().component().status());
+                assertEquals(online?statuses.get(i):ProjectSync.Status.OFFLINE,item.sync());
+            }
+        }
+    }
+
     @Test public void roleIconsAndInfrastructureTextFollowCapabilityNotLocationOrConnection() throws Exception {
         for(String location:java.util.List.of("server","local")) {
             for(boolean noIntents:new boolean[]{false,true}) {
