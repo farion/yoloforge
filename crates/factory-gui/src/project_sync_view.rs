@@ -642,6 +642,20 @@ fn checkout_takeover_available(checkout: &wire::RunnerCheckout) -> bool {
         wire::TargetPhase::LocalChanges | wire::TargetPhase::Unavailable)
 }
 
+fn checkout_path(project: ProjectId, runner: RunnerId) -> String {
+    format!("/v1/projects/{project}/runner-checkouts/{runner}/integrate")
+}
+
+fn checkout_write<'a>(app: &'a App, project: ProjectId, runner: RunnerId) -> Option<&'a PendingWrite> {
+    let path = checkout_path(project, runner);
+    app.settings.pending.iter().find(|write| write.server == app.server && write.path == path)
+}
+
+fn checkout_write_reason(app: &App, write: &PendingWrite) -> &'static str {
+    if app.in_flight.contains(&write.id) { crate::tr!("Die Übernahme wird an die Factory übermittelt.") }
+    else { crate::tr!("Die gespeicherte Übernahme wartet auf die Verbindung zur Factory.") }
+}
+
 fn checkout_wait_reason(checkout: &wire::RunnerCheckout, connected: bool, head: Option<&str>) -> Option<&'static str> {
     if checkout.request.is_some() && checkout.report.phase != wire::TargetPhase::Syncing {
         return Some(if connected { crate::tr!("Übernahme eingereiht; wartet auf den Hintergrund-Sync des Runners.") }
@@ -774,6 +788,30 @@ fn request(app: &mut App, project: ProjectId, revision: u64, runners: Vec<Runner
 }
 
 pub(crate) fn write_response(app: &mut App, id: u64, project: Option<ProjectId>, result: &Result<serde_json::Value, Failure>) {
+    if let Some((project, runner, request)) = app.settings.pending.iter()
+        .find(|write| write.id == id && write.server == app.server && write.method == "POST")
+        .and_then(|write| {
+            let parts: Vec<_> = write.path.split('/').collect();
+            if parts.len() != 7 || parts[1] != "v1" || parts[2] != "projects"
+                || parts[4] != "runner-checkouts" || parts[6] != "integrate" { return None; }
+            Some((parts[3].parse::<ProjectId>().ok()?, parts[5].parse::<RunnerId>().ok()?,
+                serde_json::from_value::<wire::CheckoutRequest>(write.body.clone()).ok()?.request_id))
+        })
+    {
+        if result.is_ok() && app.sync_status.scope == scope(app)
+            && app.sync_status.scope.is_some_and(|(_, _, selected)| selected == project) {
+            // Admission confirms the durable request, not completion of the sync.
+            if let Some(checkout) = app.sync_status.view.as_mut()
+                .and_then(|view| view.runner_checkouts.iter_mut().find(|checkout| checkout.runner == runner)) {
+                checkout.request = Some(request);
+            }
+            // A read started before admission must not restore the old action.
+            app.sync_status.request = app.sync_status.request.wrapping_add(1);
+            app.sync_status.loading = false;
+            app.sync_status.polled = None;
+        }
+        return;
+    }
     let Some(project) = project.filter(|project| pending_write(app, *project).is_some_and(|write| write.id == id)) else { return; };
     match result {
         Ok(value) => {
@@ -938,28 +976,36 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
             let address = ip.as_deref().unwrap_or(crate::tr!("IP nicht gemeldet"));
             let subtitle = checkout.map_or_else(|| address.to_owned(),
                 |checkout| format!("{address} · {}", checkout.report.path));
-            let status = runner_status(&row, checkout);
+            let submitting = checkout_write(app, project, row.id).map(|write|
+                (checkout_write_reason(app, write), app.in_flight.contains(&write.id)));
+            let status = if submitting.is_some() { Status::Syncing } else { runner_status(&row, checkout) };
             let commit = checkout.map_or(row.applied.as_deref(), |checkout| checkout.report.commit.as_deref());
             let distance = distance_label(state, commit, comparison.as_ref());
             let response = ui.push_id(row.id, |ui| design::sync_status_tile(ui, design::SyncTile {
-                title: &row.name, subtitle: Some(&subtitle), status: status.runner_label(), icon: status.icon(),
-                color: status.color(), working: status == Status::Syncing, clickable: true,
+                title: &row.name, subtitle: Some(&subtitle), status: submitting.map_or(status.runner_label(), |(reason, _)| reason),
+                icon: if submitting.is_some_and(|(_, working)| !working) { egui_phosphor::regular::CLOCK } else { status.icon() },
+                color: status.color(), working: submitting.map_or(status == Status::Syncing, |(_, working)| working), clickable: true,
                 commit, distance: Some(&distance),
             }, |ui| {
                 if let Some(checkout) = checkout {
-                    if let Some(error) = &checkout.error { ui.colored_label(RED,error); }
-                    if let Some(reason) = checkout_wait_reason(checkout, row.connected, state.head.as_deref()) {
-                        ui.label(reason);
+                    if let Some(error) = &checkout.error {
+                        ui.label(RichText::new(error).size(design::LIST_CARD_DETAIL_SIZE).color(RED));
+                    }
+                    let reason = submitting.map(|(reason, _)| reason)
+                        .or_else(|| checkout_wait_reason(checkout, row.connected, state.head.as_deref()));
+                    if let Some(reason) = reason {
+                        ui.label(RichText::new(reason).size(design::LIST_CARD_DETAIL_SIZE));
                     }
                     if let Some(due) = checkout.report.auto_submit_at_ms.filter(|_|row.connected
-                        && checkout.request.is_none() && checkout.report.phase == wire::TargetPhase::LocalChanges) {
-                        ui.colored_label(AMBER, local_countdown(due, crate::overview::now_ms()));
+                        && submitting.is_none() && checkout.request.is_none() && checkout.report.phase == wire::TargetPhase::LocalChanges) {
+                        ui.label(RichText::new(local_countdown(due, crate::overview::now_ms()))
+                            .size(design::LIST_CARD_DETAIL_SIZE).color(AMBER));
                         ui.ctx().request_repaint_after(Duration::from_secs(1));
                     }
                     let label = if checkout.report.phase == wire::TargetPhase::Unavailable { crate::tr!("Übernahme erneut versuchen") }
                         else if checkout.report.auto_submit_at_ms.is_some() { crate::tr!("Jetzt direkt übernehmen") }
                         else { crate::tr!("Lokale Änderungen einreichen") };
-                    let integrate = if checkout_takeover_available(checkout) {
+                    let integrate = if submitting.is_none() && checkout_takeover_available(checkout) {
                         design::action_link(ui,label,design::offline(app.online).or(design::pending(app.sync_details.writing)))
                     } else { None };
                     #[cfg(test)]
@@ -967,8 +1013,10 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
                         integrate.as_ref().map_or((egui::Rect::NOTHING,false),|link|(link.rect,link.enabled()))));
                     if integrate.is_some_and(|link|link.clicked()) {
                         app.write(label,"POST",
-                            format!("/v1/projects/{project}/runner-checkouts/{}/integrate",checkout.runner),
+                            checkout_path(project, checkout.runner),
                             serde_json::json!(wire::CheckoutRequest {request_id:RequestId::new()}));
+                        ui.ctx().request_discard("show checkout submission in the click frame");
+                        ui.ctx().request_repaint();
                     }
                 }
                 if row.status == Status::Offline {
@@ -1097,8 +1145,8 @@ mod tests {
                 egui::Id::new(("test-runner-checkout-integrate",runner)))).unwrap();
             assert_eq!(enabled, available);
             assert_eq!(button == egui::Rect::NOTHING, !available);
-            if let Some(reason) = reason { assert!(shows(&output,reason)); }
-            if let Some(error) = error { assert!(shows(&output,error)); }
+            if let Some(reason) = reason { assert_detail_text(&output, reason); }
+            if let Some(error) = error { assert_detail_text(&output, error); }
             if phase == wire::TargetPhase::LocalChanges && connected && !pending {
                 assert!(shows(&output,crate::tr!("Jetzt direkt übernehmen")));
                 assert!(shows(&output, &local_countdown(crate::overview::now_ms()+300_000,crate::overview::now_ms())));
@@ -1127,12 +1175,49 @@ mod tests {
             let (button,enabled)=app.backend.context().data(|d|d.get_temp::<(egui::Rect,bool)>(
                 egui::Id::new(("test-runner-checkout-integrate",runner)))).unwrap();
             assert!(enabled);
-            frame(&mut app,size,crate::tests::click_events(button.center()));
-            let pending=app.settings.pending.last().unwrap();
+            let output=frame(&mut app,size,crate::tests::click_events(button.center()));
+            let pending=app.settings.pending.last().unwrap().clone();
             assert_eq!(pending.path,format!("/v1/projects/{project}/runner-checkouts/{runner}/integrate"));
             assert_eq!(pending.method,"POST");
             assert!(pending.body.get("request_id").is_some());
+            assert_detail_text(&output, crate::tr!("Die Übernahme wird an die Factory übermittelt."));
+            assert!(!shows(&output, crate::tr!("Jetzt direkt übernehmen")));
+            frame(&mut app,size,crate::tests::click_events(button.center()));
+            assert_eq!(app.settings.pending.len(),1,"Repeated clicks must not enqueue duplicate takeovers");
+
+            app.in_flight.remove(&pending.id);
+            let output=frame(&mut app,size,vec![]);
+            assert_detail_text(&output, crate::tr!("Die gespeicherte Übernahme wartet auf die Verbindung zur Factory."));
+            assert!(!shows(&output, crate::tr!("Jetzt direkt übernehmen")));
+
+            // A definite rejection removes the outbox entry; the original action is available again.
+            write_response(&mut app,pending.id,Some(project),&Err(Failure {
+                message:"request rejected".into(),uncertain:false,
+            }));
+            app.settings.pending.retain(|write|write.id!=pending.id);
+            let output=frame(&mut app,size,vec![]);
+            assert!(shows(&output, crate::tr!("Jetzt direkt übernehmen")));
+            frame(&mut app,size,crate::tests::click_events(button.center()));
+            let pending=app.settings.pending.last().unwrap().clone();
+            let old_read=app.sync_status.request;
+            let stale=app.sync_status.view.clone().unwrap();
+            write_response(&mut app,pending.id,Some(project),&Ok(serde_json::Value::Null));
+            app.settings.pending.retain(|write|write.id!=pending.id);
+            receive_status(&mut app,project,old_read,Some(stale));
+            let output=frame(&mut app,size,vec![]);
+            assert_detail_text(&output, crate::tr!("Übernahme eingereiht; startet nach Wiederverbindung des Runners."));
+            assert!(!shows(&output, crate::tr!("Jetzt direkt übernehmen")));
+            assert!(app.sync_status.view.as_ref().unwrap().runner_checkouts[0].request.is_some());
         }
+    }
+
+    fn assert_detail_text(output: &egui::FullOutput, label: &str) {
+        let text = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == label => Some(text),
+            _ => None,
+        }).unwrap_or_else(|| panic!("Missing detail text: {label}"));
+        assert!(text.galley.job.sections.iter().all(|section|
+            section.format.font_id.size == design::LIST_CARD_DETAIL_SIZE), "{label}");
     }
 
     #[test]
