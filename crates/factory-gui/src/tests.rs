@@ -13470,6 +13470,66 @@ fn opencode_keeps_an_open_question_pinned_during_archive_updates() {
 }
 
 #[test]
+fn opencode_question_controls_follow_the_whole_virtual_history() {
+    for from_intent in [false, true] {
+        let mut app = fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let root = snapshot.commands[0].session_root();
+        let ticket = snapshot.tickets[0].id;
+        snapshot.tickets[0].execution_command = Some(root);
+        snapshot.questions.truncate(1);
+        snapshot.questions[0].external.payload = json!({"title":"Android-SDK","fields":[{
+            "key":"response","title":"Android-SDK","description":"Wo liegt das Android SDK auf diesem Runner?",
+            "type":"string","required":true,"custom":true,"options":[
+                {"value":"install","label":"SDK im Worktree bereitstellen","description":"SDK unter .test-toolchain einrichten; erforderliche Lizenzannahmen vorher konkret abfragen."},
+                {"value":"skip","label":"Kein SDK installieren","description":"Android-Prüfung bleibt mit SDK location not found blockiert."}
+            ]
+        }]});
+        if from_intent { app.view_intent(ticket); }
+        else { app.open_session(app.settings.project.unwrap(), root); }
+        app.tabs[0].archives.insert(root, (1..=100).map(|sequence| Arc::new(ArchivedMessage {
+            sequence, sample_revision:1, captured_unix_ms:sequence,
+            message:json!({"id":format!("history-{sequence}"),"type":"assistant",
+                "text":"Historie\n".repeat(if sequence > 95 { 1 } else { 10 })}),
+        })).collect());
+        let ctx = app.backend.context().clone();
+        let render = |app: &mut App, events| ctx.run(egui::RawInput {
+            screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1000.0,650.0))),
+            events,..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        for _ in 0..5 { render(&mut app,vec![]); }
+        let own = crate::tr!("Eigene Antwort");
+        let rect = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-question-option",own)))).unwrap();
+        let (_, viewport) = ctx.data(|d| d.get_temp::<(egui::Id,egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
+        assert!(viewport.contains_rect(rect), "Custom answer must be reachable: {rect:?} in {viewport:?}");
+        render(&mut app,click_events(rect.left_center()+egui::vec2(6.0,0.0)));
+        render(&mut app,vec![]);
+        assert_eq!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("test-session-radio-editor-enabled",root)))),Some(true));
+        app.tabs[0].follow = false;
+        let (scroll, _) = ctx.data(|d| d.get_temp::<(egui::Id,egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
+        let mut state = egui::scroll_area::State::load(&ctx,scroll).unwrap();
+        state.offset.y = 0.0;
+        state.store(&ctx,scroll);
+        render(&mut app,vec![]);
+        let rect = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-question-option",own)))).unwrap();
+        let history = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-history-layout",root)))).unwrap();
+        assert!(history.bottom() > viewport.bottom() && rect.top() >= history.bottom(),
+            "The question belongs after the entire reserved history: {rect:?} after {history:?}");
+        app.tabs[0].follow = true;
+        app.tabs[0].scroll_to_end = true;
+        for _ in 0..5 { render(&mut app,vec![]); }
+        let rect = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-question-option",own)))).unwrap();
+        assert!(viewport.contains_rect(rect), "Returning to the end must reveal the question");
+        let editor = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-radio-editor",root)))).unwrap();
+        render(&mut app,click_events(editor.center()));
+        render(&mut app,vec![egui::Event::Text("C:\\SDK".into())]);
+        render(&mut app,enter_events(egui::Modifiers::NONE));
+        let [pending] = app.settings.pending.as_slice() else { panic!("Expected one custom answer"); };
+        assert_eq!(pending.body["answer"],json!({"response":"C:\\SDK"}));
+    }
+}
+
+#[test]
 fn opencode_radio_question_previews_choices_and_keeps_a_separate_custom_draft() {
     for (size, submit_custom) in [(egui::vec2(620.0, 570.0), true), (egui::vec2(1100.0, 800.0), false)] {
         let mut app = fixture();
