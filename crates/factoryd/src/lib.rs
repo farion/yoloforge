@@ -56,6 +56,9 @@ mod supervisor_routes;
 mod termination_routes;
 mod input_purge_routes;
 mod work_routes;
+mod json_encoding;
+#[cfg(test)]
+mod question_answer_encoding_tests;
 mod project_sync_routes;
 mod git_tag_routes;
 mod main_delivery_routes;
@@ -705,6 +708,7 @@ pub fn router_with_shutdown(
         .route("/values-runtime/{runner}/{command}", post(settings_values::agent)
             .layer(axum::extract::DefaultBodyLimit::max(4096)))
         .layer(middleware::from_fn_with_state(state.clone(), authenticate))
+        .layer(middleware::map_response(json_encoding::response))
         .with_state(state)
 }
 

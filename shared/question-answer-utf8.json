@@ -1,0 +1,52 @@
+{
+  "question": {
+    "observed_unix_ms": 1798069768803,
+    "orchestration_note": "automation pending",
+    "id": "abbd26ad-601f-41ab-b953-f12eef8e097b",
+    "command_id": "a6a56b7e-fdfd-425a-bbf4-b51fcf5189f9",
+    "session_id": "ses_factory_a6a56b7efdfd425abbf4b51fcf5189f9",
+    "revision": 3,
+    "external": {
+      "external_id": "frm_2a54f3641001AdZ5Ypn8tWOtJp",
+      "kind": "form",
+      "payload": {
+        "fields": [
+          {
+            "custom": true,
+            "description": "Die benötigten stabilen SDK-Pakete unterliegen der Google Android SDK License (https://developer.android.com/studio/terms). Darf ich diese Standardlizenz für die ausschließlich lokale SDK-Einrichtung bestätigen? Keine Preview-Pakete, keine Nutzungsstatistik.",
+            "key": "q0",
+            "options": [
+              {
+                "description": "Nur die Android SDK License für Commandline-Tools, Plattform 36 und die benötigten Build-Tools bestätigen.",
+                "label": "Standardlizenz bestätigen",
+                "value": "Standardlizenz bestätigen"
+              },
+              {
+                "description": "Keine Lizenzannahme; SDK-abhängige Kompilierung bleibt dadurch blockiert.",
+                "label": "Nicht bestätigen",
+                "value": "Nicht bestätigen"
+              }
+            ],
+            "title": "SDK-Lizenz",
+            "type": "string"
+          }
+        ],
+        "id": "frm_2a54f3641001AdZ5Ypn8tWOtJp",
+        "metadata": {
+          "kind": "question",
+          "tool": {
+            "id": "call_812f772f337e4987baaf688cb68062cf",
+            "messageID": "msg_2a54ef906001JOZz5eagq1DbQ2"
+          }
+        },
+        "sessionID": "ses_factory_a6a56b7efdfd425abbf4b51fcf5189f9",
+        "title": "Questions"
+      }
+    },
+    "state": "answered",
+    "answer": {
+      "q0": "Standardlizenz bestÃ¤tigen"
+    },
+    "answer_request": "69768990-60e4-493f-9738-8ccd327b8433"
+  }
+}

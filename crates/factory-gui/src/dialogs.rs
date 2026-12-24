@@ -5398,6 +5398,26 @@ fn current_revision(app: &App, path: &str, body: &Value) -> Option<(u64, Value)>
 #[cfg(test)]
 mod tests {
     #[test]
+    fn yolo720_question_payload_uses_the_original_option_without_recoding_answers() {
+        let fixture:Value=serde_json::from_str(include_str!(
+            "../../../shared/question-answer-utf8.json")).unwrap();
+        let question:Question=serde_json::from_value(fixture["question"].clone()).unwrap();
+        let mut entry=QuestionAnswer::new(question.clone());
+        // Reading existing history must never silently "repair" custom text.
+        assert_eq!(entry.payload().unwrap().answer,question.answer.clone().unwrap());
+        entry.values.insert("q0".into(),
+            question.external.payload["fields"][0]["options"][0]["value"].clone());
+        let body=entry.payload().unwrap();
+        assert_eq!(body.answer,json!({"q0":"Standardlizenz bestätigen"}));
+        let mut app=crate::tests::fixture();
+        entry.send(&mut app,body);
+        let pending=app.settings.pending.last().unwrap();
+        assert_eq!(pending.path,format!("/v1/questions/{}/answer",question.id));
+        assert_eq!(pending.body["answer"],json!({"q0":"Standardlizenz bestätigen"}));
+        assert_eq!(question.answer.unwrap()["q0"],"Standardlizenz bestÃ¤tigen");
+    }
+
+    #[test]
     fn question_images_use_wrapping_preview_tiles_and_preserve_the_draft() {
         for width in [260.0, 900.0] {
             let mut app = crate::tests::fixture();

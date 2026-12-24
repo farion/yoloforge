@@ -4406,6 +4406,33 @@ mod tests {
     }
 
     #[test]
+    fn question_answer_preview_preserves_unicode_from_the_archive() {
+        let mut app = crate::tests::fixture();
+        let root = app.snapshot.as_ref().unwrap().commands[0].id;
+        for answer in ["Standardlizenz bestätigen", "ÄÖÜ äöü ß € 日本語", "Originaltext: Ã¤"] {
+            let question = "Welche Lizenz soll verwendet werden?";
+            let message = serde_json::json!({"id":"response", "type":"assistant", "content":[
+                {"type":"tool", "name":"question", "state":{
+                    "status":"completed",
+                    "input":{"questions":[{"header":"Lizenz", "question":question,
+                        "options":[{"label":answer}]}]},
+                    "metadata":{"answers":[[answer]]},
+                    "content":[{"type":"text", "text":format!(
+                        "User has answered your questions: \"{question}\"=\"{answer}\". You can now continue with the user's answers in mind."
+                    )}]
+                }},
+                {"type":"tool", "name":"shell", "state":{"status":"completed"}}
+            ]});
+            let entry = Arc::new(ArchivedMessage {
+                sequence: 1, sample_revision: 1, captured_unix_ms: 0, message,
+            });
+            let lines = crate::conversation::preview_lines(&mut app, root, vec![(root, entry)], 3);
+            let texts: Vec<_> = lines.iter().map(|line| line.job.text.as_str()).collect();
+            assert_eq!(texts, [crate::tr!("Antwort"), answer, &format!("+ {}", crate::tr!("1 Befehl"))]);
+        }
+    }
+
+    #[test]
     fn session_activity_uses_three_text_rows_and_the_checkbox_restores_compact_cards() {
         let mut app = crate::tests::fixture();
         app.settings.page = Page::Overview;

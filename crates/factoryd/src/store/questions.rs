@@ -1,5 +1,44 @@
 use super::*;
 
+/// Keep submitted strings unchanged; form answers may contain custom text.
+fn record_queued_answer(question: &mut Question, body: &AnswerQuestion) {
+    question.answer = Some(body.answer.clone());
+    question.answer_request = Some(body.request_id);
+    question.state = QuestionState::AnswerQueued;
+}
+
+#[cfg(test)]
+mod encoding_tests {
+    use super::*;
+    use axum::{body::Body, extract::FromRequest, http::Request, Json};
+    use serde_json::{json, Value};
+
+    #[tokio::test]
+    async fn stateless_yolo720_http_value_reaches_queued_storage_without_recoding() {
+        let fixture:Value=serde_json::from_str(include_str!(
+            "../../../../shared/question-answer-utf8.json")).unwrap();
+        let original:Question=serde_json::from_value(fixture["question"].clone()).unwrap();
+        let option=original.external.payload["fields"][0]["options"][0]["value"].clone();
+        for answer in [json!({"q0":option}),original.answer.clone().unwrap()] {
+            let body=json!({"request_id":original.answer_request.unwrap(),"answer":answer});
+            let request=Request::builder().header("content-type","application/json")
+                .body(Body::from(serde_json::to_vec(&body).unwrap())).unwrap();
+            let Json(received)=Json::<AnswerQuestionWithImages>::from_request(request,&()).await.unwrap();
+            let native=AnswerQuestion {request_id:received.request_id,
+                legacy_revision:received.legacy_revision,answer:received.answer};
+            let mut question=original.clone();
+            // Same mutation called by queue_answer immediately before save.
+            record_queued_answer(&mut question,&native);
+            assert_eq!(question.answer_request,original.answer_request);
+            assert_eq!(question.state,QuestionState::AnswerQueued);
+            assert_eq!(question.external,original.external);
+            let stored=super::super::question_answers::parse(question.answer.as_ref()).unwrap().unwrap();
+            assert_eq!(serde_json::to_value(stored).unwrap(),answer);
+        }
+        assert_eq!(original.answer.unwrap()["q0"],"Standardlizenz bestÃ¤tigen");
+    }
+}
+
 pub(super) fn request_clarification(
     tx: &Transaction<'_>, ticket: &Ticket, controller: &RunnerCommand, stage: &str, text: &str,
 ) -> Result<()> {
@@ -428,9 +467,7 @@ impl Store {
                 super::directs::save_approved_intent(tx, &command, &value, &intent, body.request_id)?;
             }
         }
-        value.answer = Some(body.answer.clone());
-        value.answer_request = Some(body.request_id);
-        value.state = QuestionState::AnswerQueued;
+        record_queued_answer(&mut value, body);
         save(tx, &mut value)?;
         Ok(value)
     }
