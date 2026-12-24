@@ -303,7 +303,11 @@ class ReadBoundaries(unittest.TestCase):
         self.assertEqual(body.count(".prepare("), 1)
         for forbidden in ("archive_messages_by_sequences", "load_layout", "pending_turn_decision"):
             self.assertNotIn(forbidden, body)
-        self.assertIn("DECISION_FACTS_SQL", body)
+        self.assertIn("FROM direct_decision_cache", body)
+        self.assertNotIn("DECISION_FACTS_SQL", body)
+        worker = source("crates/factoryd/src/store/direct_decisions.rs")
+        self.assertIn("evaluate_decisions(&tx,&current)", worker)
+        self.assertIn("WHERE command_id=$1 AND revision=$2", worker)
 
     def test_overview_and_comparison_use_observations(self):
         body = function("crates/factoryd/src/store/desktop_reads.rs", "desktop_view_with_online")
@@ -405,7 +409,8 @@ class ReadBoundaries(unittest.TestCase):
                 f'            version={current};\n'
                 '        }', store)
             self.assertTrue(source(f"crates/factoryd/postgres/{current}_{name}.sql"))
-        self.assertIn("pub const SCHEMA_VERSION: u32 = 172;", store)
+        self.assertIn("pub const SCHEMA_VERSION: u32 = 173;", store)
+        self.assertIn('include_str!("../postgres/173_direct_decision_work.sql")', store)
         self.assertIn('if version == 161 {\n'
                       '            tx.execute_batch(include_str!("../postgres/162_conversation_order.sql"))?;', store)
         self.assertIn("if version == 158 {\n"

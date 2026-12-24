@@ -2,16 +2,18 @@
 //! counters: restart rebuilds from the archive and the assignment journal.
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
+#[path = "usage_incremental.rs"]
+mod incremental;
 
 #[derive(Default)]
 pub(super) struct Cache {
     cursor: Option<(u64,u64)>,
     totals: ObservedTokenTotals,
-    samples: BTreeMap<CommandId,Vec<Sample>>,
+    projection: incremental::Shared,
     assignments: Option<Arc<Assignments>>,
 }
 
-#[derive(Default)]
+#[derive(Clone,Default)]
 struct Assignments {
     owners: BTreeMap<CommandId,BTreeSet<TicketId>>,
     prompts: BTreeMap<String,CommandId>,
@@ -21,7 +23,7 @@ struct Assignments {
 // These change execution/interaction status, never immutable command identity
 // or Intent assignment. Unknown/new event kinds conservatively invalidate.
 const STATUS_ONLY_EVENTS: &[&str] = &[
-    "command.updated","question.created","question.updated","statistics.updated",
+    "command.updated","question.created","question.updated","statistics.updated","direct.attention",
 ];
 
 fn assignment_refresh_required(initialized: bool, changed: bool) -> bool {
@@ -40,12 +42,6 @@ struct Sample {
     user: bool,
     created: Option<i64>,
     tokens: Option<u64>,
-}
-
-fn replace_samples(samples:&mut BTreeMap<CommandId,Vec<Sample>>,
-    changed:impl IntoIterator<Item=CommandId>,fresh:Vec<Sample>) {
-    for id in changed {samples.remove(&id);}
-    for sample in fresh {samples.entry(sample.command).or_default().push(sample);}
 }
 
 fn inherit_owners(owners: &mut BTreeMap<CommandId,BTreeSet<TicketId>>,
@@ -126,6 +122,7 @@ fn aggregate(samples: Vec<Sample>, owners: &BTreeMap<CommandId,BTreeSet<TicketId
 
 impl Store {
     pub(super) fn list_token_totals(&self, tickets: &[TicketId], commands: &[RunnerCommand]) -> Result<ObservedTokenTotals> {
+        let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Tokens);
         let cache=self.5.read().map_err(|_|StoreError::Internal)?;
         let mut totals=ObservedTokenTotals::default();
         for ticket in tickets {
@@ -140,6 +137,7 @@ impl Store {
     }
 
     pub(super) fn cached_token_totals(&self) -> Result<ObservedTokenTotals> {
+        let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Tokens);
         Ok(self.5.read().map_err(|_|StoreError::Internal)?.totals.clone())
     }
 
@@ -154,10 +152,10 @@ impl Store {
         let dirty=tx.prepare("SELECT command_id,revision FROM token_projection_work ORDER BY revision LIMIT 64")?
             .query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?)))?
             .collect::<pg::Result<Vec<_>>>()?;
-        let (previous_cursor,previous_assignments)={
+        let (previous_cursor,previous_assignments,projection)={
             let cache=self.5.read().map_err(|_|StoreError::Internal)?;
             if cache.cursor==Some(cursor) && dirty.is_empty() {return Ok(());}
-            (cache.cursor,cache.assignments.clone())
+            (cache.cursor,cache.assignments.clone(),cache.projection.clone())
         };
         let assignment_events=if let Some((after,_))=previous_cursor {
             tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE sequence>$1 AND sequence<=$2
@@ -198,9 +196,7 @@ impl Store {
         }
         inherit_owners(&mut owners,&previous);
         Arc::new(Assignments {owners,prompts,identities})
-        } else {previous_assignments.unwrap()};
-        let Assignments {owners,prompts,identities}=&*assignments;
-        let mut samples=self.5.read().map_err(|_|StoreError::Internal)?.samples.clone();
+        } else {previous_assignments.as_ref().unwrap().clone()};
         let changed=dirty.iter().map(|(id,_)|id.clone()).collect::<Vec<_>>();
         let changed_ids=changed.iter().map(|id|id.parse::<CommandId>().map_err(|_|StoreError::Internal))
             .collect::<Result<Vec<_>>>()?;
@@ -235,18 +231,19 @@ impl Store {
             fresh.push(sample);
         }
         }
-        replace_samples(&mut samples,changed_ids,fresh);
-        // Command ownership can change without another native message.
-        samples.retain(|id,rows| {
-            let Some(&(project,root,order))=identities.get(id) else {return false;};
-            for sample in rows {sample.project=project;sample.root=root;sample.command_order=order;}
-            true
-        });
-        let totals=aggregate(samples.values().flatten().cloned().collect(),owners,prompts);
         tx.commit()?;
+        // CPU-heavy indexing/aggregation does not hold a DB snapshot or the
+        // published totals lock used by frontend readers.
+        let changes=projection.lock().map_err(|_|StoreError::Internal)?
+            .replace(changed_ids,fresh,previous_assignments.as_deref(),&assignments);
         // Publish before acknowledging. A failed acknowledgement is harmless:
         // the next pass replaces the same command samples instead of adding.
-        *self.5.write().map_err(|_|StoreError::Internal)?=Cache {cursor:Some(cursor),totals,samples,assignments:Some(assignments)};
+        {
+            let mut cache=self.5.write().map_err(|_|StoreError::Internal)?;
+            changes.publish(&mut cache.totals);
+            cache.cursor=Some(cursor);
+            cache.assignments=Some(assignments);
+        }
         if !dirty.is_empty() {
             let ack=db.projection_ack_transaction()?;
             for (id,revision) in dirty {
@@ -288,6 +285,11 @@ const ASSIGNMENTS: &str = "WITH assigned(ticket,id) AS (
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn replace_samples(samples:&mut BTreeMap<CommandId,Vec<Sample>>,
+        changed:impl IntoIterator<Item=CommandId>,fresh:Vec<Sample>) {
+        for id in changed {samples.remove(&id);}
+        for sample in fresh {samples.entry(sample.command).or_default().push(sample);}
+    }
 
     #[test]
     fn stateless_token_assignment_history_has_a_covering_event_index() {
@@ -331,7 +333,7 @@ mod tests {
         assert!(source.contains("m.command_id=ANY($1::text[])"));
         assert!(source.contains("previous_cursor.is_none() || !changed.is_empty()"));
         assert!(source.contains("command_id=$1 AND revision=$2"));
-        assert!(source.find("Cache {cursor:Some(cursor),totals,samples,assignments:Some(assignments)}").unwrap()
+        assert!(source.find("changes.publish(&mut cache.totals)").unwrap()
             <source.find("let ack=db.projection_ack_transaction()").unwrap());
         let schema=include_str!("../../postgres/154_token_projection_work.sql");
         assert!(schema.contains("AFTER INSERT OR UPDATE OR DELETE ON archive_messages"));

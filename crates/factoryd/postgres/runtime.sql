@@ -24,3 +24,10 @@ CREATE UNLOGGED TABLE project_sync_ready(
     project_id TEXT COLLATE "C", runner_id TEXT COLLATE "C", oid TEXT COLLATE "C",
     seen_ms BIGINT, PRIMARY KEY(project_id,runner_id)
 );
+CREATE UNLOGGED TABLE direct_decision_cache(
+    command_id text COLLATE "C" PRIMARY KEY
+);
+CREATE UNLOGGED TABLE direct_decision_bootstrap(
+    singleton boolean PRIMARY KEY CHECK(singleton), ready boolean NOT NULL
+);
+INSERT INTO direct_decision_bootstrap VALUES(true,false);

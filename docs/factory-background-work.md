@@ -65,11 +65,9 @@ Warnungen werden nicht nur ausgeblendet.
   geprüft statt unverändert alle fünfzehn Sekunden. Neue und noch nicht
   fehlgeschlagene Aufträge behalten den bisherigen kurzen Zustellabstand.
 
-Die Übertragung kompakter Statistikmessungen ohne Dateiinhalte wurde in
-YOLO-735 geprüft. Beim letzten gelesenen Factory-Stand war dessen Übernahme
-wegen eines Merge-Konflikts noch eingereiht. Die neue Übertragung ist im hier
-bearbeiteten Main-Arbeitsverzeichnis noch nicht vorhanden und wird nicht
-parallel neu erfunden.
+Die Übertragung kompakter Statistikmessungen ohne Dateiinhalte aus YOLO-735
+ist inzwischen im Main-Arbeitsverzeichnis vorhanden. Diese Implementierung
+bleibt erhalten; es wird kein zweites Statistikprotokoll eingeführt.
 
 ## Desktop-Abfragen
 
@@ -91,13 +89,58 @@ gefunden und entfernt:
 - Die Zählabfrage verknüpft die bestehende Archiv-Mitgliedschaft einmal, statt
   denselben korrelierten Archivtest in drei Aggregate-Filtern auszuwerten.
   Versionsfingerabdruck, Löschfilter und Archiv-vor-Entwurf-Priorität bleiben erhalten.
-- Keine neuen persistierten Zähler, keine Live-Abfragen externer Systeme,
-  keine verlängerten Timeouts und keine Änderung des Desktop-/Android-Protokolls.
+- Keine neuen persistierten Zähler, keine Live-Abfragen externer Systeme
+  und keine verlängerten Timeouts.
+
+## Weitere Umsetzung: Messung, Entscheidungen, Tokens und UI-Nachladen
+
+1. Langsame Ansichtsrequests ab 250 ms protokollieren automatisch inhaltsfreie
+   Detailzeiten: Gate, Pool, SQL, Prepare, gemeinsame Metadaten, Listenseite,
+   Kontext, Navigation, Entscheidungscache, Tokens und Serialisierung.
+   `FACTORY_READ_DIAGNOSTICS=1` protokolliert zusätzlich schnelle Requests.
+   View-Namen sind fest vorgegeben; SQL, Argumente und Nutztexte werden nie
+   protokolliert. Phasen sind teilweise verschachtelt, also nicht zu addieren.
+2. `completed_decisions` liest ausschließlich die instanzlokale relationale
+   Entscheidungscache-Tabelle. Historische Nachrichtenauswertung findet nur im
+   Hintergrund statt. Schema 173 merkt Änderungen an Archiv, Command-Status,
+   Fortschritt und aktuellem Direct-Turn in einer dauerhaften Queue vor.
+   Ein Durchlauf plant höchstens 16 Commands auf reservierter Kapazität.
+   Vor Cache-Schreiben und Event-Publizieren endet der Lesesnapshot;
+   anschließend wird die Quellrevision atomar geprüft. Neue Änderungen bleiben
+   eingereiht. Nur geänderte Ergebnisse erzeugen `direct.attention`.
+   Nach Neustart werden nur aktuelle, nicht archivierte Chats vorgemerkt.
+3. Die Tokenprojektion hält einen flüchtigen Abhängigkeitsindex nach Projekt,
+   Root, nativer Session und Nachrichtenidentität. Korrekturen, Löschungen und
+   Zuordnungsänderungen berechnen nur verbundene, betroffene Sessions neu.
+   Beiträge werden pro Ausgabe-Bucket ersetzt; gesättigte Summen werden nicht
+   rückwärts subtrahiert. Verarbeitung kopiert weder den kompletten Sample-Cache
+   noch hält sie den von Frontends verwendeten Totals-Lock. Nur veränderte
+   Intent-/Session-/Execution-Zähler werden veröffentlicht. Der erste Aufbau
+   läuft ebenfalls im Hintergrund statt während des Serverstarts.
+4. Desktop und Android nutzen nach Capability-Aushandlung `shared_since` und
+   `shared_boot`. Der Server prüft in seinem Lesesnapshot höchstens 257 neue
+   Event-Header. Bei Boot-Wechsel, unbekannten/verändernden Events oder mehr
+   als 256 Events liefert er vollständige gemeinsame Metadaten.
+   Ansonsten entfallen erneute Projektauswahl/Aggregation und Übertragung
+   unveränderter Projekte, Picker-Fakten und Runner-Namen.
+   Navigation, Inhalte, Fragen und Zähler bleiben frisch. Asynchron beobachtete
+   Validierungsskripte bleiben als kleiner Picker-Patch frisch, auch ohne
+   neues Event. Beide Clients restaurieren ausschließlich die freigegebenen
+   gemeinsamen Felder; niemals vorherige Zeilen oder Statusinhalte.
+   Alte Clients und Server behalten den vollständigen bisherigen Lesepfad.
 
 ## Prüfung und Betriebsgrenze
 
 Datenbankfreie Regressionstests sichern die Trennung von Lese-/Schreibphase,
 Cursor-/Quellenschutz, begrenzte Archivseiten und unabhängige Runner-Imports ab.
+Die inkrementelle Tokenprojektion wird gegen die vollständige Referenzaggregation
+geprüft, einschließlich Alias-Zusammenführung/-Trennung, Zuordnungsänderungen,
+fehlender Messungen, Nullwerten, Korrekturen, Replay und Löschung gesättigter Summen.
+Desktop- und Kotlin/JVM-Tests prüfen Boot-/Scope-Grenzen, unveränderte Live-Inhalte
+und frische Skriptbeobachtungen bei wiederverwendeten gemeinsamen Metadaten.
+Der vollständige Android-Gradle-Testlauf benötigt ein Android-SDK; auf diesem
+Runner fehlt dessen Pfad. Die neue reine Kotlin-Cache-Logik wurde zusätzlich
+isoliert mit dem vorhandenen Kotlin-Compiler und JUnit ausgeführt.
 Es wurde keine Produktionsdatenbank verändert und kein Deployment ausgeführt.
 Die Produktionslatenz muss nach regulärem Einspielen der Änderung anhand der
 neuen getrennten Messpunkte `input_purge_plan` und `input_purge_apply` geprüft

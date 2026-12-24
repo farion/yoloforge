@@ -7,7 +7,7 @@ import org.json.JSONObject
 /** Compatibility projection from unchanged server JSON to existing screen snapshots. */
 internal object ApiViews {
     fun snapshot(api: Api, query: JSONObject, models: ModelCatalog, diagnostic: Consumer<String>?): JSONObject {
-        val response = ApiViewPages.read(query) { page -> api.request("POST", Api.VIEW_PATH, page) }
+        val response = api.readView(query)
         val snapshot = response.getJSONObject("snapshot")
         val projects = snapshot.optJSONArray("projects")
         if (projects != null) {

@@ -18,6 +18,7 @@ internal class Api @JvmOverloads @Throws(Exception::class) constructor(
     private val transport = ApiHttp(this.base, token)
     private val artwork = ApiProjectArtwork()
     private val modelCatalog = ModelCatalog()
+    private val sharedDesktopMetadata = SharedDesktopMetadata()
 
     @Throws(Exception::class)
     fun withoutDiagnostics(): Api = Api(base, token)
@@ -31,6 +32,10 @@ internal class Api @JvmOverloads @Throws(Exception::class) constructor(
 
     @Throws(Exception::class)
     fun view(query: JSONObject): JSONObject = ApiViews.snapshot(this, query, modelCatalog, diagnostic)
+
+    fun readView(query: JSONObject): JSONObject = sharedDesktopMetadata.read(query) { request ->
+        ApiViewPages.read(request) { page -> this.request("POST", VIEW_PATH, page) }
+    }
 
     fun interface ProjectReader {
         @Throws(Exception::class)

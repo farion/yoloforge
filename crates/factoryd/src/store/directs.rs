@@ -376,9 +376,16 @@ pub(super) fn list(db: &Connection, project: Option<ProjectId>) -> Result<Vec<Di
     super::workflow_storage::list_directs(db, project)
 }
 
-/// Project attention from existing command/archived-message facts, not a second
-/// mutable flag. Restrict reads to the selected current, completed turns.
+/// Read the instance-local background projection, never decode Chat history
+/// while serving a navigation/list request.
 pub(super) fn completed_decisions(db: &Connection, ids: &[String]) -> Result<BTreeSet<String>> {
+    if ids.is_empty() {return Ok(Default::default());}
+    let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Decisions);
+    Ok(db.prepare("SELECT command_id FROM direct_decision_cache WHERE command_id=ANY($1::text[])")?
+        .query_map([ids.to_vec()],|row|row.get(0))?.collect::<pg::Result<_>>()?)
+}
+
+pub(super) fn evaluate_decisions(db: &Connection, ids: &[String]) -> Result<BTreeSet<String>> {
     let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Decisions);
     let mut pending = BTreeSet::new();
     if ids.is_empty() { return Ok(pending); }
@@ -396,6 +403,9 @@ pub(super) fn completed_decisions(db: &Connection, ids: &[String]) -> Result<BTr
     }
     Ok(pending)
 }
+
+#[path = "direct_decisions.rs"]
+mod decisions;
 
 // One set-based query for every selected chat. Only assistant text needed for
 // Markdown offers and the two signal scalars are read, never tool outputs,

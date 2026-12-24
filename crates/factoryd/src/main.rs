@@ -224,9 +224,10 @@ async fn main() -> Result<()> {
                 if stopping.load(std::sync::atomic::Ordering::Relaxed) { break; }
                 let store = store.clone();
                 match tokio::task::spawn_blocking(move || {
-                    (store.refresh_statistics_step(),store.publish_statistics_updates())
+                    (store.refresh_direct_decisions(),store.refresh_statistics_step(),store.publish_statistics_updates())
                 }).await {
-                    Ok((projection,publication)) => {
+                    Ok((decisions,projection,publication)) => {
+                        if let Err(error)=decisions {eprintln!("Direct decision projection failed: {error:?}; retrying next background tick");}
                         if let Err(error)=projection {eprintln!("Statistics projection failed: {error:?}; retrying next background tick");}
                         if let Err(error)=publication {eprintln!("Statistics event publication failed: {error:?}; retrying next background tick");}
                     },

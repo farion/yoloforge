@@ -356,6 +356,23 @@
             }
           },
           {
+            "name": "shared_since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "shared_boot",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/core.BootId"
+            }
+          },
+          {
             "name": "overview_page_only",
             "in": "query",
             "required": false,
@@ -44599,6 +44616,27 @@
       "protocol.desktop_reads.ViewQuery": {
         "type": "object",
         "properties": {
+          "shared_since": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "shared_boot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.BootId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "overview_page_only": {
             "type": "boolean"
           },

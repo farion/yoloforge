@@ -1,4 +1,4 @@
-//! Opt-in content-free measurements. Never record SQL text, arguments, URLs,
+//! Content-free slow-read measurements. Never record SQL text, arguments, URLs,
 //! prompts, provider responses, credentials or message/log contents.
 use std::{cell::RefCell, time::{Duration, Instant}};
 
@@ -15,6 +15,9 @@ struct Measurements {
     serialization_us: u128,
     bytes: usize,
     size_retries: u64,
+    shared_us: u128,
+    page_us: u128,
+    context_us: u128,
 }
 thread_local! { static ACTIVE: RefCell<Option<Measurements>> = const {RefCell::new(None)}; }
 
@@ -27,23 +30,37 @@ pub(crate) struct Request {
     operation: &'static str,
     started: Instant,
     gate: Duration,
+    view: &'static str,
 }
 impl Request {
     pub(crate) fn new(operation: &'static str, started: Instant) -> Self {
-        if enabled() {ACTIVE.with(|active|*active.borrow_mut()=Some(Measurements::default()));}
-        Self {operation,started,gate:started.elapsed()}
+        ACTIVE.with(|active|*active.borrow_mut()=Some(Measurements::default()));
+        Self {operation,started,gate:started.elapsed(),view:"other"}
     }
+    pub(crate) fn view(mut self, view: &str) -> Self {
+        self.view=match view {
+            "metadata"=>"metadata","overview"=>"overview","tasks"=>"tasks",
+            "sessions"=>"sessions","infrastructure"=>"infrastructure","intent"=>"intent",
+            _=>"other",
+        };
+        self
+    }
+}
+fn should_report(verbose: bool, elapsed: Duration) -> bool {
+    verbose || elapsed >= Duration::from_millis(250)
 }
 impl Drop for Request {
     fn drop(&mut self) {
         ACTIVE.with(|active|if let Some(m)=active.borrow_mut().take() {
-            eprintln!("factory_read_timing operation={} total_us={} gate_us={} pool_us={} sql_calls={} sql_us={} prepare_calls={} prepare_us={} navigation_us={} decisions_us={} tokens_us={} serialization_us={} response_bytes={} size_retries={}",
+            if !should_report(enabled(),self.started.elapsed()) {return;}
+            eprintln!("factory_read_timing operation={} total_us={} gate_us={} pool_us={} sql_calls={} sql_us={} prepare_calls={} prepare_us={} navigation_us={} decisions_us={} tokens_us={} serialization_us={} response_bytes={} size_retries={} view={} shared_us={} page_us={} context_us={}",
                 self.operation,self.started.elapsed().as_micros(),self.gate.as_micros(),m.pool_us,
-                m.sql_calls,m.sql_us,m.prepare_calls,m.prepare_us,m.navigation_us,m.decisions_us,m.tokens_us,m.serialization_us,m.bytes,m.size_retries);
+                m.sql_calls,m.sql_us,m.prepare_calls,m.prepare_us,m.navigation_us,m.decisions_us,m.tokens_us,m.serialization_us,m.bytes,m.size_retries,
+                self.view,m.shared_us,m.page_us,m.context_us);
         });
     }
 }
-pub(crate) enum Phase { Sql, Prepare, Pool, Navigation, Decisions, Tokens, Serialization }
+pub(crate) enum Phase { Sql, Prepare, Pool, Navigation, Decisions, Tokens, Serialization, Shared, Page, Context }
 pub(crate) struct Span(Phase, Instant);
 pub(crate) fn span(phase: Phase) -> Span {Span(phase,Instant::now())}
 impl Drop for Span {
@@ -58,8 +75,26 @@ impl Drop for Span {
                 Phase::Decisions=>m.decisions_us+=us,
                 Phase::Tokens=>m.tokens_us+=us,
                 Phase::Serialization=>m.serialization_us+=us,
+                Phase::Shared=>m.shared_us+=us,
+                Phase::Page=>m.page_us+=us,
+                Phase::Context=>m.context_us+=us,
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn stateless_slow_reads_are_measured_without_verbose_logging_or_user_text() {
+        assert!(!should_report(false,Duration::from_millis(249)));
+        assert!(should_report(false,Duration::from_millis(250)));
+        assert!(should_report(true,Duration::ZERO));
+        let request=Request::new("desktop_view",Instant::now()).view("secret user input");
+        assert_eq!(request.view,"other");
+        {let _span=span(Phase::Page);}
+        ACTIVE.with(|active|assert!(active.borrow().is_some()));
     }
 }
 pub(crate) fn response(bytes: usize, retry: bool) {
