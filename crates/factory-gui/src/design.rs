@@ -3408,6 +3408,53 @@ mod tests {
     }
 
     #[test]
+    fn prompt_select_all_copies_and_replaces_the_entire_multiline_text() {
+        use egui::text::{CCursor, CCursorRange};
+        // Intent drafts, session composers (with history), answers and saved prompts.
+        for kind in 0..4 {
+            let ctx = egui::Context::default();
+            let original = "Erste Zeile\nGrüße 界\nLetzte Zeile";
+            let mut text = original.to_owned();
+            let mut draw = |events| {
+                let output = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let response = match kind {
+                            0 => task_prompt_with_history(ui, &mut text, 3, &[]).0,
+                            1 => task_prompt_with_history(ui, &mut text, 3, &["Älterer Prompt"]).0,
+                            2 => answer_prompt(ui, &mut text, 3, None).0,
+                            _ => task_prompt_read_only(ui, &text, 3),
+                        };
+                        response.request_focus();
+                    });
+                });
+                (output, text.clone())
+            };
+            draw(vec![]);
+            let id = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id"))).unwrap();
+            for selection in [CCursorRange::one(CCursor::new(17)),
+                CCursorRange::two(CCursor::new(3), CCursor::new(17))]
+            {
+                let mut state = egui::TextEdit::load_state(&ctx, id).unwrap();
+                state.cursor.set_char_range(Some(selection));
+                state.store(&ctx, id);
+                let (_, value) = draw(vec![egui::Event::Key {
+                    key: egui::Key::A, physical_key: None, pressed: true, repeat: false,
+                    modifiers: egui::Modifiers { ctrl: true, command: true, ..Default::default() },
+                }]);
+                assert_eq!(value, original);
+                let range = egui::TextEdit::load_state(&ctx, id).unwrap().cursor.char_range().unwrap();
+                assert_eq!(range.primary.index.min(range.secondary.index), 0, "prompt kind {kind}");
+                assert_eq!(range.primary.index.max(range.secondary.index), original.chars().count(), "prompt kind {kind}");
+                let (output, _) = draw(vec![egui::Event::Copy]);
+                assert!(output.platform_output.commands.iter().any(|command| matches!(command,
+                    egui::OutputCommand::CopyText(value) if value == original)), "prompt kind {kind}");
+            }
+            let (_, value) = draw(vec![egui::Event::Text("Ersetzt".into())]);
+            assert_eq!(value, if kind == 3 { original } else { "Ersetzt" });
+        }
+    }
+
+    #[test]
     fn prompt_ctrl_c_copies_selection_without_clearing_an_unselected_draft() {
         use egui::text::{CCursor, CCursorRange};
         let ctx = egui::Context::default();

@@ -3087,27 +3087,30 @@ pub(crate) fn factory_step_log(ui: &mut egui::Ui, key: impl std::hash::Hash, tit
     let block=egui::Frame::new().fill(TOOL_BACKGROUND).inner_margin(egui::Margin::symmetric(12,4)).show(ui,|ui| {
             let id=egui::Id::new(("factory-step",&key));
             let mut open=ui.data(|d|d.get_temp::<bool>(id)).unwrap_or_default();
-            let response=ui.horizontal_top(|ui|{
+            ui.horizontal_top(|ui|{
                 ui.colored_label(MUTED,egui_phosphor::regular::FACTORY).on_hover_text("Factory");
-                task_header(ui,title,"",MUTED,open)
-            }).inner;
-            if response.clicked() {open=!open;ui.data_mut(|d|d.insert_temp(id,open));}
-            if open {task_body(ui,false,|ui| {
-                     let mut preview = ToolPreview::new(true);
-                     if let Some(text) = preview.take(details) {
-                         ui.add(egui::Label::new(RichText::new(text).monospace()).wrap());
-                     }
-                     if preview.cut || fetch_full.is_some() {
-                         let link = ui.link(crate::tr!("… Vollständiges Log anzeigen"));
-                         #[cfg(test)]
-                         ui.data_mut(|d|d.insert_temp(egui::Id::new("test-factory-full-log-link"),link.rect));
-                         if link.clicked() {
-                             if let Some(fetch) = fetch_full { fetch(ui); }
-                              else { open_factory_log_dialog(ui.ctx(), title.to_owned(), details.to_owned()); }
-                         }
-                     }
-                 });}
-            response
+                // Header and expanded log share the column after the Factory icon.
+                ui.vertical(|ui| {
+                    let response=task_header(ui,title,"",MUTED,open);
+                    if response.clicked() {open=!open;ui.data_mut(|d|d.insert_temp(id,open));}
+                    if open {task_body(ui,false,|ui| {
+                        let mut preview = ToolPreview::new(true);
+                        if let Some(text) = preview.take(details) {
+                            ui.add(egui::Label::new(RichText::new(text).monospace()).wrap());
+                        }
+                        if preview.cut || fetch_full.is_some() {
+                            let link = ui.link(crate::tr!("… Vollständiges Log anzeigen"));
+                            #[cfg(test)]
+                            ui.data_mut(|d|d.insert_temp(egui::Id::new("test-factory-full-log-link"),link.rect));
+                            if link.clicked() {
+                                if let Some(fetch) = fetch_full { fetch(ui); }
+                                else { open_factory_log_dialog(ui.ctx(), title.to_owned(), details.to_owned()); }
+                            }
+                        }
+                    });}
+                    response
+                }).inner
+            }).inner
         });
     copy_block(ui,&block.response,||format!("{title}\n{details}{}", if remote { "\n…" } else { "" }));
     #[cfg(test)]
