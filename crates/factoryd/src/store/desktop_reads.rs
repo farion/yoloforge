@@ -80,6 +80,18 @@ const BUCKET_SQL: &str = "CASE
     WHEN EXISTS(SELECT 1 FROM archived_intents a WHERE a.id=t.id) THEN 'archive'
     WHEN t.status='draft' THEN 'draft'
     ELSE 'active' END";
+// Join the canonical archive membership once. An inline bucket CASE used by
+// three aggregate FILTERs can otherwise evaluate its correlated EXISTS three
+// times per ticket after PostgreSQL flattens the subquery.
+const INTENT_COUNTS_SQL: &str = "SELECT
+    count(*) FILTER(WHERE a.id IS NULL AND t.status<>'draft'),
+    count(*) FILTER(WHERE a.id IS NULL AND t.status='draft'),
+    count(*) FILTER(WHERE a.id IS NOT NULL),
+    COALESCE(bit_xor(hashtextextended(t.id,t.revision)),0)
+    FROM tickets t JOIN active_projects p ON p.id=t.project_id
+    LEFT JOIN archived_intents a ON a.id=t.id
+    WHERE t.project_id=$1
+        AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)";
 const SEARCH_SQL: &str = "to_tsvector('simple',
     t.key||' '||t.title||' '||COALESCE(t.intent_title,'')||' '||
     COALESCE(t.prompt,'')||' '||t.description)";
@@ -241,6 +253,7 @@ impl Store {
         let mut direct_counts = None;
         let mut snapshot = DurableSnapshot::default();
         let mut navigation=None;
+        let mut navigation_intent_counts=None;
         let mut project_picker = std::collections::BTreeMap::new();
         if !query.overview_page_only {
             let db = self.0.read().map_err(|_| StoreError::Internal)?;
@@ -249,17 +262,7 @@ impl Store {
             snapshot.runner_names = super::runner_identities::names(&db)?;
             // Project selection metadata. Original project settings are fetched
             // only for the selected project, not for every project in the list.
-            let ranks = overview_pill_rank_sql();
-            let deadlines = overview_wait_deadline_sql();
-            let mut statement=db.prepare(&format!("SELECT id,revision,name,key,created_ms,paused,max_sessions,
-                logo_digest IS NOT NULL, (SELECT max(CASE t.status {ranks} END)
-                    FROM tickets t WHERE t.project_id=p.id
-                    AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)),
-                (SELECT min(CASE t.status {deadlines} END) FROM tickets t WHERE t.project_id=p.id
-                    AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id))
-                FROM projects p WHERE NOT deleted AND (id=$1 OR id=$2 OR id IN
-                    (SELECT id FROM projects WHERE NOT deleted ORDER BY rowid,id LIMIT 49))
-                ORDER BY rowid,id"))?;
+            let mut statement=db.prepare(&project_picker_sql())?;
             snapshot.projects=statement.query_map([
                 query.navigation_project.or(query.project).map(|id|id.to_string()),
                 query.direct.and(query.project).map(|id|id.to_string()),
@@ -277,9 +280,14 @@ impl Store {
                     project_picker.insert(project.id, ProjectPickerEntry { has_logo, overview_attention, overview_waiting_acceptance, overview_wait_yellow_at_ms, ..Default::default() });
                     Ok(project)
                 }).collect::<pg::Result<Vec<_>>>()?;
-            navigation=query.navigation_project.or(query.project)
-                .map(|project| navigation_counts(&db,project,query.overview_project,
-                     query.overview_project.and_then(|id| project_picker.get(&id)), online)).transpose()?;
+            if let Some(project)=query.navigation_project.or(query.project) {
+                let intent_counts=intent_counts(&db,project)?;
+                navigation=Some(navigation_counts(&db,&intent_counts,query.overview_project,
+                    query.overview_project.and_then(|id| project_picker.get(&id)),online)?);
+                if project_picker.contains_key(&project) {
+                    navigation_intent_counts=Some(intent_counts);
+                }
+            }
         }
         let project = query.project.or_else(|| (!matches!(query.view.as_str(),"overview"|"infrastructure"))
             .then(||snapshot.projects.first().map(|p|p.id)).flatten());
@@ -326,7 +334,12 @@ impl Store {
                 }
                 snapshot.tickets = page.rows.iter().map(IntentRow::list_ticket).collect();
                 list_rows=page.rows;
-                if let Some(project)=project.filter(|_|!query.overview_page_only) { counts.push(self.intent_list_counts(project)?); }
+                if let Some(project)=project.filter(|_|!query.overview_page_only) {
+                    counts.push(match navigation_intent_counts.take().filter(|value|value.project_id==project) {
+                        Some(value)=>value,
+                        None=>self.intent_list_counts(project)?,
+                    });
+                }
             }
         }
         // Archived list rows need no live execution/profile/question/history
@@ -532,7 +545,12 @@ impl Store {
             tx.commit()?;
         }
         if counts.is_empty() && !query.overview_page_only {
-            if let Some(project)=project { counts.push(self.intent_list_counts(project)?); }
+            if let Some(project)=project {
+                counts.push(match navigation_intent_counts.filter(|value|value.project_id==project) {
+                    Some(value)=>value,
+                    None=>self.intent_list_counts(project)?,
+                });
+            }
         }
         snapshot.tickets.clear();
         Ok(DesktopRead {overview_counts,activity_counts,direct_counts,navigation,project_picker,snapshot,rows:list_rows,next,previous,next_sequence,counts,runner_offline})
@@ -709,27 +727,21 @@ impl Store {
         let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=$1)",
             [project.to_string()], |row| row.get(0))?;
         if !exists { return Err(StoreError::NotFound); }
-        let (active,draft,archive,version) = db.query_row(
-            &format!("SELECT count(*) FILTER(WHERE bucket='active'),count(*) FILTER(WHERE bucket='draft'),
-                count(*) FILTER(WHERE bucket='archive'),COALESCE(bit_xor(hashtextextended(id,revision)),0)
-                FROM (SELECT t.id,t.revision,{BUCKET_SQL} AS bucket FROM tickets t WHERE t.project_id=$1
-                    AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)) list"),
-            [project.to_string()], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)))
-            ?;
-        Ok(IntentCounts { project_id: project,active,draft,archive,version })
+        intent_counts(&db,project)
     }
 }
 
-fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Option<ProjectId>,
+fn intent_counts(db: &Connection, project: ProjectId) -> Result<IntentCounts> {
+    let (active,draft,archive,version) = db.query_row(INTENT_COUNTS_SQL,
+        [project.to_string()], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)))?;
+    Ok(IntentCounts { project_id: project,active,draft,archive,version })
+}
+
+fn navigation_counts(db: &Connection, counts: &IntentCounts, overview_project: Option<ProjectId>,
     picker_entry: Option<&ProjectPickerEntry>, online: &[String]) -> Result<NavigationCounts> {
     let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Navigation);
-    let (intents,drafts)=db.query_row(&format!(
-        "SELECT count(*) FILTER(WHERE bucket='active'),count(*) FILTER(WHERE bucket='draft')
-         FROM (SELECT {BUCKET_SQL} AS bucket FROM tickets t
-         JOIN active_projects p ON p.id=t.project_id WHERE t.project_id=$1
-         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)) list"),
-        [project.to_string()],|r|Ok((r.get(0)?,r.get(1)?)))?;
-    let mut result=NavigationCounts {project_id:project,intents,drafts,..Default::default()};
+    let project=counts.project_id;
+    let mut result=NavigationCounts {project_id:project,intents:counts.active,drafts:counts.draft,..Default::default()};
     let (working,activity_working,activity_open)=db.query_row(
         "WITH live AS (
             SELECT COALESCE(a.continuation_root,c.id) AS root,
@@ -933,6 +945,35 @@ const OVERVIEW_ACCEPTANCE_RANK: i32 = 2;
 const OVERVIEW_WAITING_RANK: i32 = 3;
 const OVERVIEW_WORKING_RANK: i32 = 4;
 
+fn overview_visible_states_sql() -> String {
+    TicketState::ALL.iter().filter(|state|state.visible_overview_column().is_some())
+        .map(|state|format!("'{}'",state.code())).collect::<Vec<_>>().join(",")
+}
+
+fn project_picker_sql() -> String {
+    let ranks=overview_pill_rank_sql();
+    let deadlines=overview_wait_deadline_sql();
+    let visible=overview_visible_states_sql();
+    // Bound projects before touching tickets, then compute both facts in one
+    // set-based pass. Hidden historical states contribute NULL to both CASEs
+    // and must not be revisited for every project and every desktop request.
+    format!("WITH selected_projects AS MATERIALIZED (
+        SELECT id,rowid,revision,name,key,created_ms,paused,max_sessions,logo_digest
+        FROM projects WHERE NOT deleted AND (id=$1 OR id=$2 OR id IN
+            (SELECT id FROM projects WHERE NOT deleted ORDER BY rowid,id LIMIT 49))
+        ), attention AS MATERIALIZED (
+        SELECT t.project_id,max(CASE t.status {ranks} END) AS rank,
+            min(CASE t.status {deadlines} END) AS deadline
+        FROM selected_projects selected JOIN tickets t ON t.project_id=selected.id
+        WHERE t.status IN ({visible})
+            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
+        GROUP BY t.project_id)
+        SELECT p.id,p.revision,p.name,p.key,p.created_ms,p.paused,p.max_sessions,
+            p.logo_digest IS NOT NULL,a.rank,a.deadline
+        FROM selected_projects p LEFT JOIN attention a ON a.project_id=p.id
+        ORDER BY p.rowid,p.id")
+}
+
 fn overview_attention_from_rank(rank: Option<i32>) -> (Option<OverviewAttention>, bool) {
     let attention = rank.map(|rank| match rank {
         6 => OverviewAttention::Blocked,
@@ -975,6 +1016,51 @@ fn stateless_overview_menu_deadlines_follow_the_shared_contract() {
         }
     }
     assert!(!sql.contains("updated_ms"));
+}
+
+#[test]
+fn stateless_project_picker_aggregates_visible_states_once_for_selected_projects() {
+    let sql=project_picker_sql();
+    assert!(sql.contains("selected_projects AS MATERIALIZED"));
+    assert!(sql.contains("LIMIT 49"));
+    assert!(sql.contains("FROM selected_projects selected JOIN tickets t ON t.project_id=selected.id"));
+    assert_eq!(sql.matches("JOIN tickets").count(),1);
+    assert!(sql.contains("LEFT JOIN attention"));
+    assert!(sql.contains("deleted_intents"));
+    assert!(!sql.contains("SELECT *"));
+    let visible=overview_visible_states_sql();
+    for state in TicketState::ALL {
+        assert_eq!(visible.split(',').any(|value|value==format!("'{}'",state.code())),
+            state.visible_overview_column().is_some(),"{state:?}");
+    }
+}
+
+#[test]
+fn stateless_navigation_and_page_reuse_the_same_intent_counts() {
+    let source=include_str!("desktop_reads.rs").split("fn intent_counts(").next().unwrap();
+    assert!(source.contains("let intent_counts=intent_counts(&db,project)?"));
+    assert!(source.contains("navigation_counts(&db,&intent_counts,"));
+    assert!(source.contains("navigation_intent_counts=Some(intent_counts)"));
+    assert!(source.contains("if project_picker.contains_key(&project)"),
+        "A missing/deleted navigation project must not bypass list-project validation");
+    assert_eq!(source.matches("value.project_id==project").count(),2,
+        "Reuse counts only for their own project on both list and context paths");
+    let navigation=include_str!("desktop_reads.rs").split("fn navigation_counts(").nth(1).unwrap()
+        .split("pub(super) fn working_directs").next().unwrap();
+    assert!(!navigation.contains("BUCKET_SQL"));
+    assert!(navigation.contains("intents:counts.active,drafts:counts.draft"));
+}
+
+#[test]
+fn stateless_intent_counts_join_canonical_archive_membership_once() {
+    assert_eq!(INTENT_COUNTS_SQL.matches("JOIN archived_intents").count(),1);
+    assert!(!INTENT_COUNTS_SQL.contains("EXISTS(SELECT 1 FROM archived_intents"));
+    assert!(INTENT_COUNTS_SQL.contains("a.id IS NULL AND t.status<>'draft'"));
+    assert!(INTENT_COUNTS_SQL.contains("a.id IS NULL AND t.status='draft'"));
+    assert!(INTENT_COUNTS_SQL.contains("a.id IS NOT NULL"));
+    assert!(INTENT_COUNTS_SQL.contains("hashtextextended(t.id,t.revision)"));
+    assert!(INTENT_COUNTS_SQL.contains("JOIN active_projects"));
+    assert!(INTENT_COUNTS_SQL.contains("deleted_intents"));
 }
 
 fn intent_page(mut rows: Vec<IntentRow>,limit: usize,reverse: bool) -> IntentPage {

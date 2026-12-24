@@ -65,9 +65,34 @@ Warnungen werden nicht nur ausgeblendet.
   geprüft statt unverändert alle fünfzehn Sekunden. Neue und noch nicht
   fehlgeschlagene Aufträge behalten den bisherigen kurzen Zustellabstand.
 
-Die Übertragung kompakter Statistikmessungen ohne Dateiinhalte wird in
-YOLO-735 bearbeitet. Diese Änderungen sind nicht automatisch im aktuellen
-Main-Arbeitsverzeichnis enthalten und werden hier nicht parallel neu erfunden.
+Die Übertragung kompakter Statistikmessungen ohne Dateiinhalte wurde in
+YOLO-735 geprüft. Beim letzten gelesenen Factory-Stand war dessen Übernahme
+wegen eines Merge-Konflikts noch eingereiht. Die neue Übertragung ist im hier
+bearbeiteten Main-Arbeitsverzeichnis noch nicht vorhanden und wird nicht
+parallel neu erfunden.
+
+## Desktop-Abfragen
+
+Nach dem Start von Factory 0.2.157 zeigen die aktuellen Prozesslogs weiterhin
+`desktop_view` mit bis zu 5103 ms Verarbeitung und 2510 ms Pool-Wartezeit.
+Das sind Gesamtzeiten, keine Zuordnung dieser Laufzeit zu einer einzelnen SQL-Abfrage.
+Die weitere Codeprüfung hat unabhängig davon doppelte Verarbeitung im Lesepfad
+gefunden und entfernt:
+
+- Die Projektauswahl begrenzt zuerst die ausgewählten Projekte und berechnet
+  Aufmerksamkeitsrang sowie Wartefrist in einem gemeinsamen Gruppierungsschritt.
+  Sie liest dafür ausschließlich Ticketzustände, die nach dem gemeinsamen
+  Statusvertrag in der Übersicht sichtbar sind. Ausgeblendete historische
+  Zustände haben schon vorher zu beiden Werten nur `NULL` beigetragen.
+- Navigation und Listen-Zähler verwenden innerhalb derselben Antwort dasselbe
+  `IntentCounts`-Ergebnis. Eine zusätzliche Auswertung der Bucket-Mitgliedschaft
+  und ein erneuter Pool-Zugriff für dieselbe Projekt-ID entfallen.
+  Abweichende Navigations-/Listenprojekte behalten getrennte Zähler.
+- Die Zählabfrage verknüpft die bestehende Archiv-Mitgliedschaft einmal, statt
+  denselben korrelierten Archivtest in drei Aggregate-Filtern auszuwerten.
+  Versionsfingerabdruck, Löschfilter und Archiv-vor-Entwurf-Priorität bleiben erhalten.
+- Keine neuen persistierten Zähler, keine Live-Abfragen externer Systeme,
+  keine verlängerten Timeouts und keine Änderung des Desktop-/Android-Protokolls.
 
 ## Prüfung und Betriebsgrenze
 
