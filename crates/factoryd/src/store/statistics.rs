@@ -567,6 +567,18 @@ fn update_open_activity(tx:&Transaction<'_>,changed:&mut BTreeSet<(String,String
 #[cfg(test)]
 mod tests {
     #[test]
+    fn stateless_open_activity_source_lookup_has_a_source_leading_index() {
+        let schema=include_str!("../../postgres/168_statistics_activity_lookup.sql");
+        assert!(schema.contains("ON statistics_sources(source)"));
+        assert!(schema.contains("IF NOT EXISTS"));
+        let source=include_str!("statistics.rs").split("fn update_open_activity(").nth(1).unwrap()
+            .split("#[cfg(test)]").next().unwrap();
+        assert!(source.contains("s.source='activity/open/'||a.command_id"));
+        let migrations=include_str!("../store.rs");
+        assert!(migrations.contains("include_str!(\"../postgres/168_statistics_activity_lookup.sql\")"));
+    }
+
+    #[test]
     fn stateless_statistics_binary_column_is_quoted_for_postgres() {
         let schema=include_str!("../../postgres/153_statistics.sql");
         assert!(schema.contains("\"binary\" boolean NOT NULL"));
