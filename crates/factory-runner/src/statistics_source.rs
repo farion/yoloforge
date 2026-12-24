@@ -6,6 +6,10 @@ use factory_core::*;
 use factory_opencode::OpenCodeClient;
 use factory_protocol::{client::FactoryClient,statistics::ReportNativeStatistics};
 
+fn requires_report(caught_up:u64,active:u64,has_events:bool)->bool {
+    caught_up==0 || active>0 || has_events
+}
+
 #[cfg(test)]
 pub(crate) async fn flush(factory:&FactoryClient,client:&OpenCodeClient,journal:&Journal,command:&RunnerCommand,
     registration:RegistrationId,session:&str,parent:Option<&str>,mut after:u64)->Result<u64> {
@@ -52,13 +56,18 @@ pub(crate) async fn step(factory:&FactoryClient,journal:&Journal,args:&Args,regi
         let client=OpenCodeClient::from_registration(args.opencode_registration.as_ref().context("Statistics registration missing")?)?;
         let page=client.statistics_page(&session.id,session.after).await?;
         let (after,more)=(page.after,page.more);
-        let (events,summaries)=tokio::task::block_in_place(||journal.measure_statistics(&record.command,&page.events))?;
+        // caught_up is advanced only after the Factory receipt and the durable
+        // local cursor have succeeded. Announce even an empty new parent once,
+        // but an idle sampling clock alone is not a new statistics fact.
+        if requires_report(session.caught_up,page.active_unix_ms,!page.events.is_empty()) {
+            let (events,summaries)=tokio::task::block_in_place(||journal.measure_statistics(&record.command,&page.events))?;
+            anyhow::ensure!(factory.report_native_statistics(&record.command,registration,&ReportNativeStatistics {
+                ownership_epoch:record.command.ownership_epoch,session_id:session.id.clone(),
+                parent_session_id:session.parent.clone(),observed_unix_ms:page.observed_unix_ms,
+                active_unix_ms:page.active_unix_ms,events,summaries,
+            }).await?,"Native statistics receipt missing");
+        }
         drop(page.events);
-        anyhow::ensure!(factory.report_native_statistics(&record.command,registration,&ReportNativeStatistics {
-            ownership_epoch:record.command.ownership_epoch,session_id:session.id.clone(),
-            parent_session_id:session.parent.clone(),observed_unix_ms:page.observed_unix_ms,
-            active_unix_ms:page.active_unix_ms,events,summaries,
-        }).await?,"Native statistics receipt missing");
         let (children,cursor)=client.session_children(&session.id,session.children_cursor.as_deref()).await?;
         if !more && cursor.is_none() && client.session(&session.id).await?.is_none() {
             // A successful durable log read may outlive its native projection.
@@ -177,6 +186,16 @@ mod tests {
     use axum::{Router,Json,routing::{get,put},response::IntoResponse};
     use std::sync::{Arc,Mutex,atomic::{AtomicBool,Ordering}};
     use serde_json::json;
+    #[test]
+    fn idle_statistics_pages_stop_after_the_first_receipt_without_suppressing_new_work() {
+        assert!(requires_report(0,0,false),"A new parent needs a durable Factory binding");
+        for caught_up in [1,1000,u64::MAX] {
+            assert!(!requires_report(caught_up,0,false),"A later idle sampling clock is not new work");
+            assert!(requires_report(caught_up,1,false),"Live execution observation must advance");
+            assert!(requires_report(caught_up,0,true),"New facts, including wait boundaries, must be delivered");
+        }
+        assert!(requires_report(0,0,false),"A failed first receipt leaves the catch-up cursor unset");
+    }
     #[tokio::test]
     async fn statistics_413_splits_actual_serialized_measurements_without_repeating_the_same_page() {
         use factory_protocol::statistics::MeasuredEvent;

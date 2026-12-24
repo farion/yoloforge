@@ -71,6 +71,7 @@ pub(crate) struct Session {
     pub command:CommandId,
     pub parent:Option<String>,
     pub after:u64,
+    pub caught_up:u64,
     pub children_cursor:Option<String>,
     pub final_after:String,
     pub final_page:u64,
@@ -201,12 +202,12 @@ impl Journal {
         })
     }
     pub(crate) fn statistics_session(&self,now:u64)->Result<Option<Session>> {
-        Ok(self.db.query_row("SELECT session_id,command_id,parent_session_id,after_sequence,children_cursor,final_after_path,final_page,final_done,import_error,import_registration
+        Ok(self.db.query_row("SELECT session_id,command_id,parent_session_id,after_sequence,children_cursor,final_after_path,final_page,final_done,import_error,import_registration,caught_up_ms
             FROM statistics_sessions WHERE next_read_ms<=?1 OR import_error<>'' ORDER BY next_read_ms,session_id LIMIT 1",[unsigned(now)],|r|{
                 let id:String=r.get(1)?;
                 Ok(Session {id:r.get(0)?,command:id.parse().map_err(|_|rusqlite::Error::InvalidQuery)?,
                     parent:r.get(2)?,after:read_unsigned(r,3)?,children_cursor:r.get(4)?,final_after:r.get(5)?,
-                    final_page:read_unsigned(r,6)?,final_done:r.get(7)?,import_error:r.get(8)?,import_registration:r.get(9)?})
+                     final_page:read_unsigned(r,6)?,final_done:r.get(7)?,import_error:r.get(8)?,import_registration:r.get(9)?,caught_up:read_unsigned(r,10)?})
             }).optional()?)
     }
     pub(crate) fn statistics_progress(&self,session:&Session,record:&Record,after:u64,next:u64,
