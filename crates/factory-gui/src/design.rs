@@ -2218,6 +2218,14 @@ pub(crate) fn primary_action_hover_fill() -> Color32 {
     crate::app::BLUE.gamma_multiply(0.8)
 }
 
+/// Use the same neutral button surface as the adjacent project picker.
+pub(crate) fn project_menu_button(ui: &mut egui::Ui) -> egui::Response {
+    let response = ui.add(egui::Button::new(()).min_size(RAIL_BUTTON_SIZE));
+    paint_centered_icon(ui, response.rect.center(), egui_phosphor::regular::DOTS_THREE_VERTICAL,
+        20.0, ui.style().interact(&response).text_color());
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 pub(crate) fn navigation_action_button(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>, rail: bool) -> egui::Response {
     let response = accent_button(ui, egui::Button::new(()).min_size(
         if rail { RAIL_BUTTON_SIZE } else { NAVIGATION_ACTION_SIZE }), blocked, primary_action_fill());
