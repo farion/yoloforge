@@ -103,12 +103,13 @@ fn counts_failed_agent_merges_not_direct_integration_or_confirmed_merges() {
     assert_eq!(failed_merger_attempts(&db, stream, source).unwrap(), 1);
 }
 
-fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
+fn reviewed_delivery(tx: &Transaction<'_>,project:Option<ProjectId>) -> Result<()> {
+    let scope=crate::background::project_scope(project,"t.project_id");
     let rows = {
-        let mut stmt = tx.prepare("SELECT t.id,c.id FROM tickets t JOIN active_projects p ON p.id=t.project_id
+        let mut stmt = tx.prepare(&format!("SELECT t.id,c.id FROM tickets t JOIN active_projects p ON p.id=t.project_id
             JOIN commands c ON c.id=t.execution_command
             LEFT JOIN delivery_retries scan ON scan.ticket_id=t.id AND scan.step='main-confirmation'
-            WHERE factory_intent_lifecycle(t.status) IN ('in_progress','recovery_queued') AND c.state IN ('succeeded','failed')
+            WHERE {scope} AND factory_intent_lifecycle(t.status) IN ('in_progress','recovery_queued') AND c.state IN ('succeeded','failed')
               AND NOT p.paused AND NOT t.draft
               AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
               AND NOT EXISTS(SELECT 1 FROM draft_resets d WHERE d.stream_id=c.stream_id)
@@ -116,7 +117,7 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
                   AND (n.state IN ('pending','accepted') OR n.kind='run_agent'))
                AND t.status<>$2 AND t.status NOT IN ('state_unresolved','legacy_factory_confirmed')
                AND COALESCE(scan.next_ms,0)<=$1
-             ORDER BY COALESCE(scan.next_ms,0),c.rowid NULLS FIRST,c.id LIMIT 16")?;
+             ORDER BY COALESCE(scan.next_ms,0),c.rowid NULLS FIRST,c.id LIMIT 16"))?;
         let rows = stmt.query_map(params![crate::unix_ms(),TicketState::MergerExhausted.code()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         rows.collect::<pg::Result<Vec<_>>>()?
     };
@@ -296,11 +297,13 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
 
 /// Retire commands the new runner cannot execute. Never rewrite an accepted
 /// command: its former runner may already have touched Git.
-fn retire_removed_pending_commands(tx: &Transaction<'_>) -> Result<()> {
+fn retire_removed_pending_commands(tx: &Transaction<'_>,project:Option<ProjectId>) -> Result<()> {
     let commands = super::command_storage::select(
         tx,
-        "SELECT c.id FROM commands c LEFT JOIN command_agents ca ON ca.command_id=c.id
-         WHERE c.state='pending' AND (ca.role=$1 OR c.kind IN ('review_checkpoint','integrate_review'))",
+        &format!("SELECT c.id FROM commands c LEFT JOIN command_agents ca ON ca.command_id=c.id
+         JOIN streams s ON s.id=c.stream_id
+         WHERE {} AND c.state='pending' AND (ca.role=$1 OR c.kind IN ('review_checkpoint','integrate_review'))",
+            crate::background::project_scope(project,"s.project_id")),
         [APPROVED_PUBLICATION_ROLE],
     )?;
     for mut command in commands {
@@ -437,17 +440,26 @@ impl Store {
     /// A real merge conflict is attempted once, with a bounded recovery for
     /// an old checkout preflight failure or an uncommitted Merger result.
     pub fn merger_tick(&self) -> Result<()> {
+        self.merger_tick_in(None)
+    }
+
+    pub(crate) fn merger_project_tick(&self,project:ProjectId)->Result<()> {
+        self.merger_tick_in(Some(project))
+    }
+
+    fn merger_tick_in(&self,project:Option<ProjectId>)->Result<()> {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        retire_removed_pending_commands(&tx)?;
-        reviewed_delivery(&tx)?;
+        retire_removed_pending_commands(&tx,project)?;
+        reviewed_delivery(&tx,project)?;
+        let scope=crate::background::project_scope(project,"s.project_id");
         let rows = super::command_storage::select(
             &tx,
-            "SELECT c.id FROM commands c JOIN streams s ON s.id=c.stream_id
+            &format!("SELECT c.id FROM commands c JOIN streams s ON s.id=c.stream_id
              LEFT JOIN command_agents ca ON ca.command_id=c.id
              LEFT JOIN command_results cr ON cr.command_id=c.id
              JOIN active_projects p ON p.id=s.project_id
-             WHERE NOT p.paused
+              WHERE {scope} AND NOT p.paused
                 AND c.kind='run_agent'
                 AND c.rowid=(SELECT MAX(n.rowid) FROM commands n WHERE n.stream_id=c.stream_id)
                 AND (
@@ -466,7 +478,7 @@ impl Store {
                         AND COALESCE(cr.old_merger_preflight,false)
                         AND NOT EXISTS(SELECT 1 FROM runtime_bindings r WHERE r.command_id=c.id))
                 )
-             ORDER BY c.rowid NULLS FIRST",
+             ORDER BY c.rowid NULLS FIRST"),
             params![MERGER_ROLE, APPROVED_PUBLICATION_ROLE],
         )?;
         for latest in rows {

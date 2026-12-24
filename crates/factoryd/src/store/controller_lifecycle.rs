@@ -28,8 +28,10 @@ const OBSOLETE_ORCHESTRATORS: &str = "SELECT c.id FROM commands c
       AND (cardinality($1::text[])=0 OR c.id=ANY($1::text[]))
     ORDER BY c.rowid LIMIT 32 FOR UPDATE OF c,s";
 
-pub(super) fn retire_superseded(tx: &Transaction<'_>) -> Result<()> {
-    retire_commands(tx, super::command_storage::select(tx, OBSOLETE_ORCHESTRATORS,
+pub(super) fn retire_superseded(tx: &Transaction<'_>,project:Option<ProjectId>) -> Result<()> {
+    let query=OBSOLETE_ORCHESTRATORS.replacen("WHERE c.kind=",
+        &format!("WHERE {} AND c.kind=",crate::background::project_scope(project,"s.project_id")),1);
+    retire_commands(tx, super::command_storage::select(tx, &query,
         params![Vec::<String>::new()])?)
 }
 
@@ -48,8 +50,10 @@ const OFFLINE_EVALUATIONS: &str = "SELECT c.id FROM commands c
       AND NOT EXISTS(SELECT 1 FROM stream_tickets st WHERE st.stream_id=s.id)
     ORDER BY c.rowid LIMIT 32 FOR UPDATE OF c,s";
 
-pub(super) fn retire_offline(tx: &Transaction<'_>, since: u64) -> Result<()> {
-    let commands = super::command_storage::select(tx, OFFLINE_EVALUATIONS, params![since])?;
+pub(super) fn retire_offline(tx: &Transaction<'_>, since: u64,project:Option<ProjectId>) -> Result<()> {
+    let query=OFFLINE_EVALUATIONS.replacen("WHERE c.state",
+        &format!("WHERE {} AND c.state",crate::background::project_scope(project,"s.project_id")),1);
+    let commands = super::command_storage::select(tx, &query, params![since])?;
     for mut command in commands {
         let progress = AgentProgress {
             session_id: command.session_id(), message_id: agent_message_id(command.id),

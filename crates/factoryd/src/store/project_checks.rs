@@ -126,15 +126,16 @@ fn legacy_lease_interruption(state:&str,exit:Option<i32>,log:&[u8])->bool {
     ].iter().any(|message|log.ends_with(format!("\nValidation execution error: {message}\n").as_bytes()))
 }
 
-pub(super) fn recover_lease_interruptions(db:&Transaction<'_>)->Result<()> {
-    let rows=db.prepare("SELECT v.id,i.sequence,i.project_id,v.commit_oid,v.state,v.exit_code,v.log_utf8,
+pub(super) fn recover_lease_interruptions(db:&Transaction<'_>,project:Option<ProjectId>)->Result<()> {
+    let scope=crate::background::project_scope(project,"i.project_id");
+    let rows=db.prepare(&format!("SELECT v.id,i.sequence,i.project_id,v.commit_oid,v.state,v.exit_code,v.log_utf8,
             i.merger_command
         FROM project_integrations i JOIN active_projects p ON p.id=i.project_id
         JOIN LATERAL (SELECT * FROM project_validation_runs v WHERE v.integration=i.sequence
             AND v.commit_oid=i.resolution_oid ORDER BY v.sequence DESC LIMIT 1) v ON true
-        WHERE NOT p.paused AND i.status IN ('proposed','conflict') AND v.state='script_error'
+        WHERE {scope} AND NOT p.paused AND i.status IN ('proposed','conflict') AND v.state='script_error'
             AND v.exit_code=2 AND position($1::bytea IN v.log_utf8)>0
-        ORDER BY i.sequence LIMIT 16 FOR UPDATE OF i SKIP LOCKED")?
+        ORDER BY i.sequence LIMIT 16 FOR UPDATE OF i SKIP LOCKED"))?
         .query_map([b"\nValidation execution error: ".as_slice()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?,r.get::<_,String>(2)?,
             r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,Option<i32>>(5)?,
             r.get::<_,Vec<u8>>(6)?,r.get::<_,Option<String>>(7)?)))?.collect::<pg::Result<Vec<_>>>()?;
@@ -463,23 +464,25 @@ impl Store {
         Ok(true)
     }
 
-    pub(super) fn integrator_maintenance_tick(&self) -> Result<()> {
+    pub(super) fn integrator_maintenance_tick_in(&self,project:Option<ProjectId>) -> Result<()> {
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
         let db=connection.transaction()?;
-        super::agent_policy::retire_untriggered(&db)?;
+        super::agent_policy::retire_untriggered(&db,project)?;
         // Drop legacy proactive setup requests, including their retry source.
         // Keep repair requests tied to an actual validation or release failure.
-        db.execute("DELETE FROM project_engineer_requests
-            WHERE validation_run IS NULL AND release_id IS NULL",[])?;
-        let rows=db.prepare("SELECT q.project_id,q.reason_utf8,q.release_id,cr.agent_summary_utf8 FROM project_engineer_requests q
+        db.execute(&format!("DELETE FROM project_engineer_requests
+            WHERE {} AND validation_run IS NULL AND release_id IS NULL",
+            crate::background::project_scope(project,"project_id")),[])?;
+        let scope=crate::background::project_scope(project,"q.project_id");
+        let rows=db.prepare(&format!("SELECT q.project_id,q.reason_utf8,q.release_id,cr.agent_summary_utf8 FROM project_engineer_requests q
             JOIN active_projects p ON p.id=q.project_id
             JOIN project_releases release ON release.id=q.release_id
             LEFT JOIN commands c ON c.id=q.command_id
             LEFT JOIN command_results cr ON cr.command_id=c.id AND cr.kind='agent'
-            WHERE NOT p.paused AND q.validation_run IS NULL AND q.requested_ms<=$1
+            WHERE {scope} AND NOT p.paused AND q.validation_run IS NULL AND q.requested_ms<=$1
             AND q.command_id IS NULL AND release.status='failed' AND release.failure_kind='product'
             AND NOT EXISTS(SELECT 1 FROM project_integrations i WHERE i.project_id=q.project_id AND i.status<>'integrated')
-            ORDER BY q.requested_ms LIMIT 16 FOR UPDATE OF q SKIP LOCKED")?
+            ORDER BY q.requested_ms LIMIT 16 FOR UPDATE OF q SKIP LOCKED"))?
             .query_map([crate::unix_ms()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<Vec<u8>>>(1)?,
                 r.get::<_,Option<String>>(2)?,r.get::<_,Option<Vec<u8>>>(3)?)))?.collect::<pg::Result<Vec<_>>>()?;
         for (project,reason,release,previous_failure) in rows {
@@ -554,7 +557,9 @@ mod tests {
         let source=source.split("#[cfg(test)]").next().unwrap();
         assert!(!source.contains("fn integrator_observe"));
         assert!(!source.contains("SETUP_AUTOMATION"));
-        assert!(source.contains("DELETE FROM project_engineer_requests\n            WHERE validation_run IS NULL AND release_id IS NULL"));
+        assert!(source.contains("DELETE FROM project_engineer_requests"));
+        assert!(source.contains("AND validation_run IS NULL AND release_id IS NULL"));
+        assert!(source.contains("project_scope(project,\"project_id\")"));
         assert!(source.contains("request_source(db,project,None,None,Some(release))"));
     }
 

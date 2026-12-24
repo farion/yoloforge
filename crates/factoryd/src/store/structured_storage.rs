@@ -818,11 +818,11 @@ pub(super) fn insert_event(tx: &Connection, kind: &str, aggregate_id: &str, payl
 fn insert_event_in(tx: &Connection, kind: &str, aggregate_id: &str, payload: &serde_json::Value, history_kind: &str) -> Result<u64> {
     let m = extract_event_meta(kind, payload);
     let seq: u64 = tx.query_row(
-        "INSERT INTO events(kind,aggregate_id,created_unix_ms,history_kind,has_attachment)
-         VALUES($1,$2,$3,$4,$5)
+        "INSERT INTO events(kind,aggregate_id,created_unix_ms,history_kind,has_attachment,project_id,command_id)
+         VALUES($1,$2,$3,$4,$5,$6,$7)
          RETURNING sequence",
         params![
-            kind, aggregate_id, crate::unix_ms(), history_kind, m.has_attachment,
+            kind, aggregate_id, crate::unix_ms(), history_kind, m.has_attachment,m.project_id,m.command_id,
         ],
         |r| r.get(0),
     )?;

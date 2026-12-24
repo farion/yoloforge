@@ -48,7 +48,8 @@ pub(super) fn replace(tx: &Transaction<'_>, scope: &(String,String), source: &st
     tx.execute("INSERT INTO statistics_scopes VALUES($1,$2,$3,$4) ON CONFLICT(kind,id) DO NOTHING",
         params![scope.0,scope.1,STATISTICS_VERSION,super::super::unix_ms()])?;
     let id = if let Some((id,_,_)) = previous {
-        tx.execute("UPDATE statistics_sources SET source_order=$2,source_revision=$3,version=$4 WHERE id=$1",
+        tx.execute("UPDATE statistics_sources SET source_order=$2,source_revision=$3,version=$4
+            WHERE id=$1 AND (source_order,source_revision,version) IS DISTINCT FROM ($2,$3,$4)",
             params![id,order,revision,STATISTICS_VERSION])?;
         id
     } else {
@@ -62,6 +63,17 @@ pub(super) fn replace(tx: &Transaction<'_>, scope: &(String,String), source: &st
     let mut new: BTreeMap<_,_>=observation.counts.iter().map(|(key,value)|(key.clone(),value.to_string())).collect();
     if let Some(cost) = observation.reported_cost_usd {
         new.insert(("cost".into(),"reported_usd".into(),"".into()),cost.to_string());
+    }
+    // Workflow/open-interval sources carry no file material. Their identical
+    // observations must not rewrite segments or publish statistics.updated.
+    // Message/native fact sources may contain corrected files at equal counts.
+    if source.starts_with("execution/") || source.starts_with("workflow/")
+        || source.starts_with("activity/open/") || source.starts_with("native/open/") {
+        let intervals=tx.prepare("SELECT kind,start_ms,end_ms FROM statistics_intervals
+            WHERE source_id=$1 ORDER BY position")?
+            .query_map([id],|r|Ok(Interval {kind:r.get(0)?,start:r.get(1)?,end:r.get(2)?}))?
+            .collect::<pg::Result<Vec<_>>>()?;
+        if old==new && intervals==observation.intervals {return Ok(false);}
     }
     for change in metric_changes(&old,&new) {
         let (section,metric,dimension)=change.key;
@@ -97,10 +109,10 @@ impl Store {
     /// Dedicated background consumer. Bounded source pages, no external calls,
     /// no request-time computation. Queue removal and projection commit together.
     pub fn refresh_statistics_step(&self) -> Result<usize> {
-        let Some(mut db) = self.0.try_projection() else {return Ok(0);};
+        let Some(mut db) = self.0.try_projection() else {return Err(StoreError::WorkConflict);};
         let tx = db.projection_transaction()?;
         let locked: bool = tx.query_row("SELECT pg_try_advisory_xact_lock(74320152)", [], |r|r.get(0))?;
-        if !locked { return Ok(0); }
+        if !locked { return Err(StoreError::WorkConflict); }
         prepare_projection(&tx)?;
         let live_work = tx.prepare("SELECT kind,source,revision FROM statistics_work ORDER BY
             CASE kind WHEN 'intent_prompt' THEN 0 WHEN 'chat_prompt' THEN 0 WHEN 'command' THEN 1 ELSE 2 END,
@@ -222,9 +234,12 @@ impl Store {
                 }
             }
         }
-        consume_events(&tx,&mut changed)?;
-        update_open_activity(&tx,&mut changed)?;
-        super::statistics_native::consume(&tx,&mut changed)?;
+        let mut activity_commands=consume_events(&tx,&mut changed)?;
+        activity_commands.extend(work.iter().filter(|(kind,_)|kind=="command").map(|(_,id)|id.clone()));
+        activity_commands.sort();
+        activity_commands.dedup();
+        update_open_activity(&tx,&mut changed,&activity_commands)?;
+        super::statistics_native::consume(&tx,&mut changed,&activity_commands)?;
         consume_file_work(&tx,&mut changed)?;
         // Commit observations before acknowledging their source generations.
         // Busy source rows cannot invalidate this long-lived MVCC snapshot.
@@ -248,12 +263,12 @@ impl Store {
         // An empty outbox is the common case. Do not acquire the global workflow
         // writer every statistics tick just to discover there is nothing to send.
         {
-            let Some(db)=self.0.try_projection() else {return Ok(0);};
+            let Some(db)=self.0.try_projection() else {return Err(StoreError::WorkConflict);};
             let pending:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM statistics_notifications)",
                 [],|row|row.get(0))?;
             if !pending {return Ok(0);}
         }
-        let Some(mut db)=self.0.try_write().map_err(|_|StoreError::Internal)? else {return Ok(0);};
+        let Some(mut db)=self.0.try_write().map_err(|_|StoreError::Internal)? else {return Err(StoreError::WorkConflict);};
         let tx=db.transaction()?;
         let notifications=tx.prepare("SELECT scope_kind,scope_id,updated_ms FROM statistics_notifications
             ORDER BY queued_ms,scope_kind,scope_id LIMIT 16 FOR UPDATE SKIP LOCKED")?
@@ -549,23 +564,27 @@ fn process_statistic_event(tx:&Transaction<'_>,event:&StatisticEvent,changed:&mu
     Ok(())
 }
 
-fn consume_events(tx:&Transaction<'_>,changed:&mut BTreeSet<(String,String)>)->Result<()> {
+fn consume_events(tx:&Transaction<'_>,changed:&mut BTreeSet<(String,String)>)->Result<Vec<String>> {
+    let mut commands=Vec::new();
     let cursor:u64=tx.query_row("SELECT sequence FROM statistics_event_cursor WHERE singleton FOR UPDATE",[],|r|r.get(0))?;
     for event in event_headers(tx,cursor,None)? {
+        if event.kind.starts_with("command.") {commands.push(event.aggregate.clone());}
         process_statistic_event(tx,&event,changed)?;
         tx.execute("UPDATE statistics_event_cursor SET sequence=$1 WHERE singleton",[event.sequence])?;
     }
-    Ok(())
+    Ok(commands)
 }
 
-fn update_open_activity(tx:&Transaction<'_>,changed:&mut BTreeSet<(String,String)>)->Result<()> {
+fn update_open_activity(tx:&Transaction<'_>,changed:&mut BTreeSet<(String,String)>,commands:&[String])->Result<()> {
+    if commands.is_empty() {return Ok(());}
     let rows=tx.prepare("SELECT a.command_id,a.kind,a.since_ms,c.kind,c.state,p.phase FROM statistics_activity a
         JOIN commands c ON c.id=a.command_id LEFT JOIN command_progress p ON p.command_id=c.id
-        WHERE (a.kind IS NOT NULL OR EXISTS(SELECT 1 FROM statistics_sources s WHERE s.source='activity/open/'||a.command_id))
+        WHERE a.command_id=ANY($1::text[])
+          AND (a.kind IS NOT NULL OR EXISTS(SELECT 1 FROM statistics_sources s WHERE s.source='activity/open/'||a.command_id))
           AND NOT EXISTS(SELECT 1 FROM events e WHERE e.aggregate_id=a.command_id
               AND e.kind IN ('command.created','command.updated') AND e.sequence>a.sequence)
         ORDER BY a.command_id")?
-        .query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,u64>(2)?,
+        .query_map([commands.to_vec()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,u64>(2)?,
             super::command_storage::read_kind(&r.get::<_,String>(3)?)?,
             super::command_storage::read_state(&r.get::<_,String>(4)?)?,
             r.get::<_,Option<String>>(5)?.map(|phase|super::command_storage::read_phase(&phase)).transpose()?)))?

@@ -1386,6 +1386,9 @@ impl Store {
         )?;
         db.execute("INSERT INTO project_sync_ready VALUES($1,$2,$3,$4) ON CONFLICT(project_id,runner_id) DO UPDATE SET oid=excluded.oid,seen_ms=excluded.seen_ms",
             params![id.to_string(), runner.to_string(), oid, now])?;
+        if !was_ready {
+            db.query_row("SELECT factory_background_project($1)",[id.to_string()],|_|Ok(()))?;
+        }
         db.commit()?;
         drop(connection);
         if !was_ready { self.wake_scheduler(); }

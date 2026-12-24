@@ -30,9 +30,18 @@ pub(crate) struct Wakeups {
     channels: Mutex<BTreeMap<RunnerId, Weak<Notify>>>,
     pub(crate) events: Notify,
     pub(crate) sync: crate::sync_work::SyncWork,
+    background: Mutex<BTreeMap<String, Arc<Notify>>>,
 }
 
 impl Wakeups {
+    pub(crate) fn background(&self, kind: &str) -> Arc<Notify> {
+        self.background.lock().unwrap().entry(kind.to_owned()).or_default().clone()
+    }
+
+    pub(crate) fn background_all(&self) {
+        for channel in self.background.lock().unwrap().values() { channel.notify_one(); }
+    }
+
     pub(crate) fn channel(&self, runner: RunnerId) -> Arc<Notify> {
         let mut channels = self.channels.lock().unwrap();
         channels.retain(|_, channel| channel.strong_count() > 0);

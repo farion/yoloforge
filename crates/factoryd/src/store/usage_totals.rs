@@ -145,7 +145,7 @@ impl Store {
         let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Tokens);
         // Share reserved background capacity with the other projections, never
         // occupy a foreground read slot while decoding historical measurements.
-        let Some(mut db)=self.0.try_projection() else {return Ok(());};
+        let Some(mut db)=self.0.try_projection() else {return Err(StoreError::WorkConflict);};
         let tx=db.read_transaction()?;
         let cursor=tx.query_row("SELECT COALESCE((SELECT MAX(sequence) FROM events),0),
             COALESCE((SELECT MAX(sequence) FROM archive_messages),0)",[],|r|Ok((r.get(0)?,r.get(1)?)))?;

@@ -240,11 +240,13 @@ fn automatic_release_state(control:&StreamControl,active:Option<&RunnerCommand>,
     }
 }
 
-pub(super) fn release_manual_intent_pauses(tx:&Transaction<'_>)->Result<()> {
-    for mut control in query(tx,"WHERE state IN ('held_before_execution','session_interrupted','frozen')
+pub(super) fn release_manual_intent_pauses(tx:&Transaction<'_>,project:Option<ProjectId>)->Result<()> {
+    let scope=project.map_or_else(||"TRUE".into(),|id|format!(
+        "EXISTS(SELECT 1 FROM streams scoped WHERE scoped.id=controls.stream_id AND scoped.project_id='{id}')"));
+    for mut control in query(tx,&format!("WHERE {scope} AND state IN ('held_before_execution','session_interrupted','frozen')
         AND (EXISTS(SELECT 1 FROM stream_tickets st WHERE st.stream_id=controls.stream_id)
             OR EXISTS(SELECT 1 FROM command_agents a JOIN commands c ON c.id=a.command_id
-                WHERE c.stream_id=controls.stream_id AND a.review_of IS NOT NULL))",[])? {
+                WHERE c.stream_id=controls.stream_id AND a.review_of IS NOT NULL))"),[])? {
         let internal_stop=super::termination::active(tx,control.stream_id)?
             || control.command_id.map(|id|super::tasks::deletion_stop_requested(tx,id)).transpose()?.unwrap_or(false);
         let active=super::command_storage::select(tx,

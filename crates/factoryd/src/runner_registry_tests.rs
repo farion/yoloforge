@@ -40,7 +40,7 @@ fn stateless_presence_and_check_leases_do_not_wait_for_workflow_writers() {
         .split("pub(crate) fn local_sync_state(").next().unwrap();
     let checks=include_str!("store/project_checks.rs");
     let renewal=checks.split("fn renew_project_check(").nth(1).unwrap()
-        .split("pub(super) fn integrator_maintenance_tick(").next().unwrap();
+        .split("pub(super) fn integrator_maintenance_tick_in(").next().unwrap();
     for source in [hardware,mcp,merger,renewal] {
         assert!(source.contains(".0.observation()"));
         assert!(source.contains(".observation_transaction()"));

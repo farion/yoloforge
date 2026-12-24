@@ -36,7 +36,7 @@ pub enum StoreError {
     ReadProjectionPending,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 174;
+pub const SCHEMA_VERSION: u32 = 176;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -53,7 +53,7 @@ impl From<serde_json::Error> for StoreError {
 }
 
 #[derive(Clone)]
-pub struct Store(Arc<pg::Pool>, Arc<tokio::sync::Notify>, Arc<std::path::PathBuf>, Option<Arc<settings_values::Vault>>,
+pub struct Store(pub(crate) Arc<pg::Pool>, Arc<tokio::sync::Notify>, Arc<std::path::PathBuf>, Option<Arc<settings_values::Vault>>,
     Arc<std::sync::Mutex<read_observations::Observations>>,
     Arc<std::sync::RwLock<usage_totals::Cache>>);
 
@@ -781,6 +781,16 @@ impl Store {
             tx.execute_batch(include_str!("../postgres/174_direct_decision_work.sql"))?;
             tx.execute_batch("UPDATE factory_schema SET version=174")?;
             version=174;
+        }
+        if version == 174 {
+            tx.execute_batch(include_str!("../postgres/175_background_work.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=175")?;
+            version=175;
+        }
+        if version == 175 {
+            tx.execute_batch(include_str!("../postgres/176_event_notifications.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=176")?;
+            version=176;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         intent_state::ensure_contract(&tx)
@@ -1561,7 +1571,7 @@ fn event(tx: &Transaction<'_>, kind: &str, id: String, payload: &impl Serialize)
 }
 
 impl Store {
-    pub(crate) fn events_changed(&self) -> &tokio::sync::Notify { &self.0.work_wakeups.events }
+    pub fn events_changed(&self) -> &tokio::sync::Notify { &self.0.work_wakeups.events }
 }
 fn project_fields(name: &str, repository: &str, base_branch: &str) -> Result<()> {
     line(name, 120)?;

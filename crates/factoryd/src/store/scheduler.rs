@@ -1467,6 +1467,14 @@ impl Store {
         } else {
             db.execute("DELETE FROM live_automatic_runners WHERE runner_id=$1", [id.to_string()])?;
         }
+        if previously_ready != ready.then_some((local_source, checkpoint, server_runner, cpus, memory)) {
+            // Availability/configuration is a software event. Routine telemetry
+            // and repeated heartbeats do not wake workflow or aggregate scans.
+            db.execute("INSERT INTO background_work(kind,project_id)
+                SELECT kind,p.id FROM active_projects p CROSS JOIN
+                (VALUES('orchestration'),('desktop')) work(kind)
+                ON CONFLICT(kind,project_id) DO UPDATE SET revision=excluded.revision,ready_ms=0",[])?;
+        }
         db.commit()?;
         if previously_ready != ready.then_some((local_source, checkpoint, server_runner, cpus, memory)) {
             self.wake_scheduler();
@@ -1715,25 +1723,35 @@ impl Store {
         )
     }
     pub fn scheduler_tick(&self) -> Result<()> {
+        self.scheduler_tick_in(None)
+    }
+
+    pub(crate) fn scheduler_project_tick(&self, project:ProjectId)->Result<()> {
+        self.scheduler_tick_in(Some(project))
+    }
+
+    fn scheduler_tick_in(&self, project:Option<ProjectId>) -> Result<()> {
         // Inspect immutable Git objects outside the scheduler's write transaction.
-        let memory_inputs = super::memory::inputs(self)?;
-        let Some(mut db) = self.0.try_write()? else { return Ok(()); };
+        let memory_inputs = super::memory::inputs_in(self,project)?;
+        let Some(mut db) = self.0.try_write()? else { return Err(StoreError::WorkConflict); };
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        super::controls::release_manual_intent_pauses(&tx)?;
-        super::controller_lifecycle::retire_superseded(&tx)?;
-        super::controller_lifecycle::retire_offline(&tx, super::super::unix_ms().saturating_sub(30_000))?;
-        super::question_orchestrator::expire_checks(&tx, super::super::unix_ms())?;
-        super::manual_sessions::advance_deferred(&tx)?;
-        super::directs::advance_queued(&tx)?;
-        super::agent_handoff::advance(&tx)?;
-        super::manual_sessions::advance_recovered_implementations(&tx)?;
-        let policies=super::scheduler_policy::query(&tx,"WHERE p.enabled ORDER BY p.rowid NULLS FIRST",[])?;
+        super::controls::release_manual_intent_pauses(&tx,project)?;
+        super::controller_lifecycle::retire_superseded(&tx,project)?;
+        super::controller_lifecycle::retire_offline(&tx, super::super::unix_ms().saturating_sub(30_000),project)?;
+        super::question_orchestrator::expire_checks(&tx, super::super::unix_ms(),project)?;
+        super::manual_sessions::advance_deferred(&tx,project)?;
+        super::directs::advance_queued_in(&tx,project)?;
+        super::agent_handoff::advance(&tx,project)?;
+        super::manual_sessions::advance_recovered_implementations(&tx,project)?;
+        let policies=super::scheduler_policy::query(&tx,
+            "WHERE p.enabled AND ($1::text IS NULL OR p.project_id=$1) ORDER BY p.rowid NULLS FIRST",
+            [project.map(|id|id.to_string())])?;
         tx.commit()?;
         drop(db);
         // A project is one admission boundary, not the entire Factory. Release
         // the writer between projects and reload configuration under that lock.
         for policy in policies {
-            let Some(mut db) = self.0.try_write()? else { continue; };
+            let Some(mut db) = self.0.try_write()? else { return Err(StoreError::WorkConflict); };
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let Some(mut p) = super::scheduler_policy::load(&tx,policy.project_id)? else { continue; };
             let since = super::super::unix_ms().saturating_sub(30_000);

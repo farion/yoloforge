@@ -14,21 +14,21 @@ pub(super) fn track(tx:&Transaction<'_>,id:CommandId,child:&str,mid:&str,sequenc
     Ok(())
 }
 
-pub(super) fn save(tx:&Transaction<'_>,id:CommandId,child:&str,mid:&str,native:u64,after:bool,captured:bool)->Result<()> {
+pub(super) fn save(tx:&Transaction<'_>,id:CommandId,child:&str,mid:&str,native:u64,after:bool,captured:bool)->Result<bool> {
     let (root,ordinal)=root(tx,id)?;
     if position(ordinal,native,after).is_none() {return Err(StoreError::Invalid("Native conversation position exceeds range"));}
     let previous:Option<(u64,bool,bool)>=tx.query_row("SELECT native_position,after_native,captured_order
         FROM archive_conversation_order WHERE root_id=$1 AND child_id=$2 AND message_id=$3",
         params![root,child,mid],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
     if let Some(previous)=previous {
-        if previous==(native,after,captured) || !previous.2 && captured {return Ok(());}
+        if previous==(native,after,captured) || !previous.2 && captured {return Ok(false);}
         if !previous.2 && !captured && !previous.1 {
             return Err(StoreError::Invalid("Native conversation sequence changed for an existing message"));
         }
     }
     // A native key supersedes an old complete local capture, never vice versa.
     // Unchanged observations allocate no revision/cursor and no duplicate data.
-    tx.execute("INSERT INTO archive_conversation_order(root_id,child_id,message_id,native_position,after_native,captured_order,changed_sequence)
+    let written=tx.execute("INSERT INTO archive_conversation_order(root_id,child_id,message_id,native_position,after_native,captured_order,changed_sequence)
         VALUES($1,$2,$3,$4,$5,$6,nextval(pg_get_serial_sequence('archive_messages','sequence')))
         ON CONFLICT(root_id,child_id,message_id) DO UPDATE SET native_position=excluded.native_position,
             after_native=excluded.after_native,captured_order=excluded.captured_order,changed_sequence=excluded.changed_sequence
@@ -36,7 +36,7 @@ pub(super) fn save(tx:&Transaction<'_>,id:CommandId,child:&str,mid:&str,native:u
           AND (archive_conversation_order.native_position,archive_conversation_order.after_native,archive_conversation_order.captured_order)
               IS DISTINCT FROM (excluded.native_position,excluded.after_native,excluded.captured_order)",
         params![root,child,mid,native,after,captured])?;
-    Ok(())
+    Ok(written>0)
 }
 
 /// Factory notices belong after their own native turn, not after whichever
@@ -63,14 +63,14 @@ pub(super) fn publications(tx:&Transaction<'_>,root_id:&str)->Result<()> {
     Ok(())
 }
 /// Remove the private transport envelope before native-content fingerprinting.
-pub(super) fn capture(tx:&Transaction<'_>,id:CommandId,child:&str,message:&mut serde_json::Value)->Result<()> {
+pub(super) fn capture(tx:&Transaction<'_>,id:CommandId,child:&str,message:&mut serde_json::Value)->Result<bool> {
     let mid=message["id"].as_str().ok_or(StoreError::Invalid("Missing native identity"))?.to_owned();
     if let Some(native)=factory_core::conversation_order::unwrap(message).map_err(StoreError::Invalid)? {
-        save(tx,id,child,&mid,native,false,false)?;
+        return save(tx,id,child,&mid,native,false,false);
     }
     // Legacy outboxes may lack a source key. Keep their stable archive identity;
     // never schedule reconstruction of a source that may no longer exist.
-    Ok(())
+    Ok(false)
 }
 
 /// Header-only native order. No bodies, clocks, network I/O or live projection.

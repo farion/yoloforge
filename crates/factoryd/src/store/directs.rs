@@ -623,7 +623,13 @@ const RECONCILE_SCOPE: &str = "EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=
 
 /// Retry admission on the scheduler as well as on completion. Pauses and
 /// temporarily unavailable integrations must not discard an accepted prompt.
+#[cfg(test)]
 pub(super) fn advance_queued(tx: &Transaction<'_>) -> Result<()> {
+    advance_queued_in(tx,None)
+}
+
+pub(super) fn advance_queued_in(tx:&Transaction<'_>,project:Option<ProjectId>)->Result<()> {
+    let scope=crate::background::project_scope(project,"s.project_id");
     // Repair historical/live projections even when no new prompt is waiting.
     // Never infer completion from an excerpt, elapsed time or attention metadata.
     let stale = super::command_storage::select(tx,
@@ -631,7 +637,7 @@ pub(super) fn advance_queued(tx: &Transaction<'_>) -> Result<()> {
          JOIN streams s ON s.id=c.stream_id
          LEFT JOIN command_results r ON r.command_id=c.id AND r.kind='agent'
          LEFT JOIN command_progress progress ON progress.command_id=c.id
-            WHERE ({RECONCILE_SCOPE})
+            WHERE {scope} AND ({RECONCILE_SCOPE})
                AND ((c.state IN ('succeeded','failed') AND s.status IN ('queued','running','waiting_input'))
                    OR (c.state='accepted' AND r.agent_phase IN ('succeeded','failed'))
                    OR (c.state IN ('succeeded','failed') AND r.agent_phase IN ('succeeded','failed')
@@ -644,14 +650,15 @@ pub(super) fn advance_queued(tx: &Transaction<'_>) -> Result<()> {
         reconcile_command(tx, &mut command)?;
         reconcile_terminal_stream(tx, &command)?;
     }
-    let mut statement = tx.prepare("SELECT d.id FROM directs d JOIN commands c ON c.id=d.current_command_id
+    let scope=crate::background::project_scope(project,"d.project_id");
+    let mut statement = tx.prepare(&format!("SELECT d.id FROM directs d JOIN commands c ON c.id=d.current_command_id
         JOIN active_projects p ON p.id=d.project_id
-        WHERE NOT d.deleted AND NOT d.release_agent AND d.state!='archived' AND NOT p.paused AND c.state IN ('succeeded','failed')
+        WHERE {scope} AND NOT d.deleted AND NOT d.release_agent AND d.state!='archived' AND NOT p.paused AND c.state IN ('succeeded','failed')
         AND (EXISTS(SELECT 1 FROM session_prompt_queue q WHERE q.deferred_direct_id=d.id)
             OR (((c.kind='prepare_workspace' AND (c.state='succeeded'
                     OR (d.release_agent AND d.root_command_id IS NULL AND c.runner_id=$1)))
                 OR (d.release_agent AND d.root_command_id IS NULL AND c.kind='run_agent' AND c.state='failed')) AND EXISTS
-                 (SELECT 1 FROM direct_pending_turns t WHERE t.direct_id=d.id)))")?;
+                 (SELECT 1 FROM direct_pending_turns t WHERE t.direct_id=d.id)))"))?;
     let ids = statement.query_map([FACTORY_EXECUTOR_ID], |r| r.get::<_, String>(0))?.collect::<pg::Result<Vec<_>>>()?;
     for id in ids {
         let mut direct = load(tx, id.parse().map_err(|_| StoreError::Internal)?)?;

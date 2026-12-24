@@ -104,12 +104,14 @@ pub(super) fn can_check_form(tx: &Connection, target: &RunnerCommand, payload: &
         && !interview_requested(tx, target)?)
 }
 
-pub(super) fn expire_checks(tx: &Transaction<'_>, now: u64) -> Result<()> {
+pub(super) fn expire_checks(tx: &Transaction<'_>, now: u64,project:Option<ProjectId>) -> Result<()> {
+    let scope=project.map_or_else(||"TRUE".into(),|id|format!(
+        "EXISTS(SELECT 1 FROM commands scoped JOIN streams s ON s.id=scoped.stream_id WHERE scoped.id=q.command_id AND s.project_id='{id}')"));
     let rows = super::structured_storage::query_questions(
         tx,
         &format!(
             "SELECT {} FROM questions q JOIN events e ON e.kind='question.created' AND e.aggregate_id=q.id
-             WHERE q.state='pending' AND q.orchestration_note=$1 AND e.created_unix_ms<=$2",
+             WHERE {scope} AND q.state='pending' AND q.orchestration_note=$1 AND e.created_unix_ms<=$2",
             super::structured_storage::QUESTION_HEADER_COLS,
         ),
         params![QUESTION_AUTOMATION_PENDING, now.saturating_sub(120_000)],

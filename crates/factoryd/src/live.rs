@@ -109,8 +109,24 @@ async fn stream_response(
                 .ok()?;
                 feed.pending = page.events.into();
                 if feed.pending.is_empty() {
-                    // Standalone events and shutdown still get a bounded reconciliation.
-                    let _ = tokio::time::timeout(Duration::from_millis(250), changed).await;
+                    // Committed events (including standalone journal writes) and
+                    // reconnects wake this stream through PostgreSQL NOTIFY.
+                    // Only the transport-presence lease needs a timer; renewing
+                    // it must not query event history or device authorization.
+                    tokio::pin!(changed);
+                    loop {
+                        if feed.app.stopping.load(std::sync::atomic::Ordering::Relaxed) {
+                            return None;
+                        }
+                        tokio::select! {
+                            _=&mut changed=>break,
+                            _=tokio::time::sleep(Duration::from_secs(10))=>{
+                                if let Some(desktop)=feed.desktop {
+                                    feed.app.store.sync_desktop_connected(desktop);
+                                }
+                            },
+                        }
+                    }
                 }
             }
         },

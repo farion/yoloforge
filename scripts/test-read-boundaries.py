@@ -74,7 +74,8 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("c.state IN ('pending','accepted')", capacity)
         self.assertIn("FROM candidates candidate JOIN streams", capacity)
         self.assertIn("UNION SELECT stream_id FROM reservations", capacity)
-        worker = function(path, "scheduler_tick")
+        self.assertIn("scheduler_tick_in(None)", function(path, "scheduler_tick"))
+        worker = function(path, "scheduler_tick_in")
         before, projects = worker.split("for policy in policies", 1)
         self.assertIn("tx.commit()", before)
         self.assertIn("try_write()", projects)
@@ -118,7 +119,8 @@ class ReadBoundaries(unittest.TestCase):
 
     def test_deletion_discovery_and_payload_work_never_own_the_workflow_writer(self):
         path = "crates/factoryd/src/store/input_purges.rs"
-        worker = function(path, "advance_input_purges_step")
+        self.assertIn("advance_input_purges_in(None)", function(path, "advance_input_purges_step"))
+        worker = function(path, "advance_input_purges_in")
         planned, apply = worker.split("self.0.try_write()", 1)
         self.assertIn("self.0.try_projection()", planned)
         self.assertIn("db.read_transaction()", planned)
@@ -324,9 +326,10 @@ class ReadBoundaries(unittest.TestCase):
 
     def test_project_sync_worker_is_exclusively_event_driven(self):
         main = source("crates/factoryd/src/main.rs")
-        worker = main.split("let observation_worker = {", 1)[1].split("let scheduler_wakeup", 1)[0]
+        worker = main.split("let observation_worker = {", 1)[1].split("let decision_worker", 1)[0]
         self.assertIn("initialize_sync_work()", worker)
-        self.assertIn("next_sync_work().await", worker)
+        self.assertIn("projects=store.next_sync_work()=>projects", worker)
+        self.assertIn("_=wakeup.notified()=>continue", worker)
         for periodic in ("interval(", "sleep(", ".tick()", "timeout("):
             self.assertNotIn(periodic, worker)
         for operation in ("refresh_project_sync_step(project)", "refresh_read_observations(project)",
@@ -386,7 +389,24 @@ class ReadBoundaries(unittest.TestCase):
     def test_release_gets_do_not_expire(self):
         for name in ("overview", "detail"):
             self.assertNotIn("expire_releases", function("crates/factoryd/src/releases.rs", name))
-        self.assertIn("Stage::Releases => store.expire_releases()", source("crates/factoryd/src/main.rs"))
+        worker = source("crates/factoryd/src/background.rs")
+        self.assertIn("Stage::Releases=>self.expire_project_releases(item.project)", worker)
+        self.assertIn('background::run(store.clone(),"orchestration"', source("crates/factoryd/src/main.rs"))
+
+    def test_idle_event_stream_renews_only_transport_presence_without_sql_polling(self):
+        body = function("crates/factoryd/src/live.rs", "stream_response")
+        idle = body.split("if feed.pending.is_empty()", 1)[1]
+        self.assertIn("_=&mut changed=>break", idle)
+        self.assertIn("sync_desktop_connected(desktop)", idle)
+        for forbidden in ("principal.active(", "event_headers(", "store.events(", "spawn_blocking", "timeout("):
+            self.assertNotIn(forbidden, idle)
+        notifications = source("crates/factoryd/src/database/background_notifications.rs")
+        self.assertIn("LISTEN factory_events", notifications)
+        self.assertIn('notification.channel()=="factory_events"', notifications)
+        migration = source("crates/factoryd/postgres/176_event_notifications.sql")
+        self.assertIn("AFTER INSERT ON events", migration)
+        self.assertIn("pg_notify('factory_events',TG_TABLE_SCHEMA)", migration)
+        self.assertNotIn("NEW.kind", migration, "Standalone and projection events must also wake subscribers")
 
     def test_navigation_does_not_load_native_layouts_per_chat(self):
         body = function("crates/factoryd/src/store/directs.rs", "completed_decisions")
@@ -706,7 +726,10 @@ class ReadBoundaries(unittest.TestCase):
         for forbidden in ["observed_token_totals(", "execution_totals(", "refresh_token_totals("]:
             self.assertNotIn(forbidden, reads)
         worker = source("crates/factoryd/src/main.rs")
-        self.assertIn("spawn_blocking(move ||store.refresh_token_totals())", worker)
+        self.assertIn('background::run(store,"tokens",stopping)', worker)
+        consumer = source("crates/factoryd/src/background.rs")
+        self.assertIn('"tokens"=>{self.refresh_token_totals()?;}', consumer)
+        self.assertIn("tokio::task::spawn_blocking(move ||", consumer)
         projection = function("crates/factoryd/src/store/usage_totals.rs", "refresh_token_totals")
         self.assertIn("cursor==Some(cursor)", projection)
         self.assertIn("SELECT DISTINCT ON (m.command_id,m.message_id)", projection)

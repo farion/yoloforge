@@ -7,12 +7,14 @@ struct Runtime {
     schema: String,
     setup: String,
     work_wakeups: Arc<crate::work_wakeup::Wakeups>,
+    stopping: Arc<std::sync::atomic::AtomicBool>,
     // Outlives every pooled connection and runtime-schema cleanup.
     _embedded: Option<Arc<super::embedded::Server>>,
 }
 
 impl Drop for Runtime {
     fn drop(&mut self) {
+        self.stopping.store(true, std::sync::atomic::Ordering::Release);
         // All leases/managers have gone away. Never touch another instance's schema.
         if let Ok(connection) = Connection::connect(self.url.clone()) {
             let _ = connection.execute_batch(&format!("DROP SCHEMA {} CASCADE", self.schema));
@@ -129,10 +131,13 @@ impl Pool {
             schema,
             setup,
             work_wakeups: Default::default(),
+            stopping: Default::default(),
             _embedded: connection.embedded.clone(),
         });
         connection.execute_batch(&runtime.setup)?;
         connection.execute_batch(include_str!("../../postgres/runtime.sql"))?;
+        super::background_notifications::start(runtime.url.clone(),durable,runtime.setup.clone(),
+            runtime.work_wakeups.clone(),runtime.stopping.clone())?;
         drop(connection);
         let build = |capacity, read_only| {
             r2d2::Pool::builder()

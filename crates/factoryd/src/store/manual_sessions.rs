@@ -210,14 +210,15 @@ pub(super) fn idle(tx: &Connection, cmd: &RunnerCommand) -> Result<bool> {
 
 /// A follow-up is part of automatic implementation. Once its turn and snapshot
 /// have settled, release the scheduling fence without a user handoff.
-pub(super) fn advance_recovered_implementations(tx: &Transaction<'_>) -> Result<()> {
-    let roots=tx.prepare("SELECT m.root_id FROM manual_sessions m
+pub(super) fn advance_recovered_implementations(tx: &Transaction<'_>,project:Option<ProjectId>) -> Result<()> {
+    let scope=crate::background::project_scope(project,"t.project_id");
+    let roots=tx.prepare(&format!("SELECT m.root_id FROM manual_sessions m
         JOIN tickets t ON t.id=m.ticket_id
         JOIN active_projects p ON p.id=t.project_id
         JOIN commands c ON c.id=t.execution_command AND c.stream_id=m.stream_id
         JOIN command_agents a ON a.command_id=c.id
         JOIN archive_status ar ON ar.command_id=c.id
-        WHERE m.held=1 AND m.review_source IS NULL
+        WHERE {scope} AND m.held=1 AND m.review_source IS NULL
           AND (factory_intent_lifecycle(t.status)='in_progress'
                OR (factory_intent_lifecycle(t.status)='validating'
                    AND EXISTS(SELECT 1 FROM events e WHERE e.aggregate_id=c.id AND e.kind='validation.snapshot_recovered')))
@@ -228,7 +229,7 @@ pub(super) fn advance_recovered_implementations(tx: &Transaction<'_>) -> Result<
           AND NOT EXISTS(SELECT 1 FROM controls k WHERE k.stream_id=m.stream_id AND k.state!='released')
           AND NOT EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','answer_queued','rejected'))
           AND NOT EXISTS(SELECT 1 FROM session_closures sc WHERE sc.root_command_id=m.root_id)
-         ORDER BY c.rowid,c.id LIMIT 25")?
+         ORDER BY c.rowid,c.id LIMIT 25"))?
          .query_map([],|r|r.get::<_,String>(0))?
         .collect::<pg::Result<Vec<_>>>()?;
     for root in roots {
@@ -320,12 +321,14 @@ fn assign_turn(tx: &Transaction<'_>, command: &RunnerCommand, ticket: &mut Ticke
     event(tx, "session.manual_prompt", root.to_string(), &command.id)
 }
 
-pub(super) fn advance_deferred(tx: &Transaction<'_>) -> Result<()> {
+pub(super) fn advance_deferred(tx: &Transaction<'_>,project:Option<ProjectId>) -> Result<()> {
     // Until the predecessor is settled, keep it as the Intent's execution.
     // Its questions, pause and cancellation must still target that execution.
     let rows = super::workflow_storage::query_deferred_turns(
         tx,
-        "SELECT root_id FROM deferred_manual_turns WHERE state='pending' ORDER BY rowid NULLS FIRST,root_id",
+        &format!("SELECT root_id FROM deferred_manual_turns WHERE {} AND state='pending' ORDER BY rowid NULLS FIRST,root_id",
+            project.map_or_else(||"TRUE".into(),|id|format!("EXISTS(SELECT 1 FROM commands scoped JOIN streams s ON s.id=scoped.stream_id
+                WHERE scoped.id=deferred_manual_turns.root_id AND s.project_id='{id}')"))),
         [],
         true,
     )?;

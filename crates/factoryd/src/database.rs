@@ -239,6 +239,7 @@ arrays!(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
 
 type Job = Box<dyn FnOnce(&mut Client) + Send>;
 mod statement_cache;
+mod background_notifications;
 pub struct Connection {
     // Startup migration readers use the old layout until schema 145 commits.
     // Pooled runtime connections always see the normalized historical layout.

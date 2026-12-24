@@ -62,7 +62,7 @@ impl Store {
             WHERE command_id=$1 AND session_id=$2",params![id.to_string(),body.session_id],|r|r.get(0))?;
         if parent!=body.parent_session_id {return Err(StoreError::WorkConflict);}
         tx.execute("UPDATE statistics_native_sessions SET observed_ms=GREATEST(observed_ms,$2),active_ms=GREATEST(active_ms,$4)
-            WHERE session_id=$1 AND command_id=$3",
+            WHERE session_id=$1 AND command_id=$3 AND (observed_ms<$2 OR active_ms<$4)",
             params![body.session_id,body.observed_unix_ms,id.to_string(),body.active_unix_ms])?;
         let mut messages=std::collections::BTreeSet::new();
         for event in &body.events {
@@ -136,6 +136,7 @@ impl Store {
             }
             if event.tool_id.is_some() {if let Some(message)=&event.message_id {messages.insert(message);}}
         }
+        let mut summaries_changed=false;
         for summary in &body.summaries {
             if !path_valid(&summary.path)||!fingerprint_valid(&summary.before_hash)||!fingerprint_valid(&summary.after_hash)
                 || summary.added>i64::MAX as u64||summary.removed>i64::MAX as u64
@@ -152,15 +153,24 @@ impl Store {
                 if saved.as_ref().is_some_and(|saved|saved.revision==summary.revision&&saved!=summary) {
                     return Err(StoreError::Invalid("Local file summary changed at the same revision"));
                 }
-                tx.execute("INSERT INTO statistics_local_file_summaries VALUES($1,$2,$3,$4,$5::numeric,$6,$7,$8,$9,$10)
+                let updated=tx.execute("INSERT INTO statistics_local_file_summaries VALUES($1,$2,$3,$4,$5::numeric,$6,$7,$8,$9,$10)
                     ON CONFLICT(scope_kind,scope_id,runner_id,path) DO UPDATE SET revision=excluded.revision,
                     before_hash=excluded.before_hash,after_hash=excluded.after_hash,\"binary\"=excluded.\"binary\",
                     added=excluded.added,removed=excluded.removed WHERE statistics_local_file_summaries.revision<excluded.revision",
                     params![scope.0,scope.1,runner.to_string(),summary.path,summary.revision.to_string(),
                         summary.before_hash,summary.after_hash,summary.binary,summary.added,summary.removed])?;
-                tx.execute("INSERT INTO statistics_file_work VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
-                    params![scope.0,scope.1,summary.path])?;
+                if updated>0 {
+                    summaries_changed=true;
+                    tx.execute("INSERT INTO statistics_file_work VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+                        params![scope.0,scope.1,summary.path])?;
+                }
             }
+        }
+        if summaries_changed {
+            // A summary-only report can retain its observation clock. Use the
+            // existing command outbox event even when no native fact was added.
+            tx.execute("INSERT INTO statistics_work(kind,source) VALUES('command',$1)
+                ON CONFLICT(kind,source) DO UPDATE SET revision=excluded.revision",[id.to_string()])?;
         }
         for message in messages {
             // Only the latest archive owner of this exact native message can
@@ -223,7 +233,8 @@ pub(super) fn file(tx:&Transaction<'_>,event:u64,position:usize)->Result<FileObs
         complete,reported_delta:None,reported_binary:false})
 }
 
-pub(super) fn consume(tx:&Transaction<'_>,changed:&mut std::collections::BTreeSet<(String,String)>)->Result<()> {
+pub(super) fn consume(tx:&Transaction<'_>,changed:&mut std::collections::BTreeSet<(String,String)>,dirty_commands:&[String])->Result<()> {
+    let mut changed_sessions=std::collections::BTreeSet::new();
     let after:u64=tx.query_row("SELECT native_after FROM statistics_projection WHERE singleton",[],|r|r.get(0))?;
     let events=tx.prepare("SELECT id,session_id,sequence,at_ms,kind,missing_files,tool_id,origin,wait_id,file_order,message_id,command_id,part FROM statistics_native_events
         WHERE id>$1 OR id IN (SELECT event_id FROM statistics_native_replay) ORDER BY id LIMIT 64")?
@@ -232,6 +243,7 @@ pub(super) fn consume(tx:&Transaction<'_>,changed:&mut std::collections::BTreeSe
             file_order:r.get(9)?,message_id:r.get(10)?,files:vec![],
         },r.get::<_,String>(11)?,r.get::<_,u64>(12)?)))?.collect::<pg::Result<Vec<_>>>()?;
     for (id,session,event,owner,part) in events {
+        changed_sessions.insert(session.clone());
         let commands=tx.prepare("SELECT command_id,parent_session_id FROM statistics_native_sessions
             WHERE session_id=$1 AND command_id=$2")?
             .query_map(params![session,owner],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?)))?
@@ -304,11 +316,12 @@ pub(super) fn consume(tx:&Transaction<'_>,changed:&mut std::collections::BTreeSe
         tx.execute("DELETE FROM statistics_native_replay WHERE event_id=$1",[id])?;
     }
     let active=tx.prepare("SELECT a.session_id,a.kind,a.since_ms,a.command_id,a.observed_through FROM statistics_native_activity a
-        WHERE (a.kind IS NOT NULL OR EXISTS(SELECT 1 FROM statistics_sources s WHERE s.source='native/open/'||a.session_id))
+        WHERE (a.session_id=ANY($1::text[]) OR a.command_id=ANY($2::text[]))
+          AND (a.kind IS NOT NULL OR EXISTS(SELECT 1 FROM statistics_sources s WHERE s.source='native/open/'||a.session_id))
           AND NOT EXISTS(SELECT 1 FROM statistics_native_events e WHERE e.session_id=a.session_id
               AND e.sequence>a.sequence)
-        ORDER BY a.sampled_ms,a.session_id LIMIT 32")?
-        .query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,u64>(2)?,
+         ORDER BY a.sampled_ms,a.session_id")?
+        .query_map(params![changed_sessions.into_iter().collect::<Vec<_>>(),dirty_commands.to_vec()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,u64>(2)?,
             r.get::<_,String>(3)?,r.get::<_,u64>(4)?)))?
         .collect::<pg::Result<Vec<_>>>()?;
     let now=super::super::unix_ms();
@@ -326,7 +339,7 @@ pub(super) fn consume(tx:&Transaction<'_>,changed:&mut std::collections::BTreeSe
             }
         }
         tx.execute("UPDATE statistics_native_activity SET sampled_ms=$2,observed_through=GREATEST(observed_through,$3)
-            WHERE session_id=$1",params![session,now,through])?;
+            WHERE session_id=$1 AND observed_through<$3",params![session,now,through])?;
     }
     Ok(())
 }

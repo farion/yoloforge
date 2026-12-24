@@ -42,11 +42,12 @@ pub(super) struct Input {
     details: String,
 }
 
-pub(super) fn inputs(store: &Store) -> Result<std::collections::BTreeMap<ProjectId, Input>> {
+pub(super) fn inputs_in(store:&Store,project:Option<ProjectId>)->Result<std::collections::BTreeMap<ProjectId,Input>> {
     let rows = {
         let db = store.0.read().map_err(|_| StoreError::Internal)?;
         let confirmed = super::project_integrations::FACTORY_INTEGRATED_SQL;
         let source_allowed=super::agent_policy::postprocessing_sql("COALESCE(origin.merge_source,c.id)");
+        let scope=crate::background::project_scope(project,"p.id");
         let mut stmt = db.prepare(&format!("SELECT p.id,i.command_id,i.base_oid,i.result_oid
             FROM active_projects p JOIN scheduler_policies policy ON policy.project_id=p.id AND policy.enabled
             JOIN LATERAL (SELECT i.command_id,i.base_oid,i.result_oid FROM project_integrations i
@@ -60,7 +61,7 @@ pub(super) fn inputs(store: &Store) -> Result<std::collections::BTreeMap<Project
                          JOIN command_agents recorded ON recorded.command_id=e.source_command_id
                          WHERE COALESCE(recorded.merge_source,recorded.command_id)=COALESCE(origin.merge_source,origin.command_id))
                 ORDER BY i.sequence LIMIT 1) i ON true
-            WHERE NOT p.paused AND p.base_branch='main'
+            WHERE {scope} AND NOT p.paused AND p.base_branch='main'
                 AND NOT EXISTS(SELECT 1 FROM memory_evaluations e JOIN commands c ON c.id=e.command_id
                     JOIN streams s ON s.id=c.stream_id WHERE s.project_id=p.id AND e.outcome='pending')
             ORDER BY p.id LIMIT 4"))?;

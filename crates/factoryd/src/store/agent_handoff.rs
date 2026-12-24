@@ -95,9 +95,11 @@ pub(super) fn supersede_for_native_input(tx: &Transaction<'_>, root: CommandId) 
     Ok(())
 }
 
-pub(super) fn advance(tx: &Transaction<'_>) -> Result<()> {
-    resume_recovered_snapshots(tx)?;
-    let rows = tx.prepare("SELECT root_id,review_source FROM manual_sessions WHERE held=1 AND review_source IS NOT NULL")?
+pub(super) fn advance(tx: &Transaction<'_>,project:Option<ProjectId>) -> Result<()> {
+    resume_recovered_snapshots(tx,project)?;
+    let scope=project.map_or_else(||"TRUE".into(),|id|format!(
+        "EXISTS(SELECT 1 FROM tickets scoped WHERE scoped.id=manual_sessions.ticket_id AND scoped.project_id='{id}')"));
+    let rows = tx.prepare(&format!("SELECT root_id,review_source FROM manual_sessions WHERE {scope} AND held=1 AND review_source IS NOT NULL"))?
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
         .collect::<pg::Result<Vec<_>>>()?;
     for (root, source) in rows {
@@ -182,14 +184,15 @@ fn handoff_answered(tx: &Transaction<'_>, command: CommandId) -> Result<bool> {
 // Recovery later queues Review; restore the original acknowledged handoff so the
 // normal archive/control checks can release that ownership before publication.
 // This also repairs snapshots recovered before this fix was installed.
-fn resume_recovered_snapshots(tx: &Transaction<'_>) -> Result<()> {
-    let roots = tx.prepare("SELECT m.root_id FROM manual_sessions m
+fn resume_recovered_snapshots(tx: &Transaction<'_>,project:Option<ProjectId>) -> Result<()> {
+    let scope=crate::background::project_scope(project,"t.project_id");
+    let roots = tx.prepare(&format!("SELECT m.root_id FROM manual_sessions m
         JOIN tickets t ON t.id=m.ticket_id
         JOIN commands c ON c.id=t.execution_command AND c.stream_id=m.stream_id
-        WHERE m.held=1 AND m.review_source IS NULL
+        WHERE {scope} AND m.held=1 AND m.review_source IS NULL
           AND factory_intent_lifecycle(t.status)='validating' AND c.state='succeeded'
           AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
-          AND EXISTS(SELECT 1 FROM events e WHERE e.aggregate_id=c.id AND e.kind='validation.snapshot_recovered')")?
+          AND EXISTS(SELECT 1 FROM events e WHERE e.aggregate_id=c.id AND e.kind='validation.snapshot_recovered')"))?
         .query_map([], |r| r.get::<_, String>(0))?.collect::<pg::Result<Vec<_>>>()?;
     for root in roots {
         let root = root.parse().map_err(|_| StoreError::Internal)?;

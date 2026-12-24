@@ -3,7 +3,7 @@ use super::super::*;
 
 impl Store {
     pub fn refresh_direct_decisions(&self) -> Result<usize> {
-        let Some(mut db)=self.0.try_projection() else {return Ok(0);};
+        let Some(mut db)=self.0.try_projection() else {return Err(StoreError::WorkConflict);};
         {
             let tx=db.projection_transaction()?;
             let ready:bool=tx.query_row("SELECT ready FROM direct_decision_bootstrap",[],|row|row.get(0))?;
@@ -29,7 +29,7 @@ impl Store {
         tx.commit()?;
         // The expensive source query has ended. A busy workflow writer yields
         // without acknowledging work; a changed source revision rejects the plan.
-        let Some(mut writer)=self.0.try_write().map_err(|_|StoreError::Internal)? else {return Ok(0);};
+        let Some(mut writer)=self.0.try_write().map_err(|_|StoreError::Internal)? else {return Err(StoreError::WorkConflict);};
         let tx=writer.transaction()?;
         let mut applied=0;
         for (id,revision) in work {

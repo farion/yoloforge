@@ -464,9 +464,17 @@ impl Store {
     }
 
     pub fn expire_releases(&self) -> Result<()> {
+        self.expire_releases_in(None)
+    }
+
+    pub(crate) fn expire_project_releases(&self,project:ProjectId)->Result<()> {
+        self.expire_releases_in(Some(project))
+    }
+
+    fn expire_releases_in(&self,project:Option<ProjectId>)->Result<()> {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let changed = fail_active(&tx, Some(crate::unix_ms()))?;
+        let changed = fail_active_in(&tx, Some(crate::unix_ms()),project)?;
         tx.commit()?;
         if changed {
             self.wake_scheduler();
@@ -487,9 +495,14 @@ pub(crate) enum GithubClaim {
 }
 
 pub(super) fn fail_active(tx: &Transaction<'_>, expired_at: Option<u64>) -> Result<bool> {
+    fail_active_in(tx,expired_at,None)
+}
+
+fn fail_active_in(tx:&Transaction<'_>,expired_at:Option<u64>,project:Option<ProjectId>)->Result<bool> {
     let rows = super::catalog_storage::query_releases(
         tx,
-        "WHERE active=1 AND ($1::bigint IS NULL OR lease_until<=$1)",
+        &format!("WHERE {} AND active=1 AND ($1::bigint IS NULL OR lease_until<=$1)",
+            crate::background::project_scope(project,"project_id")),
         [expired_at],
     )?;
     let changed = !rows.is_empty();

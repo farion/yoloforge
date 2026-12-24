@@ -763,7 +763,8 @@ impl Store {
     }
 }
 
-pub(super) fn aggregate_observations(db: &Connection, online: &[String])
+pub(super) fn aggregate_observations(db: &Connection, online: &[String],
+    changed:&BTreeSet<ProjectId>,previous:Option<&super::desktop_observations::Aggregates>)
     -> Result<super::desktop_observations::Aggregates> {
     let mut result=super::desktop_observations::Aggregates::default();
     let mut statement=db.prepare(&project_picker_sql())?;
@@ -780,8 +781,18 @@ pub(super) fn aggregate_observations(db: &Connection, online: &[String])
         let (overview_attention,overview_waiting_acceptance)=overview_attention_from_rank(rank);
         let entry=ProjectPickerEntry {has_logo,overview_attention,overview_waiting_acceptance,
             overview_wait_yellow_at_ms:deadline,..Default::default()};
-        let counts=intent_counts(db,project)?;
-        let navigation=navigation_counts(db,&counts,Some(project),Some(&entry),online)?;
+        let cached=previous.filter(|_|!changed.contains(&project))
+            .and_then(|previous|Some((previous.counts.get(&project)?,previous.navigation.get(&project)?)));
+        let (counts,mut navigation)=if let Some((counts,navigation))=cached {
+            (counts.clone(),navigation.clone())
+        } else {
+            let counts=intent_counts(db,project)?;
+            let navigation=navigation_counts(db,&counts,Some(project),Some(&entry),online)?;
+            (counts,navigation)
+        };
+        navigation.overview_attention=entry.overview_attention;
+        navigation.overview_waiting_acceptance=entry.overview_waiting_acceptance;
+        navigation.overview_wait_yellow_at_ms=entry.overview_wait_yellow_at_ms;
         result.navigation.insert(project,navigation);
         result.counts.insert(project,counts);
         result.picker.insert(project,entry);

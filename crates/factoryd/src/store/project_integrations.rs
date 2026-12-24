@@ -568,10 +568,20 @@ impl Store {
     }
 
     pub fn integration_tick(&self) -> Result<()> {
-        self.finish_proposals()?;
+        self.integration_tick_in(None)
+    }
+
+    pub(crate) fn integration_project_tick(&self,project:ProjectId)->Result<()> {
+        self.integration_tick_in(Some(project))
+    }
+
+    fn integration_tick_in(&self,project:Option<ProjectId>)->Result<()> {
+        self.finish_proposals(project)?;
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let now = super::super::unix_ms();
-        let rows = db.prepare(READY_INTEGRATIONS)?.query_map([now], |r| Ok((r.get::<_, String>(0)?,r.get::<_, u64>(1)?)))?
+        let query=READY_INTEGRATIONS.replace("WHERE i.status='queued'",
+            &format!("WHERE {} AND i.status='queued'",crate::background::project_scope(project,"i.project_id")));
+        let rows = db.prepare(&query)?.query_map([now], |r| Ok((r.get::<_, String>(0)?,r.get::<_, u64>(1)?)))?
             .collect::<pg::Result<Vec<_>>>()?;
         drop(db);
         for (project, sequence) in rows {
@@ -591,12 +601,12 @@ impl Store {
                 db.commit()?;
             }
         }
-        self.integrator_maintenance_tick()?;
-        self.personal_merger_tick()?;
+        self.integrator_maintenance_tick_in(project)?;
+        self.personal_merger_tick(project)?;
         Ok(())
     }
 
-    fn finish_proposals(&self) -> Result<()> {
+    fn finish_proposals(&self,project:Option<ProjectId>) -> Result<()> {
         let rows={
             let db=self.0.read().map_err(|_|StoreError::Internal)?;
             // Waiting/failed validations own no queue slot. Missing/interrupted
@@ -605,10 +615,11 @@ impl Store {
                 .replace("$1","i.sequence").replace("$2","i.resolution_oid");
             let needs_validation=super::project_checks::CANDIDATE_NEEDS_VALIDATION
                 .replace("$1","i.sequence").replace("$2","i.resolution_oid");
+            let scope=crate::background::project_scope(project,"i.project_id");
             let rows=db.prepare(&format!("SELECT i.project_id,i.sequence,i.base_oid,i.resolution_oid
                 FROM project_integrations i JOIN active_projects p ON p.id=i.project_id
                 JOIN project_sync s ON s.project_id=i.project_id
-                WHERE i.status='proposed' AND NOT p.paused
+                WHERE {scope} AND i.status='proposed' AND NOT p.paused
                 AND i.retry_after_ms<=$1
                 AND s.head IS NOT NULL AND (i.base_oid IS DISTINCT FROM s.head OR ({validated}) OR ({needs_validation}))
                 AND NOT EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=i.project_id)
@@ -742,17 +753,18 @@ impl Store {
         Ok(row)
     }
 
-    fn personal_merger_tick(&self) -> Result<()> {
+    fn personal_merger_tick(&self,project:Option<ProjectId>) -> Result<()> {
         let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
         let db = connection.transaction()?;
-        super::project_checks::recover_lease_interruptions(&db)?;
+        super::project_checks::recover_lease_interruptions(&db,project)?;
         let now = super::super::unix_ms();
+        let scope=crate::background::project_scope(project,"i.project_id");
         // A failed check is not a Git conflict. Keep its exact candidate,
         // failure and log; repair it below while retaining status='proposed'.
         // Restore legacy validation-derived conflicts only if no agent owns
         // them and no later Git conflict/script-merge superseded the failure.
-        let restored=db.prepare("UPDATE project_integrations i SET status='proposed'
-            WHERE i.status='conflict' AND i.merger_command IS NULL AND i.resolution_oid IS NOT NULL
+        let restored=db.prepare(&format!("UPDATE project_integrations i SET status='proposed'
+            WHERE {scope} AND i.status='conflict' AND i.merger_command IS NULL AND i.resolution_oid IS NOT NULL
             AND EXISTS(SELECT 1 FROM active_projects p WHERE p.id=i.project_id AND NOT p.paused)
             AND EXISTS(SELECT 1 FROM project_validation_runs v
                 WHERE v.id=(SELECT id FROM project_validation_runs
@@ -762,7 +774,7 @@ impl Store {
                 AND NOT EXISTS(SELECT 1 FROM project_merger_git_operations g
                     WHERE g.integration_sequence=i.sequence AND g.integration_step='conflict'
                       AND g.started_ms>=v.finished_ms))
-            RETURNING i.project_id,i.sequence")?
+            RETURNING i.project_id,i.sequence"))?
             .query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?)))?
             .collect::<pg::Result<Vec<_>>>()?;
         for (project,sequence) in restored {
@@ -781,7 +793,7 @@ impl Store {
             FROM project_integrations i JOIN active_projects p ON p.id=i.project_id
             JOIN commands c ON c.id=i.merger_command
             LEFT JOIN factory_merger_executions e ON e.command_id=c.id
-            WHERE (i.status='conflict' OR ({FAILED_CANDIDATE})) AND NOT p.paused AND i.retry_after_ms<=$1
+            WHERE {scope} AND (i.status='conflict' OR ({FAILED_CANDIDATE})) AND NOT p.paused AND i.retry_after_ms<=$1
                 AND c.state IN ('succeeded','failed')
             ORDER BY i.sequence LIMIT 16 FOR UPDATE OF i"))?
             .query_map([now],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?,

@@ -79,10 +79,21 @@ impl Store {
     }
     /// One transaction covers observation, knowledge, decision, and action enqueueing.
     pub fn supervisor_tick(&self, now: u64) -> Result<()> {
+        self.supervisor_tick_in(now,None)
+    }
+
+    pub(crate) fn supervisor_project_tick(&self, now:u64, project:ProjectId)->Result<()> {
+        self.supervisor_tick_in(now,Some(project))
+    }
+
+    fn supervisor_tick_in(&self,now:u64,project:Option<ProjectId>)->Result<()> {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        super::agent_policy::retire_untriggered(&tx)?;
-        let policies=super::supervisor_policy::query(&tx,super::supervisor_policy::ACTIONABLE,[now])?;
+        super::agent_policy::retire_untriggered(&tx,project)?;
+        let query=super::supervisor_policy::ACTIONABLE.replacen("WHERE",
+            &format!("WHERE {} AND (",crate::background::project_scope(project,"p.project_id")),1)
+            .replace("ORDER BY",") ORDER BY");
+        let policies=super::supervisor_policy::query(&tx,&query,[now])?;
         for mut p in policies {
             let pending = super::workflow_storage::query_supervisor_evaluations(
                 &tx,

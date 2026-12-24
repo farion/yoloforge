@@ -65,6 +65,7 @@ mod json_encoding;
 mod question_answer_encoding_tests;
 mod project_sync_routes;
 mod git_tag_routes;
+pub mod background;
 #[doc(hidden)]
 pub mod git_http;
 mod main_delivery_routes;
@@ -1147,6 +1148,12 @@ async fn depart(
     {
         entry.departed = true;
         registry.revision.0 += 1;
+        let store=app.store.clone();
+        app.runner_background.submit(id,move || {
+            store.observe_runner_hardware(id,false,false,false,false,None)?;
+            store.observe_mcp_runner(id,false,false)?;
+            store.observe_merger_worker(id,false)
+        });
     }
     StatusCode::NO_CONTENT.into_response()
 }

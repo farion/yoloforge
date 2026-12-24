@@ -811,14 +811,23 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
 async fn run_lane(store: &Store, client: &OpenCodeClient, api: &str, stopping: &AtomicBool,
     claude: Option<&Path>, gateway: &factoryd::model_gateway::Gateway,
     mcp_gateway: &factoryd::remote_mcp::Gateway, config_directory: &Path, orchestrator: bool) {
-    let mut interval=tokio::time::interval(Duration::from_secs(2));
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut after=None;
     while !stopping.load(Ordering::Relaxed) {
-        interval.tick().await;
+        let changed=store.events_changed().notified();
         let runner = factoryd::store::factory_merger::actor();
+        let mut deletion_processed=false;
         if !orchestrator {
-        if let Ok(Some(job)) = tokio::task::block_in_place(|| store.next_project_agent_session_deletion(runner)) {
+        let deletion=tokio::task::block_in_place(||store.next_project_agent_session_deletion(runner));
+        let deletion=match deletion {
+            Ok(job)=>job,
+            Err(error)=>{
+                eprintln!("Factory session cleanup queue unavailable: {error:?}; retrying the failed read");
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                continue;
+            },
+        };
+        if let Some(job) = deletion {
+            deletion_processed=true;
             let result = async {
                 if job.may_have_native_session {
                     if client.session(&agent_session_id(job.root)).await?.is_none() {
@@ -835,11 +844,29 @@ async fn run_lane(store: &Store, client: &OpenCodeClient, api: &str, stopping: &
                 agent_session_id(job.root))) };
             if let Err(error) = tokio::task::block_in_place(|| store.report_project_agent_session_deletion(runner, job.root, report)) {
                 eprintln!("Integrator session deletion deferred: {error:?}");
+                tokio::time::sleep(Duration::from_secs(2)).await;
             }
         }
         }
         let jobs=tokio::task::block_in_place(||store.factory_session_executions(after.clone(),orchestrator));
-        let Ok(jobs)=jobs else {eprintln!("Factory Merger queue unavailable");continue;};
+        let Ok(jobs)=jobs else {
+            eprintln!("Factory Merger queue unavailable; retrying the failed read");
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            continue;
+        };
+        if jobs.is_empty() {
+            if deletion_processed {continue;}
+            if after.take().is_some() {continue;}
+            if stopping.load(Ordering::Relaxed) {break;}
+            match tokio::task::block_in_place(||store.factory_session_deadline(orchestrator)) {
+                Ok(deadline)=>factoryd::background::wait_for_change(changed,deadline).await,
+                Err(error)=>{
+                    eprintln!("Factory execution retry deadline unavailable: {error:?}");
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                },
+            }
+            continue;
+        }
         after=jobs.last().map(|e|(e.rowid,e.command.id.to_string()));
         for execution in jobs {
             if stopping.load(Ordering::Relaxed) {break;}
@@ -861,6 +888,9 @@ async fn run_lane(store: &Store, client: &OpenCodeClient, api: &str, stopping: &
                 let _=store.factory_merger_progress(execution.command.id,AgentPhase::Unknown,&summary);
             }
         }
+        // Active executions still reconcile their native progress. Empty
+        // executors above have no recurring timer or database transaction.
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
 }
 

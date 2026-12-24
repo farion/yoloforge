@@ -140,44 +140,15 @@ async fn main() -> Result<()> {
         format!("http://127.0.0.1:{}",listener.local_addr()?.port()),stopping.clone(),args.claude_agent_config_dir.clone(),gateway.clone(),mcp_gateway.clone(),opencode.configuration_directory()));
     let push = push_config
         .map(|config| tokio::spawn(factoryd::push::run(store.clone(), config, stopping.clone())));
-    let supervisor_store = store.clone();
     let token_worker = {
         let store=store.clone();
         let stopping=stopping.clone();
-        tokio::spawn(async move {
-            let mut interval=tokio::time::interval(std::time::Duration::from_secs(5));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                interval.tick().await;
-                if stopping.load(std::sync::atomic::Ordering::Relaxed) {break;}
-                let store=store.clone();
-                match tokio::task::spawn_blocking(move ||store.refresh_token_totals()).await {
-                    Ok(Ok(()))=>{},
-                    result=>eprintln!("Token aggregation failed: {result:?}; automatic retry follows"),
-                }
-            }
-        })
+        tokio::spawn(factoryd::background::run(store,"tokens",stopping))
     };
     let purge_worker = {
         let store = store.clone();
         let stopping = stopping.clone();
-        tokio::spawn(async move {
-            let idle_delay = std::time::Duration::from_secs(5);
-            let active_delay = std::time::Duration::from_millis(250);
-            let mut delay = idle_delay;
-            loop {
-                tokio::time::sleep(delay).await;
-                if stopping.load(std::sync::atomic::Ordering::Relaxed) { break; }
-                let store = store.clone();
-                match tokio::task::spawn_blocking(move || store.advance_input_purges_step()).await {
-                    Ok(Ok(active)) => delay = if active { active_delay } else { idle_delay },
-                    _ => {
-                        delay = idle_delay;
-                        eprintln!("Attachment cleanup deferred; durable cursor retained for retry");
-                    }
-                }
-            }
-        })
+        tokio::spawn(factoryd::background::run(store,"purges",stopping))
     };
     let observation_worker = {
         let store = store.clone();
@@ -189,8 +160,13 @@ async fn main() -> Result<()> {
                 Ok(Err(error)) => eprintln!("Initial project synchronization scan failed: {error:?}"),
                 Err(error) => eprintln!("Initial project synchronization worker failed: {error}"),
             }
+            let wakeup=store.scheduler_wakeup();
             loop {
-                let projects = store.next_sync_work().await;
+                if stopping.load(std::sync::atomic::Ordering::Relaxed) {break;}
+                let projects = tokio::select! {
+                    projects=store.next_sync_work()=>projects,
+                    _=wakeup.notified()=>continue,
+                };
                 if stopping.load(std::sync::atomic::Ordering::Relaxed) {break;}
                 let store = store.clone();
                 if let Err(error) = tokio::task::spawn_blocking(move || {
@@ -212,67 +188,14 @@ async fn main() -> Result<()> {
             }
         })
     };
-    let scheduler_wakeup = store.scheduler_wakeup();
+    let decision_worker=tokio::spawn(factoryd::background::run(store.clone(),"decisions",stopping.clone()));
     let statistics_worker = {
         let store = store.clone();
         let stopping = stopping.clone();
-        tokio::spawn(async move {
-            let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                tick.tick().await;
-                if stopping.load(std::sync::atomic::Ordering::Relaxed) { break; }
-                let store = store.clone();
-                match tokio::task::spawn_blocking(move || {
-                    (store.refresh_direct_decisions(),store.refresh_statistics_step(),store.publish_statistics_updates())
-                }).await {
-                    Ok((decisions,projection,publication)) => {
-                        if let Err(error)=decisions {eprintln!("Direct decision projection failed: {error:?}; retrying next background tick");}
-                        if let Err(error)=projection {eprintln!("Statistics projection failed: {error:?}; retrying next background tick");}
-                        if let Err(error)=publication {eprintln!("Statistics event publication failed: {error:?}; retrying next background tick");}
-                    },
-                    Err(error) => eprintln!("Statistics worker failed: {error}"),
-                }
-            }
-        })
+        tokio::spawn(factoryd::background::run(store,"statistics",stopping))
     };
-    let supervisor_stopping = stopping.clone();
-    let supervisor = tokio::spawn(async move {
-        let mut interval = tokio::time::interval(std::time::Duration::from_secs(5));
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            let periodic = tokio::select! {
-                _ = interval.tick() => true,
-                _ = scheduler_wakeup.notified() => false,
-            };
-            if supervisor_stopping.load(std::sync::atomic::Ordering::Relaxed) {
-                break;
-            }
-            let store = supervisor_store.clone();
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64;
-            let result = tokio::task::spawn_blocking(move || {
-                use factoryd::orchestration::{run, Stage};
-                run(|stage| match stage {
-                    Stage::Releases => store.expire_releases(),
-                    Stage::Integrations => store.integration_tick(),
-                    Stage::MainDelivery => store.main_delivery_tick(),
-                    Stage::Merger => store.merger_tick(),
-                    Stage::Supervisor if periodic => store.supervisor_tick(now),
-                    Stage::Supervisor => Ok(()),
-                    Stage::Scheduler => store.scheduler_tick(),
-                })
-            }).await;
-            match result {
-                Ok(failures) => for failure in failures {
-                    eprintln!("Orchestration {failure}; durable state retained, other stages continue, automatic retry follows");
-                },
-                Err(error) => eprintln!("Orchestration worker failed: {error}; automatic retry follows"),
-            }
-        }
-    });
+    let supervisor=tokio::spawn(factoryd::background::run(store.clone(),"orchestration",stopping.clone()));
+    let background_shutdown=store.clone();
     let stopping_on_signal = stopping.clone();
     let router = factoryd::router_with_model_gateway(&token, store, stopping.clone(), Some(gateway))
         .layer(axum::Extension(mcp_gateway));
@@ -301,10 +224,12 @@ async fn main() -> Result<()> {
         },
     };
     stopping.store(true, std::sync::atomic::Ordering::Relaxed);
+    background_shutdown.wake_background_all();
     opencode.shutdown().await;
     // Let an in-flight blocking store operation finish before dropping its pool.
     // Aborting only the async wrapper would leave a database-owning worker alive.
     let _ = supervisor.await;
+    let _ = decision_worker.await;
     if !merger.is_finished() {let _ = merger.await;}
     let _ = purge_worker.await;
     let _ = token_worker.await;

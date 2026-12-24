@@ -24,6 +24,8 @@ CREATE UNLOGGED TABLE project_sync_ready(
     project_id TEXT COLLATE "C", runner_id TEXT COLLATE "C", oid TEXT COLLATE "C",
     seen_ms BIGINT, PRIMARY KEY(project_id,runner_id)
 );
+CREATE TRIGGER background_sync_readiness_removed AFTER DELETE ON project_sync_ready
+    FOR EACH ROW EXECUTE FUNCTION factory_background_project_source();
 CREATE UNLOGGED TABLE direct_decision_cache(
     command_id text COLLATE "C" PRIMARY KEY
 );

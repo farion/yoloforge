@@ -36,13 +36,16 @@ impl Store {
         self.4.lock().ok()?.desktop.clone()
     }
 
-    pub(crate) fn refresh_desktop_observations(&self, runners: Vec<String>, online: Vec<String>) -> Result<()> {
-        let Some(mut db)=self.0.try_desktop_observation() else { return Ok(()); };
+    pub(crate) fn refresh_desktop_observations(&self, runners: Vec<String>, online: Vec<String>,
+        changed:&BTreeSet<ProjectId>) -> Result<()> {
+        let Some(mut db)=self.0.try_desktop_observation() else { return Err(StoreError::WorkConflict); };
         let tx=db.read_transaction()?;
         let overview=project_sync::Overview::load(&tx,project_sync::states(&tx)?,crate::unix_ms())?;
         let releasing=self.active_release_runners_in(&tx)?;
         let activity=self.runner_activity_in(&tx,runners)?;
-        let aggregates=desktop_reads::aggregate_observations(&tx,&online)?;
+        let previous=self.observed_desktop();
+        let aggregates=desktop_reads::aggregate_observations(&tx,&online,changed,
+            previous.as_ref().map(|previous|&previous.aggregates))?;
         tx.commit()?;
         let observation=Arc::new(Observation {overview,releasing,activity,aggregates});
         // Publish a complete snapshot once. On errors, retain the previous
@@ -64,7 +67,7 @@ impl Store {
             if cache.desktop_generation==cache.desktop_published_generation {return Ok(());}
             cache.desktop_generation
         };
-        let Some(mut db)=self.0.try_write()? else {return Ok(());};
+        let Some(mut db)=self.0.try_write()? else {return Err(StoreError::WorkConflict);};
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         event(&tx,"desktop.aggregates","desktop".into(),&Revision(generation))?;
         tx.commit()?;

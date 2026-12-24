@@ -220,11 +220,13 @@ pub(super) fn stop_with_reason(tx: &Transaction<'_>, command: &RunnerCommand, re
     Ok(())
 }
 
-pub(super) fn retire_untriggered(tx: &Transaction<'_>) -> Result<()> {
-    let commands=super::command_storage::select(tx,"SELECT c.id FROM commands c JOIN command_agents a ON a.command_id=c.id
-        WHERE c.state IN ('pending','accepted') AND c.kind='run_agent'
+pub(super) fn retire_untriggered(tx: &Transaction<'_>,project:Option<ProjectId>) -> Result<()> {
+    let scope=crate::background::project_scope(project,"s.project_id");
+    let commands=super::command_storage::select(tx,&format!("SELECT c.id FROM commands c JOIN command_agents a ON a.command_id=c.id
+        JOIN streams s ON s.id=c.stream_id
+        WHERE {scope} AND c.state IN ('pending','accepted') AND c.kind='run_agent'
         AND NOT EXISTS(SELECT 1 FROM agent_policy_stops stopped WHERE stopped.command_id=c.id)
-        ORDER BY c.rowid",[])?;
+        ORDER BY c.rowid"),[])?;
     for command in commands {
         if !permitted(tx,&command)? {stop(tx,&command)?;}
     }

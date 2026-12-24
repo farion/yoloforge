@@ -315,6 +315,34 @@ impl Store {
     }
 
     /// One bounded batch. No global command history or native messages are read.
+    /// Only actual retry/cleanup deadlines can wake an empty native executor.
+    /// New jobs and changed inputs use the existing committed event channel.
+    pub fn factory_session_deadline(&self,orchestrator:bool)->Result<Option<u64>> {
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        Ok(db.query_row("SELECT min(due) FROM (
+            SELECT greatest(e.retry_after_ms,COALESCE(retry.retry_after_ms,0)) AS due
+            FROM factory_merger_executions e JOIN commands c ON c.id=e.command_id
+            LEFT JOIN command_workspaces w ON w.command_id=c.id
+            LEFT JOIN command_agents agent ON agent.command_id=c.id
+            LEFT JOIN archive_status a ON a.command_id=c.id
+            LEFT JOIN direct_queue_retries retry ON retry.command_id=c.id
+            JOIN active_projects p ON p.id=e.project_id
+            WHERE c.runner_id=$1 AND (c.state IN ('pending','accepted')
+                OR (c.kind='run_agent' AND c.state IN ('succeeded','failed') AND e.prompt_admitted
+                    AND NOT COALESCE(a.final_scan_complete,false)))
+                AND (($2 AND agent.role IN ('orchestrator','orchestrator-question','orchestrator-memory'))
+                    OR (NOT $2 AND COALESCE(agent.role,'') NOT IN ('orchestrator','orchestrator-question','orchestrator-memory')))
+                AND (w.branch IS NULL OR w.branch<>$3 OR (c.state='accepted' AND EXISTS(
+                    SELECT 1 FROM agent_policy_stops stopped WHERE stopped.command_id=c.id)))
+                AND (c.state='accepted' OR NOT p.paused)
+                AND greatest(e.retry_after_ms,COALESCE(retry.retry_after_ms,0))>$4
+            UNION ALL SELECT j.retry_after_ms FROM project_agent_session_deletions j
+                JOIN commands c ON c.id=j.execution_id
+                WHERE NOT $2 AND c.runner_id=$1 AND NOT j.complete AND j.retry_after_ms>$4
+            ) deadlines",params![actor().to_string(),orchestrator,
+                factory_protocol::releases::AGENT_WORKSPACE,crate::unix_ms()],|r|r.get(0))?)
+    }
+
     pub fn factory_session_executions(&self, after: Option<(u64,String)>, orchestrator: bool) -> Result<Vec<Execution>> {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
         let (after_row,after_id)=after.unwrap_or_default();

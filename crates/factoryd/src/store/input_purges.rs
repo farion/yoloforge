@@ -712,13 +712,23 @@ impl Store {
     /// True means progress was committed. Busy foreground work gets the idle
     /// retry interval, not a tight contention loop.
     pub fn advance_input_purges_step(&self) -> Result<bool> {
+        self.advance_input_purges_in(None)
+    }
+
+    pub(crate) fn advance_project_input_purges(&self,project:ProjectId)->Result<bool> {
+        self.advance_input_purges_in(Some(project))
+    }
+
+    fn advance_input_purges_in(&self,project:Option<ProjectId>)->Result<bool> {
         let cutoff = super::super::unix_ms().saturating_sub(60_000);
         // Historical discovery and payload transformations are read-only and
         // share the single reserved background slot, never a foreground pool.
         let planned = {
-            let Some(mut db)=self.0.try_projection() else {return Ok(false);};
+            let Some(mut db)=self.0.try_projection() else {return Err(StoreError::WorkConflict);};
             let tx=db.read_transaction()?;
-            let next:Option<(String,bool)>=tx.query_row(NEXT_PURGE_SQL,[cutoff],
+            let query=NEXT_PURGE_SQL.replacen("WHERE complete=0",&format!("WHERE {} AND complete=0",
+                project.map_or_else(||"TRUE".into(),|id|format!("EXISTS(SELECT 1 FROM tickets t WHERE t.id=p.ticket_id AND t.project_id='{id}')"))),1);
+            let next:Option<(String,bool)>=tx.query_row(&query,[cutoff],
                 |row|Ok((row.get(0)?,row.get(1)?))).optional()?;
             let Some((id,prepared))=next else {return Ok(false);};
             let mut timing=DbTiming::new("input_purge_plan");
@@ -757,7 +767,7 @@ impl Store {
         let (ticket,prepared,boundary,scope,plan)=planned;
         // A busy writer or changed source defers maintenance, not user work.
         let mut timing = DbTiming::new("input_purge_apply");
-        let Some(mut db) = self.0.try_write()? else { return Ok(false); };
+        let Some(mut db) = self.0.try_write()? else { return Err(StoreError::WorkConflict); };
         timing.acquired();
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         // Defense in depth for the bounded mutation, not a budget for history
