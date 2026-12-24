@@ -34,7 +34,7 @@ pub(crate) fn enabled(app:&App,index:usize)->bool {
 }
 
 enum Row {
-    Order(Ticket), Section(RunnerCommand,usize), Native(conversation::TranscriptRow),
+    Order(Ticket), Settings(Ticket), Section(RunnerCommand,usize), Native(conversation::TranscriptRow),
     Event(TaskHistoryEntry), Input(Input,bool), Pending(RequestId,conversation::SubmittedPrompt),
     Result(CommandId,CommandOutput,u64), Gap(RunnerCommand),
 }
@@ -42,6 +42,7 @@ impl Row {
     fn key(&self)->egui::Id {
         match self {
             Self::Order(t)=>egui::Id::new(("intent-order",t.id)),
+            Self::Settings(t)=>egui::Id::new(("intent-settings",t.id)),
             Self::Section(c,_)=>egui::Id::new(("intent-section",c.id)),
             Self::Native(conversation::TranscriptRow::Message(_,m))=>native_key(m),
             Self::Native(conversation::TranscriptRow::Question(q))=>egui::Id::new(("intent-question",q.id)),
@@ -54,13 +55,14 @@ impl Row {
             Self::Gap(c)=>egui::Id::new(("intent-section",c.id)),
         }
     }
-    fn show(&self,ui:&mut egui::Ui,app:&mut App) {
+    fn show(&self,ui:&mut egui::Ui,app:&mut App,index:usize) {
         ui.push_id(self.key(),|ui|{
         match self {
             Self::Order(t)=>{
                 ui.strong(crate::tr!("Auftrag"));
                 conversation::SubmittedPrompt::from_inputs(task_intent_source(t),&t.images,&t.files).show(ui,app,crate::app::BLUE);
             }
+            Self::Settings(t)=>crate::intent_details_view::settings(ui,app,index,t),
             Self::Section(c,n)=>{
                 let status=match c.state {
                     CommandState::Pending=>crate::tr!("Wartet auf Start"),CommandState::Accepted=>crate::tr!("Arbeitet"),
@@ -133,8 +135,8 @@ impl DocumentRow<'_> {
         Self::Native(conversation::DisplayRow::Original(conversation::TranscriptRow::Message(_,m)))=>native_key(m),
         Self::Native(row)=>row.anchor_key(false),
     }}
-    fn show(&self,ui:&mut egui::Ui,app:&mut App) {match self {
-        Self::Fact(row)=>row.show(ui,app),
+    fn show(&self,ui:&mut egui::Ui,app:&mut App,index:usize) {match self {
+        Self::Fact(row)=>row.show(ui,app,index),
         Self::Native(row)=>{ui.push_id(self.key(),|ui|{
             conversation::show_display_row(ui,app,row,false,false);
             let height=conversation::line_height(ui);
@@ -182,6 +184,7 @@ fn merge_rows(native:Vec<conversation::TranscriptRow>,facts:Vec<Row>)->Vec<Row> 
     for row in facts {
         let (at,kind,sequence,command)=match &row {
             Row::Order(t)=>(t.created_unix_ms,0,0,None),
+            Row::Settings(t)=>(t.created_unix_ms,0,1,None),
             Row::Section(c,n)=>(c.created_unix_ms,1,*n as u64,Some(c.id)),
             Row::Gap(c)=>(c.created_unix_ms,1,0,Some(c.id)),
             Row::Event(e)=>(e.created_unix_ms,2,e.sequence,e.command_id),
@@ -192,7 +195,7 @@ fn merge_rows(native:Vec<conversation::TranscriptRow>,facts:Vec<Row>)->Vec<Row> 
         };
         let scope=command.and_then(bounds).unwrap_or(0..native.len());
         let slot=match &row {
-            Row::Order(_)=>0,
+            Row::Order(_)|Row::Settings(_)=>0,
             Row::Section(c,_)=>bounds(c.id).map(|r|r.start).unwrap_or_else(||factory_protocol::intent_history::causal_slot(&times,scope,at)),
             Row::Input(i,false)=>ids.get(&factory_protocol::queued_prompt_message_id(i.request_id)).map(|n|n+1)
                 .unwrap_or_else(||factory_protocol::intent_history::causal_slot(&times,scope,at)),
@@ -279,6 +282,10 @@ pub(crate) fn navigation(app:&mut App,ui:&mut egui::Ui,index:usize,menu:&egui::R
     if let Some(jump)=jump {app.tabs[index].intent_history.jump=Some(jump);}
 }
 
+fn question_for_composer<'a>(questions:impl Iterator<Item=&'a Question>)->Option<&'a Question> {
+    questions.filter(|q|question_blocks_prompt(q)).min_by_key(|q|(!needs_answer(q),q.id))
+}
+
 pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     let Some(snapshot)=app.snapshot.clone() else{return};
     let id=app.tabs[index].intent.unwrap();
@@ -301,7 +308,9 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
         state.poll=Some(Instant::now());
         if !state.input_read.is_pending() {state.input_before=None;state.input_read.fetch(app,&format!("/v1/tasks/{id}/inputs"));}
         if !state.event_read.is_pending() {state.event_before=None;state.event_read.fetch(app,&format!("/v1/tasks/{id}/history"));}
-        if state.payload.value.is_none() && !state.payload.is_pending() {state.payload.fetch(app,&format!("/v1/tasks/{id}"));}
+        if state.payload.value.as_ref().is_none_or(|p|p.revision.0<ticket.revision.0) && !state.payload.is_pending() {
+            state.payload.fetch(app,&format!("/v1/tasks/{id}"));
+        }
     }
     for c in app.tabs[index].phase_commands.values() {state.commands.insert(c.id,c.clone());}
     let mut commands=state.commands.values().cloned().collect::<Vec<_>>();
@@ -321,11 +330,12 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     }
     let mode=factory_protocol::intent_history::composer_mode(ticket.status);
     let stable=CommandId(id.0);
-    let question=snapshot.questions.iter().filter(|q|question_blocks_prompt(q))
-        .filter(|q|commands.iter().any(|c|c.id==q.command_id)||intent_clarification(q,&ticket))
-        .min_by_key(|q|q.id).cloned();
+    let question=question_for_composer(snapshot.questions.iter()
+        .filter(|q|commands.iter().any(|c|c.id==q.command_id)||intent_clarification(q,&ticket))).cloned();
     if let Some(q)=question.as_ref().filter(|q|question_metadata_only(q)) {
-        if !app.tabs[index].question_details.contains_key(&q.id) && app.tabs[index].question_details_loading.insert(q.id) {
+        let cached=app.tabs[index].question_details.get(&q.id)
+            .is_some_and(|full|full.update_seq==q.update_seq && full.state==q.state);
+        if !cached && !app.tabs[index].question_details_failed && app.tabs[index].question_details_loading.insert(q.id) {
             app.backend.session_questions(app.tabs[index].root,vec![q.id]);
         }
     }
@@ -353,8 +363,22 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
             footer.status=status.label.map(|label|(label,status.color));
         }
         if let Some(q)=question.as_ref() {
-            let full=app.tabs[index].question_details.get(&q.id).unwrap_or(q).clone();
-            if crate::dialogs::session_question_fields(&full).is_some() {
+            let full=app.tabs[index].question_details.get(&q.id)
+                .filter(|full|full.update_seq==q.update_seq && full.state==q.state).unwrap_or(q).clone();
+            if question_metadata_only(&full) {
+                if app.tabs[index].question_details_failed {
+                    ui.colored_label(RED,crate::tr!("Frage konnte nicht geladen werden. Bitte erneut versuchen."));
+                    let retry=design::button(ui,egui::Button::new(crate::tr!("Erneut versuchen")),design::offline(app.online));
+                    #[cfg(test)]
+                    ui.data_mut(|d|d.insert_temp(egui::Id::new(("test-intent-question-retry",q.id)),retry.rect));
+                    if retry.clicked() {
+                        app.tabs[index].question_details_failed=false;
+                        if app.tabs[index].question_details_loading.insert(q.id) {
+                            app.backend.session_questions(app.tabs[index].root,vec![q.id]);
+                        }
+                    }
+                } else {ui.spinner();}
+            } else if crate::dialogs::session_question_fields(&full).is_some() {
                 let root=commands.iter().find(|c|c.id==q.command_id).map_or(stable,RunnerCommand::session_root);
                 crate::dialogs::session_question_prompt(ui,app,root,&full,&mut footer);
             } else {
@@ -384,15 +408,14 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     let oldest=commands.iter().filter(|c|tab.initialized.contains(&c.id)).map(|c|c.created_unix_ms).min().unwrap_or(u64::MAX);
     let newest=commands.iter().filter(|c|tab.initialized.contains(&c.id)).map(|c|c.created_unix_ms).max().unwrap_or(0);
     let mut rows=Vec::new();
-    if app.intent_context_next.get(&id).is_none() && tab.older_archive(&snapshot).is_none() {
-        if let Some(payload)=&state.payload.value {rows.push(Row::Order(payload.clone()));}
-    }
+    if let Some(payload)=&state.payload.value {rows.push(Row::Order(payload.clone()));}
+    rows.push(Row::Settings(ticket.clone()));
     // Archive identity/position is authoritative within a native execution.
     // Only the execution envelopes and Factory events are ordered by time.
     for c in commands.iter().filter(|c|tab.initialized.contains(&c.id)||c.state==CommandState::Pending||c.kind!=CommandKind::RunAgent) {
         rows.push(Row::Section(c.clone(),0));
         if c.kind!=CommandKind::RunAgent {
-            if let Some(result)=tab.execution_details.get(&c.id).and_then(|c|c.result.clone()) {
+            if let Some(result)=tab.execution_details.get(&c.id).and_then(|c|c.result.clone()).or_else(||c.result.clone()) {
                 let at=factory_protocol::intent_history::completion_time(state.events.values(),c.id,c.state)
                     .or_else(||commands.iter().skip_while(|next|next.id!=c.id).nth(1).map(|next|next.created_unix_ms))
                     .unwrap_or(u64::MAX);
@@ -459,6 +482,35 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
             let (retained,delta)=conversation::TranscriptSelection::update(&mut selection,ui,visible,viewport.top());
             selection_delta=delta;
             conversation::transcript_surface(ui,visible,retained,|ui|{
+            crate::intent_details_view::problems(ui,app,&snapshot,&ticket);
+            for (part,error) in [state.input_read.error.clone(),state.event_read.error.clone(),state.payload.error.clone()]
+                .into_iter().enumerate().filter_map(|(part,error)|error.map(|error|(part,error))) {
+                ui.push_id(("intent-read-error",part),|ui|{
+                    conversation::factory_error(ui,&error);
+                    if design::button(ui,egui::Button::new(crate::tr!("Erneut versuchen")),design::offline(app.online)).clicked() {
+                        match part {
+                            0=>{state.input_before=None;state.input_read.fetch(app,&format!("/v1/tasks/{id}/inputs"));}
+                            1=>{state.event_before=None;state.event_read.fetch(app,&format!("/v1/tasks/{id}/history"));}
+                            _=>state.payload.fetch(app,&format!("/v1/tasks/{id}")),
+                        }
+                    }
+                });
+            }
+            for (command,error) in app.tabs[index].archive_errors.clone() {
+                ui.push_id(("intent-archive-error",command),|ui|{
+                    conversation::factory_error(ui,&error);
+                    let retry=design::button(ui,egui::Button::new(crate::tr!("Erneut versuchen")),
+                        design::offline(app.online).or(design::pending(app.tabs[index].loading.contains_key(&command))));
+                    #[cfg(test)]
+                    ui.data_mut(|d|d.insert_temp(egui::Id::new(("test-intent-archive-retry",command)),retry.rect));
+                    if retry.clicked() {
+                        let request=app.next_request;app.next_request+=1;
+                        let mode=app.tabs[index].cursors.get(&command).copied().map_or(ArchiveRead::Latest,ArchiveRead::Newer);
+                        app.tabs[index].loading.insert(command,(request,mode));
+                        app.backend.archive(command,mode,request,false);
+                    }
+                });
+            }
             let restoration=prior.or_else(||target.map(|key|(key,0.)));
             if let Some((key,y))=restoration {
                 if let Some(position)=rows.iter().position(|row|row.contains_anchor(key)) {
@@ -466,11 +518,11 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
                     let mut measure=ui.new_child(egui::UiBuilder::new().id_salt("intent-measure"));
                     measure.set_invisible();
                     let origin=measure.next_widget_position().y;
-                    for row in &rows[..position] {row.show(&mut measure,app);}
+                    for row in &rows[..position] {row.show(&mut measure,app,index);}
                     let mut anchor_top=start+measure.next_widget_position().y-origin;
                     if let DocumentRow::Native(row)=&rows[position] {
                         if row.anchor_key(false)!=key {
-                            rows[position].show(&mut measure,app);
+                            rows[position].show(&mut measure,app,index);
                             if let Some(rect)=row.expanded_anchor_rect(&measure,key) {
                                 anchor_top=start+rect.top()-origin;
                             }
@@ -484,10 +536,10 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
                     jumped=target==Some(key);
                 }
             }
-            list.list.ui_custom_layout(ui,rows.len(),|ui,index|{
-                let row=&rows[index];
+            list.list.ui_custom_layout(ui,rows.len(),|ui,row_index|{
+                let row=&rows[row_index];
                 let top=ui.next_widget_position().y;
-                row.show(ui,app);
+                row.show(ui,app,index);
                 let bottom=ui.next_widget_position().y;
                 if next_anchor.is_none() && bottom>visible.top() && top<visible.bottom() {next_anchor=Some(row.anchor(ui,top,visible));}
                 1
@@ -520,7 +572,6 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
             state.event_before=Some(before);state.event_read.fetch(app,&format!("/v1/tasks/{id}/history?before={before}"));
         }
     }
-    for error in [&state.input_read.error,&state.event_read.error,&state.payload.error].into_iter().flatten() {ui.colored_label(RED,error);}
     app.tabs[index].intent_history=state;
     ui.ctx().request_repaint_after(Duration::from_secs(2));
 }
@@ -589,6 +640,18 @@ mod tests {
             event(10,250,root),event(2,250,root)]);
         assert_eq!(labels(&rows),vec![format!("section/{root}"),"a".into(),"event/2".into(),"event/10".into(),
             "b".into(),format!("section/{}",second.id),"c".into(),"d".into()]);
+    }
+
+    #[test]
+    fn order_and_settings_precede_native_history_without_reordering_it() {
+        let (app,_,root)=setup();
+        let ticket=app.tabs[0].intent_history.payload.value.as_ref().unwrap();
+        for native in [vec![],vec![native(root,"first",300),native(root,"second",100)]] {
+            let rows=merge_rows(native,vec![Row::Order(ticket.clone()),Row::Settings(ticket.clone())]);
+            assert!(matches!(&rows[0],Row::Order(_)));
+            assert!(matches!(&rows[1],Row::Settings(_)));
+            assert_eq!(labels(&rows[2..]),if rows.len()==2 {vec![]} else {vec!["first","second"]});
+        }
     }
 
     #[test]
@@ -798,7 +861,7 @@ mod tests {
         let output=ctx.run(egui::RawInput {screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(800.,600.))),..Default::default()},|ctx|{
             egui::CentralPanel::default().show(ctx,|ui|{
                 right=ui.max_rect().right();
-                Row::Input(input.clone(),true).show(ui,&mut app);
+                Row::Input(input.clone(),true).show(ui,&mut app,0);
             });
         });
         let mut text=vec![];
@@ -822,7 +885,7 @@ mod tests {
             log:Some("Original detail".into()),command_id:None,factory_order:None};
         let ctx=app.backend.context().clone();
         let output=ctx.run(egui::RawInput::default(),|ctx|{
-            egui::CentralPanel::default().show(ctx,|ui|{Row::Event(event.clone()).show(ui,&mut app);});
+            egui::CentralPanel::default().show(ctx,|ui|{Row::Event(event.clone()).show(ui,&mut app,0);});
         });
         let mut text=vec![];
         for s in &output.shapes {crate::tests::shape_text(&s.shape,&mut text);}
@@ -1078,5 +1141,129 @@ mod tests {
         for _ in 0..4 {text=draw(&mut app,vec![]);}
         assert!(text.iter().any(|t|t=="Factory admission before native execution"));
         assert!(text.iter().any(|t|t=="Full original Factory detail"));
+    }
+
+    #[test]
+    fn unified_history_keeps_intent_settings_and_recovery_controls() {
+        let (mut app,intent,command)=setup();
+        let s=Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.commands[0].agent_spec.as_mut().unwrap().role=MERGER_ROLE.into();
+        s.commands[0].state=CommandState::Failed;
+        s.tickets[0].status=TicketState::MergerExhausted;
+        s.intent_problems.push(factory_protocol::IntentProblem {
+            ticket_id:intent,command_id:command,reason:"Merge fixture failed".into(),solution:None,mcp:None,
+        });
+        app.tabs[0].intent_settings.value=Some(None);
+        let mut text=vec![];
+        for _ in 0..4 {text=draw(&mut app,vec![]);}
+        assert!(text.iter().any(|t|t=="Merge fixture failed"),"{text:?}");
+        assert!(text.iter().any(|t|t=="Settings"),"{text:?}");
+        assert!(app.backend.context().data(|d|d.get_temp::<egui::Rect>(
+            egui::Id::new(("test-intent-recovery-complete",intent)))).is_some());
+    }
+
+    #[test]
+    fn unified_history_shows_native_archive_failures_inside_the_document() {
+        let (mut app,_,command)=setup();
+        app.tabs[0].archive_errors.insert(command,"Native archive fixture unavailable".into());
+        let mut text=vec![];
+        for _ in 0..4 {text=draw(&mut app,vec![]);}
+        assert!(text.iter().any(|t|t=="Native archive fixture unavailable"),"{text:?}");
+        assert!(text.iter().any(|t|t==crate::tr!("Erneut versuchen")),"{text:?}");
+    }
+
+    #[test]
+    fn original_order_and_settings_do_not_require_loading_all_native_history() {
+        let (mut app,intent,command)=setup();
+        let payload=app.tabs[0].intent_history.payload.value.as_mut().unwrap();
+        payload.prompt=Some("Complete original order with older sessions still unloaded".into());
+        app.tabs[0].older_cursors.insert(command,10);
+        app.intent_context_next.insert(intent,123);
+        app.tabs[0].intent_settings.value=Some(None);
+        let mut text=vec![];
+        for _ in 0..4 {text=draw(&mut app,vec![]);}
+        assert!(text.iter().any(|t|t=="Complete original order with older sessions still unloaded"),"{text:?}");
+        assert!(text.iter().any(|t|t=="Settings"),"{text:?}");
+    }
+
+    #[test]
+    fn queued_answers_do_not_hide_the_next_open_question() {
+        let app=crate::tests::fixture();
+        let mut queued=app.snapshot.as_ref().unwrap().questions[0].clone();
+        queued.id="00000000-0000-0000-0000-000000000001".parse().unwrap();
+        queued.state=QuestionState::AnswerQueued;
+        let mut pending=queued.clone();
+        pending.id="00000000-0000-0000-0000-000000000002".parse().unwrap();
+        pending.state=QuestionState::Pending;
+        assert_eq!(question_for_composer([&queued,&pending].into_iter()).unwrap().id,pending.id);
+        assert_eq!(question_for_composer([&pending,&queued].into_iter()).unwrap().id,pending.id);
+    }
+
+    #[test]
+    fn historical_execution_details_belong_to_the_intent_not_only_its_current_session() {
+        let (mut app,_,root)=setup();
+        let mut historical=app.tabs[0].intent_history.commands[&root].clone();
+        historical.id=CommandId::new();
+        historical.agent_spec=None;
+        historical.agent_progress=None;
+        historical.kind=CommandKind::TargetGit;
+        historical.state=CommandState::Succeeded;
+        historical.result=Some(CommandOutput::TargetGit {git_summary:"Complete historical Git output".into(),git_succeeded:true});
+        let mut header=historical.clone();
+        header.result=None;
+        app.tabs[0].intent_history.commands.insert(header.id,header.clone());
+        app.backend.emit_for_test(crate::backend::Event::SessionExecution(app.tabs[0].root,historical.id,Ok(historical.clone())));
+        app.receive();
+        assert!(app.tabs[0].execution_details.contains_key(&historical.id));
+        app.backend.emit_for_test(crate::backend::Event::IntentPhaseRefresh(app.tabs[0].intent.unwrap(),
+            Ok(Box::new(factory_protocol::desktop_reads::IntentContext {
+                intent:factory_protocol::desktop_reads::IntentRow::from_ticket(&app.snapshot.as_ref().unwrap().tickets[0]),
+                commands:vec![header],streams:vec![],questions:vec![],next_before:None,problem:None,
+                runner_offline:false,integration:None,review_outcomes:Default::default(),
+            }))));
+        app.receive();
+        assert!(app.tabs[0].intent_history.commands[&historical.id].result.is_some(),
+            "A compact phase refresh must not erase the full output");
+        let unrelated=CommandId::new();
+        historical.id=unrelated;
+        app.backend.emit_for_test(crate::backend::Event::SessionExecution(app.tabs[0].root,unrelated,Ok(historical)));
+        app.receive();
+        assert!(!app.tabs[0].execution_details.contains_key(&unrelated),
+            "An unrelated execution must not enter this Intent");
+    }
+
+    #[test]
+    fn archive_retry_resumes_from_the_existing_cursor_without_erasing_history() {
+        let (mut app,_,command)=setup();
+        let entry=message("keep-this-message",1,"Retained native history");
+        app.tabs[0].archives.get_mut(&command).unwrap().push(entry);
+        app.tabs[0].cursors.insert(command,42);
+        app.tabs[0].archive_errors.insert(command,"Native archive fixture unavailable".into());
+        app.tabs[0].follow=false;
+        for _ in 0..4 {draw(&mut app,vec![]);}
+        let rect=app.backend.context().data(|d|d.get_temp::<egui::Rect>(
+            egui::Id::new(("test-intent-archive-retry",command)))).unwrap();
+        draw(&mut app,crate::tests::click_events(rect.center()));
+        assert_eq!(app.tabs[0].loading[&command].1,ArchiveRead::Newer(42));
+        assert_eq!(app.tabs[0].archives[&command][0].message["id"],"keep-this-message");
+    }
+
+    #[test]
+    fn failed_question_detail_read_is_retryable_without_requesting_on_every_frame() {
+        let mut question=crate::tests::fixture().snapshot.as_ref().unwrap().questions[0].clone();
+        let (mut app,_,command)=setup();
+        question.command_id=command;
+        question.state=QuestionState::Pending;
+        question.external.payload=json!({"_factory_metadata_only":true});
+        let id=question.id;
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).questions.push(question);
+        app.tabs[0].question_details_failed=true;
+        for _ in 0..4 {draw(&mut app,vec![]);}
+        assert!(app.tabs[0].question_details_loading.is_empty());
+        let rect=app.backend.context().data(|d|d.get_temp::<egui::Rect>(
+            egui::Id::new(("test-intent-question-retry",id)))).unwrap();
+        draw(&mut app,crate::tests::click_events(rect.center()));
+        assert!(!app.tabs[0].question_details_failed);
+        assert!(app.tabs[0].question_details_loading.contains(&id));
     }
 }

@@ -2731,43 +2731,13 @@ impl App {
         let Some(snapshot) = self.snapshot.clone() else { return; };
         let Some(ticket) = self.ticket_for_view(&snapshot, id).cloned() else { return; };
         let payload = self.task_data(&ticket);
-        let mut settings = std::mem::take(&mut self.tabs[index].intent_settings);
-        let path = format!("/v1/tasks/{id}/settings");
-        settings.settle(self);
-        if settings.value.as_ref().and_then(Option::as_ref).is_some_and(|s| s.revision.0 < ticket.revision.0) {
-            settings.value = None;
-        }
-        settings.load(self, &path);
         conversation::session_surface(ui, ui.available_height(), |ui| {
             egui::ScrollArea::vertical().id_salt(("intent-overview", id)).auto_shrink([false, false])
                 .scroll_source(egui::scroll_area::ScrollSource { drag: false, ..Default::default() })
                 .show_viewport(ui, |ui, viewport| {
                     let visible = viewport.translate(ui.max_rect().min.to_vec2()).intersect(ui.clip_rect());
                     conversation::transcript_surface(ui, visible, None, |ui| {
-                        let problems: Vec<_> = active_intent_problems(&snapshot, ticket.project_id)
-                            .filter(|(_, owner)| owner.id == id).collect();
-                        if ticket.status.allows_runner_reassignment(ticket.execution_command.is_some(),ticket.requested_session.is_some())
-                            && snapshot.editable_tasks.contains_key(&id) {
-                            if design::button(ui,egui::Button::new(crate::tr!("Runner wechseln")),
-                                design::offline(self.online)).clicked() {
-                                self.edit_task(id);
-                            }
-                        }
-                        if intent_has_blocker(&ticket) && !problems.iter().any(|(problem, _)| !problem.reason.trim().is_empty()) {
-                            let detail = intent_blocker_detail(&snapshot, &ticket).or_else(||
-                                (ticket.status != TicketState::RecoveryQueued
-                                    && !snapshot.questions.iter().any(|q| intent_clarification(q, &ticket))
-                                    && !self.intent_context_pending.contains(&id)).then_some(crate::tr!(
-                                    "Die Factory meldet eine Blockade ohne Fehlerdetails. Prüfe den Verlauf der Factory-Phasen dieses Intents.")));
-                            if let Some(detail) = detail {
-                                conversation::factory_error(ui, detail);
-                            }
-                        }
-                        if !problems.is_empty() {
-                            self.intent_problems(ui, &snapshot, problems);
-                            let line_height = conversation::line_height(ui);
-                            ui.add_space(line_height);
-                        }
+                        crate::intent_details_view::problems(ui,self,&snapshot,&ticket);
                         conversation::transcript_text(ui, |ui| {
                             ui.strong(crate::tr!("Prompt"));
                             let line_height = conversation::line_height(ui);
@@ -2800,52 +2770,11 @@ impl App {
                                 ui.colored_label(MUTED, if self.online { crate::tr!("Wird geladen …") } else { crate::tr!("Offline") });
                             }
                             ui.add_space(line_height);
-                            ui.strong(crate::tr!("Settings"));
-                            ui.add_space(line_height);
-                            let runner = ticket.requested_runner.map(|id| snapshot.runners.iter()
-                                .find(|runner| runner.id == id).map(|runner| runner.name.clone())
-                                .unwrap_or_else(|| id.to_string())).unwrap_or_else(|| crate::tr!("Auto Runner").into());
-                            ui.label(format!("Runner: {runner}"));
-                            if let Some(Some(value)) = &settings.value {
-                                let catalog = self.models.factory.value.as_ref().map_or(&[][..], |m| m.accesses.as_slice());
-                                let model = value.models.as_ref().and_then(|models| models.implementer_override.as_ref()
-                                    .or(models.implementer.as_ref())).map(|model| crate::model_settings::label(catalog, model));
-                                let model = match (value.models.as_ref().and_then(|m| m.implementer_override.as_ref()), model) {
-                                    (None, Some(model)) => format!("Default ({model})"),
-                                    (_, Some(model)) => model,
-                                    _ => "Default".into(),
-                                };
-                                ui.label(format!("{}: {model}", crate::tr!("Modell")));
-                                for (label, enabled) in [(crate::tr!("Grill me"), value.grill_me),
-                                    (crate::tr!("Projektwissen"), value.include_project_knowledge)] {
-                                    let (icon, color, state) = if enabled {
-                                        (egui_phosphor::regular::CHECK_CIRCLE, GREEN, crate::tr!("Aktiviert"))
-                                    } else {
-                                        (egui_phosphor::regular::X, MUTED, crate::tr!("Deaktiviert"))
-                                    };
-                                    ui.horizontal(|ui| {
-                                        ui.label(format!("{label}:"));
-                                        ui.colored_label(color, icon).on_hover_text(state).widget_info(||
-                                            egui::WidgetInfo::labeled(egui::WidgetType::Label, true, state));
-                                    });
-                                }
-                                let mcps = crate::mcp_settings::intent_names(ui, self, &value.local_mcps);
-                                ui.label(format!("MCPs: {}", if mcps.is_empty() { crate::tr!("Keine").into() }
-                                    else { mcps.join(", ") }));
-                            } else if let Some(error) = &settings.error {
-                                ui.colored_label(RED, error);
-                                if self.online && ui.button(crate::tr!("Erneut versuchen")).clicked() { settings.fetch(self, &path); }
-                            } else if matches!(&settings.value, Some(None)) {
-                                ui.colored_label(MUTED, crate::tr!("Diese Factory stellt die übrigen Intent-Settings noch nicht bereit. Aktualisiere die Factory und lade die Settings erneut."));
-                                if self.online && ui.button(crate::tr!("Erneut versuchen")).clicked() { settings.fetch(self, &path); }
-                            } else {
-                                ui.colored_label(MUTED, if self.online { crate::tr!("Wird geladen …") } else { crate::tr!("Offline") });
-                            }
                         });
+                        crate::intent_details_view::settings(ui,self,index,&ticket);
                     });
                 });
         });
-        self.tabs[index].intent_settings = settings;
     }
 
     fn session_header(&mut self, ui: &mut egui::Ui, index: usize) {

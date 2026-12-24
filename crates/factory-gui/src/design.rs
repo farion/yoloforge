@@ -1339,7 +1339,7 @@ fn prompt_history_keys(ui: &egui::Ui, id: egui::Id, text: &mut dyn egui::TextBuf
                 let value = text.as_str();
                 let byte = value.char_indices().nth(cursor.index).map_or(value.len(), |(i, _)| i);
                 let target = match key {
-                    Key::A => value[..byte].rfind('\n').map_or(0, |i| i + 1),
+                    // Select-all belongs to TextEdit, including when history is enabled.
                     Key::E => value[byte..].find('\n').map_or(value.len(), |i| byte + i),
                     _ => return true,
                 };
@@ -2917,6 +2917,38 @@ mod tests {
             }
         }
         assert!(output.shapes.iter().any(|s| has_original(&s.shape, source)));
+    }
+
+    #[test]
+    fn prompt_history_preserves_select_all_copy_and_replacement() {
+        for history in [&[][..], &["Earlier prompt"][..]] {
+            let ctx=egui::Context::default();
+            let source="First line\nGrüße 界";
+            let mut text=source.to_owned();
+            let draw=|text:&mut String,events|{
+                let mut id=egui::Id::NULL;
+                let output=ctx.run(egui::RawInput {events,..Default::default()},|ctx|{
+                    egui::CentralPanel::default().show(ctx,|ui|{
+                        let (response,_)=super::task_prompt_with_history(ui,text,3,history);
+                        id=response.id;
+                        response.request_focus();
+                    });
+                });
+                (id,output)
+            };
+            draw(&mut text,vec![]);
+            let (id,_)=draw(&mut text,vec![egui::Event::Key {
+                key:egui::Key::A,physical_key:None,pressed:true,repeat:false,
+                modifiers:egui::Modifiers {ctrl:true,command:true,..Default::default()},
+            }]);
+            let range=egui::TextEdit::load_state(&ctx,id).unwrap().cursor.char_range().unwrap().as_sorted_char_range();
+            assert_eq!(range,0..source.chars().count(),"Prompt history must not consume the select-all shortcut");
+            let (_,output)=draw(&mut text,vec![egui::Event::Copy]);
+            assert!(output.platform_output.commands.iter().any(|command|
+                matches!(command,egui::OutputCommand::CopyText(value) if value==source)));
+            draw(&mut text,vec![egui::Event::Text("Replacement".into())]);
+            assert_eq!(text,"Replacement");
+        }
     }
 
     #[test]

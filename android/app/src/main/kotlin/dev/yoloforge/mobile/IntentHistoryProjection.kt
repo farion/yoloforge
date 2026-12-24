@@ -1,5 +1,6 @@
 package dev.yoloforge.mobile
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** Revisions keep their original native turn envelope, even when a later
@@ -68,6 +69,23 @@ internal object IntentHistoryProjection {
         }
     }
 
+    fun applyContext(snapshot: JSONObject?, context: JSONObject): JSONObject {
+        val fresh = JSONObject(snapshot?.toString() ?: "{}")
+        val intent = context.getJSONObject("intent")
+        val id = intent.getString("id")
+        val tickets = IntentFlow.records(fresh.optJSONArray("tickets"))
+        val current = tickets.firstOrNull { it.optString("id") == id }
+        if (current == null || current.optLong("revision") <= intent.optLong("revision")) {
+            fresh.put("tickets", JSONArray(tickets.filter { it.optString("id") != id } + intent))
+            val problems = IntentFlow.records(fresh.optJSONArray("intent_problems")).filter { it.optString("ticket_id") != id }
+            fresh.put("intent_problems", JSONArray(problems + listOfNotNull(context.optJSONObject("problem"))))
+        }
+        IntentSessionContext.apply(fresh, context, false)
+        val prior = IntentFlow.records(snapshot?.optJSONArray("commands")).associateBy { it.optString("id") }
+        fresh.put("commands", JSONArray(mergeCommands(prior, IntentFlow.records(fresh.optJSONArray("commands"))).values))
+        return fresh
+    }
+
     fun ownedMessages(commands: Map<String, JSONObject>, messages: List<ConversationHistory.Message>): List<ConversationHistory.Message> {
         val boundaries = commands.keys.associateBy { "msg_factory_" + it.replace("-", "") }
         val owners = mutableMapOf<String, String>()
@@ -87,7 +105,10 @@ internal object IntentHistoryProjection {
             val id = command.optString("id")
             val old = result[id]
             if (old?.optString("state") in listOf("succeeded", "failed") && command.optString("state") in listOf("pending", "accepted")) continue
-            result[id] = command
+            result[id] = if (old != null && old.optString("state") == command.optString("state") &&
+                !old.isNull("result") && command.isNull("result")) {
+                JSONObject(command.toString()).put("result", old.get("result"))
+            } else command
         }
         return result
     }
