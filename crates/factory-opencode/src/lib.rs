@@ -1218,7 +1218,7 @@ impl OpenCodeClient {
     ) -> Result<()> {
         safe_id(session)?;
         safe_id(id)?;
-        factory_core::validate_images(images).map_err(anyhow::Error::msg)?;
+        factory_core::validate_assembled_images(images).map_err(anyhow::Error::msg)?;
         factory_core::validate_files(files).map_err(anyhow::Error::msg)?;
         let mut body = serde_json::json!({"id":id,"text":text});
         if !resume { body["resume"] = serde_json::json!(false); }

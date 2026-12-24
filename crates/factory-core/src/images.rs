@@ -144,6 +144,17 @@ pub fn validate_images(images: &[PromptImage]) -> Result<(), &'static str> {
     }
     Ok(())
 }
+
+/// A Factory execution may combine several independently admitted user inputs.
+/// Submission count/aggregate limits belong to each input, not their combined
+/// transport snapshot. Still validate every image's size, name, encoding and MIME.
+pub fn validate_assembled_images(images: &[PromptImage]) -> Result<(), &'static str> {
+    for image in images {
+        validate_images(std::slice::from_ref(image))?;
+    }
+    Ok(())
+}
+
 pub fn image_digest(images: &[PromptImage]) -> String {
     format!(
         "{:x}",
@@ -154,6 +165,22 @@ pub fn image_digest(images: &[PromptImage]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn assembled_requirements_keep_all_images_without_relaxing_submission_validation() {
+        let image=PromptImage::from_bytes("requirement.png".into(),b"\x89PNG\r\n\x1a\n").unwrap();
+        let images=vec![image;5];
+        assert!(validate_images(&images).is_err());
+        validate_assembled_images(&images).unwrap();
+        let mut corrupt=images.clone();
+        corrupt[4].mime="text/plain".into();
+        assert!(validate_assembled_images(&corrupt).is_err());
+        corrupt[4].data="not-base64".into();
+        assert!(validate_assembled_images(&corrupt).is_err());
+        let mut oversized=images;
+        oversized[4].data="A".repeat(IMAGE_BYTES*4/3+5);
+        assert!(validate_assembled_images(&oversized).is_err());
+    }
+
     #[test]
     fn task_files_have_safe_names_limits_and_exact_bytes() {
         let file = PromptFile::from_bytes("notizen.md".into(), "Grüße 界".as_bytes()).unwrap();

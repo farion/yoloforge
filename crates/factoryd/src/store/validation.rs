@@ -460,7 +460,75 @@ pub(super) fn resume_after_clarification(
     transition(tx, ticket, TicketState::Validating, "validation.retry_queued", Some(reviewer))
 }
 
+// A Pending, read-only Review has not started native execution. Fence its old
+// command before retrying on another Runner; never retire an accepted execution,
+// a paused review, user input, or the Implementer whose snapshot is reviewed.
+const OFFLINE_PENDING_REVIEWS: &str = "SELECT c.id FROM validations v
+    JOIN tickets t ON t.id=v.ticket_id AND t.execution_command=v.source_id
+    JOIN commands c ON c.id=v.reviewer_id
+    JOIN command_agents a ON a.command_id=c.id
+    JOIN streams s ON s.id=c.stream_id
+    WHERE t.project_id=$1 AND v.retired=0 AND factory_intent_lifecycle(t.status)='validating'
+      AND c.state='pending' AND c.created_ms<$2 AND c.kind='run_agent'
+      AND a.role='reviewer' AND a.read_only AND a.review_of=t.id AND a.review_source=v.source_id
+      AND c.runner_id=s.runner_id AND c.ownership_epoch=s.ownership_epoch
+      AND NOT EXISTS(SELECT 1 FROM live_automatic_runners live WHERE live.runner_id=c.runner_id AND live.seen_ms>=$2)
+      AND NOT EXISTS(SELECT 1 FROM runtime_bindings b WHERE b.command_id=c.id)
+      AND NOT EXISTS(SELECT 1 FROM controls k WHERE k.stream_id=s.id AND k.state<>'released')
+      AND NOT EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id
+          AND q.state IN ('pending','answer_queued','rejected','unknown'))
+      AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
+    ORDER BY c.rowid,c.id LIMIT 32 FOR UPDATE OF c";
+
+fn unstarted_review(command: &RunnerCommand) -> bool {
+    command.kind==CommandKind::RunAgent && command.state==CommandState::Pending
+        && command.agent_spec.as_ref().is_some_and(|spec|spec.role=="reviewer" && spec.read_only
+            && spec.review_of.is_some() && spec.review_source.is_some() && spec.continuation.is_none())
+}
+
+fn recover_offline_pending_reviews(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
+    let since=super::super::unix_ms().saturating_sub(30_000);
+    for mut command in super::command_storage::select(tx,OFFLINE_PENDING_REVIEWS,
+        params![project.to_string(),since])? {
+        if !unstarted_review(&command) { continue; }
+        let progress=AgentProgress {session_id:command.session_id(),message_id:agent_message_id(command.id),
+            phase:AgentPhase::Interrupted,
+            summary:"Ungestarteter Review nach Runner-Ausfall beendet; wird automatisch auf einem verfügbaren Runner neu eingeplant. Der Implementierungsstand bleibt erhalten.".into()};
+        command.state=CommandState::Failed;
+        command.agent_progress=Some(progress.clone());
+        command.result=Some(CommandOutput::Agent {agent:progress});
+        super::work::save_command(tx,&command,"failed")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn stateless_offline_review_failover_never_retires_started_or_writable_work() {
+    let mut command:RunnerCommand=serde_json::from_value(serde_json::json!({
+        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
+        "ownership_epoch":1,"kind":"run_agent","state":"pending","created_unix_ms":1,
+        "agent_spec":{"role":"reviewer","read_only":true,"prompt":"full review evidence",
+            "profile":ExecutionProfile::default(),"review_of":TicketId::new(),"review_source":CommandId::new()}
+    })).unwrap();
+    assert!(unstarted_review(&command));
+    for state in [CommandState::Accepted,CommandState::Succeeded,CommandState::Failed] {
+        command.state=state;
+        assert!(!unstarted_review(&command));
+    }
+    command.state=CommandState::Pending;
+    command.agent_spec.as_mut().unwrap().read_only=false;
+    assert!(!unstarted_review(&command));
+    command.agent_spec.as_mut().unwrap().read_only=true;
+    command.agent_spec.as_mut().unwrap().role=String::new();
+    assert!(!unstarted_review(&command));
+    for guard in ["t.execution_command=v.source_id","v.retired=0","live.seen_ms>=$2",
+        "runtime_bindings","k.state<>'released'","answer_queued","FOR UPDATE OF c"] {
+        assert!(OFFLINE_PENDING_REVIEWS.contains(guard),"{guard}");
+    }
+}
+
 pub(super) fn resolve(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
+    recover_offline_pending_reviews(tx,project)?;
     recover_exhausted(tx, project)?;
     let mut stmt = tx.prepare(
         "SELECT t.id,c.id,v.source_id,

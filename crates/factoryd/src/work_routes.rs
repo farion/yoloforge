@@ -405,7 +405,7 @@ fn stateless_runner_can_return_its_complete_active_inbox_as_known_commands() {
     assert_eq!(known_commands(&format!("{id},{id}")).unwrap().len(),1);
     assert!(known_commands("invalid-command-id").is_none());
     let source=include_str!("work_routes.rs");
-    let handler=source.split("pub(super) async fn pending_commands(").nth(1).unwrap()
+    let handler=source.split("\npub(super) async fn pending_commands(").nth(1).unwrap()
         .split("let deadline").next().unwrap();
     assert!(!handler.contains("known.len()"));
     assert!(handler.contains("query.wait_seconds > 20"));
