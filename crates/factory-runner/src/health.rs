@@ -48,6 +48,12 @@ impl Health {
         });
     }
 
+    pub(crate) fn retain_worktree_cleanups(&self, pending: &[String]) {
+        self.0.lock().unwrap().retain(|operation,_|
+            operation.strip_prefix("Intent worktree cleanup ").is_none_or(|key|
+                pending.iter().any(|candidate|candidate==key)));
+    }
+
     pub(crate) fn issues(&self) -> Vec<RunnerIssue> {
         self.0.lock().unwrap().iter().take(64).map(|(operation, (message, retrying))| RunnerIssue {
             operation: operation.clone(), message: message.clone(), retrying: Some(*retrying),
@@ -94,6 +100,17 @@ impl Health {
 mod tests {
     use super::*;
     use anyhow::Context;
+    #[test]
+    fn worktree_cleanup_failures_survive_other_success_and_clear_only_when_retired_or_gone() {
+        let health=Health::default();
+        health.deferred("Intent worktree cleanup first",Err(anyhow::anyhow!("Ignored user file: .env"))).unwrap();
+        health.deferred("Intent worktree cleanup second",Ok(())).unwrap();
+        health.retain_worktree_cleanups(&["first".into(),"second".into()]);
+        assert_eq!(health.issues().len(),1);
+        health.retain_worktree_cleanups(&["second".into()]);
+        assert!(health.issues().is_empty());
+    }
+
     #[test]
     fn rejected_transitions_are_concrete_errors_while_capacity_waits_retry_automatically() {
         use factory_protocol::{client::ClientError,ErrorCode};

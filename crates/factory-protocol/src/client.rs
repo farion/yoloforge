@@ -1227,6 +1227,12 @@ impl FactoryClient {
         )
         .await
     }
+
+    pub async fn worktree_cleanup_allowed(&self, runner: RunnerId, registration: RegistrationId,
+        candidate: &crate::worktree_cleanup::Candidate) -> Result<bool, ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/worktree-cleanups/check", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).json(candidate).send().await).await
+    }
     pub async fn handoff(
         &self,
         id: StreamId,

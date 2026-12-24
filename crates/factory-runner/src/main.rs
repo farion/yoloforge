@@ -30,6 +30,7 @@ mod archive;
 mod conversation_archive;
 mod draft_reset;
 mod direct_cleanup;
+mod worktree_cleanup;
 mod subagent_files;
 mod statistics_source;
 mod background_imports;
@@ -267,13 +268,6 @@ async fn report_inner(
     if !conversational && !lost_session {
         sync_excerpt(client, registration, &record).await
             .with_context(|| format!("Reporting session excerpt for command {}", record.command.id))?;
-    }
-    if !chat && matches!(&record.result, Some(CommandOutput::Agent { agent })
-        if publication_was_confirmed(&agent.summary))
-    {
-        if let Err(error) = tokio::task::block_in_place(|| publication::cleanup_merged_worktree(journal, &record, args)) {
-            eprintln!("Merged worktree retained for {}: {error:#}", record.command.id);
-        }
     }
     let result = record
         .result
@@ -1633,6 +1627,8 @@ async fn maintain(client: &FactoryClient, journal: &Journal, args: &Args, health
     let mut next_model_catalog = std::time::Instant::now() + Duration::from_secs(30);
     let _imports_stop=background_imports::start(client.clone(),journal.maintenance_lane()?,
         args.clone(),registration,health.clone());
+    let _worktree_cleanup_stop=worktree_cleanup::start(client.clone(),journal.maintenance_lane()?,
+        args.clone(),registration,health.clone());
     let _project_sync = connected_sync::spawn(connection, {
         let (client, args, journal) = (client.clone(), args.clone(), journal.path().to_owned());
         move || {
@@ -1873,6 +1869,7 @@ mod chat_tests {
         let extra = unexpected.clone();
         let directory = record.agent.as_ref().unwrap().workspace.path.clone();
         let router = Router::new()
+            .route("/v1/runners/{runner}/commands/{id}/control", get(|| async { Json(json!(null)) }))
             .route("/api/session/{sid}", get(move |axum::extract::Path(sid): axum::extract::Path<String>| {
                 let directory = directory.clone();
                 async move { Json(json!({"data":{"id":sid,"metadata":{"factory_command":id},
