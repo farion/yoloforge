@@ -90,6 +90,11 @@ pub(crate) fn fetch(path: &Path, source: &Path, spec: &str) -> Result<()> {
 }
 
 pub(crate) fn bundle(path: &Path, oid: &str, base: Option<&str>) -> Result<(tempfile::TempDir, PathBuf)> {
+    // The receiver's head can diverge from a reviewed snapshot. Its common
+    // ancestor is still present on the receiver and is a valid prerequisite.
+    // Resolve before exporting: the isolated export only contains oid's history.
+    let prerequisite = base.and_then(|base|
+        git(path, &["merge-base", base, oid]).ok()).filter(|base| base != oid);
     let reference = format!("refs/factory/offers/{oid}");
     let tmp = tempfile::tempdir()?;
     let root = fs::canonicalize(tmp.path())?;
@@ -99,7 +104,7 @@ pub(crate) fn bundle(path: &Path, oid: &str, base: Option<&str>) -> Result<(temp
     let filename = git_path(&pack)?;
     let mut args = vec!["bundle", "create", filename.as_ref(), &reference];
     let exclude;
-    if let Some(base) = base.filter(|b| *b != oid && git(&root, &["merge-base", "--is-ancestor", b, oid]).is_ok()) {
+    if let Some(base) = prerequisite.as_deref() {
         exclude = format!("^{base}");
         args.push(&exclude);
     }
@@ -349,15 +354,24 @@ pub(crate) async fn confirm_publication(client: &FactoryClient, args: &Args, reg
     confirm_commit(client, args.id, &root, reg, spec.project_id, &commit, Some(&source), journal.path()).await
 }
 
+fn integration_bundle_base<'a>(repo: &Path, head: Option<&'a str>, pinned: &'a str) -> &'a str {
+    head.filter(|head| tip(repo, head).is_some()).unwrap_or(pinned)
+}
+
 pub(crate) async fn submit_reviewed(client: &FactoryClient, args: &Args, reg: RegistrationId,
     journal: &crate::journal::Journal, record: &crate::journal::Record) -> Result<Option<wire::Integration>> {
     let Some(spec) = record.command.workspace_spec.as_ref() else { return Ok(None); };
     let project = client.sync_projects(args.id, reg).await?.into_iter().find(|p| p.id == spec.project_id && p.authoritative)
         .context("Bestätigter Factory-Stand fehlt; die Projektquelle in Sync klären")?;
     let (input, _dir, path) = tokio::task::block_in_place(|| -> Result<_> {
-        let (repo, oid, base) = crate::publication::integration_candidate(journal, record, args)?;
-        let (dir, path) = bundle(&repo, &oid, project.state.head.as_deref())?;
-        Ok((wire::IntentSubmission { oid, command: record.command.id, epoch: record.command.ownership_epoch, base }, dir, path))
+        let candidate = crate::publication::integration_candidate(journal, record, args)?;
+        // A new Factory head need not have reached this runner yet. The
+        // command's pinned base is already shared; do not resend all history
+        // merely because background main-sync has not downloaded the new head.
+        let shared = integration_bundle_base(&candidate.repository, project.state.head.as_deref(), &candidate.shared_base);
+        let (dir, path) = bundle(&candidate.repository, &candidate.oid, Some(shared))?;
+        Ok((wire::IntentSubmission { oid: candidate.oid, command: record.command.id,
+            epoch: record.command.ownership_epoch, base: candidate.resolution_base }, dir, path))
     })?;
     Ok(Some(client.submit_integration(&format!("/v1/runners/{}/sync/{}/integrate", args.id, spec.project_id),
         Some(reg), &input, &path).await?))
@@ -590,6 +604,33 @@ async fn apply_base(client: &FactoryClient, runner: RunnerId, reg: RegistrationI
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reviewed_bundle_excludes_shared_history_when_factory_head_diverged() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("source");
+        let base = checkout(&source);
+        let receiver = tmp.path().join("receiver");
+        init(&receiver, &base).unwrap();
+        fetch(&receiver, &source, &format!("{base}:refs/heads/main")).unwrap();
+        let reviewed = commit_file(&source, "reviewed", "approved change\n");
+        git(&source, &["checkout", "-b", "factory-main", &base]).unwrap();
+        let factory_head = commit_file(&source, "other", "concurrent change\n");
+        assert_eq!(integration_bundle_base(&receiver, Some(&factory_head), &base), base);
+        assert_eq!(integration_bundle_base(&source, Some(&factory_head), &base), factory_head);
+        for shared in [&factory_head, &base] {
+            let (_dir, pack) = bundle(&source, &reviewed, Some(shared)).unwrap();
+            let bytes = fs::read(&pack).unwrap();
+            let header = String::from_utf8_lossy(&bytes[..bytes.iter()
+                .position(|byte| *byte == 0).unwrap_or(bytes.len())]);
+            assert!(header.lines().any(|line| line.starts_with(&format!("-{base} "))),
+                "Reviewed exports must exclude history already shared with the Factory");
+            git_bulk(&receiver, &["bundle", "unbundle", &git_path(&pack).unwrap()]).unwrap();
+            assert_eq!(tip(&receiver, &reviewed), Some(reviewed.clone()));
+        }
+        assert_eq!(tip(&source, "HEAD"), Some(factory_head));
+        assert_eq!(tip(&receiver, "refs/heads/main"), Some(base));
+    }
 
     #[tokio::test(flavor="multi_thread")]
     async fn legacy_factory_main_sync_needs_no_new_tag_or_release_endpoint() {
