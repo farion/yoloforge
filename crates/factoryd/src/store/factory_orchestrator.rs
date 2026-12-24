@@ -46,8 +46,8 @@ pub(super) fn enqueue(tx: &Transaction<'_>, stream: StreamId, body: &EnqueueComm
     }
     super::token_budgets::admit(tx, owner.project_id, role)?;
     let prompt = body.prompt.clone().ok_or(StoreError::Invalid("Orchestrator prompt missing"))?;
-    let command = command(&owner, profile, prompt, role);
-    Store::queue_command(tx, &mut owner, &command)?;
+    let mut command = command(&owner, profile, prompt, role);
+    Store::queue_command(tx, &mut owner, &mut command)?;
     tx.execute("INSERT INTO factory_merger_executions(command_id,project_id,workspace_path)
         VALUES($1,$2,'')", params![command.id.to_string(), owner.project_id.to_string()])?;
     Ok(command)

@@ -364,8 +364,7 @@ pub(super) fn advance_deferred(tx: &Transaction<'_>) -> Result<()> {
             }
             continue;
         }
-        super::intent_inputs::bind_initial(tx,ticket.id,&mut command)?;
-        Store::queue_command(tx, &mut owner, &command)?;
+        Store::queue_command(tx, &mut owner, &mut command)?;
         assign_turn(tx, &command, &mut ticket)?;
         remove(tx)?;
     }

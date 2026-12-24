@@ -1085,12 +1085,7 @@ impl Store {
             value.agent_progress = Some(factory_protocol::directs::startup_progress(&value, "runner", ""));
         }
         if !deferred {
-            if is_implementer(&value) && value.agent_spec.as_ref().is_some_and(|s|!s.read_only || s.discussion) {
-                if let [ticket] = owner.ticket_ids.as_slice() {
-                    super::intent_inputs::bind_initial(tx,*ticket,&mut value)?;
-                }
-            }
-            Self::queue_command(tx, &mut owner, &value)?;
+            Self::queue_command(tx, &mut owner, &mut value)?;
             if value.kind == CommandKind::Checkpoint {
                 super::checkpoints::create(tx, &value, &owner, result_origin)?;
             }
@@ -1098,7 +1093,7 @@ impl Store {
         Ok(value)
     }
 
-    pub(super) fn queue_command(tx: &Transaction<'_>, owner: &mut Workstream, value: &RunnerCommand) -> Result<()> {
+    pub(super) fn queue_command(tx: &Transaction<'_>, owner: &mut Workstream, value: &mut RunnerCommand) -> Result<()> {
         if value.state!=CommandState::Pending {return Err(StoreError::WorkConflict);}
         let intent_preparation = value.kind == CommandKind::PrepareWorkspace && !owner.ticket_ids.is_empty()
             && !tx.query_row("SELECT EXISTS(SELECT 1 FROM directs WHERE stream_id=$1)",
@@ -1108,6 +1103,16 @@ impl Store {
             return Err(StoreError::WorkConflict);
         }
         super::command_storage::insert(tx,value)?;
+        // Inbox/run foreign keys require the command to exist first. Assemble
+        // its initial requirements before publishing command.created, in this
+        // same transaction; deferred turns use this admission boundary too.
+        if is_implementer(value) && value.agent_spec.as_ref().is_some_and(|s|!s.read_only || s.discussion) {
+            if let [ticket] = owner.ticket_ids.as_slice() {
+                if super::intent_inputs::bind_initial(tx,*ticket,value)? {
+                    super::command_storage::save(tx,value)?;
+                }
+            }
+        }
         if value.kind == CommandKind::RunAgent {
             for ticket in &owner.ticket_ids { super::input_purges::remember(tx, *ticket, value.id)?; }
         }

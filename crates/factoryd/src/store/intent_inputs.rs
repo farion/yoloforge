@@ -97,7 +97,7 @@ impl Store {
     }
 }
 
-pub(super) fn bind_initial(tx: &Transaction<'_>, ticket: TicketId, command: &mut RunnerCommand) -> Result<()> {
+pub(super) fn bind_initial(tx: &Transaction<'_>, ticket: TicketId, command: &mut RunnerCommand) -> Result<bool> {
     let rows=tx.prepare("SELECT q.sequence,q.request_id,q.prompt_utf8,i.accepted_ms FROM intent_inputs i
         JOIN session_prompt_queue q ON q.sequence=i.sequence LEFT JOIN commands c ON c.id=q.command_id
         WHERE i.ticket_id=$1 AND i.processed_ms IS NULL AND (q.command_id IS NULL OR c.state IN ('succeeded','failed'))
@@ -106,6 +106,7 @@ pub(super) fn bind_initial(tx: &Transaction<'_>, ticket: TicketId, command: &mut
         ORDER BY q.sequence")?
         .query_map(params![ticket.to_string(),command.id.to_string()],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?,r.get::<_,Vec<u8>>(2)?,r.get::<_,u64>(3)?)))?
         .collect::<pg::Result<Vec<_>>>()?;
+    let changed = !rows.is_empty();
     for (sequence,request,text,at) in rows {
         let input=super::workflow_storage::load_queued_prompt(tx,Some((sequence,request,text)))?.ok_or(StoreError::Internal)?;
         let spec=command.agent_spec.as_mut().ok_or(StoreError::Internal)?;
@@ -118,7 +119,7 @@ pub(super) fn bind_initial(tx: &Transaction<'_>, ticket: TicketId, command: &mut
         tx.execute("INSERT INTO intent_input_runs(sequence,command_id,initial_input) VALUES($1,$2,true)",
             params![sequence,command.id.to_string()])?;
     }
-    Ok(())
+    Ok(changed)
 }
 
 fn receipt_progress(command: &RunnerCommand) -> (bool, bool) {
@@ -178,14 +179,32 @@ mod tests {
         assert!(admission.contains("intent_history::admission("));
         assert!(!admission.contains("save_command("));
         assert!(!admission.contains("ManualHeld"));
-        let work=include_str!("work.rs");
-        let start=work.split("if !deferred {").last().unwrap().split("pub(super) fn queue_command").next().unwrap();
-        assert!(start.find("intent_inputs::bind_initial").unwrap()<start.find("Self::queue_command").unwrap());
-        assert!(start.contains("!s.read_only || s.discussion"),"Messages accepted before discussion startup must be consumed by that discussion");
         let schema=include_str!("../../postgres/167_intent_inputs.sql");
         assert!(schema.contains("PRIMARY KEY(sequence,command_id)"));
         assert!(schema.contains("processed_ms IS NULL OR delivered_ms IS NOT NULL"));
         assert!(!schema.contains("prompt_utf8"),"Input bytes have only one canonical owner");
+    }
+
+    #[test]
+    fn stateless_initial_and_deferred_inputs_bind_after_command_insert_before_publication() {
+        let work=include_str!("work.rs");
+        let start=work.split("pub(super) fn queue_command(").nth(1).unwrap().split("pub fn pending(").next().unwrap();
+        let insert=start.find("command_storage::insert").unwrap();
+        let bind=start.find("intent_inputs::bind_initial").unwrap();
+        let save=start.find("command_storage::save").unwrap();
+        let publish=start.find("\"command.created\"").unwrap();
+        assert!(insert<bind && bind<save && save<publish,
+            "Persist the FK parent, bind requirements, save the full input, then publish the command");
+        assert_eq!(work.matches("intent_inputs::bind_initial").count(),1);
+        assert!(!include_str!("manual_sessions.rs").contains("intent_inputs::bind_initial"),
+            "Deferred turns must use the same FK-safe command admission");
+        assert!(start.contains("!s.read_only || s.discussion"),"Messages accepted before discussion startup must be consumed by that discussion");
+        let deferred=include_str!("manual_sessions.rs").split("pub(super) fn advance_deferred(")
+            .nth(1).unwrap().split("impl Store").next().unwrap();
+        assert!(deferred.contains("Store::queue_command(tx, &mut owner, &mut command)"));
+        let schema=include_str!("../../postgres/001_initial.sql");
+        assert!(schema.contains("ALTER TABLE session_prompt_queue ADD FOREIGN KEY (command_id) REFERENCES commands(id) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE;"),
+            "The fix must respect immediate foreign keys, not weaken their enforcement");
     }
 
     #[test]
