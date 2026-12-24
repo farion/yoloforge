@@ -6,11 +6,26 @@ moving a giant class into giant top-level functions. Tests use the same limit.
 Comments and blank lines do not count; multiline string content does.
 """
 import argparse
+import ntpath
+import os
 from pathlib import Path
 import sys
 
 LIMIT = 800
-ROOT = Path(__file__).resolve().parents[1]
+def io_path(path, *, windows=os.name == "nt"):
+    """Keep verbatim Win32 paths when resolving a deep Runner worktree."""
+    path = os.fspath(path)
+    if not windows:
+        return path
+    path = ntpath.abspath(path)
+    if path.startswith(("\\\\?\\", "\\\\.\\")):
+        return path
+    if path.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + path[2:]
+    return "\\\\?\\" + path
+
+
+ROOT = Path(io_path(__file__)).resolve().parents[1]
 
 
 def code_lines(text):
@@ -81,7 +96,7 @@ def violations(root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, default=ROOT)
+    parser.add_argument("--root", type=lambda path: Path(io_path(path)), default=ROOT)
     args = parser.parse_args()
     failures = list(violations(args.root))
     for path, size in failures:

@@ -19,6 +19,9 @@ internal object ComposerPolicy {
 
     fun acceptsImages(imageMime: Boolean, uriItems: List<Boolean>): Boolean =
         imageMime && uriItems.isNotEmpty() && uriItems.all { it }
+
+    fun normalAttachmentTarget(path: String?, ui: ComposerUiState, visible: Boolean): Boolean =
+        path != null && !ui.answering && ui.editable && ui.attachBlocked == null && visible
 }
 
 internal data class ComposerAttachment(val id: Int, val name: String, val data: String = "")

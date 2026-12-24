@@ -1,6 +1,22 @@
 <resources>
     <string name="preview_save">Speichern …</string>
     <string name="preview_share">Teilen …</string>
+    <string name="intent_jump_section">Zu Abschnitt springen</string>
+    <string name="intent_current_step">Aktueller Schritt</string>
+    <string name="intent_older_sections">Ältere Abschnitte</string>
+    <string name="intent_section_open">Abschnitt öffnen</string>
+    <string name="intent_history_order">Auftrag</string>
+    <string name="intent_phase_discussion">Diskussion</string>
+    <string name="intent_phase_implementation">Implementierung</string>
+    <string name="intent_phase_review">Review</string>
+    <string name="intent_input_queued">Vorgemerkt</string>
+    <string name="intent_input_delivered">Zugestellt</string>
+    <string name="intent_input_processed">Verarbeitet</string>
+    <string name="intent_prompt_supplement">Ergänzen</string>
+    <string name="intent_prompt_interject">Reinrufen</string>
+    <string name="intent_prompt_answer">Antworten</string>
+    <string name="intent_prompt_rework">Nacharbeit anfordern</string>
+    <string name="intent_prompt_send">Senden</string>
     <string name="local_copy_countdown">Lokale Änderungen – automatische Übernahme in %1$s, sofern keine weiteren Änderungen erfolgen.</string>
     <string name="statistics_details_expanded">− Details</string>
     <string name="statistics_details_collapsed">+ Details</string>

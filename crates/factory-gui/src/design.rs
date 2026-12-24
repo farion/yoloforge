@@ -2401,7 +2401,7 @@ pub fn dialog_header(ui: &mut egui::Ui, title: &str) -> egui::Response {
 
 pub fn dialog_header_with_logo(ui: &mut egui::Ui, title: &str, logo: Option<&factory_core::ProjectLogo>) -> egui::Response {
     let logo = logo.and_then(|logo| crate::project_logo::image_widget(ui.ctx(), logo, HEADER_LOGO_SIZE));
-    content_header_impl(ui, title, [], None, None, false, true, logo).0.expect("dialog close button")
+    content_header_impl(ui, title, [], None, None, false, true, logo, 0).0.expect("dialog close button")
 }
 
 const HEADER_LOGO_SIZE: f32 = 28.0;
@@ -2422,27 +2422,37 @@ pub fn content_header<const N: usize>(
     status: Option<(&str, Color32)>, pill_action: Option<(&str, &str, Option<&str>)>,
     single_line: bool, with_close: bool,
 ) -> (Option<egui::Response>, [egui::Response; N], Option<egui::Response>) {
-    content_header_impl(ui, title, actions.map(|(glyph, label)| (glyph, label, None)), status, pill_action, single_line, with_close, None)
+    content_header_impl(ui, title, actions.map(|(glyph, label)| (glyph, label, None)), status, pill_action, single_line, with_close, None, 0)
 }
 
 pub fn intent_content_header<const N: usize>(
     ui: &mut egui::Ui, title: &str, actions: [(&str, &str, Option<&str>); N],
     status: Option<(&str, Color32)>, pill_action: Option<(&str, &str, Option<&str>)>,
 ) -> ([egui::Response; N], Option<egui::Response>) {
-    let (_, actions, accept) = content_header_impl(ui, title, actions, status, pill_action, true, false, None);
+    let (_, actions, accept) = content_header_impl(ui, title, actions, status, pill_action, true, false, None, 0);
+    (actions, accept)
+}
+
+/// Keep navigation immediately after the status, ahead of the optional
+/// acceptance action, while sharing title elision and compact header geometry.
+pub fn intent_history_content_header<const N: usize>(
+    ui: &mut egui::Ui, title: &str, actions: [(&str, &str, Option<&str>); N],
+    status: Option<(&str, Color32)>, pill_action: Option<(&str, &str, Option<&str>)>,
+) -> ([egui::Response; N], Option<egui::Response>) {
+    let (_, actions, accept) = content_header_impl(ui, title, actions, status, pill_action, true, false, None, 2.min(N));
     (actions, accept)
 }
 
 pub fn session_content_header<const N: usize>(
     ui: &mut egui::Ui, title: &str, actions: [(&str, &str, Option<&str>); N], status: Option<(&str, Color32)>,
 ) -> [egui::Response; N] {
-    content_header_impl(ui, title, actions, status, None, true, false, None).1
+    content_header_impl(ui, title, actions, status, None, true, false, None, 0).1
 }
 
 fn content_header_impl<const N: usize>(
     ui: &mut egui::Ui, title: &str, actions: [(&str, &str, Option<&str>); N],
     status: Option<(&str, Color32)>, pill_action: Option<(&str, &str, Option<&str>)>,
-    single_line: bool, with_close: bool, logo: Option<egui::Image<'static>>,
+    single_line: bool, with_close: bool, logo: Option<egui::Image<'static>>, adjacent_actions: usize,
 ) -> (Option<egui::Response>, [egui::Response; N], Option<egui::Response>) {
     let width = ui.available_width();
     let logo_width = logo.as_ref().map_or(0.0, |_| HEADER_LOGO_SIZE + 8.0);
@@ -2546,7 +2556,8 @@ fn content_header_impl<const N: usize>(
         let rect = if with_close {
             close_rect.translate(egui::vec2(-((index + 1) as f32) * control_step, 0.0))
         } else {
-            let center = egui::pos2(row.right() - ICON_BUTTON_SIZE / 2.0 - index as f32 * control_step, row.center().y);
+            let shift=if index>=N-adjacent_actions {pill_action_width}else{0.0};
+            let center = egui::pos2(row.right() - ICON_BUTTON_SIZE / 2.0 - index as f32 * control_step-shift, row.center().y);
             egui::Rect::from_center_size(center, egui::Vec2::splat(ICON_BUTTON_SIZE))
         };
         let response = if blocked.is_none() {
@@ -2568,7 +2579,7 @@ fn content_header_impl<const N: usize>(
         }
     });
     let pill_action = pill_action.map(|(glyph, label, blocked)| {
-        let origin = egui::pos2(row.right() - controls_width - ICON_BUTTON_SIZE,
+        let origin = egui::pos2(row.right() - controls_width + adjacent_actions as f32*control_step - ICON_BUTTON_SIZE,
             row.center().y - ICON_BUTTON_SIZE / 2.0);
         let mut action_ui = ui.new_child(egui::UiBuilder::new().id_salt("title-pill-action")
             .layout(egui::Layout::top_down(egui::Align::LEFT))
