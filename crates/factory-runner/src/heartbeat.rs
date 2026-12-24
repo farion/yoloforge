@@ -222,9 +222,29 @@ pub(crate) fn registration_lost(error: &ClientError) -> bool {
     })
 }
 
+pub(crate) fn deployment_route_unavailable(error: &ClientError) -> bool {
+    // During container replacement the reverse proxy may return its own 404
+    // before the Factory router exists. This is not a credential rejection.
+    matches!(error, ClientError::Http { status, code: None, .. }
+        if *status == reqwest::StatusCode::NOT_FOUND)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn deployment_route_404_retries_without_weakening_typed_or_authentication_errors() {
+        let error = |status, code| ClientError::Http { status, code, current_revision: None };
+        assert!(deployment_route_unavailable(&error(reqwest::StatusCode::NOT_FOUND, None)));
+        assert!(!registration_lost(&error(reqwest::StatusCode::NOT_FOUND, None)));
+        for status in [reqwest::StatusCode::UNAUTHORIZED, reqwest::StatusCode::FORBIDDEN,
+            reqwest::StatusCode::BAD_REQUEST, reqwest::StatusCode::CONFLICT] {
+            assert!(!deployment_route_unavailable(&error(status, None)));
+        }
+        assert!(!deployment_route_unavailable(&error(reqwest::StatusCode::NOT_FOUND,
+            Some(ErrorCode::RegistrationExpired))));
+    }
+
     use tokio::task::JoinHandle;
     use axum::{http::StatusCode, response::IntoResponse, routing::post, Json, Router};
     use factory_core::{BootId, OpenCodeStatus, RegistrationId};
