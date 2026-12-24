@@ -337,6 +337,50 @@ mod tests {
         server.abort();
     }
 
+    #[tokio::test]
+    async fn native_wakeups_do_not_cancel_and_recreate_the_factory_long_poll() {
+        use axum::{routing::get,Json,Router};
+        use std::sync::atomic::{AtomicUsize,Ordering};
+        let calls=Arc::new(AtomicUsize::new(0));
+        let entered=Arc::new(tokio::sync::Notify::new());
+        let release=Arc::new(tokio::sync::Notify::new());
+        let router=Router::new().route("/v1/runners/{runner}/commands",get({
+            let (calls,entered,release)=(calls.clone(),entered.clone(),release.clone());
+            move || {
+                let (calls,entered,release)=(calls.clone(),entered.clone(),release.clone());
+                async move {
+                    calls.fetch_add(1,Ordering::SeqCst);
+                    entered.notify_one();
+                    release.notified().await;
+                    ([("x-factory-command-wakeup","1"),("x-factory-command-revision","2")],Json(Vec::<RunnerCommand>::new()))
+                }
+            }
+        }));
+        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address=listener.local_addr().unwrap();
+        let server=tokio::spawn(async move {axum::serve(listener,router).await.unwrap()});
+        let client=FactoryClient::new(&format!("http://{address}"),"test-command-wakeup-token-at-least-32").unwrap();
+        let (runner,registration)=(RunnerId::new(),RegistrationId::new());
+        let mut lanes=Lanes::default();
+        tokio::select! {
+            _=lanes.receive(&client,runner,registration,&[])=>panic!("Receive returned before release"),
+            _=entered.notified()=>{},
+        }
+        for _ in 0..3 {
+            let wakeup=lanes.wakeup();
+            wakeup.notify_one();
+            tokio::select! {
+                _=lanes.receive(&client,runner,registration,&[])=>panic!("Native wakeup ended the HTTP request"),
+                _=wakeup.notified()=>{},
+            }
+        }
+        assert_eq!(calls.load(Ordering::SeqCst),1);
+        release.notify_one();
+        let (_,revision)=lanes.receive(&client,runner,registration,&[]).await.unwrap();
+        assert_eq!(revision,Some(2));
+        server.abort();
+    }
+
     #[test]
     fn permanent_conflicts_wait_for_changed_state_without_reserving_other_work() {
         let mut command=scope(ProjectId::new(),"worktrees/rejected").command;

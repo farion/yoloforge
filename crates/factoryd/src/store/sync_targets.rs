@@ -67,7 +67,10 @@ impl Store {
                 IS DISTINCT FROM (excluded.name,excluded.path,excluded.commit_oid,excluded.phase,excluded.auto_submit_at_ms,excluded.error)",
             params![project.to_string(),runner.to_string(),report.name,report.path,report.commit,phase,
                 crate::unix_ms(),report.auto_submit_at_ms,input.error])?;
-        if changed>0 {super::sync_targets::changed(&db,project)?;}
+        if changed>0 {
+            super::sync_targets::changed(&db,project)?;
+            db.wake_runner_on_commit(runner);
+        }
         db.commit()?;
         Ok(())
     }

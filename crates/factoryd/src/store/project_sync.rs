@@ -1388,6 +1388,7 @@ impl Store {
             params![id.to_string(), runner.to_string(), oid, now])?;
         if !was_ready {
             db.query_row("SELECT factory_background_project($1)",[id.to_string()],|_|Ok(()))?;
+            db.wake_runner_on_commit(runner);
         }
         db.commit()?;
         drop(connection);
