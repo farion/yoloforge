@@ -99,6 +99,8 @@ internal fun MainActivity.session(
     }
     live.intentPane = pane
     live.titleStatus = PhaseStatusState()
+    if (live.unifiedHistory != null) screenHeading!!.intentNavigation(requireNotNull(live.titleStatus),
+        { live.chooseIntentSection() }, { live.currentIntentSection() })
     val statusIndex = header.indexOfChild(screenHeading) + 1
     live.titleAccept = intentAcceptButton()
     live.titleAccept!!.setVisibility(View.GONE)

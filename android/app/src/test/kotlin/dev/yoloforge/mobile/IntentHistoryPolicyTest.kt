@@ -27,11 +27,11 @@ class IntentHistoryPolicyTest {
     }
     @Test fun receiptsStayQueuedUntilDeliveryAndOnlyCompleteAfterTheAgentStep() {
         val input = JSONObject().put("accepted_unix_ms", 1)
-        assertEquals("Vorgemerkt", IntentHistoryPolicy.inputStatus(input))
+        assertEquals(IntentHistoryPolicy.InputState.QUEUED, IntentHistoryPolicy.inputState(input))
         input.put("delivered_unix_ms", 2)
-        assertEquals("Zugestellt", IntentHistoryPolicy.inputStatus(input))
+        assertEquals(IntentHistoryPolicy.InputState.DELIVERED, IntentHistoryPolicy.inputState(input))
         input.put("processed_unix_ms", 3)
-        assertEquals("Verarbeitet", IntentHistoryPolicy.inputStatus(input))
+        assertEquals(IntentHistoryPolicy.InputState.PROCESSED, IntentHistoryPolicy.inputState(input))
     }
     @Test fun tailRefreshAndRepeatedPagesPreserveTheRemainingCursorFrontiers() {
         val cursors = IntentHistoryCursors()
@@ -65,5 +65,20 @@ class IntentHistoryPolicyTest {
             assertEquals(blocked, ui.blocked)
             if (mode in listOf(IntentHistoryPolicy.Mode.SUPPLEMENT, IntentHistoryPolicy.Mode.INTERJECT)) assertEquals("steer", ui.defaultDelivery)
         }
+    }
+
+    @Test fun nativePasteAndFileSelectionShareTheVisibleUnblockedComposerTarget() {
+        val path = "/v1/tasks/intent/inputs"
+        for (mode in IntentHistoryPolicy.Mode.entries) {
+            val blocked = if (mode == IntentHistoryPolicy.Mode.LOCKED) "Review läuft" else null
+            val ui = IntentHistoryPolicy.composer(ComposerUiState(attachBlocked = blocked), mode, blocked)
+            assertEquals(mode != IntentHistoryPolicy.Mode.LOCKED, ComposerPolicy.normalAttachmentTarget(path, ui, true))
+            assertFalse(ComposerPolicy.normalAttachmentTarget(path, ui, false))
+        }
+        val ui = ComposerUiState()
+        assertFalse(ComposerPolicy.normalAttachmentTarget(null, ui, true))
+        assertFalse(ComposerPolicy.normalAttachmentTarget(path, ui.copy(attachBlocked = "Sending"), true))
+        assertFalse(ComposerPolicy.normalAttachmentTarget(path, ui.copy(editable = false), true))
+        assertFalse(ComposerPolicy.normalAttachmentTarget(path, ui.copy(answering = true), true))
     }
 }

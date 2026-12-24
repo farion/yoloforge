@@ -6,6 +6,14 @@ from check_kotlin_size import code_lines, io_path, violations
 
 
 class KotlinSizeTests(unittest.TestCase):
+    def test_windows_runner_paths_keep_verbatim_prefixes(self):
+        long_path = "C:\\runner\\" + "nested\\" * 60 + "android"
+        self.assertEqual("\\\\?\\" + long_path, io_path(long_path, windows=True))
+        self.assertEqual("\\\\?\\UNC\\host\\share\\android",
+                         io_path("\\\\host\\share\\android", windows=True))
+        self.assertEqual("\\\\?\\C:\\runner", io_path("\\\\?\\C:\\runner", windows=True))
+        self.assertEqual("/runner/android", io_path("/runner/android", windows=False))
+
     def test_blank_lines_and_nested_comments_are_not_code(self):
         self.assertEqual(2, code_lines(
             "// comment\n\nclass Example {\n/* outer\n/* inner */\n*/\n}\n"))
