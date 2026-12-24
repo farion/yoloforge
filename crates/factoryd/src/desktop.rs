@@ -82,6 +82,11 @@ pub(super) async fn retry_task(
     db_call(body.request_id, move || app.store.retry_task(id, body)).await
 }
 
+pub(super) async fn cancel_intent(State(app): State<App>, Path(id): Path<TicketId>,
+    Json(body): Json<factory_protocol::chat_admin::RevisionRequest>) -> Response {
+    db_call(body.request_id,move ||app.store.cancel_intent(id,body)).await
+}
+
 pub(super) async fn skip_blocked_mcp(
     State(app): State<App>, Path(id): Path<TicketId>, Json(body): Json<SkipBlockedMcp>,
 ) -> Response {

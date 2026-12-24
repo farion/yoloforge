@@ -8,6 +8,7 @@ pub mod settings_values;
 pub mod provider_usage;
 pub mod runner_diagnostics;
 pub mod process_logs;
+pub mod chat_admin;
 
 pub const DELETE_TASK_CAPABILITY: &str = "delete-intent-v2";
 

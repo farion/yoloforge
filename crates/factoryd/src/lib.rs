@@ -523,6 +523,8 @@ pub fn router_with_shutdown(
         .route("/v1/devices/{id}/revoke", post(revoke))
         .route("/v1/snapshot", get(snapshot))
         .route("/v1/projects", get(scoped_projects).post(create_project))
+        .route("/v1/projects/{project}/chat-admin/{root}", get(chat_tools::admin_grant).put(chat_tools::set_admin_grant))
+        .route("/v1/tickets/{id}/cancel", post(desktop::cancel_intent))
         .route("/v1/commands", get(scoped_commands))
         .route("/v1/commands/{id}/execution-context", get(scoped_command_execution_context))
         .route("/v1/projects/{project}/hosting-candidates/{runner}", get(scoped_hosting_candidates))
@@ -1510,6 +1512,7 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
 fn db_error(error: StoreError, request_id: RequestId) -> Response {
     let value_error;
     let (status, code, message, revision) = match error {
+        StoreError::Forbidden(message) => (StatusCode::FORBIDDEN, ErrorCode::Unauthorized, message, None),
         StoreError::UsageEvaluation(message) => {
             value_error = message;
             (StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::Internal, value_error.as_str(), None)

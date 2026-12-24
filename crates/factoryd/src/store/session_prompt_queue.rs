@@ -75,7 +75,12 @@ impl Store {
     }
 
     pub fn interrupt_session(&self, root: CommandId, body: InterruptSession) -> Result<InterruptSession> {
-        let result = self.mutate(body.request_id, &format!("session.interrupt/{root}"), &body, |tx| {
+        let result = self.mutate(body.request_id, &format!("session.interrupt/{root}"), &body,
+            |tx| Self::interrupt_session_in(tx,root,&body));
+        if result.is_ok() { self.wake_scheduler(); }
+        result
+    }
+    pub(super) fn interrupt_session_in(tx: &Transaction<'_>, root: CommandId, body: &InterruptSession) -> Result<InterruptSession> {
             let direct = super::workflow_storage::directs_for_ids(tx, vec![root.to_string()])?.pop();
             let exists = tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE id=$1)",
                 [body.command_id.to_string()], |r|r.get::<_,bool>(0))?;
@@ -120,9 +125,6 @@ impl Store {
                 params![body.request_id.to_string(), command.id.to_string()])?;
             tx.wake_runner_on_commit(command.runner_id);
             Ok(body.clone())
-        });
-        if result.is_ok() { self.wake_scheduler(); }
-        result
     }
 
     pub fn poll_session_interrupt(&self, runner: RunnerId, id: CommandId, poll: SessionInterruptPoll) -> Result<Option<RequestId>> {

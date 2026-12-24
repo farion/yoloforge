@@ -187,6 +187,19 @@ export async function registerChatAnalysisTools(ctx, { grantFor = loadValuesGran
     ["factory_validation_runs", "List this project's stored validation runs. Pass run for a specific run with its full log; no validation is started.", "validation_runs", { run: uuid, before: uuid }, []],
     ["factory_release_detail", "Read a project release's recorded steps and logs.", "release_detail", { release: uuid }, ["release"]],
     ["factory_releases", "Read configured release definitions, pinned script/manifest identifiers, available Runners and stored release history. No release is started.", "releases", { before: uuid }, []],
+    ["factory_admin_context", "Read this Chat's explicit administration permissions, input contract and limits. Optionally read a project stream's revision, transition proof and runtime bindings, or another Chat root's grant (requires grant-administration permission). Stored data only; no MCP or Runner query.", "admin_context", { stream: uuid, grant_root: uuid }, []],
+    ["factory_admin_manage", "Mutate Factory resources through regular business logic. Explicit server-side capability/resource grant required. First read factory_admin_context for exact operation body types. Supply a reason and operation {action, resource (UUID; omit for settings), body (regular typed Factory request including request_id and expected revision)}. Preserve request_id and the entire input on delivery retries; never automatically retry conflicts. Does not authorize releases, deployment or answering user questions.", "admin_manage", {
+      request: { type: "object", properties: {
+        reason: { type: "string", minLength: 1, maxLength: 512 },
+        operation: { type: "object", properties: {
+          action: { type: "string", enum: ["intent_action", "edit_intent", "retry_intent", "cancel_intent",
+            "release_orphan", "retry_transition", "control_stream", "interrupt_session", "terminate_command",
+            "prompt_session", "pause_project", "session_limit", "configure_scheduler", "factory_models", "set_grant"] },
+          resource: uuid,
+          body: { type: "object", additionalProperties: true },
+        }, required: ["action", "body"], additionalProperties: false },
+      }, required: ["reason", "operation"], additionalProperties: false },
+    }, ["request"]],
   ]
   async function grant(sessionID) {
     try {
@@ -210,16 +223,34 @@ export async function registerChatAnalysisTools(ctx, { grantFor = loadValuesGran
             body: JSON.stringify({ ...Object.fromEntries(Object.keys(properties).map(k => [k, input[k]])), action }),
             signal: context.signal ? AbortSignal.any([timeout, context.signal]) : timeout,
           })
-          if (!response.ok) return { content: `Factory analysis request failed: HTTP ${response.status}.` }
+          if (!response.ok) {
+            if (action === "admin_manage" || action === "admin_context") {
+              const text = await response.text()
+              if (new TextEncoder().encode(text).length <= 8192) {
+                const error = JSON.parse(text)
+                if (typeof error.message === "string" && error.message.length <= 2048)
+                  return { content: JSON.stringify({ status: response.status, code: error.code,
+                    message: error.message, request_id: error.request_id, current_revision: error.current_revision }) }
+              }
+              return { content: `Factory administration request failed: HTTP ${response.status}. Read current state before changing the request.` }
+            }
+            return { content: `Factory analysis request failed: HTTP ${response.status}.` }
+          }
           const text = await response.text()
           if (new TextEncoder().encode(text).length > (action === "server_logs" ? 32768 : 1048576)) throw new Error("Response too large")
           JSON.parse(text)
           return { content: text }
-        } catch { return { content: "Factory analysis connection failed. Check the Factory connection and retry." } }
+        } catch { return { content: action === "admin_manage"
+          ? "Factory administration response unavailable. The action may have committed. Retry only with the identical request_id and complete input; do not assume failure or success."
+          : "Factory analysis connection failed. Check the Factory connection and retry." } }
       },
     })
   })
   await ctx.session.hook("context", async event => {
-    if (!await grant(event.sessionID)) for (const [name] of tools) delete event.tools[name]
+    if (!await grant(event.sessionID)) {
+      for (const [name] of tools) delete event.tools[name]
+    } else {
+      event.system?.push({ type: "text", text: "Factory administration: use factory_admin_context before factory_admin_manage. Tool visibility is not permission; writes require an explicit live grant scoped to this Chat's project and target resource. Use only requested administrative actions, regular business transitions and current revisions. Never answer or bypass real user questions, claim an unconfirmed Runner transition completed, or execute releases/deployment with Chat administration. After a lost response, repeat only identical input and request_id. Optional MCP failures never block these tools or Chat delivery." })
+    }
   })
 }
