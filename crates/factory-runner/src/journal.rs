@@ -632,6 +632,14 @@ impl Journal {
         storage::load_workspace(&self.db, stream_key)
     }
 
+    pub(crate) fn retire_workspace_plan(&self, stream_key: &str, path: &std::path::Path) -> Result<()> {
+        self.write(|tx| {
+            tx.execute("UPDATE workspaces SET ready=0 WHERE stream_id=?1 AND path=?2",
+                params![stream_key,path.to_str().context("Non-UTF8 Intent worktree path")?])?;
+            Ok(())
+        })
+    }
+
     pub(crate) fn save_publication(&self, id: CommandId, plan: &crate::publication::Plan) -> Result<()> {
         let _writer = self.write_guard()?;
         storage::save_publication(&self.db, id, plan, false)

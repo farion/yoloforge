@@ -814,45 +814,6 @@ fn snapshot_workspace(j: &Journal, r: &Record, args: &Args, prepare_only: bool) 
     workspace.context("Ausführungs-Worktree konnte nicht geprüft werden")
 }
 
-/// Remove only the original worktree, after its exact contents are accounted
-/// for by the confirmed merge. A later edit is never part of that proof.
-pub(crate) fn cleanup_merged_worktree(j: &Journal, r: &Record, args: &Args) -> Result<()> {
-    if direct_merge_source(&r.command).is_none() && !reviewed_merger(&r.command) {
-        return Ok(());
-    }
-    let plan = load(j, r.command.id)?.filter(|p| p.published).context("Missing confirmed merge")?;
-    let snapshot = plan.snapshot.as_deref().context("Missing merged snapshot")?;
-    let root = args.workspace_root.as_deref().context("Workspace root missing")?;
-    let workspace = workspace::existing_for_snapshot(j, &r.command, args.repositories.as_deref(), root)?;
-    let path = Path::new(&workspace.path);
-    ensure!(workspace::common_dir(path)? == workspace::common_dir(&plan.repository)?,
-        "Merged worktree repository differs from the journal");
-    let branch = format!("refs/heads/{}", plan.branch);
-    let target = if r.command.workspace_spec.as_ref().and_then(|w| w.setup.as_ref())
-        .is_some_and(|s| managed_repository(&s.repository_source)) { &plan.repository } else { &plan.target };
-    git(target, &["merge-base", "--is-ancestor", &plan.commit, &branch])?;
-    safe_checkout_filters(path)?;
-    ensure!(git(path, &["ls-files", "--unmerged"])?.is_empty(), "Worktree has unresolved changes");
-    crate::input_files::verify_untracked(path)?;
-    ensure!(git(path, &["ls-files", "--others", "--ignored", "--exclude-standard", "--", ".", ":(exclude).factory-inputs"])?.is_empty(),
-        "Worktree contains ignored files that were not merged");
-    let dir = tempfile::tempdir_in(root)?;
-    let index = dir.path().join("index");
-    let index = git_path(&index)?;
-    let env = [("GIT_INDEX_FILE", index.as_ref())];
-    git_env(path, &["read-tree", "HEAD"], &env)?;
-    git_env(path, &["add", "--all", "--", "."], &env)?;
-    let tree = git_env(path, &["write-tree"], &env)?;
-    ensure!(tree == git(path, &["rev-parse", &format!("{snapshot}^{{tree}}")])?,
-        "Worktree has changes outside the merged snapshot");
-    // Staging can contain a version not present in either HEAD or the files.
-    let staged = git(path, &["write-tree"])?;
-    ensure!(staged == tree || staged == git(path, &["rev-parse", "HEAD^{tree}"])?,
-        "Worktree index contains separate unmerged changes");
-    git(&plan.repository, &["worktree", "remove", "--force", "--", &git_path(path)?])?;
-    Ok(())
-}
-
 fn publish_or_prepare(j: &Journal, r: &Record, args: &Args, summary: &str, prepare_only: bool) -> Result<Option<PathBuf>> {
     ensure!(!factory_protocol::directs::is_chat(&r.command),
         "Chats have no automatic Git review, snapshot or publication");
@@ -1824,7 +1785,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn confirmed_direct_merge_removes_only_the_unchanged_worktree() {
+    async fn confirmed_direct_merge_leaves_worktree_retirement_to_the_lifecycle_worker() {
         let mut f = fixture().await;
         f.record.command.intent_key = Some("YOLO-123".into());
         fs::remove_dir_all(f.work.join("target")).unwrap();
@@ -1838,15 +1799,11 @@ mod tests {
         spec.role = MERGER_ROLE.into();
         spec.prompt = format!("{DIRECT_MERGE_PREFIX}{}", f.record.command.id);
         let merger = f.journal.receive(command).unwrap();
-        assert!(cleanup_merged_worktree(&f.journal, &merger, &f.args).is_err());
         publish_approved(&f.journal, &merger, &f.args).unwrap();
         assert_eq!(git(&f.target, &["log", "-1", "--format=%s"]).unwrap(), "YOLO-123: Update project files");
         fs::write(f.work.join("later.txt"), "not merged").unwrap();
-        assert!(cleanup_merged_worktree(&f.journal, &merger, &f.args).is_err());
         assert!(f.work.join("later.txt").is_file());
-        fs::remove_file(f.work.join("later.txt")).unwrap();
-        cleanup_merged_worktree(&f.journal, &merger, &f.args).unwrap();
-        assert!(!f.work.exists());
+        assert!(f.work.exists(), "Publishing is not permission to remove a live stream");
         assert_eq!(fs::read_to_string(f.target.join("result.txt")).unwrap(), "result");
     }
 

@@ -42,6 +42,7 @@ async fn worker_session_lost_reports_durably_without_native_reads_or_a_fake_arch
     let archives = Arc::new(Mutex::new(Vec::new()));
     let archived = archives.clone();
     let router = Router::new()
+        .route("/v1/runners/{runner}/commands/{id}/control", get(|| async { Json(json!(null)) }))
         .route("/v1/runners/{runner}/commands/{id}/termination", get(|| async { Json(json!(null)) }))
         .route("/v1/runners/{runner}/commands/{id}/archive", put(move |Json(body): Json<ReportArchive>| {
             archived.lock().unwrap().push(body.clone());

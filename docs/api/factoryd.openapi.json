@@ -27680,6 +27680,117 @@
         }
       }
     },
+    "/v1/runners/{runner}/worktree-cleanups/check": {
+      "post": {
+        "operationId": "post_v1_runners_runner_worktree_cleanups_check",
+        "tags": [
+          "termination_routes"
+        ],
+        "summary": "Worktree cleanup",
+        "description": "Implemented by `termination_routes::worktree_cleanup` in `crates/factoryd/src/termination_routes.rs`.",
+        "x-rust-handler": "termination_routes::worktree_cleanup",
+        "x-rust-source": "crates/factoryd/src/termination_routes.rs",
+        "parameters": [
+          {
+            "name": "runner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "x-factory-runner-registration",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current registration ID from runner registration; invalidated by re-registration."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.worktree_cleanup.Candidate"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/tasks/{id}/input-purge": {
       "get": {
         "operationId": "get_v1_tasks_id_input_purge",
@@ -50234,6 +50345,27 @@
           }
         ],
         "x-rust-source": "crates/factory-protocol/src/subagents.rs"
+      },
+      "protocol.worktree_cleanup.Candidate": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "$ref": "#/components/schemas/core.ProjectId"
+          },
+          "stream": {
+            "$ref": "#/components/schemas/core.StreamId"
+          },
+          "epoch": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "project",
+          "stream",
+          "epoch"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/worktree_cleanup.rs"
       }
     }
   }

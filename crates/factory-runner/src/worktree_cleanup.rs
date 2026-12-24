@@ -1,0 +1,296 @@
+//! Reconcile actual linked Intent worktrees, not just successful merge callbacks.
+//! Disk discovery survives journal replacement; Factory lifecycle and the local
+//! stream claim must both allow retirement. Results remain reachable in Git.
+use crate::{journal::Journal, workspace::{git, git_bulk, git_env, git_path}, Args};
+use anyhow::{ensure, Context, Result};
+use factory_core::*;
+use factory_protocol::{client::FactoryClient, worktree_cleanup::Candidate};
+use std::{collections::{BTreeMap, VecDeque}, fs, path::{Path, PathBuf}, time::Duration};
+use tokio::sync::oneshot;
+
+const INTERVAL: Duration=Duration::from_secs(5);
+const RESCAN: Duration=Duration::from_secs(60);
+
+#[derive(Clone, Debug)]
+struct Worktree {
+    candidate: Candidate,
+    repository: PathBuf,
+    path: PathBuf,
+    key: String,
+}
+
+fn identity(branch: &str) -> Option<(StreamId,u64,String)> {
+    let key=branch.strip_prefix("factory/")?;
+    let (stream,epoch)=match key.split_once("-epoch-") {
+        Some((stream,epoch))=>(stream,epoch.parse::<u64>().ok()?),
+        None=>(key,1),
+    };
+    let stream:StreamId=stream.parse().ok()?;
+    if epoch==0 || key!=if epoch==1 {stream.to_string()} else {format!("{stream}-epoch-{epoch}")} {
+        return None;
+    }
+    Some((stream,epoch,key.to_owned()))
+}
+
+fn managed_path(root: &Path, path: &Path, stream: StreamId, epoch: u64, key: &str) -> bool {
+    let compact=stream.to_string().replace('-',"");
+    let name=if epoch==1 {compact} else {format!("{compact}e{epoch}")};
+    path==root.join(name) || path==root.join(key)
+}
+
+fn add_repository(repositories: &mut BTreeMap<PathBuf,ProjectId>, root: &Path,
+    path: PathBuf, project: ProjectId) -> Result<()> {
+    if path.starts_with(root) && path.join("HEAD").is_file() && path.join("objects").is_dir() {
+        ensure!(path.canonicalize()?==path,"Intent repository path was replaced: {}",path.display());
+        repositories.insert(path,project);
+    }
+    Ok(())
+}
+
+fn directories(path: &Path) -> Result<Vec<PathBuf>> {
+    match fs::read_dir(path) {
+        Ok(entries)=>entries.map(|entry| {
+            let entry=entry?;
+            Ok(entry.file_type()?.is_dir().then(||entry.path()))
+        }).filter_map(|entry|entry.transpose()).collect(),
+        Err(error) if error.kind()==std::io::ErrorKind::NotFound=>Ok(Vec::new()),
+        Err(error)=>Err(error.into()),
+    }
+}
+
+fn discover(journal: &Journal, root: &Path) -> Result<VecDeque<Worktree>> {
+    let mut repositories=BTreeMap::new();
+    for path in directories(&root.join(".project-sync"))? {
+        if let Some(project)=path.file_name().and_then(|s|s.to_str()).and_then(|s|s.parse().ok()) {
+            add_repository(&mut repositories,root,path,project)?;
+        }
+    }
+    // Historical managed repositories, without recursively scanning work files.
+    for directory in directories(&root.join(".repositories"))? {
+        let Some(project)=directory.file_name().and_then(|s|s.to_str()).and_then(|s|s.parse().ok()) else {continue};
+        for path in directories(&directory)? {
+            add_repository(&mut repositories,root,path,project)?;
+        }
+    }
+    let mut worktrees=BTreeMap::new();
+    let mut statement=journal.db.prepare(
+        "SELECT w.common_dir,w.path,w.stream_id,s.project_id,s.branch
+         FROM workspaces w JOIN workspace_specs s ON s.spec_id=w.spec_id WHERE w.ready=1")?;
+    let plans=statement.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,
+        r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?)))?;
+    for plan in plans {
+        let (repository,path,key,project,branch)=plan?;
+        let Some((stream,epoch,parsed))=identity(&branch) else {continue};
+        let path=PathBuf::from(path);
+        let Some(recorded_root)=path.parent() else {continue};
+        if key!=parsed || !managed_path(recorded_root,&path,stream,epoch,&key) {continue;}
+        let project=project.parse()?;
+        let repository=PathBuf::from(repository);
+        // A journaled Intent can use a linked worktree of a user-mapped
+        // repository or an earlier workspace root. Only its exact owned path
+        // is retired; the external repository and its other checkouts stay put.
+        if repository.join("HEAD").is_file() && repository.join("objects").is_dir() {
+            ensure!(repository.canonicalize()?==repository,"Journaled repository path was replaced");
+            repositories.insert(repository.clone(),project);
+            worktrees.insert(path.clone(),Worktree {
+                candidate:Candidate {project,stream,epoch},repository,path,key,
+            });
+        }
+    }
+    for (repository,project) in repositories {
+        for metadata in directories(&repository.join("worktrees"))? {
+            ensure!(metadata.canonicalize()?==metadata,"Worktree metadata path was replaced");
+            let head=fs::read_to_string(metadata.join("HEAD"))?;
+            let Some(branch)=head.trim().strip_prefix("ref: refs/heads/") else {continue};
+            let Some((stream,epoch,key))=identity(branch) else {continue};
+            let gitdir=fs::read_to_string(metadata.join("gitdir"))?;
+            let gitdir=Path::new(gitdir.trim());
+            let Some(path)=gitdir.parent() else {continue};
+            if gitdir.file_name()!=Some(std::ffi::OsStr::new(".git"))
+                || !managed_path(root,path,stream,epoch,&key) {continue;}
+            worktrees.insert(path.to_owned(),Worktree {candidate:Candidate {project,stream,epoch},
+                repository:repository.clone(),path:path.to_owned(),key});
+        }
+    }
+    Ok(worktrees.into_values().collect())
+}
+
+fn snapshot(path: &Path, tree: &str, head: &str) -> Result<String> {
+    // Deterministic identity makes retries idempotent, including after a crash
+    // between pinning the result and unregistering the worktree.
+    git_env(path,&["commit-tree",tree,"-p",head,"-m","Retain terminal Intent workspace result"],&[
+        ("GIT_AUTHOR_NAME","YoloForge"),("GIT_AUTHOR_EMAIL","factory@yoloforge.invalid"),
+        ("GIT_COMMITTER_NAME","YoloForge"),("GIT_COMMITTER_EMAIL","factory@yoloforge.invalid"),
+        ("GIT_AUTHOR_DATE","2000-01-01T00:00:00Z"),("GIT_COMMITTER_DATE","2000-01-01T00:00:00Z"),
+    ])
+}
+
+fn working_tree(path: &Path, root: &Path) -> Result<String> {
+    let directory=tempfile::tempdir_in(root)?;
+    let index=directory.path().join("index");
+    let index=git_path(&index)?;
+    let env=[("GIT_INDEX_FILE",index.as_ref())];
+    git_env(path,&["read-tree","HEAD"],&env)?;
+    git_env(path,&["add","--all","--","."],&env)?;
+    ensure!(!git_env(path,&["ls-files","--stage","-z"],&env)?.split('\0')
+        .any(|entry|entry.starts_with("160000 ")),
+        "Nested repositories or submodules prevent lossless Intent worktree removal");
+    git_env(path,&["write-tree"],&env)
+}
+
+fn ignored_directories(path: &Path) -> Result<String> {
+    git(path,&["ls-files","--others","--ignored","--exclude-standard","--directory","-z"])
+}
+
+fn generated_cache(path: &Path) -> Result<bool> {
+    let Some(parent)=path.parent() else {return Ok(false)};
+    let name=path.file_name().and_then(|name|name.to_str()).unwrap_or_default();
+    let gradle=||["settings.gradle","settings.gradle.kts","build.gradle","build.gradle.kts"]
+        .iter().any(|name|parent.join(name).is_file());
+    Ok(match name {
+        "target"=>parent.join("Cargo.toml").is_file(),
+        ".gradle" | "build"=>gradle(),
+        "node_modules"=>parent.join("package.json").is_file(),
+        "__pycache__"=>fs::read_dir(path)?.all(|entry|entry.is_ok_and(|entry|
+            entry.file_type().is_ok_and(|kind|kind.is_file())
+                && entry.path().extension()==Some(std::ffi::OsStr::new("pyc")))),
+        _=>false,
+    })
+}
+
+fn cleanup_generated(path: &Path) -> Result<()> {
+    // Enumerate ignored directories without walking millions of build-output
+    // files. Only tool-defined output/cache locations are disposable; arbitrary
+    // ignored content (e.g. .env) is neither deleted nor committed into Git.
+    for raw in ignored_directories(path)?.split('\0').filter(|raw|raw.ends_with('/')) {
+        let relative=Path::new(raw);
+        ensure!(relative.is_relative() && !relative.components().any(|part|
+            matches!(part,std::path::Component::ParentDir)), "Invalid ignored build directory");
+        let cache=path.join(relative);
+        if !cache.is_dir() {continue;}
+        ensure!(cache.canonicalize()?==cache,"Ignored build directory was replaced by a link");
+        if generated_cache(&cache)?
+            && git(path,&["ls-files","-z","--",raw])?.is_empty() {
+            fs::remove_dir_all(&cache)
+                .with_context(||format!("Generated build cache could not be removed: {}",cache.display()))?;
+        }
+    }
+    Ok(())
+}
+
+fn require_no_ignored_user_files(path: &Path) -> Result<()> {
+    let ignored=ignored_directories(path)?;
+    ensure!(ignored.is_empty(),"Ignored user files prevent lossless Intent worktree removal in {}: {}",
+        path.display(),ignored.split('\0').filter(|name|!name.is_empty()).take(5).collect::<Vec<_>>().join(", "));
+    Ok(())
+}
+
+fn retire(journal: &Journal, root: &Path, worktree: &Worktree) -> Result<()> {
+    let path=&worktree.path;
+    ensure!(worktree.repository.canonicalize()?==worktree.repository,"Intent repository path was replaced");
+    if path.try_exists()? {
+        ensure!(path.canonicalize()?==*path,"Intent worktree path was replaced: {}",path.display());
+        ensure!(crate::workspace::common_dir(path)?==worktree.repository,
+            "Intent worktree belongs to another repository");
+        let branch=format!("refs/heads/factory/{}",worktree.key);
+        ensure!(git(path,&["symbolic-ref","HEAD"])?==branch,"Intent worktree branch changed");
+        crate::publication::safe_checkout_filters(path)?;
+        ensure!(!git(path,&["ls-files","-v","-z"])?.split('\0').any(|entry|
+            entry.starts_with('S') || entry.as_bytes().first().is_some_and(u8::is_ascii_lowercase)),
+            "Skip-worktree or assume-unchanged index entries prevent lossless Intent worktree removal");
+        ensure!(!git(path,&["ls-files","--stage","-z"])?.split('\0')
+            .any(|entry|entry.starts_with("160000 ")),
+            "Submodules prevent lossless Intent worktree removal");
+        crate::input_files::verify_untracked(path)?;
+        crate::input_files::cleanup_terminal_workspace(path)?;
+        cleanup_generated(path)?;
+        require_no_ignored_user_files(path)?;
+        if git(path,&["status","--porcelain","--untracked-files=normal"])?.is_empty() {
+            // The common case requires no indexing, hashing, snapshot or forced
+            // deletion. Git itself rechecks cleanliness before removing it.
+            git_bulk(&worktree.repository,&["worktree","remove","--",&git_path(path)?])?;
+            return journal.retire_workspace_plan(&worktree.key,path);
+        }
+        let head=git(path,&["rev-parse","HEAD"])?;
+        let head_tree=git(path,&["rev-parse","HEAD^{tree}"])?;
+        let staged=git(path,&["write-tree"]).context("Intent index has unresolved conflicts or cannot be read")?;
+        let work=working_tree(path,root)?;
+        for tree in [&staged,&work] {
+            if *tree==head_tree {continue;}
+            let oid=snapshot(path,tree,&head)?;
+            let reference=format!("refs/yoloforge/workspace-results/{}/{oid}",worktree.key);
+            git(&worktree.repository,&["update-ref",&reference,&oid])?;
+        }
+        // The existing factory/<stream> branch retains all original commits.
+        // Never publish cancelled/draft contents into main just to delete a folder.
+        ensure!(git(path,&["rev-parse","HEAD"])?==head
+            && git(path,&["symbolic-ref","HEAD"])?==branch
+            && git(path,&["write-tree"])?==staged && working_tree(path,root)?==work,
+            "Intent worktree changed during cleanup: {}",path.display());
+        require_no_ignored_user_files(path)?;
+        git_bulk(&worktree.repository,&["worktree","remove","--force","--",&git_path(path)?])?;
+    } else {
+        // `prune` would affect unrelated registrations. Let Git remove just this
+        // missing checkout, including a retry after the directory was removed.
+        let registered=git(&worktree.repository,&["worktree","list","--porcelain","-z"])?;
+        let name=git_path(path)?;
+        if registered.split('\0').any(|field|field.strip_prefix("worktree ")==Some(name.as_ref())) {
+            git_bulk(&worktree.repository,&["worktree","remove","--force","--",name.as_ref()])?;
+        }
+    }
+    journal.retire_workspace_plan(&worktree.key,path)?;
+    Ok(())
+}
+
+async fn step(client: &FactoryClient, journal: &Journal, args: &Args,
+    registration: RegistrationId, queue: &mut VecDeque<Worktree>, health: &crate::health::Health) -> Result<()> {
+    let Some(configured)=args.workspace_root.as_deref() else {return Ok(())};
+    if !configured.try_exists()? {return Ok(());}
+    let root=configured.canonicalize()?;
+    if queue.is_empty() {
+        *queue=discover(journal,&root)?;
+        health.retain_worktree_cleanups(&queue.iter().map(|worktree|worktree.key.clone()).collect::<Vec<_>>());
+    }
+    if let Some(worktree)=queue.pop_front() {
+        let Some(_claim)=journal.claim(Some(worktree.candidate.stream),CommandId::new()) else {return Ok(())};
+        let result=async {
+            if client.worktree_cleanup_allowed(args.id,registration,&worktree.candidate).await? {
+                retire(journal,&root,&worktree).with_context(||format!(
+                    "Intent worktree cleanup {} (automatic retry follows)",worktree.path.display()))?;
+            }
+            Ok(())
+        }.await;
+        health.deferred(&format!("Intent worktree cleanup {}",worktree.key),result)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn start(client: FactoryClient, journal: Journal, args: Args,
+    registration: RegistrationId, health: crate::health::Health) -> oneshot::Sender<()> {
+    let (stop,mut stopped)=oneshot::channel();
+    crate::spawn_maintenance(move || {
+        tokio::runtime::Handle::current().block_on(async {
+            let mut queue=VecDeque::new();
+            loop {
+                let result=tokio::select! {
+                    biased;
+                    _=&mut stopped=>return,
+                    result=step(&client,&journal,&args,registration,&mut queue,&health)=>result,
+                };
+                if let Err(error)=health.deferred("Intent worktree discovery",result) {
+                    eprintln!("Intent worktree cleanup deferred: {error:#}");
+                }
+                tokio::select! {
+                    biased;
+                    _=&mut stopped=>return,
+                    _=tokio::time::sleep(if queue.is_empty() {RESCAN} else {INTERVAL})=>{},
+                }
+            }
+        });
+    });
+    stop
+}
+
+#[cfg(test)]
+#[path = "worktree_cleanup_tests.rs"]
+mod tests;

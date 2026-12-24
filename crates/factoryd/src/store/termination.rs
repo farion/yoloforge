@@ -34,6 +34,44 @@ fn save(tx: &Transaction<'_>, value: &RuntimeTermination) -> Result<()> {
     )
 }
 impl Store {
+    /// Runner discovery also finds historical worktrees whose local journal is
+    /// gone. Absence locally is never authority to remove a live Factory stream.
+    pub fn worktree_cleanup_allowed(&self, runner: RunnerId,
+        candidate: &factory_protocol::worktree_cleanup::Candidate) -> Result<bool> {
+        use factory_protocol::worktree_cleanup::Lifecycle;
+        if candidate.epoch==0 {return Err(StoreError::Invalid("Invalid worktree ownership epoch"));}
+        let mut db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let tx=db.read_transaction()?;
+        let facts=tx.query_row(
+            "SELECT
+             EXISTS(SELECT 1 FROM streams WHERE id=$1 AND project_id<>$2),
+             EXISTS(SELECT 1 FROM directs WHERE stream_id=$1)
+               OR EXISTS(SELECT 1 FROM commands c JOIN command_agents a ON a.command_id=c.id
+                   WHERE c.stream_id=$1 AND a.role='direct'),
+             EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted'))
+               OR EXISTS(SELECT 1 FROM commands c JOIN command_agents a ON a.command_id=c.id
+                   JOIN commands source ON source.id IN (a.review_source,a.merge_source,a.merge_parent,a.approved_publication_source)
+                   WHERE source.stream_id=$1 AND c.state IN ('pending','accepted')),
+             EXISTS(SELECT 1 FROM stream_memberships m JOIN tickets t ON t.id=m.ticket_id
+                 WHERE m.stream_id=$1 AND factory_intent_lifecycle(t.status) NOT IN ('done','cancelled'))
+               OR EXISTS(SELECT 1 FROM stream_tickets m JOIN tickets t ON t.id=m.ticket_id
+                 WHERE m.stream_id=$1 AND factory_intent_lifecycle(t.status) NOT IN ('done','cancelled')),
+             EXISTS(SELECT 1 FROM runtime_bindings b LEFT JOIN runtime_terminations t ON t.command_id=b.command_id
+                 WHERE b.stream_id=$1 AND b.runner_id=$3 AND b.ownership_epoch=$4 AND COALESCE(t.state,'')<>'stopped'),
+             EXISTS(SELECT 1 FROM project_integrations i JOIN commands c ON c.id=i.command_id
+                 WHERE c.stream_id=$1 AND i.status<>'integrated'),
+             EXISTS(SELECT 1 FROM streams WHERE id=$1),
+             EXISTS(SELECT 1 FROM streams s WHERE s.id=$1 AND s.ownership_epoch>=$4
+                 AND (s.status IN ('completed','failed')
+                     OR EXISTS(SELECT 1 FROM stream_memberships m WHERE m.stream_id=s.id)
+                     OR EXISTS(SELECT 1 FROM stream_tickets m WHERE m.stream_id=s.id)))",
+            params![candidate.stream.to_string(),candidate.project.to_string(),runner.to_string(),candidate.epoch],
+            |r|Ok(Lifecycle {wrong_project:r.get(0)?,chat:r.get(1)?,active_command:r.get(2)?,
+                unfinished_intent:r.get(3)?,unfinished_runtime:r.get(4)?,pending_publication:r.get(5)?,
+                stream_exists:r.get(6)?,terminal_stream:r.get(7)?}))?;
+        Ok(facts.can_retire())
+    }
+
     /// Retain inputs through questions/review. Only terminal intents without an active
     /// command on the same stream may release their runner-local cache.
     pub fn input_cleanup_allowed(&self, runner: RunnerId, id: CommandId, epoch: u64) -> Result<bool> {

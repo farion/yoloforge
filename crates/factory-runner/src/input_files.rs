@@ -215,9 +215,60 @@ fn verify_owner(root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The Factory has confirmed the whole Intent stream terminal, and the caller
+/// owns its stream claim. Unlike per-command cleanup, this also removes the
+/// empty ownership container, including originals from a replaced journal.
+pub(crate) fn cleanup_terminal_workspace(workspace: &Path) -> Result<()> {
+    let root=workspace.join(ROOT);
+    if !root.try_exists()? {return Ok(());}
+    ensure!(fs::symlink_metadata(&root)?.is_dir() && root.canonicalize()?==root,
+        "Anhangverzeichnis wurde ersetzt; keine Bereinigung");
+    // Recover a crash after the ownership marker was removed but before rmdir.
+    // An empty directory contains no user data, even without the marker.
+    if fs::read_dir(&root)?.next().is_none() {
+        fs::remove_dir(root)?;
+        return Ok(());
+    }
+    verify_owner(&root)?;
+    let mut owners=Vec::new();
+    for entry in fs::read_dir(&root)? {
+        let entry=entry?;
+        if entry.file_name()==".owner" {continue;}
+        let command=entry.file_name().to_str().and_then(|name|name.parse::<CommandId>().ok())
+            .context("Fremde Datei im Runner-Anhangverzeichnis; keine Bereinigung")?;
+        ensure!(entry.file_type()?.is_dir() && entry.path().canonicalize()?==entry.path(),
+            "Anhangbesitzer wurde ersetzt; keine Bereinigung");
+        owners.push(command);
+    }
+    for owner in owners {cleanup(workspace,owner)?;}
+    fs::remove_file(root.join(".owner"))?;
+    fs::remove_dir(root)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_workspace_cleanup_removes_all_owned_inputs_and_recovers_empty_container() {
+        let directory=tempfile::tempdir().unwrap();
+        let workspace=directory.path().canonicalize().unwrap();
+        let root=workspace.join(ROOT);
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join(".owner"),MARKER).unwrap();
+        for _ in 0..2 {
+            let owner=root.join(CommandId::new().to_string());
+            fs::create_dir(&owner).unwrap();
+            fs::write(owner.join("attachment"),"original").unwrap();
+        }
+        cleanup_terminal_workspace(&workspace).unwrap();
+        assert!(!root.exists());
+        fs::create_dir(&root).unwrap();
+        cleanup_terminal_workspace(&workspace).unwrap();
+        cleanup_terminal_workspace(&workspace).unwrap();
+        assert!(!root.exists());
+    }
 
     #[test]
     fn chat_attachments_and_restoration_never_probe_or_modify_git() {

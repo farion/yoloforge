@@ -608,6 +608,7 @@ pub fn router_with_shutdown(
             get(termination_routes::pending),
         )
         .route("/v1/runners/{runner}/commands/{id}/input-cleanup", get(termination_routes::input_cleanup))
+        .route("/v1/runners/{runner}/worktree-cleanups/check", post(termination_routes::worktree_cleanup))
         .route("/v1/tasks/{id}/input-purge", get(input_purge_routes::status))
         .route("/v1/tasks/{id}/input-purge/scope", axum::routing::put(input_purge_routes::scope))
         .route("/v1/runners/{runner}/input-purges", get(input_purge_routes::pending))
