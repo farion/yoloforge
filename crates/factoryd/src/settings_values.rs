@@ -137,6 +137,7 @@ pub(super) async fn issue(
         );
     }
     let registration = entry.registration;
+    drop(guard);
     let store = app.store.clone();
     private(
         db_call(RequestId::new(), move || {
@@ -185,12 +186,12 @@ pub(super) async fn agent(
         };
         Some(entry.registration)
     };
+    drop(guard);
     let result = tokio::task::spawn_blocking(move || {
         app.store
             .use_agent_value(runner, registration, command, &token, tool)
     })
     .await;
-    drop(guard);
     private(match result {
         Ok(Ok(AgentUse::Metadata(entries))) => {
             Json(serde_json::json!({"entries":entries})).into_response()

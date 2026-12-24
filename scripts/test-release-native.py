@@ -287,6 +287,12 @@ class NativeTests(unittest.TestCase):
                         release.main()
                     verify.assert_not_called()
 
+    def test_server_rollout_does_not_probe_unrelated_host_storage(self):
+        deploy = (ROOT / "scripts/deploy-local-main.sh").read_text()
+        self.assertIn("--setenv=ANSIBLE_GATHER_SUBSET='!all,min'", deploy)
+        self.assertIn('ANSIBLE_GATHER_SUBSET="!all,min" ansible-playbook', deploy)
+        subprocess.run(["bash", "-n", str(ROOT / "scripts/deploy-local-main.sh")], check=True)
+
     def test_upload_and_runner_handoff_use_checked_binaries_not_another_build(self):
         upload = (ROOT / "scripts/build-upload-local.sh").read_text()
         factory = (ROOT / ".factory/release.sh").read_text()

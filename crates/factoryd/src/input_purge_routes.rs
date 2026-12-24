@@ -6,6 +6,7 @@ pub(super) async fn agent_sessions(State(app): State<App>, Path(runner): Path<Ru
         Ok(guard) => guard, Err(error) => return *error,
     };
     let store = app.store.clone();
+    drop(_guard);
     db_call(RequestId::new(), move || store.next_project_agent_session_deletion(runner)).await
 }
 
@@ -18,6 +19,7 @@ pub(super) async fn agent_session_report(
     };
     let Ok(Json(body)) = body else { return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid agent-session deletion report"); };
     let store = app.store.clone();
+    drop(_guard);
     db_call(RequestId::new(), move || store.report_project_agent_session_deletion(runner, root, body)).await
 }
 
@@ -41,6 +43,7 @@ pub(super) async fn pending(State(app): State<App>, Path(runner): Path<RunnerId>
     };
     let store = app.store.clone();
     // Polls are read-only: do not make a runner wait for unrelated deletion work.
+    drop(_guard);
     db_call(RequestId::new(), move || store.pending_input_purges(runner)).await
 }
 
@@ -55,5 +58,6 @@ pub(super) async fn report(
         return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid input purge report");
     };
     let store = app.store.clone();
+    drop(_guard);
     db_call(request, move || store.report_input_purge(runner, request, body)).await
 }

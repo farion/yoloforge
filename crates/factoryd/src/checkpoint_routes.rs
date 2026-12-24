@@ -290,6 +290,7 @@ pub(super) async fn download(
         Err(e) => return *e,
     };
     let store = app.store.clone();
+    drop(_guard);
     match tokio::task::spawn_blocking(move || {
         store.download_checkpoint_bundle(runner, id, query.epoch)
     })
@@ -335,6 +336,7 @@ pub(super) async fn runner_read(
         );
     }
     let store = app.store.clone();
+    drop(guard);
     db_call(RequestId::new(), move || {
         store.runner_checkpoint(runner, id, query.epoch)
     })
