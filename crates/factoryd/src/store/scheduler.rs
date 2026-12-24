@@ -62,7 +62,7 @@ const DEPENDENCY_CHECK_SQL: &str = "WITH RECURSIVE reachable(id) AS (
 // controllers may still have uncertain commands: their role must also fence
 // them out, without retiring, replaying or changing those executions.
 const CAPACITY_SQL: &str = "WITH eligible AS (
-    SELECT s.id,s.runner_id FROM streams s WHERE s.project_id=$1
+    SELECT s.id,s.runner_id FROM streams s WHERE ($1::text IS NULL OR s.project_id=$1)
         AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=s.id)
         AND NOT EXISTS(SELECT 1 FROM orchestrators o WHERE o.stream_id=s.id)
         AND NOT EXISTS(SELECT 1 FROM supervisor_policies p WHERE p.stream_id=s.id)
@@ -83,7 +83,7 @@ const CAPACITY_SQL: &str = "WITH eligible AS (
                 WHERE r.stream_id=s.id AND (c.state IN ('failed','cancelled')
                     OR (r.agent_id IS NOT NULL AND c.state='succeeded')))
             AND EXISTS(SELECT 1 FROM stream_tickets st JOIN tickets t ON t.id=st.ticket_id
-                WHERE st.stream_id=s.id AND t.project_id=$1 AND factory_intent_lifecycle(t.status) NOT IN ('done','cancelled'))
+                WHERE st.stream_id=s.id AND ($1::text IS NULL OR t.project_id=$1) AND factory_intent_lifecycle(t.status) NOT IN ('done','cancelled'))
         )
     ) SELECT runner_id,count(*) AS active,string_agg(id,',') AS streams FROM active GROUP BY runner_id";
 
@@ -117,17 +117,38 @@ fn capacity(tx: &Transaction<'_>, project: ProjectId) -> Result<usize> {
     Ok(active)
 }
 
-// PR #17: pending and accepted commands reserve machine capacity across every
-// project. Orchestrator/Merger commands do not consume build slots.
-const RUNNER_LOAD_SQL: &str = "SELECT c.runner_id,count(*) AS active FROM commands c
-    LEFT JOIN command_agents a ON a.command_id=c.id
-    WHERE c.state IN ('pending','accepted') AND COALESCE(a.role,'') NOT IN ($1,'orchestrator')
-    GROUP BY c.runner_id";
+// Only executing chat turns supplement Intent occupancy, never idle chat roots.
+fn chat_load_sql() -> String {
+    format!("SELECT s.runner_id,s.id,c.state='accepted' AS accepted,progress.phase,
+        EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','rejected')) AS waiting
+        FROM streams s JOIN directs d ON d.stream_id=s.id
+        JOIN commands c ON c.stream_id=s.id
+        LEFT JOIN command_agents a ON a.command_id=c.id
+        LEFT JOIN command_progress progress ON progress.command_id=c.id
+        WHERE c.kind='run_agent' AND ({})", super::desktop::CURRENT_RUNNER_WORK_SQL)
+}
 
-fn runner_load(tx: &Transaction<'_>) -> Result<BTreeMap<RunnerId,usize>> {
-    let mut statement=tx.prepare(RUNNER_LOAD_SQL)?;
-    statement.query_map(params![MERGER_ROLE],|row|Ok((row.get::<_,String>("runner_id")?,row.get::<_,usize>("active")?)))?
-        .map(|row|{let (runner,active)=row?; Ok((runner.parse().map_err(|_|StoreError::Internal)?,active))}).collect()
+fn runner_load(tx: &Transaction<'_>) -> Result<BTreeMap<RunnerId,logic::Load>> {
+    let mut slots = Vec::new();
+    // Same reservations as project admission, but across ALL projects.
+    for row in tx.prepare(CAPACITY_SQL)?.query_map(params![None::<String>,MERGER_ROLE], |row|
+        Ok((row.get::<_,String>("runner_id")?,row.get::<_,String>("streams")?)))? {
+        let (runner, streams) = row?;
+        let runner = runner.parse().map_err(|_|StoreError::Internal)?;
+        for stream in streams.split(',') {
+            slots.push((runner,stream.parse().map_err(|_|StoreError::Internal)?,true));
+        }
+    }
+    for row in tx.prepare(&chat_load_sql())?.query_map([], |row|
+        Ok((row.get::<_,String>("runner_id")?,row.get::<_,String>("id")?,
+            row.get::<_,bool>("accepted")?,row.get::<_,Option<String>>("phase")?,row.get::<_,bool>("waiting")?)))? {
+        let (runner, stream, accepted, phase, waiting) = row?;
+        if logic::working_chat(accepted, phase.as_deref(), waiting) {
+            slots.push((runner.parse().map_err(|_|StoreError::Internal)?,
+                stream.parse().map_err(|_|StoreError::Internal)?,false));
+        }
+    }
+    Ok(logic::occupancy(slots))
 }
 
 const DEPENDENCIES_READY_SQL: &str = "NOT EXISTS(
@@ -264,9 +285,13 @@ mod relational_scheduler_query_tests {
         }
         assert!(CAPACITY_SQL.contains("COALESCE(a.role,'') NOT IN ($2,'orchestrator')"));
         assert!(CAPACITY_SQL.contains("a.role IN ($2,'orchestrator')"));
-        assert!(RUNNER_LOAD_SQL.contains("c.state IN ('pending','accepted')"));
-        assert!(RUNNER_LOAD_SQL.contains("COALESCE(a.role,'') NOT IN ($1,'orchestrator')"));
-        assert!(RUNNER_LOAD_SQL.contains("GROUP BY c.runner_id") && !RUNNER_LOAD_SQL.contains("project_id"));
+        assert!(CAPACITY_SQL.contains("($1::text IS NULL OR s.project_id=$1)"));
+        assert!(CAPACITY_SQL.contains("($1::text IS NULL OR t.project_id=$1)"));
+        let chats=chat_load_sql();
+        assert!(chats.contains(super::super::desktop::CURRENT_RUNNER_WORK_SQL));
+        assert!(chats.contains("c.kind='run_agent'"));
+        assert!(chats.contains("progress.phase"));
+        assert!(chats.contains("q.state IN ('pending','rejected')"));
     }
 
     #[test]
@@ -437,9 +462,9 @@ fn live_runner_hardware(tx: &Transaction<'_>, since: u64) -> Result<BTreeMap<Run
 }
 
 fn strongest_runner(eligible: Vec<RunnerId>, live: &BTreeMap<RunnerId, (logic::Hardware, bool, u64)>,
-    counts: &BTreeMap<RunnerId, usize>) -> Option<RunnerId> {
+    counts: &BTreeMap<RunnerId, logic::Load>) -> Option<RunnerId> {
     logic::strongest(eligible.into_iter().map(|id| {
-        (id, live.get(&id).map_or_else(logic::Hardware::default, |v| v.0), counts.get(&id).copied().unwrap_or(0),
+        (id, live.get(&id).map_or_else(logic::Hardware::default, |v| v.0), counts.get(&id).copied().unwrap_or_default(),
             live.get(&id).map_or(0, |v| v.2))
     }))
 }
@@ -492,7 +517,7 @@ fn failover_target(tx: &Transaction<'_>, source: RunnerId, ticket: &Ticket, sinc
 
 fn automatic_target(
     tx: &Transaction<'_>, exclude: Option<RunnerId>, ticket: &Ticket,
-    live: &BTreeMap<RunnerId, (logic::Hardware, bool, u64)>, counts: &BTreeMap<RunnerId, usize>,
+    live: &BTreeMap<RunnerId, (logic::Hardware, bool, u64)>, counts: &BTreeMap<RunnerId, logic::Load>,
 ) -> Result<Option<RunnerId>> {
     let local_only = super::models::ticket_requires_local(tx, ticket)?;
     let mut eligible = Vec::new();
@@ -2182,11 +2207,11 @@ impl Store {
                             super::routing::note(&tx, &mut t, "Ursprünglichen Runner verbinden und dessen native Session fortsetzen oder ausdrücklich eine andere Session wählen lassen. Native Sessions werden nicht auf andere Runner umgeleitet.")?;
                             continue;
                         }
-                        if let Some(runner) =
-                            super::routing::continue_task(&tx, &mut t, root, &prompt)?
-                        {
-                            active += 1;
-                            *counts.entry(runner).or_default() += 1;
+                        if super::routing::continue_task(&tx, &mut t, root, &prompt)?.is_some() {
+                            active = capacity(&tx, p.project_id)?;
+                            // A continuation reuses its stream reservation. Reload
+                            // facts instead of treating every prompt as a new slot.
+                            counts = runner_load(&tx)?;
                         }
                         continue;
                     }
@@ -2279,7 +2304,7 @@ impl Store {
                 }
                 save_ticket(&tx, &mut t)?;
                 active += 1;
-                *counts.entry(runner).or_default() += 1;
+                counts.entry(runner).or_default().intents += 1;
                 event(
                     &tx,
                     "scheduler.assigned",
