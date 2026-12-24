@@ -37,6 +37,11 @@ fn stateless_presence_and_check_leases_do_not_wait_for_workflow_writers() {
         assert!(!foreground.contains(recovery));
     }
     assert!(heartbeat.contains("app.runner_background.submit"));
+    assert!(heartbeat.contains("app.runner_catalog_background.submit"));
+    let recovery=heartbeat.split("app.runner_background.submit").nth(1).unwrap()
+        .split("if !matches!(").next().unwrap();
+    assert!(!recovery.contains("observe_claude_catalog"),
+        "A heartbeat without a catalog must not replace a pending catalog update");
     let pool=include_str!("database/pool.rs").split("pub(crate) fn observation(").nth(1).unwrap()
         .split("\n}").next().unwrap();
     assert!(!pool.contains("advisory"));

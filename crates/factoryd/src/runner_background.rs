@@ -49,6 +49,29 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stateless_catalog_observations_are_not_replaced_by_recovery_heartbeats() {
+        let recovery=Queue::default();
+        let catalogs=Queue::default();
+        let runner=RunnerId::new();
+        let (started,ready)=tokio::sync::oneshot::channel();
+        let (release,blocked)=std::sync::mpsc::channel();
+        recovery.submit(runner,move || {
+            started.send(()).unwrap();
+            blocked.recv().unwrap();
+            Ok(())
+        });
+        ready.await.unwrap();
+        let (delivered,catalog)=tokio::sync::oneshot::channel();
+        catalogs.submit(runner,move || {
+            delivered.send(()).unwrap();
+            Ok(())
+        });
+        recovery.submit(runner,||Ok(()));
+        tokio::time::timeout(std::time::Duration::from_secs(2),catalog).await.unwrap().unwrap();
+        release.send(()).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn stateless_slow_runner_recovery_coalesces_without_blocking_heartbeats() {
         let queue = Queue::default();
         let first = RunnerId::new();
