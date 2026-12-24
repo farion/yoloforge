@@ -1110,8 +1110,13 @@ pub struct CachedList {
 }
 impl App {
     pub(crate) fn load_question_details(&mut self, question: &Question, retry: bool) {
-        let Some(tab)=self.tabs.iter_mut().find(|tab|self.snapshot.as_ref().is_some_and(|s|
-            s.commands.iter().any(|c|c.id==question.command_id && c.session_root()==tab.root))) else {return;};
+        let Some(index)=self.tabs.iter().position(|tab|
+            tab.archive_in_phase(self.snapshot.as_deref(),question.command_id)) else {return;};
+        self.load_question_details_for_tab(index,question,retry);
+    }
+
+    pub(crate) fn load_question_details_for_tab(&mut self, index: usize, question: &Question, retry: bool) {
+        let Some(tab)=self.tabs.get_mut(index) else {return;};
         if retry {tab.question_details_failed=false;}
         if tab.question_details_failed || !tab.question_details_loading.is_empty() {return;}
         let mut ids=vec![question.id];
@@ -1119,7 +1124,7 @@ impl App {
             for q in &snapshot.questions {
                 if ids.len()>=25 {break;}
                 if q.id!=question.id && question_metadata_only(q)
-                    && snapshot.commands.iter().any(|c|c.id==q.command_id && c.session_root()==tab.root) {
+                    && tab.archive_in_phase(Some(snapshot),q.command_id) {
                     ids.push(q.id);
                 }
             }
