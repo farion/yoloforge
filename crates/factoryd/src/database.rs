@@ -5,6 +5,7 @@
 use postgres::Client;
 use std::{path::Path, sync::mpsc};
 mod embedded;
+mod integer;
 mod pool;
 pub use pool::Pool;
 
@@ -842,25 +843,13 @@ impl FromColumn for Vec<u8> {
 }
 impl FromColumn for i64 {
     fn read<I: ColumnIndex>(row: &postgres::Row, index: I) -> Result<Self> {
-        if let Ok(value) = row.try_get::<_, i64>(index) {
-            return Ok(value);
-        }
-        if let Ok(value) = row.try_get::<_, i32>(index) {
-            return Ok(value.into());
-        }
-        if let Ok(value) = row.try_get::<_, i16>(index) {
-            return Ok(value.into());
-        }
-        if let Ok(value) = row.try_get::<_, bool>(index) {
-            return Ok(i64::from(value));
-        }
-        Err(Error::Conversion)
+        row.try_get::<_, integer::Integer>(index)?.0.try_into().map_err(|_| Error::Conversion)
     }
 }
 macro_rules! column_integers {
     ($($t:ty),*) => { $(impl FromColumn for $t {
         fn read<I: ColumnIndex>(row: &postgres::Row, index: I) -> Result<Self> {
-            i64::read(row, index)?.try_into().map_err(|_| Error::Conversion)
+            row.try_get::<_, integer::Integer>(index)?.0.try_into().map_err(|_| Error::Conversion)
         }
     })* };
 }
