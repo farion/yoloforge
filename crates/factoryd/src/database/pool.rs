@@ -88,6 +88,7 @@ pub struct Pool {
     general: r2d2::Pool<Manager>,
     readers: r2d2::Pool<Manager>,
     projections: r2d2::Pool<Manager>,
+    observations: r2d2::Pool<Manager>,
     pub(crate) work_wakeups: Arc<crate::work_wakeup::Wakeups>,
 }
 
@@ -145,13 +146,16 @@ impl Pool {
         };
         let readers = build(size / 2, true)?;
         let general = build(size - size / 2, false)?;
+        // Presence and lease renewals only touch their own rows. They must not
+        // queue behind workflow writers or historical projection rebuilds.
+        let observations = build(2, false)?;
         // Establish the optional projection connection in the background. A
         // statistics connection failure must not prevent Factory startup.
         let projections = r2d2::Pool::builder().max_size(1).min_idle(Some(1))
             .connection_timeout(Duration::from_secs(3))
             .idle_timeout(Some(Duration::from_secs(300)))
             .build_unchecked(Manager(runtime.clone(),false));
-        let pool = Self { general, readers, projections, work_wakeups: runtime.work_wakeups.clone() };
+        let pool = Self { general, readers, projections, observations, work_wakeups: runtime.work_wakeups.clone() };
         // Fail startup rather than discover unusable session setup on first request.
         drop(pool.get()?);
         drop(pool.read()?);
@@ -216,6 +220,12 @@ impl Pool {
     /// occupy a foreground writer slot or acquire its advisory lock.
     pub(crate) fn try_projection(&self)->Option<Lease> {
         self.projections.try_get().map(|connection|Lease {connection,writer:false})
+    }
+
+    pub(crate) fn observation(&self) -> Result<Lease> {
+        let connection=self.observations.get().map_err(|_|
+            Error::Configuration("PostgreSQL observation connection unavailable".into()))?;
+        Ok(Lease {connection,writer:false})
     }
 }
 

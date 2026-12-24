@@ -111,8 +111,8 @@ impl Store {
         available: bool,
         remote: bool,
     ) -> Result<()> {
-        let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
-        let db = connection.transaction()?;
+        let mut connection = self.0.observation().map_err(|_| StoreError::Internal)?;
+        let db = connection.observation_transaction()?;
         let now = super::super::unix_ms();
         db.execute(
             "DELETE FROM live_mcp_runners WHERE seen_ms < $1",

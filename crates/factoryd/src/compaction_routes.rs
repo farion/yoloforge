@@ -65,11 +65,11 @@ pub(super) async fn runner_read(
         Err(e) => return *e,
     };
     let store = app.store.clone();
+    drop(guard);
     let response = db_call(RequestId::new(), move || {
         store.runner_compaction(runner, id, query.epoch)
     })
     .await;
-    drop(guard);
     response
 }
 pub(super) async fn report(
@@ -90,10 +90,10 @@ pub(super) async fn report(
         );
     };
     let store = app.store.clone();
+    drop(guard);
     let response = db_call(RequestId::new(), move || {
         store.report_compaction(runner, id, body)
     })
     .await;
-    drop(guard);
     response
 }

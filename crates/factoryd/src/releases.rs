@@ -365,6 +365,7 @@ pub(super) async fn checkouts(
         Err(e) => return *e,
     };
     let store = app.store.clone();
+    drop(_guard);
     db_call(RequestId::new(), move || store.release_checkouts(runner)).await
 }
 
@@ -453,6 +454,7 @@ pub(super) async fn validation_runs(State(app): State<App>,Path(project): Path<P
 pub(super) async fn runner_validation_runs(State(app): State<App>,
     Path((runner,command)): Path<(RunnerId,CommandId)>,headers: HeaderMap) -> Response {
     let _guard=match runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
+    drop(_guard);
     let store=app.store.clone();
     db_call(RequestId::new(),move ||store.runner_project_check_runs(runner,command)).await
 }
@@ -462,6 +464,7 @@ pub(super) async fn next_validation(State(app): State<App>,Path(runner): Path<Ru
     let entry=&registry.entries[&runner];
     if !entry.input.capabilities.iter().any(|c|c==factory_protocol::project_checks::CAPABILITY) {return invalid();}
     let registration=entry.registration;
+    drop(registry);
     let store=app.store.clone();
     db_call(RequestId::new(),move ||store.claim_project_check(runner,registration)).await
 }
@@ -470,6 +473,7 @@ pub(super) async fn validation_update(State(app): State<App>,Path((runner,id)): 
     headers: HeaderMap,Json(input): Json<factory_protocol::project_checks::Update>) -> Response {
     let registry=match runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
     let registration=registry.entries[&runner].registration;
+    drop(registry);
     let store=app.store.clone();
     db_call(id,move ||store.update_project_check(runner,registration,id,input)).await
 }

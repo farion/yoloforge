@@ -1427,8 +1427,8 @@ impl Store {
         &self, id: RunnerId, ready: bool, local_source: bool, checkpoint: bool, server_runner: bool,
         resources: Option<&factory_core::resources::ResourceUsage>,
     ) -> Result<()> {
-        let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
-        let db = connection.transaction()?;
+        let mut connection = self.0.observation().map_err(|_| StoreError::Internal)?;
+        let db = connection.observation_transaction()?;
         if super::runner_identities::is_removed(&db, id)? { return Ok(()); }
         let now = super::super::unix_ms();
         db.execute("INSERT INTO automatic_runner_contacts VALUES($1,$2)
