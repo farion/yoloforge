@@ -246,6 +246,17 @@ pub(super) async fn answer_question(
     };
     db_call(body.request_id, move || app.store.answer_question_with_images(id, body, &runners)).await
 }
+pub(super) async fn retry_form_answer(
+    State(app): State<App>,
+    Path(id): Path<QuestionId>,
+    body: Result<Json<RetryFormAnswer>, JsonRejection>,
+) -> Response {
+    let Ok(Json(body))=body else {
+        return error(StatusCode::BAD_REQUEST,ErrorCode::InvalidRequest,"Invalid form delivery retry");
+    };
+    db_call(body.request_id,move ||app.store.retry_form_answer(id,body)).await
+}
+
 pub(super) async fn sync_questions(
     State(app): State<App>,
     Path((runner, id)): Path<(RunnerId, CommandId)>,

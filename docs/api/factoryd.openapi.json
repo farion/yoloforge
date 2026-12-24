@@ -25259,6 +25259,107 @@
         }
       }
     },
+    "/v1/questions/{id}/retry": {
+      "post": {
+        "operationId": "post_v1_questions_id_retry",
+        "tags": [
+          "questions"
+        ],
+        "summary": "Retry form answer",
+        "description": "Implemented by `retry_form_answer` in `crates/factoryd/src/work_routes.rs`.",
+        "x-rust-handler": "retry_form_answer",
+        "x-rust-source": "crates/factoryd/src/work_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.QuestionId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/core.Question"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.RetryFormAnswer"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/questions/details": {
       "post": {
         "operationId": "post_v1_questions_details",
@@ -41408,6 +41509,23 @@
           "previous_request",
           "expected_proof",
           "reason"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+      },
+      "protocol.RetryFormAnswer": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "$ref": "#/components/schemas/core.RequestId"
+          },
+          "expected_revision": {
+            "$ref": "#/components/schemas/core.Revision"
+          }
+        },
+        "required": [
+          "request_id",
+          "expected_revision"
         ],
         "additionalProperties": false,
         "x-rust-source": "crates/factory-protocol/src/lib.rs"

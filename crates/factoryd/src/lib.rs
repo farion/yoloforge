@@ -552,6 +552,7 @@ pub fn router_with_shutdown(
         .route("/v1/questions/{id}/answer", post(answer_question)
             .layer(axum::extract::DefaultBodyLimit::max(9 * 1024 * 1024)))
         .route("/v1/questions/{id}", get(scoped_question_detail))
+        .route("/v1/questions/{id}/retry", post(retry_form_answer))
         .route("/v1/questions/details", post(scoped_question_details))
         .route(
             "/v1/runners/{runner}/commands/{command}/questions",

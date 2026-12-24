@@ -1165,6 +1165,14 @@ pub struct AnswerQuestion {
     pub legacy_revision: Option<Revision>,
     pub answer: serde_json::Value,
 }
+
+/// Retry an existing native form answer without supplying a new answer or grant.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RetryFormAnswer {
+    pub request_id: RequestId,
+    pub expected_revision: Revision,
+}
 pub const QUESTION_ANSWER_IMAGES_CAPABILITY: &str = "question-answer-images-v1";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
