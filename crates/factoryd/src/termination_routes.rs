@@ -10,6 +10,7 @@ pub(super) async fn input_cleanup(
         Err(error) => return *error,
     };
     let store = app.store.clone();
+    drop(_guard);
     db_call(RequestId::new(), move || store.input_cleanup_allowed(runner, id, query.epoch)).await
 }
 
@@ -35,6 +36,7 @@ pub(super) async fn pending(
         );
     }
     let store = app.store.clone();
+    drop(guard);
     db_call(RequestId::new(), move || {
         store.terminal_cleanup_commands(runner)
     })
@@ -70,6 +72,7 @@ pub(super) async fn bind(
         );
     };
     let store = app.store.clone();
+    drop(guard);
     db_call(RequestId::new(), move || {
         store.report_runtime_binding(runner, id, body)
     })
@@ -122,6 +125,7 @@ pub(super) async fn runner_read(
         );
     }
     let store = app.store.clone();
+    drop(guard);
     db_call(RequestId::new(), move || {
         store.runner_termination(runner, id, query.epoch)
     })
@@ -157,6 +161,7 @@ pub(super) async fn report(
         );
     };
     let store = app.store.clone();
+    drop(guard);
     db_call(RequestId::new(), move || {
         store.report_termination(runner, id, body)
     })

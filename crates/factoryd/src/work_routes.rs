@@ -12,6 +12,7 @@ pub(super) async fn poll_prompt_delivery(
         Err(error) => return *error,
     };
     let store = app.store.clone();
+    drop(_guard);
     db_call(RequestId::new(), move || store.poll_prompt_delivery(runner, id, body)).await
 }
 
@@ -27,6 +28,7 @@ pub(super) async fn settle_waiting_turn(
         Err(error) => return *error,
     };
     let store = app.store.clone();
+    drop(_guard);
     db_call(RequestId::new(), move || store.settle_waiting_turn(runner, id, body)).await
 }
 
@@ -38,8 +40,8 @@ pub(super) async fn pending_session_interrupts(
         tokio::time::Instant::now()+std::time::Duration::from_secs(20), || async {
             let guard = match runner_access(&app,runner,&headers).await { Ok(g)=>g,Err(e)=>return Err(*e) };
             let store = app.store.clone();
-            let result = tokio::task::spawn_blocking(move ||store.pending_session_interrupts(runner)).await;
             drop(guard);
+            let result = tokio::task::spawn_blocking(move ||store.pending_session_interrupts(runner)).await;
             match result {
                 Ok(Ok(ids))=>Ok(ids),
                 Ok(Err(error))=>Err(db_error(error,RequestId::new())),
@@ -61,6 +63,7 @@ pub(super) async fn poll_session_interrupt(
         Err(error) => return *error,
     };
     let store = app.store.clone();
+    drop(_guard);
     db_call(RequestId::new(), move || store.poll_session_interrupt(runner, id, body)).await
 }
 
@@ -76,6 +79,7 @@ pub(super) async fn poll_session_prompt_queue(
         Err(error) => return *error,
     };
     let store = app.store.clone();
+    drop(_guard);
     db_call(RequestId::new(), move || store.poll_session_prompt_queue(runner, id, body)).await
 }
 
@@ -91,6 +95,7 @@ pub(super) async fn poll_session_prompt_steering(
         Err(error) => return *error,
     };
     let store = app.store.clone();
+    drop(_guard);
     db_call(RequestId::new(), move || store.poll_session_prompt_steering(runner, id, body)).await
 }
 
@@ -115,6 +120,7 @@ pub(super) async fn report_excerpt(
         Err(e) => return *e,
     };
     let store = app.store.clone();
+    drop(_guard);
     db_call(RequestId::new(), move || {
         store.report_excerpt(runner, id, body)
     })
@@ -168,6 +174,7 @@ pub(super) async fn runner_control(
         .capabilities
         .iter()
         .any(|c| c == CONTAINER_FREEZE_CAPABILITY);
+    drop(guard);
     let store = app.store.clone();
     db_call(RequestId::new(), move || {
         let control = store.runner_control(runner, id, query.epoch)?;
@@ -213,6 +220,7 @@ pub(super) async fn report_control(
         );
     }
     let store = app.store.clone();
+    drop(guard);
     db_call(RequestId::new(), move || {
         store.report_control(runner, id, body)
     })
@@ -258,6 +266,7 @@ pub(super) async fn sync_questions(
     let supports_images = _guard.entries.get(&runner).is_some_and(|entry|
         entry.input.capabilities.iter().any(|c| c == QUESTION_ANSWER_IMAGES_CAPABILITY));
     let store = app.store.clone();
+    drop(_guard);
     db_call(RequestId::new(), move || store.sync_runner_questions(runner, id, body, supports_images))
     .await
 }
@@ -279,6 +288,7 @@ pub(super) async fn answer_delivery(
         Err(e) => return *e,
     };
     let store = app.store.clone();
+    drop(_guard);
     db_call(body.request_id, move || {
         store.answer_delivery(runner, id, body)
     })
@@ -318,6 +328,7 @@ pub(super) async fn observe_agent(
     };
     let store = app.store.clone();
     let location = guard.entries[&runner].input.location;
+    drop(guard);
     db_call(RequestId::new(), move || {
         if location == RunnerLocation::Server && body.progress.phase == AgentPhase::Starting
             && factory_protocol::directs::startup_step(Some(&body.progress)).is_none()
@@ -485,6 +496,7 @@ pub(super) async fn pending_commands(
         let intent_recovery = guard.entries[&id].input.capabilities.iter().any(|c| c == INTENT_RECOVERY_CAPABILITY);
         let reviewed_publication = guard.entries[&id].input.capabilities.iter().any(|c| c == REVIEWED_PUBLICATION_CAPABILITY);
         let location = guard.entries[&id].input.location;
+        drop(guard);
         let result = tokio::task::spawn_blocking(move || {
             if !identity.active(&store) {
                 return Err(StoreError::NotFound);
@@ -526,7 +538,6 @@ pub(super) async fn pending_commands(
             })
         })
         .await;
-        drop(guard);
         match result {
             Ok(Ok(commands)) => Ok(commands),
             _ => Err(error(
@@ -612,6 +623,7 @@ pub(super) async fn ack_command(
     let intent_recovery = guard.entries[&runner].input.capabilities.iter().any(|c| c == INTENT_RECOVERY_CAPABILITY);
     let reviewed_publication = guard.entries[&runner].input.capabilities.iter().any(|c| c == REVIEWED_PUBLICATION_CAPABILITY);
     let location = guard.entries[&runner].input.location;
+    drop(guard);
     db_call(body.request_id, move || {
         store.require_direct_support(runner, id, body.ownership_epoch, directs)?;
         store.require_merger_support(runner, id, body.ownership_epoch, merger, merger_recovery)?;
@@ -684,6 +696,7 @@ pub(super) async fn command_result(
         Err(e) => return *e,
     };
     let store = app.store.clone();
+    drop(_guard);
     db_call(body.request_id, move || store.complete(runner, id, body)).await
 }
 
@@ -695,6 +708,7 @@ pub(super) async fn pending_publication_recoveries(
         Err(e) => return *e,
     };
     let store = app.store.clone();
+    drop(_guard);
     db_call(RequestId::new(), move || store.pending_publication_recoveries(runner)).await
 }
 
@@ -709,6 +723,7 @@ pub(super) async fn publication_recovery(
         Err(e) => return *e,
     };
     let store = app.store.clone();
+    drop(_guard);
     db_call(body.grant_id, move || store.claim_publication_recovery(runner, id, body.grant_id)).await
 }
 
@@ -720,6 +735,7 @@ pub(super) async fn pending_review_snapshot_recoveries(
         Err(e) => return *e,
     };
     let store = app.store.clone();
+    drop(_guard);
     db_call(RequestId::new(), move || store.pending_review_snapshot_recoveries(runner)).await
 }
 
@@ -732,6 +748,7 @@ pub(super) async fn claim_review_snapshot_recovery(
         Err(e) => return *e,
     };
     let store = app.store.clone();
+    drop(_guard);
     db_call(body.grant_id, move || store.claim_review_snapshot_recovery(runner, id, body.grant_id)).await
 }
 
@@ -744,6 +761,7 @@ pub(super) async fn report_recovered_review_snapshot(
         Err(e) => return *e,
     };
     let store = app.store.clone();
+    drop(_guard);
     db_call(body.request_id, move || store.report_recovered_review_snapshot(runner, id, body)).await
 }
 
@@ -758,6 +776,7 @@ pub(super) async fn pending_draft_reset(
         return Json(Option::<DraftReset>::None).into_response();
     }
     let mergers = guard.entries[&runner].input.capabilities.iter().any(|cap| cap == MERGER_DRAFT_RESET_CAPABILITY);
+    drop(guard);
     let store = app.store.clone();
     db_call(RequestId::new(), move || Ok(store.pending_draft_reset(runner)?
         .filter(|reset| mergers || reset.merger_commands.is_empty()))).await
@@ -774,6 +793,7 @@ pub(super) async fn confirm_draft_reset(
         return error(StatusCode::CONFLICT, ErrorCode::WorkConflict, "Runner does not support draft reset");
     }
     let mergers = guard.entries[&runner].input.capabilities.iter().any(|cap| cap == MERGER_DRAFT_RESET_CAPABILITY);
+    drop(guard);
     let store = app.store.clone();
     db_call(request, move || store.confirm_draft_reset_with_mergers(runner, request, mergers).map(|_| ())).await
 }
@@ -789,6 +809,7 @@ pub(super) async fn release_publication_recovery(
         Err(e) => return *e,
     };
     let store = app.store.clone();
+    drop(_guard);
     db_call(body.grant_id, move || store.release_failed_publication_recovery(runner, id, body.grant_id, body.error.as_deref())).await
 }
 
@@ -803,5 +824,6 @@ pub(super) async fn report_recovered_publication(
         Err(e) => return *e,
     };
     let store = app.store.clone();
+    drop(_guard);
     db_call(body.request_id, move || store.report_recovered_publication(runner, id, body)).await
 }

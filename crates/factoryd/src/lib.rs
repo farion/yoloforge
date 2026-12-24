@@ -40,6 +40,8 @@ mod desktop;
 mod knowledge_routes;
 mod project_knowledge_tool;
 mod runner_diagnostics;
+#[cfg(test)]
+mod runner_registry_tests;
 mod chat_tools;
 mod settings_values;
 mod live;

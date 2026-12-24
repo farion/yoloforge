@@ -12,6 +12,7 @@ pub(super) async fn issue(
         return Json(Option::<factory_protocol::project_knowledge::Grant>::None).into_response();
     }
     let registration = guard.entries[&runner].registration;
+    drop(guard);
     let store = app.store.clone();
     db_call(RequestId::new(), move || store.issue_knowledge_grant(runner, Some(registration), command)).await
 }
@@ -33,5 +34,6 @@ pub(super) async fn lookup(
         Some(entry.registration)
     };
     let store = app.store.clone();
+    drop(guard);
     db_call(RequestId::new(), move || store.lookup_agent_knowledge(runner, registration, command, &token, body)).await
 }

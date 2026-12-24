@@ -3,6 +3,7 @@ use super::*;
 pub(super) async fn pending_discard(State(app): State<App>, Path(runner): Path<RunnerId>, headers: HeaderMap) -> Response {
     let _guard=match work_routes::runner_access(&app,runner,&headers).await { Ok(g)=>g,Err(e)=>return *e };
     let store=app.store.clone();
+    drop(_guard);
     db_call(RequestId::new(),move ||store.pending_direct_discard(runner)).await
 }
 
@@ -10,6 +11,7 @@ pub(super) async fn confirm_discard(State(app): State<App>, Path((runner,request
     Json(complete): Json<bool>) -> Response {
     let _guard=match work_routes::runner_access(&app,runner,&headers).await { Ok(g)=>g,Err(e)=>return *e };
     let store=app.store.clone();
+    drop(_guard);
     db_call(request,move ||store.report_direct_discard(runner,request,complete)).await
 }
 use factory_protocol::directs::*;

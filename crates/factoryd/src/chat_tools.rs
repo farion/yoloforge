@@ -43,6 +43,7 @@ pub(super) async fn agent(State(app): State<App>,
         return db_error(StoreError::NotFound, RequestId::new());
     };
     let registration = entry.registration;
+    drop(guard);
     let store=app.store.clone();
     let scope_token=token.clone();
     let scope=tokio::task::spawn_blocking(move ||store.chat_tool_project(runner,registration,command,&scope_token)).await;
@@ -51,8 +52,6 @@ pub(super) async fn agent(State(app): State<App>,
         Ok(Err(e))=>return db_error(e,RequestId::new()),
         Err(_)=>return db_error(StoreError::Internal,RequestId::new()),
     };
-    // Keep the registration stable through a write, not just its initial lookup.
-    let _registration_guard=matches!(&tool,Tool::AdminManage {..}).then_some(guard);
     let response=match tool {
         Tool::AdminContext {stream,grant_root}=>db_call(RequestId::new(),
             move ||app.store.chat_admin_context(runner,registration,command,&token,stream,grant_root)).await,
