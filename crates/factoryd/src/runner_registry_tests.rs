@@ -15,7 +15,8 @@ fn stateless_divergent_schema_169_upgrade_converges() {
         assert!(upgrade.contains(migration), "Missing convergent migration: {migration}");
     }
     assert!(upgrade.contains("UPDATE factory_schema SET version=170"));
-    assert_eq!(crate::store::SCHEMA_VERSION, 170);
+    assert!(crate::store::SCHEMA_VERSION >= 170,
+        "The divergent 169 upgrade must still converge when later migrations are added");
 }
 
 #[test]

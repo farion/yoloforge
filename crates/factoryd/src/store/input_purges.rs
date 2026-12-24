@@ -1,6 +1,8 @@
 use super::*;
 use factory_protocol::input_purges::*;
 use std::collections::{BTreeMap, BTreeSet};
+#[path = "input_purges/work.rs"]
+mod work;
 
 const NEXT_PURGE_SQL: &str = "SELECT ticket_id,prepared FROM input_purges p WHERE complete=0
     AND ((prepared=0 AND checked_ms<=$1) OR (prepared=1
@@ -65,7 +67,7 @@ struct TicketLinks {
 const TICKET_HISTORY_SQL: &str = "SELECT DISTINCT project_id,entity_key,command_id FROM events
     WHERE aggregate_id=$1 AND ticket_id=$1 AND project_id IS NOT NULL";
 
-fn ticket_history(tx: &Transaction<'_>, ticket: TicketId) -> Result<Vec<TicketLinks>> {
+fn ticket_history(tx: &Connection, ticket: TicketId) -> Result<Vec<TicketLinks>> {
     let mut result = Vec::new();
     result.push(tx.query_row("SELECT project_id,key,execution_command FROM tickets WHERE id=$1",
         [ticket.to_string()],|r|Ok(TicketLinks {
@@ -130,7 +132,7 @@ const EXPAND_SCOPE_SQL: &str = "WITH roots AS (
         WHERE s.project_id=$1 AND a.continuation_root IN (SELECT id FROM roots)
     UNION SELECT command_id FROM supervisor_evaluations WHERE target_command_id=ANY($2::text[])";
 
-fn expand_scope(tx: &Transaction<'_>,project: ProjectId,mut selected: BTreeSet<String>) -> Result<BTreeSet<String>> {
+fn expand_scope(tx: &Connection,project: ProjectId,mut selected: BTreeSet<String>) -> Result<BTreeSet<String>> {
     loop {
         let before=selected.len();
         let mut statement=tx.prepare(EXPAND_SCOPE_SQL)?;
@@ -142,14 +144,28 @@ fn expand_scope(tx: &Transaction<'_>,project: ProjectId,mut selected: BTreeSet<S
     }
 }
 
-fn prepare(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
+enum Preparation {
+    Blocked(String, String),
+    Ready { commands: Vec<PurgeCommand>, roots_with_inputs: BTreeSet<CommandId> },
+}
+
+enum PurgePlan {
+    Prepare(Preparation),
+    Cleanup(work::Cleanup),
+}
+
+fn preparation_blocker(reason: impl Into<String>, solution: impl Into<String>) -> Result<Preparation> {
+    Ok(Preparation::Blocked(reason.into(), solution.into()))
+}
+
+// Discovery and provenance checks use a reserved background MVCC snapshot.
+// No history traversal, attachment decoding or scope expansion owns the writer.
+fn prepare(tx: &Connection, ticket: TicketId) -> Result<Preparation> {
     let history = ticket_history(tx, ticket)?;
     let current = &history[0];
-    for command in history.iter().filter_map(|value| value.execution_command).collect::<BTreeSet<_>>() {
-        link(tx, ticket, &command.to_string())?;
-    }
+    let historical = history.iter().filter_map(|value| value.execution_command).collect::<BTreeSet<_>>();
     let keys = history.iter().filter_map(|value| value.key.as_deref()).filter(|key| !key.is_empty()).collect::<BTreeSet<_>>();
-    let mut selected = BTreeSet::new();
+    let mut selected = historical.into_iter().map(|command| command.to_string()).collect::<BTreeSet<_>>();
     let mut stmt = tx.prepare("SELECT command_id FROM input_purge_commands WHERE ticket_id=$1
         UNION SELECT command_id FROM intent_input_commands WHERE ticket_id=$1
         UNION SELECT c.id FROM commands c JOIN streams s ON s.id=c.stream_id
@@ -192,8 +208,8 @@ fn prepare(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
     for raw in statement.query_map(params![ticket.to_string(), current.project_id.to_string()], |row| row.get::<_, String>(0))? {
         let id = raw?;
         if !selected.contains(&id) {
-            return blocker(tx, ticket, &format!("Eine historische Dateikopie im Auftrag {id} ist nicht eindeutig zugeordnet."),
-                &format!("Die Zuordnung im Archiv prüfen und nur bei bestätigter Herkunft über PUT /v1/tasks/{ticket}/input-purge/scope ausdrücklich freigeben. Fremde Kopien nicht zuordnen oder löschen."));
+            return preparation_blocker(format!("Eine historische Dateikopie im Auftrag {id} ist nicht eindeutig zugeordnet."),
+                format!("Die Zuordnung im Archiv prüfen und nur bei bestätigter Herkunft über PUT /v1/tasks/{ticket}/input-purge/scope ausdrücklich freigeben. Fremde Kopien nicht zuordnen oder löschen."));
         }
     }
     let command_ids=commands.iter().map(|command|command.id.to_string()).collect::<Vec<_>>();
@@ -201,7 +217,7 @@ fn prepare(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
         WHERE p.command_id=ANY($1::text[]) AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=p.ticket_id))",
         [command_ids.clone()], |row| row.get(0))?;
     if shared {
-        return blocker(tx, ticket, "Die Session hat eine weiterhin aufbewahrte Referenz eines anderen Intents.",
+        return preparation_blocker("Die Session hat eine weiterhin aufbewahrte Referenz eines anderen Intents.",
             "Den gemeinsam nutzenden Intent in einer unabhängigen Session weiterführen und seine alte Referenz löschen; alternativ die gemeinsam nutzenden Intents ebenfalls löschen.");
     }
     // An undeleted Intent owns its historical session references too, even when it is done.
@@ -211,7 +227,7 @@ fn prepare(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
         selected.iter().cloned().collect::<Vec<_>>(),session_ids.iter().cloned().collect::<Vec<_>>()],
         |row| row.get(0)).optional()?;
     if let Some(key) = shared {
-            return blocker(tx, ticket, &format!("Die Session wird noch von einem anderen Intent ({key}) verwendet."),
+            return preparation_blocker(format!("Die Session wird noch von einem anderen Intent ({key}) verwendet."),
                 "Den anderen Intent in einer unabhängigen Session weiterführen und seine alte Referenz löschen; alternativ die gemeinsam nutzenden Intents ebenfalls löschen.");
     }
     let direct_roots = roots.iter().map(ToString::to_string).collect::<Vec<_>>();
@@ -221,17 +237,17 @@ fn prepare(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
         |r| r.get(0),
     )?;
     if held_by_direct {
-        return blocker(tx, ticket, "Die Anhänge befinden sich in einem separat aufbewahrten Chat.",
+        return preparation_blocker("Die Anhänge befinden sich in einem separat aufbewahrten Chat.",
             "Den Chat zunächst exportieren und seine Löschung ausdrücklich freigeben; der Intent-Löschauftrag löscht keine fremde Session.");
     }
     if commands.iter().any(|command|matches!(command.state,CommandState::Pending|CommandState::Accepted)) {
-        return blocker(tx, ticket, "Ein zugehöriger Auftrag ist noch nicht sicher beendet.",
+        return preparation_blocker("Ein zugehöriger Auftrag ist noch nicht sicher beendet.",
             "Den zugehörigen Runner verbinden und den angeforderten Stopp bestätigen lassen; bei fehlender Stoppmöglichkeit die Runtime über die Infrastruktur beenden.");
     }
     if tx.query_row("SELECT EXISTS(SELECT 1 FROM runtime_terminations
         WHERE command_id=ANY($1::text[]) AND state!='stopped')",
         [command_ids.clone()], |row| row.get::<_, bool>(0))? {
-        return blocker(tx, ticket, "Die Entfernung der zugehörigen Runtime ist noch nicht bestätigt.",
+        return preparation_blocker("Die Entfernung der zugehörigen Runtime ist noch nicht bestätigt.",
             "Den Runner verbinden und die Runtime-Entfernung in der Infrastruktur bestätigen lassen.");
     }
     let mut roots_with_inputs = commands.iter().filter(|command| command.inputs)
@@ -248,19 +264,26 @@ fn prepare(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
         for root in statement.query_map([command_ids.clone()], |row| row.get::<_, String>(0))? {
             roots_with_inputs.insert(root?.parse().map_err(|_| StoreError::Internal)?);
         }
-        let mut statement = tx.prepare(
-            &super::structured_storage::archive_header_query("SELECT DISTINCT COALESCE(a.continuation_root,c.id)
-             FROM archive_messages copies JOIN commands c ON c.id=copies.command_id
-             LEFT JOIN command_agents a ON a.command_id=c.id
-              WHERE copies.command_id=ANY($1::text[]) AND copies.has_inline_attachment"),
-        )?;
-        for root in statement.query_map([command_ids.clone()], |row| row.get::<_, String>(0))? {
-            roots_with_inputs.insert(root?.parse().map_err(|_| StoreError::Internal)?);
-        }
+        // Historical archive-only copies are discovered by the bounded cleanup
+        // cursor. Do not scan every native text/tool field merely to prepare
+        // deletion. A matching Runner job is queued before redacting that page.
     }
+    Ok(Preparation::Ready { commands, roots_with_inputs })
+}
+
+fn apply_preparation(tx: &Transaction<'_>, ticket: TicketId, plan: Preparation) -> Result<()> {
+    let Preparation::Ready { commands, roots_with_inputs } = plan else {
+        if let Preparation::Blocked(reason, solution) = plan {
+            blocker(tx, ticket, &reason, &solution)?;
+        }
+        return Ok(());
+    };
+    let roots = commands.iter().map(PurgeCommand::session_root).collect::<BTreeSet<_>>();
+    tx.execute("INSERT INTO input_purge_commands(ticket_id,command_id)
+        SELECT $1,id FROM unnest($2::text[]) AS ids(id) ON CONFLICT DO NOTHING",
+        params![ticket.to_string(),commands.iter().map(|command|command.id.to_string()).collect::<Vec<_>>()])?;
     let mut runners = BTreeMap::<RunnerId, Vec<InputPurgeCommand>>::new();
-    for command in commands.iter().filter(|command| selected.contains(&command.id.to_string())) {
-        link(tx, ticket, &command.id.to_string())?;
+    for command in &commands {
         if command.kind == CommandKind::RunAgent && roots_with_inputs.contains(&command.session_root()) {
             runners.entry(command.runner_id).or_default().push(InputPurgeCommand {
                 id: command.id, root: command.session_root(), ownership_epoch: command.ownership_epoch,
@@ -272,13 +295,16 @@ fn prepare(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
         let job = InputPurgeJob { request_id: RequestId::new(), ticket_id: ticket, runner_id, commands };
         tx.execute("INSERT INTO input_purge_jobs(request_id,ticket_id,runner_id) VALUES($1,$2,$3)",
             params![job.request_id.to_string(), ticket.to_string(), runner_id.to_string()])?;
-        for (position,command) in job.commands.iter().enumerate() {
-            tx.execute("INSERT INTO input_purge_job_commands
-                (request_id,position,command_id,root_command_id,ownership_epoch,may_have_session)
-                VALUES($1,$2,$3,$4,$5,$6)",
-                params![job.request_id.to_string(),position,command.id.to_string(),
-                    command.root.to_string(),command.ownership_epoch,command.may_have_session])?;
-        }
+        tx.execute("INSERT INTO input_purge_job_commands
+            (request_id,position,command_id,root_command_id,ownership_epoch,may_have_session)
+            SELECT $1,position-1,id,root,epoch::bigint,may_have_session::boolean
+            FROM unnest($2::text[],$3::text[],$4::text[],$5::text[]) WITH ORDINALITY
+                AS commands(id,root,epoch,may_have_session,position)",
+            params![job.request_id.to_string(),
+                job.commands.iter().map(|command|command.id.to_string()).collect::<Vec<_>>(),
+                job.commands.iter().map(|command|command.root.to_string()).collect::<Vec<_>>(),
+                job.commands.iter().map(|command|command.ownership_epoch.to_string()).collect::<Vec<_>>(),
+                job.commands.iter().map(|command|command.may_have_session.to_string()).collect::<Vec<_>>()])?;
     }
     tx.execute("UPDATE input_purges SET prepared=1,checked_ms=$2,blocker=NULL,solution=NULL WHERE ticket_id=$1",
         params![ticket.to_string(), super::super::unix_ms()])?;
@@ -294,7 +320,7 @@ fn prepare(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
             event(tx, "session.closed", root.to_string(), &closure)?;
         }
     }
-    finish(tx, ticket)
+    Ok(())
 }
 
 // Start with the small deletion scope, not every retained ticket and its history.
@@ -322,9 +348,11 @@ fn redact_scoped(value: &mut serde_json::Value, ids: &BTreeSet<String>) -> usize
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct CleanupCursor { phase: usize, item: usize, after: u64 }
 
+// Read-only planning can skip empty cursor slots, but yields before a second
+// mutation. None of this budget is spent holding the workflow writer lock.
 const CLEANUP_MAX_STEPS: usize = 32;
 const CLEANUP_MAX_BYTES: usize = 512 * 1024;
 const CLEANUP_TIME_BUDGET: std::time::Duration = std::time::Duration::from_millis(50);
@@ -366,33 +394,34 @@ pub(super) fn purge_command_inputs(tx: &Transaction<'_>,command: CommandId) -> R
     super::relational::collect_input_blobs(tx,digests)
 }
 
-fn finish(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
+fn finish(tx: &Connection, ticket: TicketId) -> Result<Option<work::Cleanup>> {
+    use work::Action;
     let started = std::time::Instant::now();
     if tx.query_row("SELECT EXISTS(SELECT 1 FROM input_purge_jobs WHERE ticket_id=$1 AND complete=0)",
-        [ticket.to_string()], |row| row.get::<_, bool>(0))? { return Ok(()); }
+        [ticket.to_string()], |row| row.get::<_, bool>(0))? { return Ok(None); }
     let mut ids = BTreeSet::from([ticket.to_string()]);
     let mut stmt = tx.prepare("SELECT command_id FROM input_purge_commands WHERE ticket_id=$1 ORDER BY command_id")?;
     let commands = stmt.query_map([ticket.to_string()], |row| row.get::<_, String>(0))?.collect::<pg::Result<Vec<_>>>()?;
     ids.extend(commands.iter().cloned());
     let mut stmt = tx.prepare("SELECT id FROM questions WHERE command_id=ANY($1::text[])")?;
     for id in stmt.query_map([commands.clone()], |row| row.get::<_, String>(0))? { ids.insert(id?); }
-    let mut cursor = tx.query_row("SELECT cleanup_phase,cleanup_item,cleanup_after
-        FROM input_purges WHERE ticket_id=$1",[ticket.to_string()],
-        |row|Ok(CleanupCursor {phase:row.get(0)?,item:row.get(1)?,after:row.get(2)?}))?;
+    let before=work::cursor(tx,ticket)?;
+    let mut cursor=before;
+    let mut action=Action::None;
     let ordered_ids = ids.iter().cloned().collect::<Vec<_>>();
     let mut bytes = 0usize;
-    // Yield between records, never interrupt a record or discard its contents.
-    // One large record may exceed the budget; the durable cursor resumes next time.
+    // Read-only planning yields after one mutation candidate. A large record's
+    // decoding/redaction may exceed this read budget, never a writer lease.
     for step in 0..CLEANUP_MAX_STEPS {
-        if !cleanup_step_allowed(step, bytes, started.elapsed()) { break; }
+        if !action.is_empty() || !cleanup_step_allowed(step, bytes, started.elapsed()) { break; }
         if let Some(&(table, column, _scope)) = CLEANUP_TABLES.get(cursor.phase) {
             if table=="tickets" {
-                purge_ticket_inputs(tx,ticket)?;
+                action=Action::TicketInputs;
                 cursor.advance_phase(); continue;
             }
             if table=="commands" {
                 if let Some(id)=ordered_ids.get(cursor.item) {
-                    purge_command_inputs(tx,id.parse().map_err(|_|StoreError::Internal)?)?;
+                    action=Action::CommandInputs(id.parse().map_err(|_|StoreError::Internal)?);
                     cursor.item+=1;
                     cursor.after=0;
                 } else {cursor.advance_phase();}
@@ -401,7 +430,7 @@ fn finish(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
             if table=="session_prompt_queue" {
                 if let Some(id)=ordered_ids.get(cursor.item) {
                     if let Ok(cid) = id.parse::<CommandId>() {
-                        super::workflow_storage::purge_queued_prompt_inputs(tx, cid)?;
+                        action=Action::QueuedInputs(cid);
                     }
                     cursor.item+=1;
                     cursor.after=0;
@@ -410,7 +439,7 @@ fn finish(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
             }
             if table=="deferred_manual_turns" {
                 if let Some(id)=ordered_ids.get(cursor.item) {
-                    super::workflow_storage::purge_deferred_turn_inputs(tx, id)?;
+                    action=Action::DeferredInputs(id.clone());
                     cursor.item+=1;
                     cursor.after=0;
                 } else {cursor.advance_phase();}
@@ -437,23 +466,31 @@ fn finish(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
                     if let Some(mut val) = super::structured_storage::event_payloads_by_sequences(tx, &[seq])?.remove(&seq) {
                         bytes = bytes.saturating_add(4096);
                         if redact_input_attachments(&mut val) > 0 {
-                            super::structured_storage::update_event_payload(tx, seq, &kind, &val)?;
+                            action=Action::Event {sequence:seq,kind,value:val};
                         }
                     }
                 } else { cursor.item += 1; cursor.after = 0; }
             } else if table == "archive_messages" {
-                let row: Option<(u64, i32)> = tx.query_row(
-                    &super::structured_storage::archive_header_query("SELECT sequence,estimated_bytes FROM archive_messages WHERE command_id=$1 AND has_inline_attachment AND sequence>$2 ORDER BY sequence LIMIT 1"),
-                    params![id.as_str(), cursor.after], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
-                if let Some((seq, est)) = row {
+                let row: Option<(u64, i32, bool)> = tx.query_row(
+                    &super::structured_storage::archive_purge_page_query(),
+                    params![id.as_str(), cursor.after], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).optional()?;
+                if let Some((seq, est, has_attachment)) = row {
+                    let previous_after=cursor.after;
                     cursor.after = seq;
                     bytes = bytes.saturating_add(est.max(0) as usize);
+                    if has_attachment {
+                    if let Some((runner,command))=work::archive_purge_job(tx,ticket,id)? {
+                        cursor.after=previous_after;
+                        action=Action::RunnerPurge {runner,command};
+                        break;
+                    }
                     if let Some(mut val) = super::structured_storage::archive_messages_by_sequences(tx, &[seq])?.remove(&seq) {
                         if redact_input_attachments(&mut val) > 0 {
                             let serialized = serde_json::to_string(&val)?;
                             let hash = format!("{:x}", Sha256::digest(serialized.as_bytes()));
-                            super::structured_storage::update_archive_message(tx, seq, &hash, &val, serialized.len())?;
+                            action=Action::Archive {sequence:seq,hash,value:val,bytes:serialized.len()};
                         }
+                    }
                     }
                 } else { cursor.item += 1; cursor.after = 0; }
             } else {
@@ -470,28 +507,24 @@ fn finish(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
                 let mut value = super::structured_storage::load_request_value_by_str(tx, &id)?;
                 bytes = bytes.saturating_add(4096);
                 if redact_scoped(&mut value, &ids) > 0 {
-                    super::structured_storage::update_request_receipt(tx, &id, &value)?;
+                    action=Action::Receipt {id,value};
                 }
             } else { cursor.phase += 1; cursor.item = 0; cursor.after = 0; }
         } else if let Some(command) = commands.get(cursor.item) {
-            let removed = tx.execute("DELETE FROM archive_blob_chunks WHERE rowid IN
-                (SELECT rowid FROM archive_blob_chunks WHERE command_id=$1 ORDER BY rowid LIMIT 1)", [command])?;
-            if removed > 0 { bytes = bytes.saturating_add(ARCHIVE_CHUNK_LIMIT); }
-            if removed == 0 {
-                tx.execute("UPDATE archive_blobs SET received=0,complete=0 WHERE command_id=$1", [command])?;
+            let rowid:Option<u64>=tx.query_row("SELECT rowid FROM archive_blob_chunks
+                WHERE command_id=$1 ORDER BY rowid LIMIT 1", [command],|row|row.get(0)).optional()?;
+            if let Some(rowid)=rowid {
+                action=Action::BlobChunk(rowid);
+            } else {
+                action=Action::ResetBlob(command.clone());
                 cursor.item += 1;
             }
         } else {
-            tx.execute("UPDATE input_purges SET complete=1,cleanup_phase=0,cleanup_item=0,cleanup_after=0,
-                blocker=NULL,solution=NULL WHERE ticket_id=$1",
-                [ticket.to_string()])?;
-            event(tx, "attachments.purged", ticket.to_string(), &serde_json::json!({"ticket_id":ticket}))?;
-            return Ok(());
+            action=Action::Complete;
+            break;
         }
     }
-    tx.execute("UPDATE input_purges SET cleanup_phase=$2,cleanup_item=$3,cleanup_after=$4 WHERE ticket_id=$1",
-        params![ticket.to_string(),cursor.phase,cursor.item,cursor.after])?;
-    Ok(())
+    Ok(Some(work::Cleanup {before,after:cursor,action}))
 }
 
 fn cleanup_step_allowed(step: usize, bytes: usize, elapsed: std::time::Duration) -> bool {
@@ -651,30 +684,53 @@ impl Store {
         self.advance_input_purges_step().map(|_| ())
     }
 
-    /// True asks the worker to retry soon (more work or a busy foreground writer).
+    /// True means progress was committed. Busy foreground work gets the idle
+    /// retry interval, not a tight contention loop.
     pub fn advance_input_purges_step(&self) -> Result<bool> {
-        // Check for work without taking the global writer lock on every idle tick.
         let cutoff = super::super::unix_ms().saturating_sub(60_000);
-        {
-            let db = self.0.read().map_err(|_| StoreError::Internal)?;
-            let ready: bool = db.query_row(&format!("SELECT EXISTS({NEXT_PURGE_SQL})"),
-                [cutoff], |row| row.get(0))?;
-            if !ready { return Ok(false); }
-        }
-        let mut timing = DbTiming::new("input_purge_step");
-        let Some(mut db) = self.0.try_write()? else { return Ok(true); };
+        // Historical discovery and payload transformations are read-only and
+        // share the single reserved background slot, never a foreground pool.
+        let planned = {
+            let Some(mut db)=self.0.try_projection() else {return Ok(false);};
+            let tx=db.read_transaction()?;
+            let next:Option<(String,bool)>=tx.query_row(NEXT_PURGE_SQL,[cutoff],
+                |row|Ok((row.get(0)?,row.get(1)?))).optional()?;
+            let Some((id,prepared))=next else {return Ok(false);};
+            let _timing=DbTiming::new("input_purge_plan");
+            let ticket=id.parse().map_err(|_|StoreError::Internal)?;
+            let boundary=work::boundary(&tx)?;
+            let plan=if prepared {
+                let Some(plan)=finish(&tx,ticket)? else {return Ok(false);};
+                PurgePlan::Cleanup(plan)
+            } else {PurgePlan::Prepare(prepare(&tx,ticket)?)};
+            tx.commit()?;
+            (ticket,prepared,boundary,plan)
+        };
+        let (ticket,prepared,boundary,plan)=planned;
+        // A busy writer or changed source defers maintenance, not user work.
+        let mut timing = DbTiming::new("input_purge_apply");
+        let Some(mut db) = self.0.try_write()? else { return Ok(false); };
         timing.acquired();
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        // Recheck under the writer lock; a runner acknowledgement may have finished it.
-        let next: Option<(String, bool)> = tx.query_row(NEXT_PURGE_SQL, [cutoff],
-            |row| Ok((row.get(0)?,row.get(1)?))).optional()?;
-        let worked = next.is_some();
-        if let Some((id, prepared)) = next {
-            let ticket = id.parse().map_err(|_| StoreError::Internal)?;
-            if prepared { finish(&tx, ticket)?; } else { prepare(&tx, ticket)?; }
+        // Defense in depth for the bounded mutation, not a budget for history
+        // scans: those have already finished without any workflow lock.
+        tx.execute_batch("SET LOCAL statement_timeout='250ms'; SET LOCAL lock_timeout='25ms'")?;
+        let current:Option<(bool,bool)>=tx.query_row(
+            "SELECT prepared,complete FROM input_purges WHERE ticket_id=$1",
+            [ticket.to_string()],|row|Ok((row.get(0)?,row.get(1)?))).optional()?;
+        if current!=Some((prepared,false)) || work::boundary(&tx)?!=boundary {
+            return Ok(false);
+        }
+        if prepared && tx.query_row("SELECT EXISTS(SELECT 1 FROM input_purge_jobs
+            WHERE ticket_id=$1 AND complete=0)", [ticket.to_string()],|row|row.get::<_,bool>(0))? {
+            return Ok(false);
+        }
+        match plan {
+            PurgePlan::Prepare(plan)=>apply_preparation(&tx,ticket,plan)?,
+            PurgePlan::Cleanup(plan)=>plan.apply(&tx,ticket)?,
         }
         tx.commit()?;
-        Ok(worked)
+        Ok(true)
     }
 
     pub fn input_purge_status(&self, ticket: TicketId) -> Result<InputPurgeStatus> {
@@ -748,7 +804,6 @@ impl Store {
                 params![report.complete, if report.complete { None } else { report.blocker.as_deref() }, request.to_string(), super::super::unix_ms()])?;
             if report.complete {
                 tx.execute("UPDATE input_purges SET blocker=NULL,solution=NULL WHERE ticket_id=$1", [id])?;
-                finish(&tx, ticket)?;
             }
             else {
                 blocker(&tx, ticket,

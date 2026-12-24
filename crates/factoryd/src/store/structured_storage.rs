@@ -598,6 +598,10 @@ pub(super) fn archive_header_query(sql: &str) -> String {
     native_archive_reads::query(sql)
 }
 
+pub(super) fn archive_purge_page_query() -> String {
+    native_archive_reads::purge_page_query()
+}
+
 pub(super) fn archive_file_reference_query() -> String {
     native_archive_reads::file_reference_sql()
 }
@@ -840,18 +844,6 @@ pub(super) fn event_payloads_by_sequences(
     sequences: &[u64],
 ) -> Result<BTreeMap<u64, serde_json::Value>> {
     event_replay::event_payloads(db, sequences)
-}
-
-impl Store {
-    /// Convert one historical attachment without retaining its bytes in Rust or
-    /// occupying a writer slot while foreground work owns the advisory lock.
-    pub fn advance_history_attachment_normalization(&self) -> Result<bool> {
-        let Some(mut db)=self.0.try_write().map_err(|_|StoreError::Internal)? else {return Ok(false);};
-        let tx=db.transaction()?;
-        let active=event_replay::normalize_attachment_step(&tx)?;
-        tx.commit()?;
-        Ok(active)
-    }
 }
 
 pub(super) fn query_events(db: &Connection, sql: &str, values: impl pg::Params) -> Result<Vec<FactoryEvent>> {

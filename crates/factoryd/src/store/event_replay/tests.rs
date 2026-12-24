@@ -49,7 +49,8 @@ fn stateless_history_attachment_relations_share_exact_bytes_and_collect_after_pu
     assert!(sql.contains("cardinality(c.conkey)=2"));
     assert!(sql.contains("DROP CONSTRAINT %I"));
     let runtime=include_str!("../event_replay.rs");
-    assert!(runtime.contains("ORDER BY version_id LIMIT 1"));
+    assert!(!runtime.contains("fn normalize_attachment_step("),
+        "Reading mixed history formats must not require an automatic rewrite job");
     assert!(runtime.contains("COALESCE(h.data_value,attachment.content)"));
     assert!(!sql.contains("json"));
 }

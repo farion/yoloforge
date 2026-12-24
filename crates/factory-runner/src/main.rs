@@ -32,6 +32,7 @@ mod draft_reset;
 mod direct_cleanup;
 mod subagent_files;
 mod statistics_source;
+mod background_imports;
 mod archive_blobs;
 mod archive_files;
 mod attach;
@@ -1696,6 +1697,8 @@ async fn maintain(client: &FactoryClient, journal: &Journal, args: &Args, health
     let mut next_presence = std::time::Instant::now();
     let mut mcp_probe: Option<lifecycle::Task<()>> = None;
     let mut next_model_catalog = std::time::Instant::now() + Duration::from_secs(30);
+    let _imports_stop=background_imports::start(client.clone(),journal.maintenance_lane()?,
+        args.clone(),registration,health.clone());
     let _project_sync = connected_sync::spawn(connection, {
         let (client, args, journal) = (client.clone(), args.clone(), journal.path().to_owned());
         move || {
@@ -1706,13 +1709,6 @@ async fn maintain(client: &FactoryClient, journal: &Journal, args: &Args, health
         }
     });
                       loop {
-                         if let Err(error)=statistics_source::step(client,journal,args,registration).await {
-                             eprintln!("Statistics source import deferred: {error:#}");
-                         }
-                        if let Err(error) = health.deferred("Session archive import",
-                            archive::backfill(client, journal, args, registration).await) {
-                            return Err(error);
-                        }
                         let result = command_maintenance(client, journal, args, registration,
                             &mut next_cleanup, &mut next_delivery, health).await;
                         health.deferred("Runner maintenance", result)?;

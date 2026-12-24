@@ -50,6 +50,18 @@ pub(super) fn query(sql:&str)->String {
     query_relation(sql, "archive_messages")
 }
 
+/// Pick the indexed cursor page BEFORE inspecting native attachment fields.
+/// A LIMIT after an attachment predicate can otherwise scan the entire tail of
+/// a text-only conversation in search of a match which does not exist.
+pub(super) fn purge_page_query() -> String {
+    let projected=query_relation(
+        "SELECT sequence,estimated_bytes,has_inline_attachment FROM purge_page", "purge_page");
+    format!("WITH purge_page AS MATERIALIZED (
+        SELECT sequence,command_id,message_id,fingerprint,sample_revision,captured_unix_ms,estimated_bytes
+        FROM archive_messages WHERE command_id=$1 AND sequence>$2 ORDER BY sequence LIMIT 1)
+        {projected}")
+}
+
 fn query_relation(sql: &str, relation: &str) -> String {
     let token_names=["tokens_input","tokens_output","tokens_reasoning","tokens_cache_read","tokens_cache_write"];
     let valid=token_names.iter().map(|n|format!("{} BETWEEN 0 AND 18446744073709551615",integer(n))).collect::<Vec<_>>().join(" AND ");
@@ -68,13 +80,25 @@ fn query_relation(sql: &str, relation: &str) -> String {
         (n.type_utf8=convert_to('location-switched','UTF8') AND n.previous_location_directory_utf8 IS NOT NULL
           AND n.location_directory_utf8 IS DISTINCT FROM n.previous_location_directory_utf8) AS location_switched,
         ({attachments}) AS has_inline_attachment
-        FROM archive_messages h JOIN archive_native n ON n.sequence=h.sequence)");
+        FROM {relation} h JOIN archive_native n ON n.sequence=h.sequence)");
     sql.replace(relation,&source)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stateless_purge_bounds_the_native_page_before_attachment_inspection() {
+        let sql=purge_page_query();
+        let (page,projection)=sql.split_once("LIMIT 1)").unwrap();
+        assert!(page.contains("purge_page AS MATERIALIZED"));
+        assert!(page.contains("command_id=$1 AND sequence>$2 ORDER BY sequence"));
+        assert!(!page.contains("has_inline_attachment"));
+        assert!(!page.contains("base64"));
+        assert!(projection.contains("FROM purge_page h JOIN archive_native"));
+        assert!(projection.contains("AS has_inline_attachment"));
+    }
 
     #[test]
     fn stateless_usage_headers_read_all_native_number_slots_without_rounding() {

@@ -30,6 +30,53 @@ def function(path, name):
 
 
 class ReadBoundaries(unittest.TestCase):
+    def test_deletion_discovery_and_payload_work_never_own_the_workflow_writer(self):
+        path = "crates/factoryd/src/store/input_purges.rs"
+        worker = function(path, "advance_input_purges_step")
+        planned, apply = worker.split("self.0.try_write()", 1)
+        self.assertIn("self.0.try_projection()", planned)
+        self.assertIn("db.read_transaction()", planned)
+        self.assertIn("prepare(&tx,ticket)", planned)
+        self.assertIn("finish(&tx,ticket)", planned)
+        self.assertIn("tx.commit()", planned)
+        self.assertIn("work::boundary(&tx)?!=boundary", apply)
+        for forbidden in ("finish(&tx", "prepare(&tx", "archive_messages_by_sequences",
+                          "redact_input_attachments", "Sha256", "self.0.read()"):
+            self.assertNotIn(forbidden, apply)
+        for name in ("prepare", "finish"):
+            discovery = function(path, name)
+            for forbidden in (".execute(", "update_archive_message(", "update_event_payload(",
+                              "update_request_receipt(", "write_closure("):
+                self.assertNotIn(forbidden, discovery)
+        self.assertNotIn("archive_header_query", function(path, "prepare"),
+                         "Preparation must not scan complete native conversations")
+        preparation_write = function(path, "apply_preparation")
+        self.assertIn("FROM unnest($2::text[])", preparation_write)
+        self.assertIn("WITH ORDINALITY", preparation_write)
+        self.assertNotIn("link(tx,", preparation_write)
+        acknowledgement = function(path, "report_input_purge")
+        self.assertNotIn("finish(", acknowledgement)
+        self.assertNotIn("advance_input_purges", acknowledgement)
+
+    def test_no_automatic_historical_format_rewrite_job(self):
+        for path in ("crates/factoryd/src/main.rs",
+                     "crates/factoryd/src/store/structured_storage.rs",
+                     "crates/factoryd/src/store/event_replay.rs"):
+            text = source(path)
+            self.assertNotIn("advance_history_attachment_normalization", text)
+            self.assertNotIn("fn normalize_attachment_step(", text)
+        self.assertIn("COALESCE(h.data_value,attachment.content)",
+                      source("crates/factoryd/src/store/event_replay.rs"))
+
+    def test_runner_historical_imports_are_not_awaited_by_critical_maintenance(self):
+        maintenance = function("crates/factory-runner/src/main.rs", "maintain")
+        self.assertIn("background_imports::start(", maintenance)
+        self.assertIn("journal.maintenance_lane()", maintenance)
+        self.assertNotIn("statistics_source::step(", maintenance)
+        self.assertNotIn("archive::backfill(", maintenance)
+        self.assertIn("command_maintenance(", maintenance)
+        self.assertIn("presence::sync(", maintenance)
+
     def test_sync_exports_release_database_before_filesystem_and_coalesce_duplicate_work(self):
         path = "crates/factoryd/src/store/project_sync.rs"
         download = function(path, "sync_download")
