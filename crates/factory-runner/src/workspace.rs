@@ -104,7 +104,9 @@ fn local_git_budget(args: &[&str]) -> Duration {
     let operation = git_operation(args);
     Duration::from_secs(match operation {
         "add" | "read-tree" | "update-index" => 120,
-        "write-tree" | "commit-tree" => 30,
+        // These inspect file contents/metadata across the checkout, not just
+        // refs. A cold or I/O-throttled worktree is not a five-second probe.
+        "status" | "diff" | "ls-files" | "write-tree" | "commit-tree" => 30,
         _ if cfg!(test) => 30,
         _ => 5,
     })
@@ -153,6 +155,9 @@ fn snapshot_git_budgets_allow_slow_disks_but_bound_the_entire_attempt() {
     }
     assert_eq!(local_git_budget(&["add", "--all"]), secs(120));
     assert_eq!(local_git_budget(&["read-tree", "HEAD"]), secs(120));
+    for operation in ["status","diff","ls-files"] {
+        assert_eq!(local_git_budget(&[operation]),secs(30));
+    }
     let now = Instant::now();
     assert_eq!(remaining_git_budget(secs(120), Some(now + secs(7)), now).unwrap(), secs(7));
     assert!(remaining_git_budget(secs(30), Some(now), now).is_err());

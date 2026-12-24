@@ -149,6 +149,12 @@ fn generated_cache(path: &Path) -> Result<bool> {
         .iter().any(|name|parent.join(name).is_file());
     Ok(match name {
         "target"=>parent.join("Cargo.toml").is_file(),
+        // Repository-local SDK/compiler/test fixtures, explicitly ignored by
+        // the build harness. Not an arbitrary ignored user folder.
+        ".test-toolchain"=>parent.join("Cargo.toml").is_file()
+            || parent.join("settings.gradle").is_file() || parent.join("settings.gradle.kts").is_file()
+            || parent.join("android/settings.gradle").is_file()
+            || parent.join("android/settings.gradle.kts").is_file(),
         ".gradle" | "build"=>gradle(),
         "node_modules"=>parent.join("package.json").is_file(),
         "__pycache__"=>fs::read_dir(path)?.all(|entry|entry.is_ok_and(|entry|

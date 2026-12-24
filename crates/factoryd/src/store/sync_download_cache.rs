@@ -59,7 +59,18 @@ impl Cache {
                     .collect::<Vec<_>>();
                 let bytes=ready.iter().fold(0u64,|sum,(_,_,bytes)|sum.saturating_add(*bytes));
                 if ready.len()<=1 || ready.len()<=CAPACITY && bytes<=BYTE_BUDGET {break;}
-                let oldest=ready.into_iter().min_by_key(|(_,age,_)|*age).unwrap().0.clone();
+                // The artifacts are files, not retained byte buffers. A global
+                // soft byte target must not evict each project's current export:
+                // several 200–300 MiB projects otherwise evict one another on
+                // every idle sync and continuously repack the same history.
+                // Prefer an older export of that same repository. The hard
+                // entry bound still applies across repositories, and live HTTP
+                // streams retain their own file/directory after eviction.
+                let oldest=ready.iter().filter(|(key,age,_)|
+                    ready.len()>CAPACITY || ready.iter().any(|(other,newer,_)|
+                        other.0==key.0 && newer>age))
+                    .min_by_key(|(_,age,_)|*age).map(|(key,_,_)|(*key).clone());
+                let Some(oldest)=oldest else {break;};
                 entries.items.remove(&oldest);
             }
         }
@@ -158,5 +169,39 @@ mod tests {
         let mut bytes=Vec::new();
         file.read_to_end(&mut bytes).unwrap();
         assert_eq!(bytes,b"immutable");
+    }
+
+    #[test]
+    fn stateless_idle_sync_keeps_one_current_export_per_project_without_repacking() {
+        let cache=Cache::default();
+        let builds=AtomicUsize::new(0);
+        for _ in 0..4 {
+            for project in 0..4 {
+                let path=PathBuf::from(format!("/project-{project}"));
+                cache.get(&path,"same-head",None,|| {
+                    builds.fetch_add(1,Ordering::SeqCst);
+                    let (directory,file,_)=artifact()?;
+                    // Report realistic export sizes without writing a GiB in a
+                    // cache-policy test; no consumer reads beyond the fixture.
+                    Ok((directory,file,280*1024*1024))
+                }).unwrap();
+            }
+        }
+        assert_eq!(builds.load(Ordering::SeqCst),4,
+            "The same idle heads must not be exported again because their combined size exceeds the soft target");
+        assert_eq!(cache.entries.lock().unwrap().items.len(),4);
+    }
+
+    #[test]
+    fn stateless_older_export_of_a_project_is_evicted_before_another_projects_current_base() {
+        let cache=Cache::default();
+        let large=||{let (directory,file,_)=artifact()?;Ok((directory,file,300*1024*1024))};
+        cache.get(Path::new("/a"),"old",None,large).unwrap();
+        cache.get(Path::new("/b"),"current",None,large).unwrap();
+        cache.get(Path::new("/a"),"new",None,large).unwrap();
+        let entries=cache.entries.lock().unwrap();
+        assert_eq!(entries.items.len(),2);
+        assert!(entries.items.contains_key(&(PathBuf::from("/b"),"current".into(),None)));
+        assert!(entries.items.contains_key(&(PathBuf::from("/a"),"new".into(),None)));
     }
 }

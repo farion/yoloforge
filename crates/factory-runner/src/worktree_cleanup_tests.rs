@@ -139,7 +139,7 @@ fn interruption_after_result_pinning_is_idempotent() {
 fn generated_ignored_build_outputs_are_removed_but_unknown_ignored_files_are_preserved() {
     let f=fixture();
     let path=&f.worktree.path;
-    for (name,manifest) in [("target","Cargo.toml"),("android/.gradle","android/settings.gradle.kts"),
+    for (name,manifest) in [("target","Cargo.toml"),(".test-toolchain","Cargo.toml"),("android/.gradle","android/settings.gradle.kts"),
         ("android/app/build","android/app/build.gradle.kts"),("node_modules","package.json"),
         ("scripts/__pycache__","scripts/tool.py")] {
         let manifest=path.join(manifest);
@@ -148,10 +148,10 @@ fn generated_ignored_build_outputs_are_removed_but_unknown_ignored_files_are_pre
         fs::create_dir_all(path.join(name)).unwrap();
         fs::write(path.join(name).join(if name.ends_with("__pycache__") {"tool.pyc"} else {"artifact"}),"generated").unwrap();
     }
-    fs::write(path.join(".gitignore"),"target/\n.gradle/\nbuild/\nnode_modules/\n__pycache__/\n.env\n").unwrap();
+    fs::write(path.join(".gitignore"),"target/\n.test-toolchain/\n.gradle/\nbuild/\nnode_modules/\n__pycache__/\n.env\n").unwrap();
     fs::write(path.join(".env"),"private").unwrap();
     assert!(retire(&f.journal,&f.root,&f.worktree).is_err());
-    for name in ["target","android/.gradle","android/app/build","node_modules","scripts/__pycache__"] {
+    for name in ["target",".test-toolchain","android/.gradle","android/app/build","node_modules","scripts/__pycache__"] {
         assert!(!path.join(name).exists(),"{name}");
     }
     assert_eq!(fs::read_to_string(path.join(".env")).unwrap(),"private");
