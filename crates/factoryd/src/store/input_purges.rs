@@ -60,6 +60,11 @@ struct TicketLinks {
     execution_command: Option<CommandId>,
 }
 
+// Repeated progress events do not create new ownership relationships. Select
+// each historical relationship once before doing any serialized write work.
+const TICKET_HISTORY_SQL: &str = "SELECT DISTINCT project_id,entity_key,command_id FROM events
+    WHERE aggregate_id=$1 AND ticket_id=$1 AND project_id IS NOT NULL";
+
 fn ticket_history(tx: &Transaction<'_>, ticket: TicketId) -> Result<Vec<TicketLinks>> {
     let mut result = Vec::new();
     result.push(tx.query_row("SELECT project_id,key,execution_command FROM tickets WHERE id=$1",
@@ -68,23 +73,19 @@ fn ticket_history(tx: &Transaction<'_>, ticket: TicketId) -> Result<Vec<TicketLi
             key:r.get(1)?,execution_command:r.get::<_,Option<String>>(2)?
                 .map(|id|id.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
         }))?);
-    let mut stmt = tx.prepare("SELECT ticket_id,project_id,entity_key,command_id FROM events
-        WHERE aggregate_id=$1 AND project_id IS NOT NULL ORDER BY sequence")?;
+    let mut stmt = tx.prepare(TICKET_HISTORY_SQL)?;
     for row in stmt.query_map([ticket.to_string()], |r| Ok((
-        r.get::<_, Option<String>>(0)?,
-        r.get::<_, String>(1)?,
+        r.get::<_, String>(0)?,
+        r.get::<_, Option<String>>(1)?,
         r.get::<_, Option<String>>(2)?,
-        r.get::<_, Option<String>>(3)?,
     )))? {
-        let (tid, pid, key, cmd) = row?;
-        if let (Some(Ok(id)), Ok(project_id)) = (tid.map(|s| s.parse::<TicketId>()), pid.parse()) {
-            if id == ticket {
-                result.push(TicketLinks {
-                    project_id,
-                    key,
-                    execution_command: cmd.and_then(|s| s.parse().ok()),
-                });
-            }
+        let (pid, key, cmd) = row?;
+        if let Ok(project_id) = pid.parse() {
+            result.push(TicketLinks {
+                project_id,
+                key,
+                execution_command: cmd.and_then(|s| s.parse().ok()),
+            });
         }
     }
     Ok(result)
@@ -144,8 +145,8 @@ fn expand_scope(tx: &Transaction<'_>,project: ProjectId,mut selected: BTreeSet<S
 fn prepare(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
     let history = ticket_history(tx, ticket)?;
     let current = &history[0];
-    for value in &history {
-        if let Some(command) = value.execution_command { link(tx, ticket, &command.to_string())?; }
+    for command in history.iter().filter_map(|value| value.execution_command).collect::<BTreeSet<_>>() {
+        link(tx, ticket, &command.to_string())?;
     }
     let keys = history.iter().filter_map(|value| value.key.as_deref()).filter(|key| !key.is_empty()).collect::<BTreeSet<_>>();
     let mut selected = BTreeSet::new();
@@ -500,6 +501,21 @@ fn cleanup_step_allowed(step: usize, bytes: usize, elapsed: std::time::Duration)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stateless_purge_history_deduplicates_ownership_before_serialized_writes() {
+        assert!(TICKET_HISTORY_SQL.contains("SELECT DISTINCT project_id,entity_key,command_id"));
+        assert!(TICKET_HISTORY_SQL.contains("aggregate_id=$1"));
+        assert!(TICKET_HISTORY_SQL.contains("ticket_id=$1"));
+        assert!(TICKET_HISTORY_SQL.contains("project_id IS NOT NULL"));
+        assert!(!TICKET_HISTORY_SQL.contains("sequence"));
+        let migration=include_str!("../../postgres/170_purge_history_lookup.sql");
+        assert!(migration.contains("events(aggregate_id,ticket_id,project_id,entity_key,command_id)"));
+        assert!(migration.contains("WHERE ticket_id IS NOT NULL AND project_id IS NOT NULL"));
+        let source=include_str!("input_purges.rs");
+        let prepare=source.split("fn prepare(").nth(1).unwrap().split("let keys =").next().unwrap();
+        assert!(prepare.contains("collect::<BTreeSet<_>>()"));
+    }
 
     #[test]
     fn stateless_request_latency_cleanup_budgets_yield_without_stranding_a_large_record() {
