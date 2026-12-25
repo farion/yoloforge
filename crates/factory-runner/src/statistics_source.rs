@@ -126,7 +126,8 @@ async fn finalize(factory:&FactoryClient,journal:&Journal,record:&crate::journal
     tokio::task::block_in_place(||crate::workspace::git(&repository,
         &["cat-file","-e",&format!("{commit}^{{tree}}")]))
         .map_err(|error|snapshot_failure(&repository,&commit,error))?;
-    let page=factory.native_statistics_paths(&record.command,registration,&session.final_after).await?;
+    let boundary=record.publication_notice.as_ref().context("Statistics publication boundary missing")?.unix_ms;
+    let page=factory.native_statistics_paths(&record.command,registration,&session.final_after,boundary).await?;
     if !page.ready {return Ok(());}
     let paths=page.paths;
     let mut last=None;
@@ -134,6 +135,9 @@ async fn finalize(factory:&FactoryClient,journal:&Journal,record:&crate::journal
     let mut size=0;
     let mut missing=false;
     for path in &paths {
+        // Historical captures also include tools working on external temporary
+        // files. They remain source facts, never paths in this Git snapshot.
+        if !snapshot_path(path) {last=Some(path.clone());continue;}
         let (content,complete)=tokio::task::block_in_place(||->Result<(Option<Vec<u8>>,bool)> {
             let tree=crate::workspace::git(&repository,&["ls-tree","-z",&commit,"--",&format!(":(literal){path}")])?;
             let object=match snapshot_entry(&tree)? {
@@ -181,6 +185,11 @@ async fn finalize(factory:&FactoryClient,journal:&Journal,record:&crate::journal
 
 #[derive(Debug,PartialEq,Eq)]
 enum SnapshotEntry {Absent,Blob(String),Unsupported}
+fn snapshot_path(path:&str)->bool {
+    !path.is_empty() && !path.contains('\0') && !path.starts_with(['/', '\\'])
+        && !path.as_bytes().get(1).is_some_and(|byte|*byte==b':')
+        && !path.split(['/', '\\']).any(|part|matches!(part,".."|".git"))
+}
 fn snapshot_entry(tree:&str)->Result<SnapshotEntry> {
     if tree.is_empty() {return Ok(SnapshotEntry::Absent);}
     let header=tree.split_once('\t').context("Invalid statistics tree entry")?.0;

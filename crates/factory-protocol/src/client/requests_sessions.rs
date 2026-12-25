@@ -239,12 +239,12 @@ impl FactoryClient {
         Ok(true)
     }
 
-    pub async fn native_statistics_paths(&self,command:&RunnerCommand,registration:RegistrationId,after:&str)
+    pub async fn native_statistics_paths(&self,command:&RunnerCommand,registration:RegistrationId,after:&str,through:u64)
         ->Result<crate::statistics::NativeStatisticsPaths,ClientError> {
         let (runner,id)=(command.runner_id,command.id);
         Self::decode(self.http.get(format!("{}/v1/runners/{runner}/commands/{id}/statistics-source",self.base))
             .header(RUNNER_HEADER,registration.to_string()).query(&[
-                ("ownership_epoch",command.ownership_epoch.to_string()),("after",after.to_owned())])
+                ("ownership_epoch",command.ownership_epoch.to_string()),("after",after.to_owned()),("through",through.to_string())])
             .send().await).await
     }
 

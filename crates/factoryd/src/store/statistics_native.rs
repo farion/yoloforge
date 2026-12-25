@@ -186,7 +186,7 @@ impl Store {
         tx.commit()?;
         Ok(true)
     }
-    pub fn native_statistics_paths(&self,runner:RunnerId,id:CommandId,epoch:u64,after:&str)
+    pub fn native_statistics_paths(&self,runner:RunnerId,id:CommandId,epoch:u64,after:&str,through:Option<u64>)
         ->Result<factory_protocol::statistics::NativeStatisticsPaths> {
         use factory_protocol::statistics::NativeStatisticsPaths;
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
@@ -195,21 +195,21 @@ impl Store {
         if !factory_protocol::statistics::intent_snapshot_allowed(&command) {
             return Err(StoreError::WorkConflict);
         }
-        let through:u64=db.query_row("SELECT COALESCE(MAX(e.id),0) FROM statistics_native_events e
+        let native_through:u64=db.query_row("SELECT COALESCE(MAX(e.id),0) FROM statistics_native_events e
             JOIN statistics_native_sessions s ON s.session_id=e.session_id WHERE s.command_id=$1",
             [id.to_string()],|r|r.get(0))?;
         let projected:u64=db.query_row("SELECT native_after FROM statistics_projection WHERE singleton",[],|r|r.get(0))?;
         let replay:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM statistics_native_replay r
             JOIN statistics_native_events e ON e.id=r.event_id WHERE e.command_id=$1)",[id.to_string()],|r|r.get(0))?;
-        if projected<through || replay {return Ok(NativeStatisticsPaths {ready:false,paths:vec![]});}
+        if projected<native_through || replay {return Ok(NativeStatisticsPaths {ready:false,paths:vec![]});}
         let intents=super::statistics::scopes(&db,id)?.into_iter().filter(|(kind,_)|kind=="intent")
             .map(|(_,id)|id).collect::<Vec<_>>();
         let paths=db.prepare("SELECT DISTINCT f.path FROM statistics_files f
             JOIN statistics_sources s ON s.id=f.source_id
             LEFT JOIN statistics_native_events e ON e.id=f.native_event_id
             WHERE s.scope_kind='intent' AND s.scope_id=ANY($1::text[]) AND f.path>$2
-              AND COALESCE(e.kind,'')<>'intent.final' ORDER BY f.path LIMIT 64")?
-            .query_map(params![intents,after],|r|r.get::<_,String>(0))?
+               AND f.at_ms<=$3 AND COALESCE(e.kind,'')<>'intent.final' ORDER BY f.path LIMIT 64")?
+            .query_map(params![intents,after,through.unwrap_or(i64::MAX as u64).min(i64::MAX as u64)],|r|r.get::<_,String>(0))?
             .collect::<pg::Result<Vec<_>>>()?;
         Ok(NativeStatisticsPaths {ready:true,paths})
     }

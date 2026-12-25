@@ -289,6 +289,8 @@ fn local_git_failure_message(repository: &Path, args: &[&str], code: Option<i32>
         || text.contains("refusing to create empty bundle")
     {
         "required Git object or revision could not be read"
+    } else if text.contains("outside repository") {
+        "requested path is outside the repository"
     } else if text.contains(".lock") && text.contains("file exists") {
         "repository is locked by another Git operation"
     } else {

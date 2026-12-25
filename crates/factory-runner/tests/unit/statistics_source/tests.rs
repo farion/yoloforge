@@ -180,6 +180,17 @@ fn statistics_final_tree_distinguishes_deletion_regular_binary_and_nonregular_ob
     assert!(snapshot_entry("100644 blob --option\tfile\0").is_err());
     assert!(snapshot_entry("broken").is_err());
 }
+
+#[test]
+fn snapshot_paths_never_pass_external_captures_to_git_on_either_platform() {
+    for path in ["/dev/shm/build.init.gradle","/tmp/file","C:\\temp\\file","C:/temp/file",
+        "\\\\host\\share\\file","../file","dir/../../file",".git/config","dir/.git/config","bad\0path",""] {
+        assert!(!snapshot_path(path),"{path:?}");
+    }
+    for path in ["Cargo.toml","dir/file.rs","dir/file [1].rs",":name","dir/file:stream","file-é"] {
+        assert!(snapshot_path(path),"{path:?}");
+    }
+}
 #[tokio::test]
 async fn statistics_source_flush_does_not_acknowledge_before_the_durable_receipt() {
     let command=RunnerCommand {id:CommandId::new(),intent_key:None,stream_id:StreamId::new(),

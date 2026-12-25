@@ -66,7 +66,15 @@ pub(crate) async fn run(client:&FactoryClient,journal:&Journal,args:&Args,
     let mut tasks=FuturesUnordered::new();
     let mut stops=Vec::new();
     for queue in [Queue::Runtime,Queue::Session,Queue::Direct,Queue::Draft,Queue::Publication,Queue::ReviewSnapshot,Queue::Validation,Queue::InputPurge] {
-        let client=client.waiting_for_work(20);
+        let received=std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let connection_label=format!("{} queue",queue.label());
+        let client=client.waiting_for_work(20).observing_queue({
+            let (health,received,label)=(health.clone(),received.clone(),connection_label.clone());
+            move |event|match event {
+                factory_protocol::client::QueueObservation::Connected=>health.record(&label,&Ok::<_,anyhow::Error>(())),
+                factory_protocol::client::QueueObservation::Received=>received.store(true,std::sync::atomic::Ordering::Release),
+            }
+        });
         let journal=journal.maintenance_lane()?;
         let (args,health)=(args.clone(),health.clone());
         let (stop,mut stopped)=tokio::sync::oneshot::channel::<()>();
@@ -74,6 +82,7 @@ pub(crate) async fn run(client:&FactoryClient,journal:&Journal,args:&Args,
         tasks.push(crate::spawn_maintenance(move ||tokio::runtime::Handle::current().block_on(async move {
             let mut position=0usize;
             loop {
+                received.store(false,std::sync::atomic::Ordering::Release);
                 let outcome=tokio::select! {
                     biased;
                     _=&mut stopped=>return Ok::<_,anyhow::Error>(()),
@@ -81,7 +90,10 @@ pub(crate) async fn run(client:&FactoryClient,journal:&Journal,args:&Args,
                 };
                 position=position.wrapping_add(1);
                 let retry=!matches!(outcome,Ok(Step::Empty|Step::Completed));
-                health.deferred(queue.label(),outcome.map(|_|()))?;
+                let label=if outcome.is_err() && !received.load(std::sync::atomic::Ordering::Acquire) {
+                    connection_label.as_str()
+                } else {queue.label()};
+                health.deferred(label,outcome.map(|_|()))?;
                 if retry {
                     tokio::select! {
                         _=&mut stopped=>return Ok(()),

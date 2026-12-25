@@ -6,6 +6,8 @@ mod live;
 mod snapshot_upload;
 mod native_git;
 mod command_changes;
+mod queue_observation;
+pub use queue_observation::QueueObservation;
 pub use live::EventFeed;
 
 async fn changed_sync_cursor<F, W>(after: RequestId, mut read: F) -> Result<RequestId, ClientError>
@@ -42,6 +44,7 @@ pub struct FactoryClient {
     snapshot_uploads: snapshot_upload::Uploads,
     git_headers: std::sync::Arc<Vec<String>>,
     command_changes:command_changes::Changes,
+    queue_observer:Option<std::sync::Arc<dyn Fn(QueueObservation)+Send+Sync>>,
 }
 
 #[derive(Debug)]
@@ -186,9 +189,14 @@ impl FactoryClient {
         if response.as_ref().is_ok_and(|r|r.status().is_success()
             && r.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v|v.to_str().ok())
                 .is_some_and(|v|v.split(';').next()==Some("text/event-stream"))) {
-            return live::queue_value(response.map_err(|_|ClientError::Transport)?).await;
+            self.observe_queue(QueueObservation::Connected);
+            let value=live::queue_value(response.map_err(|_|ClientError::Transport)?).await?;
+            self.observe_queue(QueueObservation::Received);
+            return Ok(value);
         }
         let value=Self::decode(response).await?;
+        self.observe_queue(QueueObservation::Connected);
+        self.observe_queue(QueueObservation::Received);
         if self.queue_wait_seconds>0 && legacy && !ready(&value) {
             // Older factories do not understand queue long polls.
             tokio::time::sleep_until(started+Duration::from_secs(1)).await;
@@ -343,6 +351,7 @@ impl FactoryClient {
         Ok(Self {
             queue_wait_seconds:0,
             command_changes:Default::default(),
+            queue_observer:None,
             http: builder().timeout(Duration::from_secs(5)).build()?,
             // No whole-request deadline: creating or uploading a full pack can take a while.
             bundles: builder().connect_timeout(Duration::from_secs(5)).build()?,
