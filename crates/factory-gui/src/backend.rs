@@ -610,13 +610,7 @@ impl Backend {
             let mut shared_metadata=shared_metadata::Shared::default();
             loop {
                 if !first {
-                    let delay = if online && live_presence {
-                        Duration::from_secs(60)
-                    } else if online {
-                        Duration::from_secs(10)
-                    } else {
-                        Duration::from_secs(3)
-                    };
+                    let delay = snapshot_retry_delay(online,live_presence);
                     tokio::select! {
                         _ = scope.changed() => {},
                         _ = wait_for_snapshot(&mut dirty_rx,delay,Duration::from_millis(250)) => {},
@@ -1681,13 +1675,21 @@ impl SnapshotStatus {
     }
 }
 
+fn snapshot_retry_delay(online:bool,live_presence:bool)->Option<Duration> {
+    if online && live_presence {None}
+    else {Some(Duration::from_secs(if online {10} else {3}))}
+}
+
 async fn wait_for_snapshot(
     dirty: &mut tokio::sync::watch::Receiver<u64>,
-    fallback: Duration,
+    fallback: Option<Duration>,
     batch: Duration,
 ) {
     tokio::select! {
-        _ = tokio::time::sleep(fallback) => {}
+        _ = async {
+            if let Some(delay)=fallback {tokio::time::sleep(delay).await;}
+            else {std::future::pending::<()>().await;}
+        } => {}
         changed = dirty.changed() => {
             if changed.is_ok() {
                 // Fixed batching window: continuous events cannot postpone a
@@ -1695,7 +1697,8 @@ async fn wait_for_snapshot(
                 tokio::time::sleep(batch).await;
                 dirty.borrow_and_update();
             } else {
-                tokio::time::sleep(fallback).await;
+                if let Some(delay)=fallback {tokio::time::sleep(delay).await;}
+                else {std::future::pending::<()>().await;}
             }
         }
     }

@@ -1,14 +1,59 @@
 use super::*;
 
 #[test]
-fn housekeeping_has_no_idle_timer_and_only_retries_concrete_failures_or_busy_work() {
-    use crate::maintenance_queues::Step;
+fn housekeeping_has_no_idle_timer_and_only_retries_concrete_failures() {
+    use CleanupStep as Step;
     assert_eq!(retry_delay(&Ok(Step::Empty)),None);
     assert_eq!(retry_delay(&Ok(Step::Completed)),None);
-    assert_eq!(retry_delay(&Ok(Step::Busy)),Some(Duration::from_secs(30)));
+    assert_eq!(retry_delay(&Ok(Step::Busy(StreamId::new()))),None);
     assert_eq!(retry_delay(&Err(anyhow::anyhow!("Filesystem access denied"))),Some(Duration::from_secs(30)));
 }
 use clap::Parser;
+
+#[tokio::test]
+async fn claimed_worktrees_wait_for_their_claim_release_without_rechecking_the_factory() {
+    use axum::{routing::post,Router,Json};
+    use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
+    let f=fixture();
+    let calls=Arc::new(AtomicUsize::new(0));
+    let entered=Arc::new(tokio::sync::Notify::new());
+    let router=Router::new().route("/v1/runners/{runner}/worktree-cleanups/check",post({
+        let (calls,entered)=(calls.clone(),entered.clone());
+        move || {
+            calls.fetch_add(1,Ordering::SeqCst);
+            entered.notify_one();
+            async {Json(false)}
+        }
+    }));
+    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url=format!("http://{}",listener.local_addr().unwrap());
+    let server=tokio::spawn(async move {axum::serve(listener,router).await.unwrap()});
+    let runner=RunnerId::new();
+    let args=Args::parse_from(["runner","--id",&runner.to_string(),"--name","test",
+        "--workspace-root",f.root.to_str().unwrap()]);
+    let client=FactoryClient::new(&url,&"t".repeat(32)).unwrap();
+    let (_wake,changes)=tokio::sync::watch::channel(None);
+    let health=crate::health::Health::default();
+    let lane=f.journal.maintenance_lane().unwrap();
+    let claim=f.journal.claim(Some(f.worktree.candidate.stream),CommandId::new()).unwrap();
+    let consumer=run(&client,&lane,&args,RegistrationId::new(),&health,changes);
+    tokio::pin!(consumer);
+    tokio::select! {
+        result=&mut consumer=>panic!("Cleanup consumer stopped: {result:?}"),
+        result=tokio::time::timeout(Duration::from_secs(3),async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            assert_eq!(calls.load(Ordering::SeqCst),0);
+            drop(f.journal.claim(Some(StreamId::new()),CommandId::new()).unwrap());
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            assert_eq!(calls.load(Ordering::SeqCst),0,"Unrelated claim releases do not recheck worktrees");
+            drop(claim);
+            entered.notified().await;
+            assert_eq!(calls.load(Ordering::SeqCst),1,"Releasing the actual stream resumes cleanup immediately");
+            assert!(f.worktree.path.exists());
+        })=>result.unwrap(),
+    }
+    server.abort();
+}
 
 #[tokio::test]
 async fn cleanup_waits_for_command_changes_and_ignores_unrelated_journal_writes() {
@@ -343,7 +388,8 @@ async fn factory_denial_unavailability_and_local_stream_claims_never_delete_work
     step(&client,&f.journal,&args,reg,&mut VecDeque::new(),&health).await.unwrap();
     assert!(f.worktree.path.exists(),"Factory denied: active stream or Chat");
     allowed.store(2,Ordering::SeqCst);
-    step(&client,&f.journal,&args,reg,&mut VecDeque::new(),&health).await.unwrap();
+    let failed=step(&client,&f.journal,&args,reg,&mut VecDeque::new(),&health).await;
+    assert_eq!(retry_delay(&failed),Some(Duration::from_secs(30)));
     assert!(!health.issues().is_empty(),"Failed cleanup remains visible and retryable");
     assert!(f.worktree.path.exists(),"No Factory connection never grants deletion");
     allowed.store(1,Ordering::SeqCst);

@@ -62,6 +62,7 @@ pub struct Journal {
     path: std::path::PathBuf,
     lock: Arc<JournalLock>,
     work_claims: Arc<Mutex<std::collections::BTreeSet<WorkKey>>>,
+    claims_changed: Arc<tokio::sync::Notify>,
     writes: Arc<Mutex<()>>,
     changed: Arc<tokio::sync::Notify>,
 }
@@ -80,6 +81,8 @@ impl Drop for WorkClaim<'_> {
     fn drop(&mut self) {
         let mut active = self.journal.work_claims.lock().unwrap();
         for key in &self.keys { active.remove(key); }
+        drop(active);
+        self.journal.claims_changed.notify_waiters();
     }
 }
 
@@ -98,6 +101,16 @@ impl Journal {
     }
 
     pub(crate) fn changed(&self)->Arc<tokio::sync::Notify> {self.changed.clone()}
+
+    pub(crate) async fn wait_for_stream_release(&self,streams:&std::collections::BTreeSet<StreamId>) {
+        loop {
+            let changed=self.claims_changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if streams.iter().any(|id|!self.work_claims.lock().unwrap().contains(&WorkKey::Stream(*id))) {return;}
+            changed.await;
+        }
+    }
 
     pub(crate) fn write_guard(&self) -> Result<std::sync::MutexGuard<'_, ()>> {
         self.writes.lock().map_err(|_| anyhow::anyhow!("Runner journal writer panicked"))
@@ -348,7 +361,7 @@ impl Journal {
         );
         tx.commit()?;
         drop(hosting_locks);
-        Ok(Self { db, path: path.canonicalize()?, lock: Arc::new(JournalLock(lock)), work_claims: Default::default(), writes: Default::default(),changed:Default::default() })
+        Ok(Self { db, path: path.canonicalize()?, lock: Arc::new(JournalLock(lock)), work_claims: Default::default(), claims_changed:Default::default(), writes: Default::default(),changed:Default::default() })
     }
 
     /// A separate SQLite connection on the maintenance thread; share the
@@ -358,7 +371,7 @@ impl Journal {
         predicates::register(&db)?;
         db.busy_timeout(Duration::from_secs(3))?;
         db.execute_batch("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;")?;
-        Ok(Self { db, path: self.path.clone(), lock: self.lock.clone(), work_claims: self.work_claims.clone(), writes: self.writes.clone(),changed:self.changed.clone() })
+        Ok(Self { db, path: self.path.clone(), lock: self.lock.clone(), work_claims: self.work_claims.clone(), claims_changed:self.claims_changed.clone(), writes: self.writes.clone(),changed:self.changed.clone() })
     }
 
     pub(crate) fn path(&self) -> &Path {

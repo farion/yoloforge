@@ -633,18 +633,32 @@ async fn clean_credential(gateway: &Gateway, id: &str) -> bool {
 pub(super) fn start_credential_cleanup(gateway: Gateway, store: Store, stopping: Arc<std::sync::atomic::AtomicBool>) {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else { return; };
     runtime.spawn(async move {
-        let mut timer = tokio::time::interval(Duration::from_secs(60));
-        timer.tick().await;
+        let channel=store.0.work_wakeups.background("model-credential-cleanup");
         loop {
-            timer.tick().await;
             if stopping.load(std::sync::atomic::Ordering::Relaxed) { break; }
+            let changed=channel.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
             let db = store.clone();
-            let Ok(Ok(ids)) = tokio::task::spawn_blocking(move || db.model_credentials_to_clean()).await else { continue; };
-            for id in ids {
-                if clean_credential(&gateway, &id).await {
-                    let db = store.clone();
-                    let _ = tokio::task::spawn_blocking(move || db.finish_model_credential_cleanup(&id)).await;
-                }
+            let retry=match tokio::task::spawn_blocking(move || db.model_credentials_to_clean()).await {
+                Ok(Ok(ids))=>{
+                    let full=ids.len()==16;
+                    let mut failed=false;
+                    for id in ids {
+                        if clean_credential(&gateway, &id).await {
+                            let db = store.clone();
+                            failed|=!matches!(tokio::task::spawn_blocking(move || db.finish_model_credential_cleanup(&id)).await,Ok(Ok(())));
+                        } else {failed=true;}
+                    }
+                    if full && !failed {continue;}
+                    failed
+                },
+                _=>true,
+            };
+            if retry {
+                let _=tokio::time::timeout(Duration::from_secs(60),changed).await;
+            } else {
+                changed.await;
             }
         }
     });
@@ -655,3 +669,6 @@ include!("model_gateway/authentication.rs");
 #[cfg(test)]
 #[path = "../tests/unit/model_gateway/tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "../tests/unit/model_gateway/credential_cleanup_tests.rs"]
+mod credential_cleanup_tests;

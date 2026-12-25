@@ -52,7 +52,9 @@ pub(super) fn start(url:String,schema:String,setup:String,
                                     continue;
                                 }
                                 if let Some(kind)=notification.payload().strip_prefix(&format!("{schema}:")) {
-                                    if crate::background::KINDS.contains(&kind) {wakeups.background(kind).notify_one();}
+                                    if crate::background::KINDS.contains(&kind) || kind=="model-credential-cleanup" {
+                                        wakeups.background(kind).notify_one();
+                                    }
                                 }
                             },
                             Ok(None)=>{},

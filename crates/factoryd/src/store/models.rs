@@ -42,6 +42,12 @@ fn notify_catalog_changed(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+fn notify_credential_cleanup(tx:&Transaction<'_>)->Result<()> {
+    tx.query_row("SELECT pg_notify('factory_background',
+        (current_schemas(false))[array_length(current_schemas(false),1)] || ':model-credential-cleanup')",[],|_|Ok(()))?;
+    Ok(())
+}
+
 fn claude_models(db: &Connection, runner: RunnerId) -> Result<Vec<String>> {
     let mut stmt = db.prepare("SELECT model_id FROM claude_runner_models WHERE runner_id=$1 ORDER BY model_id COLLATE \"C\"")?;
     Ok(stmt.query_map([runner.to_string()], |row| row.get(0))?.collect::<pg::Result<Vec<_>>>()?)
@@ -388,9 +394,9 @@ impl Store {
                 [alias], |r| r.get(0)).optional()?.ok_or(StoreError::NotFound)?;
             tx.execute("UPDATE model_access_bindings SET credential_id=$2 WHERE access_id=$1",
                 params![alias, credential])?;
-            tx.execute("INSERT INTO model_credential_cleanup(credential_id)
+            if tx.execute("INSERT INTO model_credential_cleanup(credential_id)
                 SELECT $1 WHERE NOT EXISTS(SELECT 1 FROM model_access_bindings WHERE credential_id=$1)
-                ON CONFLICT DO NOTHING", [&old])?;
+                ON CONFLICT DO NOTHING", [&old])?>0 {notify_credential_cleanup(&tx)?;}
         }
         settings.revision.0 = settings.revision.0.checked_add(1).ok_or(StoreError::Internal)?;
         save_factory(&tx, &settings)?;
@@ -446,7 +452,11 @@ impl Store {
         if let Some(id) = &credential {
             let shared = tx.query_row("SELECT EXISTS(SELECT 1 FROM model_access_bindings WHERE credential_id=$1)", [id], |r| r.get::<_, bool>(0))?;
             if shared { credential = None; }
-            else { tx.execute("INSERT INTO model_credential_cleanup(credential_id) VALUES($1) ON CONFLICT DO NOTHING", [id])?; }
+            else {
+                if tx.execute("INSERT INTO model_credential_cleanup(credential_id) VALUES($1) ON CONFLICT DO NOTHING", [id])?>0 {
+                    notify_credential_cleanup(&tx)?;
+                }
+            }
         }
         event(&tx, "models.factory_changed", "factory".into(), &settings)?;
         tx.commit()?;

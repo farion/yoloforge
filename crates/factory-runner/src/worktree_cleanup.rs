@@ -9,12 +9,11 @@ use std::{collections::{BTreeMap, VecDeque}, fs, path::{Path, PathBuf}, time::Du
 use tokio::sync::oneshot;
 
 // Retirement is housekeeping, never command admission or prompt delivery.
-fn retry_delay(result:&Result<crate::maintenance_queues::Step>)->Option<Duration> {
-    match result {
-        Err(_)=>Some(Duration::from_secs(30)),
-        Ok(crate::maintenance_queues::Step::Busy)=>Some(Duration::from_secs(30)),
-        _=>None,
-    }
+#[derive(Debug)]
+enum CleanupStep { Empty, Completed, Busy(StreamId) }
+
+fn retry_delay(result:&Result<CleanupStep>)->Option<Duration> {
+    result.is_err().then_some(Duration::from_secs(30))
 }
 
 #[derive(Clone, Debug)]
@@ -255,8 +254,8 @@ fn retire(journal: &Journal, root: &Path, worktree: &Worktree) -> Result<()> {
 }
 
 async fn step(client: &FactoryClient, journal: &Journal, args: &Args,
-    registration: RegistrationId, queue: &mut VecDeque<Worktree>, health: &crate::health::Health) -> Result<crate::maintenance_queues::Step> {
-    use crate::maintenance_queues::Step;
+    registration: RegistrationId, queue: &mut VecDeque<Worktree>, health: &crate::health::Health) -> Result<CleanupStep> {
+    use CleanupStep as Step;
     let Some(configured)=args.workspace_root.as_deref() else {return Ok(Step::Empty)};
     if !configured.try_exists()? {return Ok(Step::Empty);}
     let root=configured.canonicalize()?;
@@ -265,17 +264,20 @@ async fn step(client: &FactoryClient, journal: &Journal, args: &Args,
         health.retain_worktree_cleanups(&queue.iter().map(|worktree|worktree.key.clone()).collect::<Vec<_>>());
     }
     if let Some(worktree)=queue.pop_front() {
-        let Some(_claim)=journal.claim(Some(worktree.candidate.stream),CommandId::new()) else {return Ok(Step::Busy)};
-        let result=async {
+        let Some(_claim)=journal.claim(Some(worktree.candidate.stream),CommandId::new()) else {
+            return Ok(Step::Busy(worktree.candidate.stream));
+        };
+        let result:Result<()>=async {
             if client.worktree_cleanup_allowed(args.id,registration,&worktree.candidate).await? {
                 retire(journal,&root,&worktree).with_context(||format!(
                     "Intent worktree cleanup {} (automatic retry follows)",worktree.path.display()))?;
             }
             Ok(())
         }.await;
-        let failed=result.is_err();
-        health.deferred(&format!("Intent worktree cleanup {}",worktree.key),result)?;
-        return Ok(if failed {Step::Busy} else {Step::Completed});
+        health.deferred(&format!("Intent worktree cleanup {}",worktree.key),
+            result.as_ref().map(|_|()).map_err(|error|anyhow::anyhow!("{error:#}")))?;
+        result?;
+        return Ok(Step::Completed);
     }
     Ok(Step::Empty)
 }
@@ -285,10 +287,12 @@ async fn run(client:&FactoryClient,journal:&Journal,args:&Args,registration:Regi
     let mut queue=VecDeque::new();
     let mut reconcile=true;
     let mut retry:Option<tokio::time::Instant>=None;
+    let mut blocked=std::collections::BTreeSet::new();
     loop {
         if reconcile || !queue.is_empty() {
             reconcile=false;
             let result=step(client,journal,args,registration,&mut queue,health).await;
+            if let Ok(CleanupStep::Busy(stream))=&result {blocked.insert(*stream);}
             if let Some(delay)=retry_delay(&result) {
                 let due=tokio::time::Instant::now()+delay;
                 retry=Some(retry.map_or(due,|old|old.min(due)));
@@ -301,6 +305,12 @@ async fn run(client:&FactoryClient,journal:&Journal,args:&Args,registration:Regi
                 if result.is_err() {return Ok(());}
                 retry=None;
                 queue.clear();
+                blocked.clear();
+                reconcile=true;
+            },
+            _=journal.wait_for_stream_release(&blocked),if !blocked.is_empty()=>{
+                queue.clear();
+                blocked.clear();
                 reconcile=true;
             },
             _=async {
@@ -309,6 +319,7 @@ async fn run(client:&FactoryClient,journal:&Journal,args:&Args,registration:Regi
             }=>{
                 retry=None;
                 queue.clear();
+                blocked.clear();
                 reconcile=true;
             },
         }

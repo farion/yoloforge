@@ -1,26 +1,42 @@
 use super::*;
 
+#[test]
+fn healthy_live_snapshots_have_no_periodic_refresh_but_transport_failures_retry() {
+    assert_eq!(snapshot_retry_delay(true,true),None);
+    assert_eq!(snapshot_retry_delay(true,false),Some(Duration::from_secs(10)));
+    assert_eq!(snapshot_retry_delay(false,true),Some(Duration::from_secs(3)));
+    assert_eq!(snapshot_retry_delay(false,false),Some(Duration::from_secs(3)));
+}
+
+#[tokio::test]
+async fn closed_event_subscription_does_not_turn_into_an_idle_refresh_loop() {
+    let (sender,mut receiver)=tokio::sync::watch::channel(0_u64);
+    drop(sender);
+    assert!(tokio::time::timeout(Duration::from_millis(20),
+        wait_for_snapshot(&mut receiver,None,Duration::from_millis(1))).await.is_err());
+}
+
 #[tokio::test]
 async fn snapshots_wait_for_events_and_coalesce_bursts() {
     let (sender, mut receiver) = tokio::sync::watch::channel(0_u64);
     assert!(tokio::time::timeout(Duration::from_millis(20),
-        wait_for_snapshot(&mut receiver, Duration::from_secs(60), Duration::from_millis(5))).await.is_err());
+        wait_for_snapshot(&mut receiver, None, Duration::from_millis(5))).await.is_err());
     sender.send(1).unwrap();
     let updates = async {
         tokio::time::sleep(Duration::from_millis(5)).await;
         sender.send(2).unwrap();
     };
-    tokio::join!(wait_for_snapshot(&mut receiver, Duration::from_secs(60), Duration::from_millis(20)), updates);
+    tokio::join!(wait_for_snapshot(&mut receiver, None, Duration::from_millis(20)), updates);
     assert_eq!(*receiver.borrow(), 2);
     assert!(!receiver.has_changed().unwrap());
     // An event arriving during a request remains pending for the next one.
     sender.send(3).unwrap();
     tokio::time::timeout(Duration::from_millis(100),
-        wait_for_snapshot(&mut receiver, Duration::from_secs(60), Duration::from_millis(1))).await.unwrap();
+        wait_for_snapshot(&mut receiver, None, Duration::from_millis(1))).await.unwrap();
     assert!(!receiver.has_changed().unwrap());
-    // A quiet stream still gets a bounded safety/retry refresh.
+    // Only an offline or legacy transport gets a timed recovery read.
     tokio::time::timeout(Duration::from_millis(100),
-        wait_for_snapshot(&mut receiver, Duration::from_millis(5), Duration::from_millis(1))).await.unwrap();
+        wait_for_snapshot(&mut receiver, Some(Duration::from_millis(5)), Duration::from_millis(1))).await.unwrap();
 }
 
 #[test]
