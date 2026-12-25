@@ -1,7 +1,7 @@
 use super::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-async fn server(replies: Vec<(&'static str, &'static str, Duration)>)
+pub(in crate::client) async fn server(replies: Vec<(&'static str, &'static str, Duration)>)
     -> (String, tokio::task::JoinHandle<Vec<String>>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -35,7 +35,7 @@ async fn server(replies: Vec<(&'static str, &'static str, Duration)>)
     (base, task)
 }
 
-fn client(base: String) -> FactoryClient {
+pub(in crate::client) fn client(base: String) -> FactoryClient {
     FactoryClient {
         queue_wait_seconds:0,
         http: Client::builder().no_proxy().timeout(Duration::from_millis(100)).build().unwrap(),

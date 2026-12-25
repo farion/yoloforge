@@ -21,6 +21,7 @@ pub(super) async fn input_cleanup(
 }
 
 pub(super) async fn pending(
+    axum::Extension(principal):axum::Extension<Principal>,
     State(app): State<App>,
     Path(runner): Path<RunnerId>,
     headers: HeaderMap,
@@ -43,7 +44,7 @@ pub(super) async fn pending(
         );
     }
     drop(guard);
-    crate::runner_queue::receive(&app,runner,&headers,wait,
+    crate::runner_queue::receive(&app,runner,&headers,principal,wait,
         move |store|Ok((store.terminal_cleanup_commands(runner)?,None)),
         |commands:&Vec<RunnerCommand>|!commands.is_empty()).await
 }

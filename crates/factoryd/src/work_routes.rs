@@ -686,10 +686,11 @@ pub(super) async fn command_result(
 }
 
 pub(super) async fn pending_publication_recoveries(
+    axum::Extension(principal):axum::Extension<Principal>,
     State(app): State<App>, Path(runner): Path<RunnerId>, headers: HeaderMap,
     Query(wait):Query<crate::runner_queue::Wait>,
 ) -> Response {
-    crate::runner_queue::receive(&app,runner,&headers,wait,move |store|
+    crate::runner_queue::receive(&app,runner,&headers,principal,wait,move |store|
         Ok((store.pending_publication_recoveries(runner)?,None)),
         |ids:&Vec<CommandId>|!ids.is_empty()).await
 }
@@ -710,10 +711,11 @@ pub(super) async fn publication_recovery(
 }
 
 pub(super) async fn pending_review_snapshot_recoveries(
+    axum::Extension(principal):axum::Extension<Principal>,
     State(app): State<App>, Path(runner): Path<RunnerId>, headers: HeaderMap,
     Query(wait):Query<crate::runner_queue::Wait>,
 ) -> Response {
-    crate::runner_queue::receive(&app,runner,&headers,wait,move |store|
+    crate::runner_queue::receive(&app,runner,&headers,principal,wait,move |store|
         Ok((store.pending_review_snapshot_recoveries(runner)?,None)),
         |ids:&Vec<CommandId>|!ids.is_empty()).await
 }
@@ -745,6 +747,7 @@ pub(super) async fn report_recovered_review_snapshot(
 }
 
 pub(super) async fn pending_draft_reset(
+    axum::Extension(principal):axum::Extension<Principal>,
     State(app): State<App>, Path(runner): Path<RunnerId>, headers: HeaderMap,
     Query(wait):Query<crate::runner_queue::Wait>,
 ) -> Response {
@@ -757,7 +760,7 @@ pub(super) async fn pending_draft_reset(
     }
     let mergers = guard.entries[&runner].input.capabilities.iter().any(|cap| cap == MERGER_DRAFT_RESET_CAPABILITY);
     drop(guard);
-    crate::runner_queue::receive(&app,runner,&headers,wait,move |store|
+    crate::runner_queue::receive(&app,runner,&headers,principal,wait,move |store|
         Ok((store.pending_draft_reset(runner)?
             .filter(|reset|mergers || reset.merger_commands.is_empty()),None)),Option::is_some).await
 }

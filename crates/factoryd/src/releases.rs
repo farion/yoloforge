@@ -187,9 +187,10 @@ pub(super) async fn detail(
 }
 
 pub(super) async fn pending_returns(State(app): State<App>, Path(runner): Path<RunnerId>,
+    axum::Extension(principal):axum::Extension<Principal>,
     headers: HeaderMap, axum::extract::Query(wait):axum::extract::Query<crate::runner_queue::Wait>) -> Response {
     let waiting=wait.wait_seconds>0;
-    crate::runner_queue::receive(&app,runner,&headers,wait,move |store| {
+    crate::runner_queue::receive(&app,runner,&headers,principal,wait,move |store| {
         let before=crate::unix_ms();
         let jobs=store.pending_release_returns(runner)?;
         let due=if waiting && jobs.is_empty() {store.release_return_deadline(runner,before)?} else {None};
@@ -350,13 +351,14 @@ pub(super) async fn runner_validation_runs(State(app): State<App>,
 }
 
 pub(super) async fn next_validation(State(app): State<App>,Path(runner): Path<RunnerId>,headers: HeaderMap,
+    axum::Extension(principal):axum::Extension<Principal>,
     axum::extract::Query(wait):axum::extract::Query<crate::runner_queue::Wait>) -> Response {
     let registry=match runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
     let entry=&registry.entries[&runner];
     if !entry.input.capabilities.iter().any(|c|c==factory_protocol::project_checks::CAPABILITY) {return invalid();}
     let registration=entry.registration;
     drop(registry);
-    crate::runner_queue::receive(&app,runner,&headers,wait,
+    crate::runner_queue::receive(&app,runner,&headers,principal,wait,
         move |store|store.project_check_queue(runner,registration),Option::is_some).await
 }
 

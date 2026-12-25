@@ -139,4 +139,4 @@ impl FactoryClient {
 
 #[cfg(test)]
 #[path = "../../tests/unit/client/snapshot_upload/tests.rs"]
-mod tests;
+pub(super) mod tests;

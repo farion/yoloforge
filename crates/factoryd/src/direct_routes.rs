@@ -1,9 +1,10 @@
 use super::*;
 
 pub(super) async fn pending_discard(State(app): State<App>, Path(runner): Path<RunnerId>, headers: HeaderMap,
+    axum::Extension(principal):axum::Extension<Principal>,
     Query(wait):Query<crate::runner_queue::Wait>) -> Response {
     let waiting=wait.wait_seconds>0;
-    crate::runner_queue::receive(&app,runner,&headers,wait,move |store| {
+    crate::runner_queue::receive(&app,runner,&headers,principal,wait,move |store| {
         let before=crate::unix_ms();
         let job=store.pending_direct_discard(runner)?;
         let due=if waiting && job.is_none() {store.direct_discard_deadline(runner,before)?} else {None};

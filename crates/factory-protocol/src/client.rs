@@ -172,11 +172,18 @@ impl FactoryClient {
         &self,request:reqwest::RequestBuilder,registration:RegistrationId,ready:impl FnOnce(&T)->bool,
     )->Result<T,ClientError> {
         let started=tokio::time::Instant::now();
+        let streaming=self.queue_wait_seconds>0;
+        let request=if streaming {request.header(reqwest::header::ACCEPT,"text/event-stream")} else {request};
         let response=request
             .header(RUNNER_HEADER,registration.to_string())
             .query(&[("wait_seconds",self.queue_wait_seconds)])
-            .timeout(Duration::from_secs(u64::from(self.queue_wait_seconds)+5)).send().await;
+            .timeout(Duration::from_secs(if streaming {3605} else {5})).send().await;
         let legacy=response.as_ref().is_ok_and(|r|!r.headers().contains_key("x-factory-queue-wakeup"));
+        if response.as_ref().is_ok_and(|r|r.status().is_success()
+            && r.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v|v.to_str().ok())
+                .is_some_and(|v|v.split(';').next()==Some("text/event-stream"))) {
+            return live::queue_value(response.map_err(|_|ClientError::Transport)?).await;
+        }
         let value=Self::decode(response).await?;
         if self.queue_wait_seconds>0 && legacy && !ready(&value) {
             // Older factories do not understand queue long polls.

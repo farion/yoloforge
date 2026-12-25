@@ -73,6 +73,21 @@ Internal transport:
   the dispatched registration. Requests expire after eight seconds and are
   removed on client cancellation; at most 64 total / four per Runner.
 
+## Background queue transport
+
+Background maintenance consumers negotiate `Accept: text/event-stream` on their
+existing queue endpoints. The Factory keeps an empty receive open with SSE
+keepalive comments; these comments do not read PostgreSQL. Committed changes
+and stored job retry deadlines wake the existing queue reader. A `queue` event
+contains the unchanged JSON response, after which that receive ends. Idle
+connections rotate after one hour, independently of job scheduling.
+
+An `error` event carries `{"status": <HTTP status>, "error": <ApiError>}` so
+registration expiry, authorization errors and revision conflicts retain their
+normal client behavior. Credentials are checked again before reading work after
+a wakeup. Older factories may still return ordinary JSON/20-second long polls;
+new consumers accept both formats without adding another queue or job store.
+
 ## Command conflicts and current-state reconciliation
 
 Runner HTTP errors retain the operation's URL **path** and the bounded Factory
