@@ -65,14 +65,16 @@ pub(super) async fn statistics_source(State(app):State<App>,Path((runner,id)):Pa
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/archive_routes/support/stateless_prepared_deletion_returns_a_distinct_import_fence.rs"));
 #[derive(serde::Deserialize)]
-pub(super) struct StatisticsPaths { ownership_epoch:u64,#[serde(default)] after:String,through:Option<u64> }
+pub(super) struct StatisticsPaths {
+    ownership_epoch:u64,#[serde(default)] after:String,through:Option<u64>,
+    #[serde(default)] wait_seconds:u8,
+}
 pub(super) async fn statistics_paths(State(app):State<App>,Path((runner,id)):Path<(RunnerId,CommandId)>,
+    axum::Extension(principal):axum::Extension<Principal>,
     headers:HeaderMap,Query(query):Query<StatisticsPaths>)->Response {
-    let guard=match work_routes::runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
-    let store=app.store.clone();
-    drop(guard);
-    let response=db_call(RequestId::new(),move||store.native_statistics_paths(runner,id,query.ownership_epoch,&query.after,query.through)).await;
-    response
+    crate::runner_queue::receive(&app,runner,&headers,principal,crate::runner_queue::Wait {wait_seconds:query.wait_seconds},move|store| {
+        Ok((store.native_statistics_paths(runner,id,query.ownership_epoch,&query.after,query.through)?,None))
+    },|page:&factory_protocol::statistics::NativeStatisticsPaths|page.ready).await
 }
 
 #[derive(serde::Deserialize)]

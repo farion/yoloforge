@@ -42,6 +42,9 @@ async fn run(client:&FactoryClient,journal:&Journal,args:&Args,
     let mut factory=client.command_changes(args.id,registration);
     let mut source_retry=None;
     let mut source_version=journal.statistics_source_version()?;
+    // Resume interrupted/previously parked final pages once per lane startup.
+    // This is recovery of durable work, never an idle sampling pass.
+    journal.wake_statistics_finalizations()?;
     loop {
         let local=changed.notified();
         let native=activity.notified();

@@ -48,9 +48,15 @@ pub(crate) async fn step(factory:&FactoryClient,journal:&Journal,args:&Args,regi
             && factory_protocol::statistics::intent_snapshot_allowed(&record.command) {
             if let Some(notice)=&record.publication_notice {
                 if journal.statistics_can_finalize(record.command.id,notice.unix_ms)? {
-                    let before=journal.db.total_changes();
-                    finalize(factory,journal,&record,registration,&session).await?;
-                    final_progress=journal.db.total_changes()!=before;
+                    let progress=finalize(factory,journal,&record,registration,&session).await?;
+                    final_progress=progress.is_some();
+                    if progress==Some(false) {
+                        // Drain the acknowledged snapshot page before native
+                        // source retirement or an idle cursor can park it.
+                        journal.statistics_progress(&session,&record,session.after,now+1,&[],
+                            session.children_cursor.as_deref(),0)?;
+                        return Ok(());
+                    }
                 }
             }
         }
@@ -112,13 +118,13 @@ pub(crate) async fn step(factory:&FactoryClient,journal:&Journal,args:&Args,regi
 }
 
 async fn finalize(factory:&FactoryClient,journal:&Journal,record:&crate::journal::Record,
-    registration:RegistrationId,session:&Session)->Result<()> {
+    registration:RegistrationId,session:&Session)->Result<Option<bool>> {
     // This only reads the immutable snapshot already saved by the Intent
     // workflow. No Chat path reaches either the plan or a Git command.
     let Some((repository,commit))=crate::publication::statistics_snapshot(journal,&record.command)? else {
         // A failed snapshot can still be recovered by the existing workflow.
         // Do not permanently seal statistics before that recovery completes.
-        return Ok(());
+        return Ok(None);
     };
     // A server-side path page cannot repair a missing local immutable object.
     // Validate the actual source first and retain its concrete failure instead
@@ -128,7 +134,7 @@ async fn finalize(factory:&FactoryClient,journal:&Journal,record:&crate::journal
         .map_err(|error|snapshot_failure(&repository,&commit,error))?;
     let boundary=record.publication_notice.as_ref().context("Statistics publication boundary missing")?.unix_ms;
     let page=factory.native_statistics_paths(&record.command,registration,&session.final_after,boundary).await?;
-    if !page.ready {return Ok(());}
+    if !page.ready {return Ok(None);}
     let paths=page.paths;
     let mut last=None;
     let mut files=Vec::new();
@@ -180,7 +186,7 @@ async fn finalize(factory:&FactoryClient,journal:&Journal,record:&crate::journal
     }
     let done=paths.len()<64 && last.as_ref()==paths.last();
     journal.statistics_final_progress(session,last.as_deref().unwrap_or(&session.final_after),done)?;
-    Ok(())
+    Ok(Some(done))
 }
 
 #[derive(Debug,PartialEq,Eq)]

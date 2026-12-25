@@ -9,6 +9,11 @@ fn stateless_final_paths_use_the_immutable_publication_not_later_intent_continua
     assert!(SNAPSHOT_PATHS.find("f.at_ms<=$3").unwrap()<SNAPSHOT_PATHS.find("LIMIT 64").unwrap(),
         "Filter before paging so excluded later paths do not truncate the original page");
     assert!(SNAPSHOT_PATHS.contains("COALESCE(e.kind,'')<>'intent.final'"));
+    let route=include_str!("../../../../src/archive_routes.rs");
+    let handler=route.split("pub(super) async fn statistics_paths").nth(1).unwrap().split("#[derive").next().unwrap();
+    assert!(handler.contains("runner_queue::receive("));
+    assert!(handler.contains("|page:&factory_protocol::statistics::NativeStatisticsPaths|page.ready"),
+        "Projection completion must resume the existing SSE receive, not park an incomplete finalization");
 }
 #[test]
 fn stateless_statistics_measurements_validate_presence_binary_counts_and_compact_identities() {
