@@ -21,12 +21,20 @@ fn runner_card_separates_availability_sync_problems_and_measures_all_content() {
         assert_eq!(node.problems[0].1,RED);
         assert_eq!(node.problems[1].1,AMBER);
         let ctx=app.backend.context().clone();
+        let output=ctx.run(Default::default(),|ctx| {
+            egui::CentralPanel::default().show(ctx,|ui|problem_tooltip(ui,&node));
+        });
+        let texts:Vec<_>=output.shapes.iter().filter_map(|shape|match &shape.shape {
+            egui::Shape::Text(text)=>Some(text.galley.text().to_owned()),_=>None,
+        }).collect();
+        assert_eq!(texts,vec![node.icon.to_string(),node.title.clone(),crate::tr!("Probleme").into(),
+            node.problems[0].0.clone(),node.problems[1].0.clone()]);
         for width in [200.0,280.0] {
             let _=ctx.run(Default::default(),|ctx| {
                 egui::CentralPanel::default().show(ctx,|ui| {
                     let layout=card_layout(ui,&node,width);
                     assert_eq!(layout.rows.iter().map(|row|row.key).collect::<Vec<_>>(),
-                        ["address","availability","version","runner-type","sync","problems","problem","problem","resources"]);
+                        ["address","availability","version","runner-type","sync","problems","resources"]);
                     let mut bottom=35.0;
                     for row in &layout.rows {
                         assert!(row.y>bottom);
@@ -34,8 +42,9 @@ fn runner_card_separates_availability_sync_problems_and_measures_all_content() {
                         bottom=row.y+row.galley.size().y;
                     }
                     assert!(layout.height>bottom);
-                    assert_eq!(layout.rows[6].galley.text(),&node.problems[0].0,"Full problem text must remain readable");
-                    assert!(layout.rows[6].galley.rows.len()>2,"Long diagnostics wrap instead of escaping their card");
+                    assert_eq!(layout.rows[5].galley.text(),&crate::tr!("{} Probleme",2));
+                    assert_eq!(layout.rows[5].galley.rows.len(),1);
+                    assert!(!layout.rows.iter().any(|row|row.galley.text().contains("snapshot cannot be read")));
                     let resources=layout.rows.last().unwrap().galley.text();
                     assert!(resources.find("CPU").unwrap()<resources.find("Host").unwrap());
                     assert!(resources.find("Host").unwrap()<resources.find("RAM").unwrap());

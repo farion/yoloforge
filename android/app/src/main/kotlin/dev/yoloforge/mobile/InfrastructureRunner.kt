@@ -7,6 +7,16 @@ internal data class RunnerCard(
     val address: String, val versions: String, val type: String,
     val sync: String, val syncColor: Int, val problems: List<RunnerProblem>, val resources: List<String>,
 ) {
+    val problemSummary: String get() = when (problems.size) {
+        0 -> "Probleme: keine"
+        1 -> "1 Problem"
+        else -> "${problems.size} Probleme"
+    }
+    val problemColor: Int get() = when {
+        problems.isEmpty() -> FactoryStyle.MUTED
+        problems.any { it.color == FactoryStyle.RED } -> FactoryStyle.RED
+        else -> FactoryStyle.AMBER
+    }
     fun facts(): List<String> = listOf(address, versions, type, sync) +
         problems.map { it.message } + resources
 }

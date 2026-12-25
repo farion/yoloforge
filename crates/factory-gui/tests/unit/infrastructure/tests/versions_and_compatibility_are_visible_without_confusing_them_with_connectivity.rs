@@ -602,7 +602,7 @@ fn overview_has_bottom_runner_action_no_legend_and_hover_details() {
                     .galley
                     .job
                     .text
-                    .contains("Letzter authentifizierter Kontakt"),
+                    .contains(crate::tr!("Probleme: keine")),
                 egui::epaint::Shape::Vec(s) => s.iter().any(has_detail),
                 _ => false,
             }

@@ -30,7 +30,6 @@ import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -142,6 +141,7 @@ internal fun InfrastructureScreen(nodes: List<Infrastructure.Node>, open: (Int) 
 
 @Composable
 private fun InfrastructureCard(node: Infrastructure.Node, index: Int, open: () -> Unit) {
+    InfrastructureProblemHelp(node) {
     Column(Modifier.padding(bottom = 12.dp).testTag("infrastructure-card-$index")
         .clip(RoundedCornerShape(8.dp)).background(Color(FactoryStyle.tileFill(FactoryStyle.CELL)))
         .semantics { contentDescription = node.title; stateDescription = node.status }
@@ -159,10 +159,9 @@ private fun InfrastructureCard(node: Infrastructure.Node, index: Int, open: () -
         if (card!=null) {
             RunnerInfrastructureFacts(card)
         } else for (fact in node.facts.drop(1)) if (!TextPolicy.blank(fact)) {
-            if (fact.startsWith("RAM ")) ActionHelp(stringResource(R.string.infrastructure_ram_tooltip), null) {
-                Text(fact, color = Color(FactoryStyle.MUTED), fontSize = 13.sp, lineHeight = 16.sp)
-            } else Text(fact, color = Color(FactoryStyle.MUTED), fontSize = 13.sp, lineHeight = 16.sp)
+            Text(fact, color = Color(FactoryStyle.MUTED), fontSize = 13.sp, lineHeight = 16.sp)
         }
+    }
     }
 }
 
@@ -171,11 +170,9 @@ private fun RunnerInfrastructureFacts(card: RunnerCard) {
     Text(card.versions,Modifier.padding(top=6.dp),color=Color(FactoryStyle.MUTED),fontSize=13.sp,lineHeight=17.sp)
     Text(card.type,Modifier.padding(top=6.dp),color=Color(FactoryStyle.MUTED),fontSize=13.sp,lineHeight=17.sp)
     Text(card.sync,Modifier.padding(top=6.dp),color=Color(card.syncColor),fontSize=13.sp,lineHeight=17.sp)
-    Text(if (card.problems.isEmpty()) "Probleme: keine" else "Probleme",Modifier.padding(top=8.dp),
-        color=Color(FactoryStyle.MUTED),fontSize=13.sp,lineHeight=17.sp)
-    for (problem in card.problems) Text(problem.message,Modifier.padding(top=4.dp),
-        color=Color(problem.color),fontSize=13.sp,lineHeight=17.sp)
-    if (card.resources.isNotEmpty()) ActionHelp(stringResource(R.string.infrastructure_ram_tooltip),null) {
+    Text(card.problemSummary,Modifier.padding(top=8.dp),
+        color=Color(card.problemColor),fontSize=13.sp,lineHeight=17.sp)
+    if (card.resources.isNotEmpty()) {
         Text(card.resources.joinToString(" · "),Modifier.padding(top=8.dp),
             color=Color(FactoryStyle.MUTED),fontSize=13.sp,lineHeight=17.sp)
     }

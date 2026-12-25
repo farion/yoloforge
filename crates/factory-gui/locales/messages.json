@@ -1012,6 +1012,8 @@
   "Intent braucht Aufmerksamkeit": ["Intent braucht Aufmerksamkeit", "Intent needs attention"],
   "Probleme": ["Probleme", "Problems"],
   "Probleme: keine": ["Probleme: keine", "Problems: none"],
+  "1 Problem": ["1 Problem", "1 problem"],
+  "{} Probleme": ["{} Probleme", "{} problems"],
   "Probleme durchsuchen …": ["Probleme durchsuchen …", "Search problems …"],
   "Keine offenen Probleme": ["Keine offenen Probleme", "No open problems"],
   "Keine archivierten Probleme": ["Keine archivierten Probleme", "No archived problems"],

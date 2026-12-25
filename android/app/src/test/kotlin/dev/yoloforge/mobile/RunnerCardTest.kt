@@ -36,6 +36,8 @@ class RunnerCardTest {
             assertEquals("Sync aktuell",card.sync)
             assertEquals(FactoryStyle.GREEN,card.syncColor)
             assertEquals(2,card.problems.size)
+            assertEquals("2 Probleme",card.problemSummary)
+            assertEquals(FactoryStyle.RED,card.problemColor)
             assertEquals(FactoryStyle.RED,card.problems[0].color)
             assertEquals(FactoryStyle.AMBER,card.problems[1].color)
             assertTrue(card.problems[0].message.contains("Snapshot cannot be read"))
@@ -53,6 +55,7 @@ class RunnerCardTest {
         assertEquals(before.color,after.color)
         assertEquals(before.card!!.sync,after.card!!.sync)
         assertTrue(after.card!!.problems.isEmpty())
+        assertEquals("Probleme: keine",after.card!!.problemSummary)
         assertFalse("Diagnostic recovery must redraw its own section",before.sameDisplay(after))
     }
 

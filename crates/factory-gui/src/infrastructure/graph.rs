@@ -271,57 +271,19 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
                 });
             }
             ui.painter().galley(position,row.galley.clone(),row.color);
-            if row.key=="resources" {
-                if let Some(resources)=&node.resources {
-                    ui.interact(Rect::from_min_size(position,row.galley.size()),
-                        ui.id().with(("resources",&node.id)),Sense::hover()).on_hover_text(&resources.detail);
-                }
-            }
         }
         // A disabled action still needs its own explanation, not the card's overview.
         let action_hovered = managed_runner.is_some() && ui.input(|input|
             input.pointer.hover_pos().is_some_and(|position|
                 restart_rect.contains(position)
                     || Rect::from_center_size(rect.right_top(), Vec2::splat(26.0)).contains(position)));
-        if !action_hovered { response.clone().on_hover_ui(|ui| {
-            crate::design::tooltip_title(ui, &node.title);
-            ui.monospace(&node.version);
-            crate::design::tooltip_section(ui, crate::tr!("Status"));
-            ui.colored_label(node.color, &node.status);
-            if let Some((sync, color)) = &node.sync {
-                crate::design::tooltip_section(ui, crate::tr!("Sync"));
-                ui.colored_label(*color, sync);
-                ui.label(crate::tr!("Vergleicht die bestätigten Git-Projektstände des Runners mit der Factory."));
-            }
-            if !node.problems.is_empty() {
-                crate::design::tooltip_section(ui,crate::tr!("Probleme"));
-                for (problem,color) in &node.problems {ui.colored_label(*color,problem);}
-            }
-            if let Some(service)=&node.service {
-                crate::design::tooltip_section(ui,"OpenCode");
-                ui.label(service);
-            }
-            if let Some(compatibility) = node.compatibility.as_ref().filter(|c| !c.detail.is_empty()) {
-                crate::design::tooltip_section(ui, crate::tr!("Kompatibilität"));
-                if compatibility.state != CompatibilityState::Unknown {
-                    ui.colored_label(compatibility.color(),compatibility.label);
-                }
-                ui.add(egui::Label::new(&compatibility.detail).wrap());
-            }
-            crate::design::tooltip_section(ui, crate::tr!("Details"));
-            ui.add(egui::Label::new(&node.detail).wrap());
-            if let Some(resources) = &node.resources {
-                crate::design::tooltip_section(ui, crate::tr!("Ressourcen"));
-                for line in &resources.lines { if !line.is_empty() { ui.label(line); } }
-                ui.add(egui::Label::new(&resources.detail).wrap());
-            }
-        }); }
+        if !action_hovered { response.clone().on_hover_ui(|ui|problem_tooltip(ui,node)); }
         response.widget_info(|| {
             egui::WidgetInfo::labeled(
                 egui::WidgetType::Label,
                 true,
                 format!(
-                    "{} · {}{} · {} · {}{}{}{}",
+                    "{} · {}{} · {} · {}{}{}{}{}{}",
                     node.title,
                     node.address
                         .as_ref()
@@ -334,6 +296,8 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
                     if node.problems.is_empty() {String::new()} else {
                         format!(" · {}: {}",crate::tr!("Probleme"),node.problems.iter().map(|(problem,_)|problem.as_str()).collect::<Vec<_>>().join("\n"))
                     },
+                    node.service.as_ref().map_or_else(String::new,|service|format!(" · {service}")),
+                    node.resources.as_ref().map_or_else(String::new,|resources|format!(" · {}",resources.detail)),
                 ),
             )
         });
