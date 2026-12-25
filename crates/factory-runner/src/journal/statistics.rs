@@ -133,7 +133,19 @@ pub(super) fn boundary_changed(tx:&rusqlite::Transaction<'_>,record:&Record)->Re
     Ok(())
 }
 
+pub(super) fn publication_changed(tx:&rusqlite::Transaction<'_>,command:CommandId)->Result<()> {
+    tx.execute("UPDATE statistics_sessions SET next_read_ms='00000000000000000000',
+        import_error='',import_registration='' WHERE command_id=?1 AND final_done=0
+        AND (next_read_ms<>?2 OR import_error<>'')",
+        params![command.to_string(),unsigned(u64::MAX)])?;
+    Ok(())
+}
+
 impl Journal {
+    pub(crate) fn statistics_import_failure(&self)->Result<Option<String>> {
+        Ok(self.db.query_row("SELECT import_error FROM statistics_sessions WHERE import_error<>''
+            ORDER BY session_id LIMIT 1",[],|row|row.get(0)).optional()?)
+    }
     pub(crate) fn resume_statistics_registration(&self,registration:RegistrationId)->Result<()> {
         self.write(|tx| {
             tx.execute("UPDATE statistics_sessions SET next_read_ms='00000000000000000000',

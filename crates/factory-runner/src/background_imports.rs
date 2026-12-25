@@ -74,6 +74,10 @@ async fn run(client:&FactoryClient,journal:&Journal,args:&Args,
             version=Some(current);
             let statistics=statistics_source::step(client,journal,args,registration).await;
             if let Err(error)=&statistics {eprintln!("Statistics source import deferred: {error:#}");}
+            match journal.statistics_import_failure()? {
+                Some(error)=>health.record("Historical statistics source",&Err::<(),_>(anyhow::anyhow!(error))),
+                None=>health.record("Historical statistics source",&Ok(())),
+            }
             if statistics.as_ref().err().is_some_and(|error|error.downcast_ref::<rusqlite::Error>().is_some()) {
                 return statistics;
             }

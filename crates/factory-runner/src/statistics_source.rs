@@ -10,6 +10,19 @@ fn requires_report(caught_up:u64,active:u64,has_events:bool)->bool {
     caught_up==0 || active>0 || has_events
 }
 
+#[derive(Debug)]
+struct SnapshotReadFailure(String);
+impl std::fmt::Display for SnapshotReadFailure {
+    fn fmt(&self,out:&mut std::fmt::Formatter<'_>)->std::fmt::Result {out.write_str(&self.0)}
+}
+impl std::error::Error for SnapshotReadFailure {}
+
+fn snapshot_failure(repository:&std::path::Path,commit:&str,error:anyhow::Error)->anyhow::Error {
+    SnapshotReadFailure(format!("Statistik-Snapshot {commit} im Repository {} kann nicht gelesen werden: {error:#}. \
+        Der Cursor bleibt erhalten; erneuter Versuch nach einer Änderung des gespeicherten Publikationsstands oder einer Runner-Neuregistrierung.",
+        repository.display())).into()
+}
+
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/statistics_source/support/flush.rs"));
 
@@ -81,7 +94,7 @@ pub(crate) async fn step(factory:&FactoryClient,journal:&Journal,args:&Args,regi
             journal.statistics_retire_command(session.command)?;
             return Ok(());
         }
-        if matches!(error.downcast_ref::<factory_protocol::client::ClientError>(),
+        if error.is::<SnapshotReadFailure>() || matches!(error.downcast_ref::<factory_protocol::client::ClientError>(),
             Some(factory_protocol::client::ClientError::Http {status,code,..})
                 if matches!(status.as_u16(),400|403|413) || matches!(code,
                     Some(factory_protocol::ErrorCode::WorkOwnershipChanged|factory_protocol::ErrorCode::WorkTransitionRejected))) {
@@ -107,6 +120,12 @@ async fn finalize(factory:&FactoryClient,journal:&Journal,record:&crate::journal
         // Do not permanently seal statistics before that recovery completes.
         return Ok(());
     };
+    // A server-side path page cannot repair a missing local immutable object.
+    // Validate the actual source first and retain its concrete failure instead
+    // of polling the Factory every ten seconds with the same broken snapshot.
+    tokio::task::block_in_place(||crate::workspace::git(&repository,
+        &["cat-file","-e",&format!("{commit}^{{tree}}")]))
+        .map_err(|error|snapshot_failure(&repository,&commit,error))?;
     let page=factory.native_statistics_paths(&record.command,registration,&session.final_after).await?;
     if !page.ready {return Ok(());}
     let paths=page.paths;
@@ -125,7 +144,7 @@ async fn finalize(factory:&FactoryClient,journal:&Journal,record:&crate::journal
             let length=crate::workspace::git(&repository,&["cat-file","-s",&object])?.parse::<u64>()?;
             if length>1024*1024 {return Ok((None,false));}
             Ok((Some(crate::workspace::statistics_blob(&repository,&object)?),true))
-        })?;
+        }).map_err(|error|snapshot_failure(&repository,&commit,error))?;
         let length=content.as_ref().map_or(0,Vec::len);
         if size+length>1024*1024 && !files.is_empty() {break;}
         let complete=complete && length<=1024*1024;

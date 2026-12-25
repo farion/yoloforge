@@ -661,13 +661,19 @@ impl Journal {
     }
 
     pub(crate) fn save_publication(&self, id: CommandId, plan: &crate::publication::Plan) -> Result<()> {
-        let _writer = self.write_guard()?;
-        storage::save_publication(&self.db, id, plan, false)
+        self.write(|tx| {
+            let previous=storage::load_publication_by_str(tx,&id.to_string())?;
+            let changed=previous.as_ref().is_none_or(|old|
+                (&old.repository,&old.snapshot,&old.commit,old.published)
+                    !=(&plan.repository,&plan.snapshot,&plan.commit,plan.published));
+            storage::save_publication(tx,id,plan,false)?;
+            if changed {statistics::publication_changed(tx,id)?;}
+            Ok(())
+        })
     }
 
     pub(crate) fn insert_publication_if_absent(&self, id: CommandId, plan: &crate::publication::Plan) -> Result<()> {
-        let _writer = self.write_guard()?;
-        storage::save_publication(&self.db, id, plan, true)
+        self.write(|tx|storage::save_publication(tx,id,plan,true))
     }
 
     pub(crate) fn has_publication(&self, id: CommandId) -> Result<bool> {

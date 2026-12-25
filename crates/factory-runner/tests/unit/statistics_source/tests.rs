@@ -2,6 +2,8 @@ use super::*;
 use axum::{Router,Json,routing::{get,put},response::IntoResponse};
 use std::sync::{Arc,Mutex,atomic::{AtomicBool,Ordering}};
 use serde_json::json;
+#[path="snapshot_failure_tests.rs"]
+mod snapshot_failure_tests;
 #[test]
 fn idle_statistics_pages_stop_after_the_first_receipt_without_suppressing_new_work() {
     assert!(requires_report(0,0,false),"A new parent needs a durable Factory binding");

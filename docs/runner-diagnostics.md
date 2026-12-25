@@ -130,6 +130,12 @@ Publication/result/archive boundaries wake the affected command's pending
 statistics before their transaction commits. A Factory revision can wake
 pending publication finalizations, never the entire historical catalogue.
 
+An unreadable immutable publication snapshot is checked locally before asking
+the Factory for final statistic paths. Its exact source/commit error is retained
+in the existing import-error state and Runner health, rather than retrying the
+same failed read on a clock or marking the finalization complete. A changed
+publication plan or renewed Runner registration resumes that retained cursor.
+
 Device authentication uses a bounded positive Moka cache of token hashes.
 Committed events invalidate its generation; local revocation is serialized
 against credential reads and invalidates after commit. Losing the PostgreSQL
