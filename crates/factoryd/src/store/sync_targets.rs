@@ -79,7 +79,6 @@ impl Store {
                 crate::unix_ms(),report.auto_submit_at_ms,input.error])?;
         if changed>0 {
             super::sync_targets::changed(&db,project)?;
-            db.wake_runner_on_commit(runner);
         }
         db.commit()?;
         Ok(())

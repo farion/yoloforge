@@ -685,8 +685,8 @@ impl Store {
         let now = super::super::unix_ms();
         let was_ready: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM project_sync_ready
-             WHERE project_id=$1 AND runner_id=$2 AND oid=$3 AND seen_ms>=$4)",
-            params![id.to_string(), runner.to_string(), oid, now.saturating_sub(RUNNER_LEASE_MS)],
+             WHERE project_id=$1 AND runner_id=$2 AND oid=$3 AND seen_ms>0)",
+            params![id.to_string(), runner.to_string(), oid],
             |r| r.get(0),
         )?;
         db.execute("INSERT INTO project_sync_ready VALUES($1,$2,$3,$4) ON CONFLICT(project_id,runner_id) DO UPDATE SET oid=excluded.oid,seen_ms=excluded.seen_ms",

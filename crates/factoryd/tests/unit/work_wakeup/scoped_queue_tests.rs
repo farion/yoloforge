@@ -84,3 +84,20 @@ fn stateless_running_validation_output_is_not_a_sync_or_workflow_transition() {
     assert!(projection.contains("r.presence_online IS TRUE AND r.seen_ms >= $4"));
     assert!(projection.contains("factory_core::RUNNER_LEASE_MS"));
 }
+
+#[test]
+fn stateless_checkout_progress_and_unchanged_receipts_do_not_readmit_commands() {
+    let source=include_str!("../../../src/store/sync_targets.rs");
+    let report=source.split("pub(crate) fn report_runner_checkout(").nth(1).unwrap()
+        .split("pub(crate) fn request_runner_checkout(").next().unwrap();
+    assert!(!report.contains("wake_runner_on_commit"));
+    let source=include_str!("../../../src/store/project_sync.rs");
+    let report=source.split("pub(crate) fn sync_report(").nth(1).unwrap()
+        .split("pub(crate) fn resolve_sync(").next().unwrap();
+    assert!(report.contains("oid=$3 AND seen_ms>0"));
+    assert!(!report.contains("now.saturating_sub(RUNNER_LEASE_MS)"));
+    assert!(report.contains("if !was_ready {"));
+    let sql=include_str!("../../../postgres/185_sync_observation_scope.sql");
+    assert!(sql.contains("(OLD.head,OLD.bootstrap_ms) IS NOT DISTINCT FROM (NEW.head,NEW.bootstrap_ms)"));
+    assert!(sql.contains("factory_background_enqueue('desktop',NEW.project_id)"));
+}
