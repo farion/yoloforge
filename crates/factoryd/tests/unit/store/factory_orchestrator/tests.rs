@@ -27,9 +27,9 @@ fn stateless_orchestrator_has_no_runner_workspace_or_mcp_dependencies() {
 
 #[test]
 fn stateless_title_metadata_cannot_block_implementation_dispatch() {
-    let scheduler=include_str!("../../../../src/store/scheduler.rs");
+    let scheduler=include_str!("../../../../src/store/scheduler/tick.rs");
     assert!(!scheduler.contains("prepare_title("));
-    let tick=scheduler.split("pub fn scheduler_tick(").nth(1).unwrap();
+    let tick=scheduler.split("fn scheduler_tick_in(").nth(1).unwrap();
     assert!(tick.find("advance_queued_titles(").unwrap()
         < tick.find("project_sync::state(").unwrap());
     let routing=include_str!("../../../../src/store/routing.rs");

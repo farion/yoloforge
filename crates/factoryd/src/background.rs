@@ -3,7 +3,7 @@ use crate::{store::{Store,StoreError},database::params,ProjectId};
 use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
 use std::time::Duration;
 
-pub const KINDS:[&str;6]=["orchestration","statistics","decisions","tokens","purges","desktop"];
+pub const KINDS:[&str;7]=["orchestration","statistics","decisions","tokens","purges","desktop","capacity"];
 
 /// Only typed project identities and internal column names enter this predicate.
 /// Cross-project capacity checks remain global; project jobs do not.
@@ -155,6 +155,7 @@ impl Store {
 
     pub fn process_background(&self,kind:&str,work:&[Work])->Result<(),StoreError> {
         match kind {
+            "capacity"=>self.refresh_capacity_projects(&work.iter().map(|item|item.project).collect::<Vec<_>>())?,
             "orchestration"=> {
                 let mut errors=Vec::new();
                 for item in work {

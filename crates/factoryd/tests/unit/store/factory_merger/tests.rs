@@ -53,8 +53,8 @@ fn stateless_every_explained_blocker_fits_the_database_rule() {
     assert_eq!(explained, allowed, "Merger explanations and SQL constraint must agree");
     assert!(migration.contains("DROP CONSTRAINT factory_merger_executions_blocker_check"));
     assert!(migration.contains("ADD CONSTRAINT factory_merger_executions_blocker_check"));
-    assert!(include_str!("../../../../src/store.rs").contains(
-        "include_str!(\"../postgres/157_factory_merger_internal_failure.sql\")"));
+    assert!(include_str!("../../../../src/store/bootstrap.rs").contains(
+        "include_str!(\"../../postgres/157_factory_merger_internal_failure.sql\")"));
 }
 
 #[test]

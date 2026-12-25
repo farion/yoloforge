@@ -19,6 +19,12 @@ def source(path):
     if path == "crates/factoryd/src/lib.rs":
         for module in ("http_router.rs", "runner_registration.rs"):
             text += "\n" + (ROOT / "crates/factoryd/src" / module).read_text()
+    if path == "crates/factoryd/src/store.rs":
+        for module in ("bootstrap.rs", "snapshot_reads.rs"):
+            text += "\n" + (ROOT / "crates/factoryd/src/store" / module).read_text()
+    if path == "crates/factoryd/src/store/scheduler.rs":
+        for module in ("capacity.rs", "tick.rs"):
+            text += "\n" + (ROOT / "crates/factoryd/src/store/scheduler" / module).read_text()
     return text
 
 
@@ -38,6 +44,15 @@ def function(path, name):
 
 
 class ReadBoundaries(unittest.TestCase):
+    def test_android_release_lists_are_read_by_navigation_never_connection_probes(self):
+        connection = source("android/app/src/main/kotlin/dev/yoloforge/mobile/ActivityConnection.kt")
+        connection = connection.split("internal fun MainActivity.showReleaseFailures", 1)[0]
+        self.assertNotIn("releasesPath(", connection)
+        self.assertNotIn("overviewPath", connection)
+        navigation = source("android/app/src/main/kotlin/dev/yoloforge/mobile/ActivityReleases.kt")
+        self.assertIn("fun MainActivity.releases()", navigation)
+        self.assertIn("releasesPath(projectId!!)", navigation)
+
     def test_rust_test_cases_and_modules_live_outside_src(self):
         test_attribute = re.compile(
             r"^\s*#\[\s*(?:\w+\s*::\s*)?test\s*(?:\(|\])", re.M)
@@ -107,8 +122,11 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("tx.commit()", before)
         self.assertIn("try_write()", projects)
         self.assertIn("scheduler_policy::load(&tx,policy.project_id)", projects)
-        self.assertIn("Read-only projection work", projects)
-        self.assertIn("db.read_transaction()", projects)
+        self.assertNotIn("cache.capacity", projects)
+        capacity = function("crates/factoryd/src/store/scheduler/capacity.rs", "refresh_capacity_projects")
+        self.assertIn("read_transaction()", capacity)
+        self.assertIn("WHERE p.id=ANY($1::text[])", capacity)
+        self.assertIn("db.read_transaction()", capacity)
 
     def test_purge_plan_invalidation_is_scoped_and_digest_matching_is_bounded(self):
         boundary = function("crates/factoryd/src/store/input_purges/work.rs", "boundary")
@@ -543,11 +561,11 @@ class ReadBoundaries(unittest.TestCase):
             (157, 158, "local_checkout_quiet_period"),
             (167, 168, "statistics_activity_lookup"),
         ):
-            history = ('            tx.execute_batch(include_str!("../postgres/156_release_duration_history.sql"))?;\n'
+            history = ('            tx.execute_batch(include_str!("../../postgres/156_release_duration_history.sql"))?;\n'
                        if current == 156 else "")
             self.assertIn(
                 f'if version == {previous} {{\n'
-                f'            tx.execute_batch(include_str!("../postgres/{current}_{name}.sql"))?;\n'
+                f'            tx.execute_batch(include_str!("../../postgres/{current}_{name}.sql"))?;\n'
                 f'{history}'
                 f'            tx.execute_batch("UPDATE factory_schema SET version={current}")?;\n'
                 f'            version={current};\n'
@@ -556,17 +574,17 @@ class ReadBoundaries(unittest.TestCase):
         version = int(re.search(r"pub const SCHEMA_VERSION: u32 = (\d+);", store)[1])
         self.assertGreaterEqual(version, 174)
         self.assertIn('if version == 172 {\n'
-                      '            tx.execute_batch(include_str!("../postgres/173_scoped_scheduler_purge_lookup.sql"))?;', store)
+                      '            tx.execute_batch(include_str!("../../postgres/173_scoped_scheduler_purge_lookup.sql"))?;', store)
         self.assertIn('if version == 173 {\n'
-                      '            tx.execute_batch(include_str!("../postgres/174_direct_decision_work.sql"))?;\n'
+                      '            tx.execute_batch(include_str!("../../postgres/174_direct_decision_work.sql"))?;\n'
                       '            tx.execute_batch("UPDATE factory_schema SET version=174")?;\n'
                       '            version=174;\n'
                       '        }', store)
         self.assertIn('if version == 161 {\n'
-                      '            tx.execute_batch(include_str!("../postgres/162_conversation_order.sql"))?;', store)
+                      '            tx.execute_batch(include_str!("../../postgres/162_conversation_order.sql"))?;', store)
         self.assertIn("if version == 158 {\n"
                       "            structured_storage::ensure_metadata_payload(&tx)", store)
-        self.assertIn('include_str!("../postgres/160_archive_root_sequence.sql")', store)
+        self.assertIn('include_str!("../../postgres/160_archive_root_sequence.sql")', store)
         for module in ("usage_totals", "statistics", "statistics_native"):
             self.assertIn(f"mod {module};", store)
 
@@ -574,8 +592,8 @@ class ReadBoundaries(unittest.TestCase):
         store = source("crates/factoryd/src/store.rs")
         reconciliation = store.split("if version == 168 {", 1)[1].split(
             "anyhow::ensure!(version == SCHEMA_VERSION", 1)[0]
-        self.assertIn('include_str!("../postgres/168_chat_admin.sql")', reconciliation)
-        self.assertIn('include_str!("../postgres/168_statistics_activity_lookup.sql")', reconciliation)
+        self.assertIn('include_str!("../../postgres/168_chat_admin.sql")', reconciliation)
+        self.assertIn('include_str!("../../postgres/168_statistics_activity_lookup.sql")', reconciliation)
         self.assertIn('UPDATE factory_schema SET version=169', reconciliation)
         self.assertIn("version=169;", reconciliation)
         admin = source("crates/factoryd/postgres/168_chat_admin.sql")
@@ -590,7 +608,7 @@ class ReadBoundaries(unittest.TestCase):
             "anyhow::ensure!(version == SCHEMA_VERSION", 1)[0]
         for migration in ("168_chat_admin", "168_statistics_activity_lookup",
                           "169_token_assignment_event_lookup"):
-            self.assertIn(f'include_str!("../postgres/{migration}.sql")', reconciliation)
+            self.assertIn(f'include_str!("../../postgres/{migration}.sql")', reconciliation)
         self.assertIn("UPDATE factory_schema SET version=170", reconciliation)
         self.assertIn("version=170;", reconciliation)
         token = source("crates/factoryd/postgres/169_token_assignment_event_lookup.sql")
@@ -602,7 +620,7 @@ class ReadBoundaries(unittest.TestCase):
             "anyhow::ensure!(version == SCHEMA_VERSION", 1)[0]
         for migration in ("168_chat_admin", "168_statistics_activity_lookup",
                           "169_token_assignment_event_lookup", "170_purge_history_lookup"):
-            self.assertIn(f'include_str!("../postgres/{migration}.sql")', reconciliation)
+            self.assertIn(f'include_str!("../../postgres/{migration}.sql")', reconciliation)
             self.assertIn("IF NOT EXISTS", source(f"crates/factoryd/postgres/{migration}.sql"))
         self.assertIn("UPDATE factory_schema SET version=171", reconciliation)
         self.assertIn("version=171;", reconciliation)
@@ -611,7 +629,7 @@ class ReadBoundaries(unittest.TestCase):
         store = source("crates/factoryd/src/store.rs")
         reconciliation = store.split("if version == 171 {", 1)[1].split(
             "anyhow::ensure!(version == SCHEMA_VERSION", 1)[0]
-        self.assertIn('include_str!("../postgres/168_statistics_measurements.sql")', reconciliation)
+        self.assertIn('include_str!("../../postgres/168_statistics_measurements.sql")', reconciliation)
         self.assertIn("UPDATE factory_schema SET version=172", reconciliation)
         self.assertIn("version=172;", reconciliation)
         migration = source("crates/factoryd/postgres/168_statistics_measurements.sql")
@@ -639,7 +657,7 @@ class ReadBoundaries(unittest.TestCase):
         for forbidden in (".send()", "series(", "decrypt(", "google_usage_sources("):
             self.assertNotIn(forbidden, overlay)
         self.assertIn('if version == 164 {\n'
-                      '            tx.execute_batch(include_str!("../postgres/165_google_usage.sql"))?;',
+                      '            tx.execute_batch(include_str!("../../postgres/165_google_usage.sql"))?;',
                       source("crates/factoryd/src/store.rs"))
 
     def test_statistics_wire_schema_contains_only_measurements_and_shared_byte_limits(self):
@@ -702,7 +720,7 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("archive_order_repairs", migration)
         retired = source("crates/factoryd/postgres/163_retire_order_repairs.sql")
         self.assertIn("DROP TABLE archive_order_repairs", retired)
-        self.assertIn('include_str!("../postgres/163_retire_order_repairs.sql")',
+        self.assertIn('include_str!("../../postgres/163_retire_order_repairs.sql")',
                       source("crates/factoryd/src/store.rs"))
         for path in ("crates/factoryd/src/store/conversation_order.rs",
                      "crates/factoryd/src/store/desktop.rs"):

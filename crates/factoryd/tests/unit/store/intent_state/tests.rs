@@ -20,7 +20,7 @@ fn stateless_open_refreshes_stale_intent_contracts_without_rebuilding_current_on
     assert!(lifecycle.contains("WHEN 'integration_agent_merge' THEN 'in_progress'"));
     // The check must run for already-upgraded databases too, not only
     // inside a migration that an older binary may already have applied.
-    let startup=include_str!("../../../../src/store.rs");
+    let startup=include_str!("../../../../src/store/bootstrap.rs");
     let current=startup.split_once("anyhow::ensure!(version == SCHEMA_VERSION").unwrap().1;
     assert!(current.split_once("tx.commit()?").unwrap().0.contains("intent_state::ensure_contract(&tx)"));
 }

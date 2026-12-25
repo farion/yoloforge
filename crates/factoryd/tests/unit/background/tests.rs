@@ -1,6 +1,23 @@
 use super::*;
 use tokio::sync::Notify;
 
+#[test]
+fn stateless_capacity_inputs_are_explicit_and_never_status_or_time_based() {
+    let migration=include_str!("../../../postgres/178_capacity_work.sql");
+    assert!(KINDS.contains(&"capacity"));
+    for table in ["commands","command_agents","projects","streams","tickets","stream_tickets",
+        "scheduler_runs","directs","orchestrators","supervisor_policies","validation_controllers","deleted_intents"] {
+        assert!(migration.contains(&format!(" ON {table}\n")),"Missing capacity source {table}");
+    }
+    for excluded in ["project_releases","project_sync","events","project_local_targets","live_automatic_runners"] {
+        assert!(!migration.contains(&format!(" ON {excluded}\n")),"Status/transport source {excluded} must not recalculate occupied slots");
+    }
+    assert!(migration.contains("(OLD.state,OLD.stream_id) IS NOT DISTINCT FROM (NEW.state,NEW.stream_id)"));
+    assert!(migration.contains("(OLD.max_sessions,OLD.deleted) IS NOT DISTINCT FROM"));
+    assert!(!migration.contains("now()"));
+    assert!(!migration.contains("interval"));
+}
+
 #[tokio::test]
 async fn stateless_empty_background_queue_waits_without_a_poll_timeout() {
     let channel=Notify::new();

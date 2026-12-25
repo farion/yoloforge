@@ -61,7 +61,7 @@ impl Store {
         self.publish_desktop_observations()
     }
 
-    fn publish_desktop_observations(&self) -> Result<()> {
+    pub(super) fn publish_desktop_observations(&self) -> Result<()> {
         let generation={
             let cache=self.4.lock().map_err(|_|StoreError::Internal)?;
             if cache.desktop_generation==cache.desktop_published_generation {return Ok(());}

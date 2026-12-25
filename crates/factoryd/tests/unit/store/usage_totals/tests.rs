@@ -16,8 +16,8 @@ fn stateless_token_assignment_history_has_a_covering_event_index() {
             assert!(schema.contains(kind), "Missing assignment kind {kind}");
         }
     }
-    let migrations=include_str!("../../../../src/store.rs");
-    assert!(migrations.contains("include_str!(\"../postgres/169_token_assignment_event_lookup.sql\")"));
+    let migrations=include_str!("../../../../src/store/bootstrap.rs");
+    assert!(migrations.contains("include_str!(\"../../postgres/169_token_assignment_event_lookup.sql\")"));
 }
 
 #[test]

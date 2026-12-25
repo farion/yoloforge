@@ -23,7 +23,8 @@ fn stateless_no_intents_fences_every_work_admission_without_disabling_presence_o
     assert!(include_str!("../../../../src/store/checkpoints.rs").contains("require_intents(tx,body.target_runner)"));
     assert!(include_str!("../../../../src/store/project_checks.rs").contains("accepts_intents(&db,runner)? { return Ok(None); }"));
     assert!(include_str!("../../../../src/store/releases.rs").contains("accepts_intents(tx,candidate.1.id)?"));
-    let scheduling=include_str!("../../../../src/store/scheduler.rs");
+    let scheduling=concat!(include_str!("../../../../src/store/scheduler.rs"),
+        include_str!("../../../../src/store/scheduler/tick.rs"));
     assert!(scheduling.contains("i.id=l.runner_id AND i.no_intents"));
     assert!(scheduling.contains("accepts_intents(&tx,runner)?"));
     assert!(scheduling.contains("observe_runner_hardware"));

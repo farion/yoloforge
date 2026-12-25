@@ -92,7 +92,7 @@ fn stateless_queued_prompt_receipt_continuation_cells_match_migration() {
     }
     assert!(migration.contains("continuation_value = continuation"));
     assert!(migration.contains("DROP COLUMN continuation"));
-    let startup = include_str!("../../../../../src/store.rs");
+    let startup = include_str!("../../../../../src/store/bootstrap.rs");
     assert!(startup.contains("if version == 135"));
     assert!(startup.contains("136_queued_prompt_receipt_cells.sql"));
     assert!(include_str!("../../../../../src/store/event_replay.rs").contains("136_queued_prompt_receipt_cells.sql"));
@@ -190,7 +190,7 @@ fn stateless_direct_queue_wait_history_migration_matches_typed_cells() {
                 "Direct queue history storage needs {name} {ty}");
         }
     }
-    let startup = include_str!("../../../../../src/store.rs");
+    let startup = include_str!("../../../../../src/store/bootstrap.rs");
     assert!(startup.contains("if version == 143"));
     assert!(startup.contains("144_direct_queue_wait_history.sql"));
     assert!(include_str!("../../../../../src/store/event_replay.rs").contains("144_direct_queue_wait_history.sql"));
@@ -209,7 +209,7 @@ fn stateless_direct_creation_and_attention_replay_exactly() {
         assert!(migration.contains(&format!("ADD COLUMN IF NOT EXISTS {name} {ty}")),
             "Direct history storage needs {name} {ty}");
     }
-    let startup = include_str!("../../../../../src/store.rs");
+    let startup = include_str!("../../../../../src/store/bootstrap.rs");
     assert!(startup.contains("if version == 136"));
     assert!(startup.contains("137_direct_decision_history.sql"));
     assert!(include_str!("../../../../../src/store/event_replay.rs").contains("137_direct_decision_history.sql"));
@@ -791,4 +791,3 @@ fn legacy_rework_approval_migrates_reviewer_authority_and_keeps_merger_lookup() 
     unsupported["unproven_legacy_field"]=json!(true);
     assert!(add_event(&db,2,"validation.rework_limit_reached",&unsupported).is_err());
 }
-

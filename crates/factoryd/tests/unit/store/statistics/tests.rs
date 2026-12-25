@@ -6,8 +6,8 @@ fn stateless_open_activity_source_lookup_has_a_source_leading_index() {
     let source=include_str!("../../../../src/store/statistics.rs").split("fn update_open_activity(").nth(1).unwrap()
         .split("#[cfg(test)]").next().unwrap();
     assert!(source.contains("s.source='activity/open/'||a.command_id"));
-    let migrations=include_str!("../../../../src/store.rs");
-    assert!(migrations.contains("include_str!(\"../postgres/168_statistics_activity_lookup.sql\")"));
+    let migrations=include_str!("../../../../src/store/bootstrap.rs");
+    assert!(migrations.contains("include_str!(\"../../postgres/168_statistics_activity_lookup.sql\")"));
 }
 
 #[test]

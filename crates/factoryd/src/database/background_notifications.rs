@@ -20,7 +20,7 @@ pub(super) fn start(url:String,schema:String,setup:String,
                 if bootstrap {
                     client.batch_execute("INSERT INTO background_work(kind,project_id)
                         SELECT kind,id FROM projects CROSS JOIN
-                        (VALUES('orchestration'),('statistics'),('decisions'),('tokens'),('purges'),('desktop')) work(kind)
+                         (VALUES('orchestration'),('statistics'),('decisions'),('tokens'),('purges'),('desktop'),('capacity')) work(kind)
                         ON CONFLICT(kind,project_id) DO UPDATE SET revision=excluded.revision,ready_ms=0")?;
                 }
                 Ok(client)

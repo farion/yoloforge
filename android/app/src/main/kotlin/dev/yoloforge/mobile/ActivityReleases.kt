@@ -97,10 +97,10 @@ internal fun MainActivity.renderReleases(data: JSONObject?, failed: Boolean) {
     list!!.removeAllViews()
     if (failed) releaseText(
         list,
-        "Release-Übersicht konnte nicht aktualisiert werden. Die App versucht es erneut."
+        "Release-Übersicht konnte nicht geladen werden. Öffne Releases erneut."
     )
     if (data == null) {
-        newReleaseButton?.blocked = if (failed) "Release-Übersicht konnte nicht aktualisiert werden. Die App versucht es erneut."
+        newReleaseButton?.blocked = if (failed) "Release-Übersicht konnte nicht geladen werden. Öffne Releases erneut."
             else "Die Release-Konfiguration liegt noch nicht vor."
         return
     }

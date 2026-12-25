@@ -24,18 +24,12 @@ internal fun MainActivity.probeConnection() {
     val releasePath =
         if (output != null && !output.loading() && (output.data == null || output.running())) output.path else null
     val previousRelease = if (output == null) null else output.data
-    val releaseProject = projectId
-    val overviewPath: String? =
-        if (releaseProject != null && IntentFlow(cached).supports("project-releases-v1")) releasesPath(
-            releaseProject
-        ) else null
     beginConnectionAttempt()
     background(MainActivity.Work execute@{
         var reachable: Boolean
         var internet = false
         var notices: JSONObject? = null
         var release: JSONObject? = null
-        var releases: JSONObject? = null
         var base = ""
         var checkedClient: Api? = null
         var clients: MutableList<JSONObject>? = null
@@ -67,11 +61,6 @@ internal fun MainActivity.probeConnection() {
             } catch (e: Exception) {
                 Log.d("YoloForge", "Release status unavailable", e)
             }
-            if (reachable && overviewPath != null) try {
-                releases = client.request("GET", overviewPath, null)
-            } catch (e: Exception) {
-                Log.d("YoloForge", "Release history unavailable", e)
-            }
         } catch (e: Exception) {
             reachable = false
             failure = connectionFailureReason(e)
@@ -80,7 +69,6 @@ internal fun MainActivity.probeConnection() {
         val viaInternet = internet
         val notificationSnapshot = notices
         val observedRelease = release
-        val observedReleases = releases
         val endpoint = base
         val observedClients = clients
         val reason = failure
@@ -117,16 +105,6 @@ internal fun MainActivity.probeConnection() {
                 if (result && snapshot == null) {
                     refresh()
                 } else if (result && !reconciling && (changed || eventUpdates.dirty())) markSnapshotDirty()
-                if (observedReleases != null && releaseProject == projectId) {
-                    val old = releaseCache.put(endpoint + overviewPath, observedReleases)
-                    renderReleaseMenu(observedReleases)
-                    if (releaseHistoryBefore == null && (changed || releaseOverviewFailed || old == null || (old.toString() != observedReleases.toString()))) renderReleases(
-                        observedReleases,
-                        false
-                    )
-                } else if (result && overviewPath != null && releaseList != null && releaseProject == projectId && !releaseOverviewFailed) {
-                    renderReleases(releaseCache.get(endpoint + overviewPath), true)
-                }
                 if (observedRelease != null && releaseOutput == output && !output!!.loading() && output!!.data === previousRelease) {
                     releaseCache.put(endpoint + releasePath, observedRelease)
                     if (changed || output!!.failed() || output!!.data == null || (output!!.data.toString() != observedRelease.toString())) {

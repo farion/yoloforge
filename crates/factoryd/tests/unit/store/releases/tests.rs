@@ -23,7 +23,7 @@ fn stateless_release_report_receipts_only_match_the_same_update() {
 fn stateless_version_139_reconciles_both_version_138_variants() {
     let migration = include_str!("../../../../postgres/139_reconcile_release_and_merger.sql");
     assert!(migration.contains("ADD COLUMN IF NOT EXISTS last_report_id"));
-    let source = include_str!("../../../../src/store.rs");
+    let source = include_str!("../../../../src/store/bootstrap.rs");
     let upgrade = source.split_once("if version == 138 {").unwrap().1
         .split_once("version=139;").unwrap().0;
     assert!(upgrade.contains("139_reconcile_release_and_merger.sql"));

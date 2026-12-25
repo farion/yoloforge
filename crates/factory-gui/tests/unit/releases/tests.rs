@@ -80,16 +80,15 @@ fn engineer_timeline_excludes_integrations_without_removing_integrator_records()
 }
 
 #[test]
-fn overview_poll_failure_is_inline_and_clears_after_recovery() {
+fn overview_explicit_read_failure_is_inline_and_clears_after_recovery() {
     let mut app = crate::tests::fixture();
     let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.protocol_version = factory_protocol::PROTOCOL_VERSION;
     snapshot.server_capabilities.push(CAPABILITY.into());
     let project = app.settings.project.unwrap();
     let refresh = |app: &mut App, result| {
-        app.releases.next = None;
         let id = app.next_request;
-        poll(app);
+        request(app, Operation::Overview(project), "GET", start_path(project), Value::Null);
         assert!(app.releases.pending.get(&id) == Some(&Operation::Overview(project)));
         assert!(response(app, id, &result));
     };
@@ -338,9 +337,8 @@ fn release_navigation_gear_tracks_the_selected_project_from_other_pages() {
         (row, gear)
     };
     let refresh = |app: &mut App, history, busy| {
-        app.releases.next = None;
         let request = app.next_request;
-        poll(app);
+        super::request(app, Operation::Overview(project), "GET", start_path(project), Value::Null);
         assert!(app.releases.pending.get(&request) == Some(&Operation::Overview(project)));
         assert!(response(app, request, &Ok(json!(Overview { next_before:None,runners: vec![], history, busy,validations:vec![],handoffs:vec![] }))));
     };
@@ -366,7 +364,7 @@ fn release_navigation_gear_tracks_the_selected_project_from_other_pages() {
     assert_eq!(draw(&mut app, 1.0).1, None);
     let request = app.next_request;
     poll(&mut app);
-    assert!(app.releases.pending.get(&request) == Some(&Operation::Overview(other)));
+    assert_eq!(app.next_request,request,"Changing sidebar projects must not fetch release history");
 
     app.set_project(Some(project));
     assert!(draw(&mut app, 1.2).1.is_some());

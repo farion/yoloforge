@@ -1,4 +1,5 @@
 {
+  "Release-Übersicht konnte nicht geladen werden. Öffne Releases erneut.": ["Release-Übersicht konnte nicht geladen werden. Öffne Releases erneut.", "Could not load the release list. Open Releases again."],
   "Runner-Journal oder Runner-Steuerung ist noch belegt; kein zweiter Runner gestartet": ["Runner-Journal oder Runner-Steuerung ist noch belegt; kein zweiter Runner gestartet", "Runner journal or Runner control is still locked; no second Runner started"],
   "Abschnitt öffnen": ["Abschnitt öffnen", "Open section"],
   "Die Factory-Antwort passt nicht zum gesendeten Prompt.": ["Die Factory-Antwort passt nicht zum gesendeten Prompt.", "The Factory response does not match the submitted prompt."],

@@ -4,7 +4,7 @@
 
 #[test]
 fn stateless_divergent_schema_169_upgrade_converges() {
-    let source = include_str!("../../src/store.rs");
+    let source = include_str!("../../src/store/bootstrap.rs");
     let upgrade = source.split_once("if version == 169 {").unwrap().1
         .split_once("anyhow::ensure!(version == SCHEMA_VERSION").unwrap().0;
     for migration in [
