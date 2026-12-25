@@ -6,6 +6,16 @@ use std::{collections::BTreeMap, path::Path};
 pub type Tags = BTreeMap<String, String>;
 pub type Git = fn(&Path, &[&str]) -> Result<String>;
 
+#[derive(Debug)]
+pub struct TagConflict {pub name:String,pub existing:String,pub incoming:String}
+impl std::fmt::Display for TagConflict {
+    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {
+        write!(f,"Git-Tag {} zeigt auf unterschiedliche Objekte ({}, {}); kein Tag wurde überschrieben",
+            self.name,self.existing,self.incoming)
+    }
+}
+impl std::error::Error for TagConflict {}
+
 pub fn parse(text: &str) -> Result<Tags> {
     let mut tags = Tags::new();
     for line in text.lines() {
@@ -48,8 +58,10 @@ pub fn additions(source: &Tags, target: &Tags) -> Result<Tags> {
     let mut missing = Tags::new();
     for (name, oid) in source {
         match target.get(name) {
-            Some(existing) => ensure!(existing == oid,
-                "Git-Tag {name} zeigt auf unterschiedliche Objekte ({existing}, {oid}); kein Tag wurde überschrieben"),
+            Some(existing) if existing!=oid=>return Err(TagConflict {
+                name:name.clone(),existing:existing.clone(),incoming:oid.clone(),
+            }.into()),
+            Some(_)=>{},
             None => { missing.insert(name.clone(), oid.clone()); }
         }
     }

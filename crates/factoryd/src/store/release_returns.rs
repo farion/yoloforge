@@ -12,7 +12,11 @@ fn pending_query()->String {
         AND COALESCE(result.retry_after_ms,0)<=$2 ORDER BY r.rowid DESC LIMIT 16")
 }
 fn deadline_query()->String {
-    format!("SELECT min(result.retry_after_ms) {RETURNABLE} AND result.retry_after_ms>$2")
+    format!("SELECT min(result.retry_after_ms) {RETURNABLE} AND result.retry_after_ms>$2 AND result.retry_after_ms<9223372036854775807")
+}
+
+fn retry_after(retry_on_change:bool,now:u64)->u64 {
+    if retry_on_change {i64::MAX as u64} else {now.saturating_add(60_000).min(i64::MAX as u64-1)}
 }
 
 fn job(db: &Connection, runner: RunnerId, release: RequestId) -> Result<ReturnJob> {
@@ -57,6 +61,15 @@ fn needs_integration(base: &str, result: &str) -> bool {
 }
 
 impl Store {
+    pub(crate) fn resume_release_returns(&self,runner:RunnerId)->Result<()> {
+        let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
+        let db=connection.transaction()?;
+        db.execute("UPDATE project_release_returns result SET retry_after_ms=0 FROM project_releases r
+            WHERE result.release_id=r.id AND r.runner_id=$1 AND result.retry_after_ms=9223372036854775807",
+            [runner.to_string()])?;
+        db.commit()?;
+        Ok(())
+    }
     pub(crate) fn pending_release_returns(&self, runner: RunnerId) -> Result<Vec<ReturnJob>> {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
         db.prepare(&pending_query())?.query_map(params![runner.to_string(),crate::unix_ms()],decode)?
@@ -129,6 +142,7 @@ impl Store {
         db.query_row("SELECT id FROM project_releases WHERE id=$1 FOR UPDATE",
             [release.to_string()],|r|r.get::<_,String>(0))?;
         let work=job(&db,runner,release)?;
+        let due=retry_after(input.retry_on_change,crate::unix_ms());
         let previous=db.query_row("SELECT integration,error FROM project_release_returns WHERE release_id=$1",
             [release.to_string()],|r|Ok((r.get::<_,Option<u64>>(0)?,r.get::<_,Option<String>>(1)?))).optional()?;
         if previous.as_ref().is_some_and(|(_,error)|error.is_none()) {
@@ -136,10 +150,10 @@ impl Store {
                 [release.to_string()],|r|Ok((r.get::<_,bool>(0)?,r.get::<_,Option<String>>(1)?)))?;
             if !returned {
                 db.execute("UPDATE project_release_returns SET retry_after_ms=$2,tag_error=$3 WHERE release_id=$1",
-                    params![release.to_string(),crate::unix_ms().saturating_add(60_000),message])?;
+                    params![release.to_string(),due,message])?;
                 if failure_changed(previous_error.as_deref(),&message) {
                     super::releases::append_return_log(&db,release,
-                        &format!("\nTag-Rückführung wartet: {message}. Automatischer Neuversuch folgt ohne erneutes Deployment.\n"))?;
+                        &format!("\nTag-Rückführung wartet: {message}. {}\n",retry_description(input.retry_on_change)))?;
                     super::sync_targets::changed(&db,work.project)?;
                 }
                 db.commit()?;
@@ -148,15 +162,20 @@ impl Store {
         }
         db.execute("INSERT INTO project_release_returns(release_id,error,retry_after_ms) VALUES($1,$2,$3)
             ON CONFLICT(release_id) DO UPDATE SET error=excluded.error,retry_after_ms=excluded.retry_after_ms",
-            params![release.to_string(),message,crate::unix_ms().saturating_add(60_000)])?;
+            params![release.to_string(),message,due])?;
         if failure_changed(previous.and_then(|(_,error)|error).as_deref(),&message) {
             super::releases::append_return_log(&db,release,
-                &format!("\nRelease-Rückführung wartet: {message}. Der Runner versucht die Rückführung automatisch erneut; das Deployment wird nicht wiederholt.\n"))?;
+                &format!("\nRelease-Rückführung wartet: {message}. {}\n",retry_description(input.retry_on_change)))?;
             super::sync_targets::changed(&db,work.project)?;
         }
         db.commit()?;
         Ok(())
     }
+}
+
+fn retry_description(on_change:bool)->&'static str {
+    if on_change {"Erneuter Versuch nach einer Änderung der Projekt-Tags oder einer Runner-Neuregistrierung; kein erneutes Deployment."}
+    else {"Automatischer Neuversuch folgt ohne erneutes Deployment."}
 }
 
 fn failure_changed(previous:Option<&str>,reported:&str)->bool {

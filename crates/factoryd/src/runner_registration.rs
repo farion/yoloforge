@@ -94,6 +94,7 @@ pub(super) async fn register(
         let name=store.identify_runner(runner, &preferred, workspace)?;
         store.set_runner_intent_policy(runner,no_intents)?;
         store.set_runner_presence(runner,presence_generation,true)?;
+        store.resume_release_returns(runner)?;
         Ok::<_,StoreError>(name)
     }).await {
         Ok(Ok(name)) => name,

@@ -60,9 +60,19 @@ fn release_versions_return_after_restart_without_touching_unfinished_work() {
 fn missing_release_directory_is_a_concrete_error_and_never_reruns_or_recreates_it() {
     let root=tempfile::tempdir().unwrap();
     let job=ReturnJob {release:RequestId::new(),project:ProjectId::new(),base:"a".repeat(40),status:Status::Succeeded};
-    let error=capture(&root.path().canonicalize().unwrap(),&job).err().unwrap().to_string();
-    assert!(error.contains("Release-Checkout fehlt"));
+    let error=capture(&root.path().canonicalize().unwrap(),&job).err().unwrap();
+    assert!(error.to_string().contains("Release-Checkout fehlt"));
+    assert!(retry_on_change(&error),"An unchanged missing checkout cannot be repaired by a timer");
     assert!(!root.path().join(".project-releases").exists());
+}
+
+#[test]
+fn tag_conflicts_wait_for_changed_inputs_while_transport_failures_keep_their_retry() {
+    let a=std::collections::BTreeMap::from([("refs/tags/v1".into(),"a".repeat(40))]);
+    let b=std::collections::BTreeMap::from([("refs/tags/v1".into(),"b".repeat(40))]);
+    let error=factory_platform::git_tags::additions(&a,&b).unwrap_err();
+    assert!(retry_on_change(&error));
+    assert!(!retry_on_change(&factory_protocol::client::ClientError::Transport.into()));
 }
 
 #[test]

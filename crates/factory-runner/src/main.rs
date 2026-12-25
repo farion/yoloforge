@@ -598,7 +598,7 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                 waiting_for_registration = false;
                 if args.containment.is_none() {
                     release_listener.start(&client, args.id, current.registration_id,
-                        args.workspace_root.as_deref().expect("resolved runner workspace"), args.no_intents).await?;
+                        args.workspace_root.as_deref().expect("resolved runner workspace"), args.no_intents,&health).await?;
                 }
                 let command_result = lifecycle::scope(async {
                     let (stop, cancelled) = tokio::sync::oneshot::channel::<()>();
