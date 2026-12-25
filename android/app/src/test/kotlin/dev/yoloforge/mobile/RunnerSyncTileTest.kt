@@ -74,12 +74,25 @@ class RunnerSyncTileTest {
         checkout.put("request", "queued")
         val offline = runnerCheckoutTile(null, checkout, false, "", action)
         assertEquals(ProjectSync.Status.CHECKOUT_OFFLINE, offline.status)
-        assertEquals(listOf("Übernahme eingereiht; startet nach Wiederverbindung des Runners."), offline.messages)
+        assertTrue(offline.messages.isEmpty())
         checkout.remove("request")
         checkout.put("phase", "unavailable").put("error", "fatal: index.lock")
         assertEquals(ProjectSync.Status.RETRYING, runnerCheckoutTile(null, checkout, true, "", action).status)
         assertEquals(listOf("fatal: index.lock"), runnerCheckoutTile(null, checkout, true, "", action).messages)
         assertEquals("Übernahme erneut versuchen", runnerCheckoutTakeoverLabel(checkout))
+        val last = "a".repeat(40)
+        val stale = SyncTile("Runner", "ip", ProjectSync.Status.RETRYING, last, "",
+            messages = listOf("earlier failure"), action = action)
+        val disconnected = runnerCheckoutTile(stale, checkout, false, "10 Commits zurück", action)
+        assertEquals(ProjectSync.Status.CHECKOUT_OFFLINE, disconnected.status)
+        assertEquals(FactoryStyle.MUTED, disconnected.status.color())
+        assertEquals("Offline", disconnected.runnerStatus)
+        assertEquals(last, disconnected.commit)
+        assertTrue(disconnected.messages.isEmpty())
+        assertEquals("", disconnected.distance)
+        assertNull(disconnected.action)
+        assertNull(disconnected.secondaryAction)
+        assertEquals("fatal: index.lock", checkout.getString("error"))
     }
 
     @Test

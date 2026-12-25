@@ -14,7 +14,7 @@ pub(crate) async fn receive_with_events<T,E,F>(
     mut read:impl FnMut()->F,ready:impl Fn(&T,bool)->bool,
 )->Result<T,E>
 where F:std::future::Future<Output=Result<T,E>> {
-    receive_scheduled_with_events(channel,events,deadline,|| {
+    receive_scheduled_with_events(channel,events,deadline,|_| {
         let read=read();
         async move {read.await.map(|work|(work,None))}
     },ready).await
@@ -25,15 +25,19 @@ pub(crate) async fn receive_scheduled<T,E,F>(
     ready:impl Fn(&T,bool)->bool,
 )->Result<T,E>
 where F:std::future::Future<Output=Result<(T,Option<Instant>),E>> {
-    receive_scheduled_with_events(channel,None,deadline,read,ready).await
+    let mut read=read;
+    receive_scheduled_with_events(channel,None,deadline,|_|read(),ready).await
 }
 
-async fn receive_scheduled_with_events<T,E,F>(
-    channel:&Notify,events:Option<&Notify>,deadline:Instant,mut read:impl FnMut()->F,
+#[derive(Clone,Copy,PartialEq,Eq)]
+pub(crate) enum ReadCause { Initial, Work, Access, Deadline }
+
+pub(crate) async fn receive_scheduled_with_events<T,E,F>(
+    channel:&Notify,events:Option<&Notify>,deadline:Instant,mut read:impl FnMut(ReadCause)->F,
     ready:impl Fn(&T,bool)->bool,
 )->Result<T,E>
 where F:std::future::Future<Output=Result<(T,Option<Instant>),E>> {
-    let mut woken = false;
+    let mut cause=ReadCause::Initial;
     loop {
         let changed = channel.notified();
         tokio::pin!(changed);
@@ -41,18 +45,18 @@ where F:std::future::Future<Output=Result<(T,Option<Instant>),E>> {
         let secondary=events.map(Notify::notified);
         tokio::pin!(secondary);
         if let Some(secondary)=secondary.as_mut().as_pin_mut() {secondary.enable();}
-        let (work,due) = read().await?;
-        if ready(&work, woken) || Instant::now() >= deadline { return Ok(work); }
+        let (work,due) = read(cause).await?;
+        if ready(&work, matches!(cause,ReadCause::Work|ReadCause::Access)) || Instant::now() >= deadline { return Ok(work); }
         let changed=async {
             tokio::select! {
-                _=&mut changed=>{},
+                _=&mut changed=>ReadCause::Work,
                 _=async {
                     if let Some(secondary)=secondary.as_mut().as_pin_mut() {secondary.await;}
                     else {std::future::pending::<()>().await;}
-                }=>{},
+                }=>ReadCause::Access,
             }
         };
-        woken = tokio::time::timeout_at(due.map_or(deadline,|due|due.min(deadline)),changed).await.is_ok();
+        cause=tokio::time::timeout_at(due.map_or(deadline,|due|due.min(deadline)),changed).await.unwrap_or(ReadCause::Deadline);
     }
 }
 
@@ -64,6 +68,9 @@ mod multiple_sources_tests;
 #[cfg(test)]
 #[path = "../tests/unit/work_wakeup/interrupt_tests.rs"]
 mod interrupt_tests;
+#[cfg(test)]
+#[path = "../tests/unit/work_wakeup/scoped_queue_tests.rs"]
+mod scoped_queue_tests;
 
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/work_wakeup/support/stateless_runner_revision_survives_listener_turnover_and_only_changes_for_its_inputs.rs"));

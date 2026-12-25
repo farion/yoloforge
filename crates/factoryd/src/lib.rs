@@ -109,7 +109,7 @@ impl Entry {
 
     fn view(&self, id: RunnerId, overview: Option<&store::project_sync::Overview>) -> RunnerView {
         let connection = self.connection();
-        let project_sync = overview.map(|overview| {
+        let project_sync = overview.filter(|_|connection==ConnectionState::Online).map(|overview| {
             let activity = self.sync_activity.lock().unwrap();
             overview.status(id, self.registered_unix_ms, |project, head|
                 connection == ConnectionState::Online && activity.iter().any(|(&(id, _), (seen, oid))|

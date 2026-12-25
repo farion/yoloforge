@@ -564,7 +564,7 @@ pub(super) async fn pending_publication_recoveries(
     State(app): State<App>, Path(runner): Path<RunnerId>, headers: HeaderMap,
     Query(wait):Query<crate::runner_queue::Wait>,
 ) -> Response {
-    crate::runner_queue::receive(&app,runner,&headers,principal,wait,move |store|
+    crate::runner_queue::receive(&app,runner,&headers,principal,wait,"publication",move |store|
         Ok((store.pending_publication_recoveries(runner)?,None)),
         |ids:&Vec<CommandId>|!ids.is_empty()).await
 }
@@ -589,7 +589,7 @@ pub(super) async fn pending_review_snapshot_recoveries(
     State(app): State<App>, Path(runner): Path<RunnerId>, headers: HeaderMap,
     Query(wait):Query<crate::runner_queue::Wait>,
 ) -> Response {
-    crate::runner_queue::receive(&app,runner,&headers,principal,wait,move |store|
+    crate::runner_queue::receive(&app,runner,&headers,principal,wait,"snapshot",move |store|
         Ok((store.pending_review_snapshot_recoveries(runner)?,None)),
         |ids:&Vec<CommandId>|!ids.is_empty()).await
 }
@@ -634,7 +634,7 @@ pub(super) async fn pending_draft_reset(
     }
     let mergers = guard.entries[&runner].input.capabilities.iter().any(|cap| cap == MERGER_DRAFT_RESET_CAPABILITY);
     drop(guard);
-    crate::runner_queue::receive(&app,runner,&headers,principal,wait,move |store|
+    crate::runner_queue::receive(&app,runner,&headers,principal,wait,"draft",move |store|
         Ok((store.pending_draft_reset(runner)?
             .filter(|reset|mergers || reset.merger_commands.is_empty()),None)),Option::is_some).await
 }

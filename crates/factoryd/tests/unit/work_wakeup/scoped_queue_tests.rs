@@ -1,0 +1,69 @@
+use super::*;
+use std::{cell::Cell,time::Duration};
+
+#[tokio::test]
+async fn stateless_queue_access_changes_revalidate_without_becoming_new_work() {
+    let queues=Wakeups::default();
+    let channel=queues.background("queue:runtime");
+    let access=queues.background("auth");
+    let reads=Cell::new(0);
+    let checks=Cell::new(0);
+    let receive=receive_scheduled_with_events(&channel,Some(&access),
+        Instant::now()+Duration::from_secs(60),|cause| {
+            let (reads,checks)=(&reads,&checks);
+            async move {
+            checks.set(checks.get()+1);
+            if cause!=ReadCause::Access {reads.set(reads.get()+1);}
+            Ok::<_,()>((reads.get()>1,None))
+            }
+        },|ready,_|*ready);
+    tokio::pin!(receive);
+    assert!(tokio::time::timeout(Duration::from_millis(10),&mut receive).await.is_err());
+    queues.events.notify_waiters();
+    queues.background("queue:release").notify_waiters();
+    assert!(tokio::time::timeout(Duration::from_millis(10),&mut receive).await.is_err());
+    assert_eq!(reads.get(),1);
+    access.notify_waiters();
+    assert!(tokio::time::timeout(Duration::from_millis(10),&mut receive).await.is_err());
+    assert_eq!(reads.get(),1);
+    assert_eq!(checks.get(),2);
+    channel.notify_waiters();
+    assert!(tokio::time::timeout(Duration::from_millis(100),&mut receive).await.unwrap().unwrap());
+    assert_eq!(reads.get(),2);
+}
+
+#[test]
+fn stateless_sync_and_validation_logs_do_not_invalidate_auth_or_maintenance_queues() {
+    let sql=include_str!("../../../postgres/184_scoped_notifications.sql");
+    assert!(sql.contains("IF NEW.kind LIKE 'device.%' THEN"));
+    let event=sql.split("FUNCTION factory_event_notify()").nth(1).unwrap().split("END $$;").next().unwrap();
+    assert!(event.find("':auth'").unwrap()<event.find("pg_notify('factory_events',TG_TABLE_SCHEMA);").unwrap(),
+        "Revocation invalidates credentials before waking readers");
+    assert!(!sql.contains("NEW.kind='project.sync'"));
+    assert!(!sql.contains("ARRAY['runtime','session','direct','draft','publication','snapshot','input-purge','release','statistics']"));
+    assert!(sql.contains("OLD.state IS DISTINCT FROM NEW.state"));
+    assert!(sql.contains("OLD.native_after IS DISTINCT FROM NEW.native_after"));
+    let validation=sql.split("FUNCTION factory_background_validation()").nth(1).unwrap()
+        .split("END $$;").next().unwrap();
+    assert!(validation.contains("OLD.state,OLD.exit_code,OLD.engineer_command,OLD.repair_command"));
+    assert!(!validation.contains("OLD.log_utf8"));
+    assert!(!validation.contains("OLD.lease_until"));
+    let queue=include_str!("../../../src/runner_queue.rs");
+    assert!(!queue.contains("app.store.events_changed()"));
+    assert!(queue.contains("background(&format!(\"queue:{kind}\"))"));
+    assert!(queue.find("!identity.active(&store)").unwrap()<queue.find("ReadCause::Access").unwrap());
+    assert!(queue.contains("*cached.lock().unwrap()=Some(value.clone())"));
+}
+
+#[test]
+fn stateless_running_validation_output_is_not_a_sync_or_workflow_transition() {
+    let source=include_str!("../../../src/store/project_checks.rs");
+    let update=source.split("pub(crate) fn update_project_check(").nth(1).unwrap()
+        .split("fn renew_project_check(").next().unwrap();
+    assert!(update.contains("if state==\"running\" {connection.observation_transaction()?}"));
+    assert!(update.contains("if state!=\"running\" {\n            super::intent_state::integration_transition"));
+    assert!(update.contains("if state!=\"running\" {self.wake_scheduler();}"));
+    let projection=include_str!("../../../src/store/project_sync_storage.rs");
+    assert!(projection.contains("r.presence_online IS TRUE AND r.seen_ms >= $4"));
+    assert!(projection.contains("factory_core::RUNNER_LEASE_MS"));
+}

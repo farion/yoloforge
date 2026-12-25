@@ -5,7 +5,7 @@ pub(super) async fn agent_sessions(State(app): State<App>, Path(runner): Path<Ru
     axum::Extension(principal):axum::Extension<Principal>,
     Query(wait):Query<crate::runner_queue::Wait>) -> Response {
     let waiting=wait.wait_seconds>0;
-    crate::runner_queue::receive(&app,runner,&headers,principal,wait,move |store| {
+    crate::runner_queue::receive(&app,runner,&headers,principal,wait,"session",move |store| {
         let before=crate::unix_ms();
         let job=store.next_project_agent_session_deletion(runner)?;
         let due=if waiting && job.is_none() {store.agent_session_deletion_deadline(runner,before)?} else {None};
@@ -43,7 +43,7 @@ pub(super) async fn scope(
 pub(super) async fn pending(State(app): State<App>, Path(runner): Path<RunnerId>, headers: HeaderMap,
     axum::Extension(principal):axum::Extension<Principal>,Query(wait):Query<crate::runner_queue::Wait>) -> Response {
     let waiting=wait.wait_seconds>0;
-    crate::runner_queue::receive(&app,runner,&headers,principal,wait,move |store| {
+    crate::runner_queue::receive(&app,runner,&headers,principal,wait,"input-purge",move |store| {
         let before=crate::unix_ms();
         let jobs=store.pending_input_purges(runner)?;
         let due=if waiting && jobs.is_empty() {store.input_purge_deadline(runner,before)?} else {None};

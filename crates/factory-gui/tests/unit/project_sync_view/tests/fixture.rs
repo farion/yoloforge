@@ -194,7 +194,7 @@ fn sync_view_precedes_agents_and_repairs_all_in_one_request_without_render_side_
         assert_eq!(write.path, format!("/v1/projects/{project}/sync-repair"));
         assert_eq!(write.body["revision"], 7);
         let ids: Vec<RunnerId> = serde_json::from_value(write.body["runners"].clone()).unwrap();
-        assert!(ids.contains(&runner) && ids.contains(&other_id));
+        assert!(ids.contains(&runner) && !ids.contains(&other_id),"Offline runners are not repair targets");
         assert!(shows(&loading, Progress::Submitting.reason()));
         let (blocked_button, enabled) = all_button(&app);
         assert!(!enabled);
@@ -314,7 +314,7 @@ fn loading_follows_the_receipt_and_runner_activity_without_waiting_for_offline_r
     state.blocked.clear();
     let output = frame(&mut app, size, vec![]);
     assert_eq!(summary(&app), Status::Current);
-    assert!(shows(&output, crate::tr!("Reparatur gespeichert. Der Runner führt sie nach der Wiederverbindung aus.")));
+    assert!(!shows(&output, crate::tr!("Reparatur gespeichert. Der Runner führt sie nach der Wiederverbindung aus.")));
 
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let mut unrelated = snapshot.runners[0].clone();
@@ -372,7 +372,7 @@ fn old_runners_hide_unavailable_repairs_without_sending_unsafe_fallbacks() {
 
 #[test]
 fn sync_menu_stays_green_in_intents_and_sync_with_offline_runner_history() {
-    assert_eq!(Status::Offline.runner_label(),crate::tr!("Synchronisation wartet auf Runner-Verbindung"));
+    assert_eq!(Status::Offline.runner_label(),crate::tr!("Offline"));
     assert_eq!(Status::Offline.color(), MUTED);
     let mut app = fixture();
     let project = app.settings.project.unwrap();
@@ -381,6 +381,7 @@ fn sync_menu_stays_green_in_intents_and_sync_with_offline_runner_history() {
     snapshot.server_capabilities.push(wire::STATUS_CAPABILITY.into());
     let mut state = snapshot.project_sync.remove(&project).unwrap();
     state.blocked.insert(offline.to_string(), "Earlier Git attempt".into());
+    state.observed.insert(format!("{offline}/cache"),"b".repeat(40));
     state.repairs.insert(offline.to_string(), RequestId::new());
     let mut view = wire::StatusView { boot_id: snapshot.boot_id, state: Some(state), runners: snapshot.runners.clone(), runner_checkouts:vec![], requires_input: false, comparison: None };
     for runner in &mut snapshot.runners { runner.project_sync_status.clear(); }
@@ -388,13 +389,15 @@ fn sync_menu_stays_green_in_intents_and_sync_with_offline_runner_history() {
     receive_status(&mut app, project, 0, Some(view.clone()));
     assert!(rows(&app, project).iter().any(|r|
         r.id == offline && r.pending && r.status == Status::Offline));
+    assert_eq!(rows(&app,project).iter().find(|r|r.id==offline).unwrap().applied,Some("b".repeat(40)));
 
     for (page, filter) in [(Page::Tasks, 0), (Page::Tasks, 2), (Page::Synchronization, 0)] {
         app.set_page(page);
         app.task_filter = filter;
         let output = frame(&mut app, egui::vec2(1440.0, 1000.0), vec![]);
         if page == Page::Synchronization {
-            assert!(shows(&output,crate::tr!("Synchronisation wartet auf Runner-Verbindung")));
+            assert!(shows(&output,crate::tr!("Offline")));
+            assert!(!shows(&output,"Earlier Git attempt"));
             assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
                 if t.galley.job.text == egui_phosphor::regular::CLOUD_SLASH
                     && t.fallback_color == MUTED)));

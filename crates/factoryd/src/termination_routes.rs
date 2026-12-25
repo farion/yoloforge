@@ -44,7 +44,7 @@ pub(super) async fn pending(
         );
     }
     drop(guard);
-    crate::runner_queue::receive(&app,runner,&headers,principal,wait,
+    crate::runner_queue::receive(&app,runner,&headers,principal,wait,"runtime",
         move |store|Ok((store.terminal_cleanup_commands(runner)?,None)),
         |commands:&Vec<RunnerCommand>|!commands.is_empty()).await
 }

@@ -56,6 +56,7 @@ fn runner_checkout_states_render_takeover_only_for_pending_local_work() {
         (wire::TargetPhase::Waiting, false, true, None, Status::IntegrationWaiting),
         (wire::TargetPhase::LocalChanges, true, false, None, Status::Offline),
         (wire::TargetPhase::Unavailable, false, true, Some("fatal: index.lock"), Status::Retrying),
+        (wire::TargetPhase::Unavailable, false, false, Some("fatal: offline old error"), Status::Offline),
     ] {
         let mut app = fixture();
         let project = app.settings.project.unwrap();
@@ -72,7 +73,7 @@ fn runner_checkout_states_render_takeover_only_for_pending_local_work() {
                 auto_submit_at_ms: (phase == wire::TargetPhase::LocalChanges)
                     .then(|| crate::overview::now_ms() + 300_000) },
         };
-        let available = checkout_takeover_available(&checkout);
+        let available = connected && checkout_takeover_available(&checkout);
         let reason = checkout_wait_reason(&checkout, connected, Some("head"));
         let view = wire::StatusView {
             boot_id: snapshot.boot_id, state: snapshot.project_sync.get(&project).cloned(),
@@ -85,11 +86,17 @@ fn runner_checkout_states_render_takeover_only_for_pending_local_work() {
         assert_eq!(row.status, expected, "{phase:?}, pending={pending}");
         let output = frame(&mut app, egui::vec2(1440.0,1200.0), vec![]);
         let (button, enabled) = app.backend.context().data(|d| d.get_temp::<(egui::Rect,bool)>(
-            egui::Id::new(("test-runner-checkout-integrate",runner)))).unwrap();
+            egui::Id::new(("test-runner-checkout-integrate",runner)))).unwrap_or((egui::Rect::NOTHING,false));
         assert_eq!(enabled, available);
         assert_eq!(button == egui::Rect::NOTHING, !available);
-        if let Some(reason) = reason { assert_detail_text(&output, reason); }
-        if let Some(error) = error { assert_detail_text(&output, error); }
+        if connected {
+            if let Some(reason) = reason { assert_detail_text(&output, reason); }
+            if let Some(error) = error { assert_detail_text(&output, error); }
+        } else {
+            if let Some(error)=error {assert!(!shows(&output,error));}
+            assert!(shows(&output,crate::tr!("Offline")));
+            assert_eq!(row.status.color(),MUTED);
+        }
         if phase == wire::TargetPhase::LocalChanges && connected && !pending {
             assert!(shows(&output,crate::tr!("Jetzt direkt übernehmen")));
             assert!(shows(&output, &local_countdown(crate::overview::now_ms()+300_000,crate::overview::now_ms())));
@@ -99,15 +106,19 @@ fn runner_checkout_states_render_takeover_only_for_pending_local_work() {
 }
 
 #[test]
-fn remote_runner_checkout_action_does_not_depend_on_a_local_runner_or_connection() {
+fn online_remote_runner_checkout_action_does_not_depend_on_a_local_runner() {
     for size in [egui::vec2(820.0,720.0),egui::vec2(1440.0,1000.0)] {
         let mut app=fixture();
         let project=app.settings.project.unwrap();
         let runner=RunnerId::new();
         let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
         snapshot.server_capabilities.push(wire::STATUS_CAPABILITY.into());
+        let mut remote=snapshot.runners[0].clone();
+        remote.id=runner;
+        remote.name="Remote Runner".into();
+        remote.connection=ConnectionState::Online;
         let view=wire::StatusView {boot_id:snapshot.boot_id,state:snapshot.project_sync.get(&project).cloned(),
-            runners:vec![],requires_input:false,comparison:None,runner_checkouts:vec![wire::RunnerCheckout {
+            runners:vec![remote],requires_input:false,comparison:None,runner_checkouts:vec![wire::RunnerCheckout {
                 project,runner,seen_ms:0,request:None,error:None,
                 report:wire::TargetReport {name:"Remote Runner".into(),path:"/runner/project".into(),commit:Some("b".repeat(40)),
                     phase:wire::TargetPhase::LocalChanges,auto_submit_at_ms:Some(crate::overview::now_ms()+300_000)},
@@ -148,7 +159,7 @@ fn remote_runner_checkout_action_does_not_depend_on_a_local_runner_or_connection
         app.settings.pending.retain(|write|write.id!=pending.id);
         receive_status(&mut app,project,old_read,Some(stale));
         let output=frame(&mut app,size,vec![]);
-        assert_detail_text(&output, crate::tr!("Übernahme eingereiht; startet nach Wiederverbindung des Runners."));
+        assert_detail_text(&output, crate::tr!("Übernahme eingereiht; wartet auf den Hintergrund-Sync des Runners."));
         assert!(!shows(&output, crate::tr!("Jetzt direkt übernehmen")));
         assert!(app.sync_status.view.as_ref().unwrap().runner_checkouts[0].request.is_some());
     }
@@ -771,4 +782,3 @@ fn reintegration_is_the_same_intent_state_in_list_and_overview_even_if_source_ru
     assert_eq!(crate::model::task_display_status(snapshot,&ticket),crate::tr!("Wartet auf Integration"));
     assert_eq!(crate::overview::intent_status_label(snapshot,&ticket),crate::tr!("Wartet auf Integration"));
 }
-

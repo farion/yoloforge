@@ -72,7 +72,7 @@ pub(super) struct StatisticsPaths {
 pub(super) async fn statistics_paths(State(app):State<App>,Path((runner,id)):Path<(RunnerId,CommandId)>,
     axum::Extension(principal):axum::Extension<Principal>,
     headers:HeaderMap,Query(query):Query<StatisticsPaths>)->Response {
-    crate::runner_queue::receive(&app,runner,&headers,principal,crate::runner_queue::Wait {wait_seconds:query.wait_seconds},move|store| {
+    crate::runner_queue::receive(&app,runner,&headers,principal,crate::runner_queue::Wait {wait_seconds:query.wait_seconds},"statistics",move|store| {
         Ok((store.native_statistics_paths(runner,id,query.ownership_epoch,&query.after,query.through)?,None))
     },|page:&factory_protocol::statistics::NativeStatisticsPaths|page.ready).await
 }

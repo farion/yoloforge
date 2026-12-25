@@ -151,11 +151,14 @@ pub(super) async fn status(State(app): State<App>, Path(project): Path<ProjectId
         let runner_checkouts=app.store.runner_checkouts(Some(project),None)?;
         let runners: Vec<_> = app.registry.blocking_read().entries.iter()
             .map(|(id, entry)| entry.view(*id, Some(&overview))).collect();
+        let online=runners.iter().filter(|runner|runner.connection==ConnectionState::Online)
+            .map(|runner|runner.id).collect::<std::collections::BTreeSet<_>>();
         let comparison = state.as_ref().filter(|state| query.compare && state.conflict.is_empty())
             .and_then(|state| state.head.as_deref())
-            .map(|head| app.store.sync_comparison(project, head, runners.iter()
+            .map(|head| app.store.sync_comparison(project, head, runners.iter().filter(|runner|online.contains(&runner.id))
                 .filter_map(|runner| runner.project_sync_status.get(&project)?.applied.as_deref())
-                .chain(runner_checkouts.iter().filter_map(|row|row.report.commit.as_deref()))));
+                .chain(runner_checkouts.iter().filter(|row|online.contains(&row.runner))
+                    .filter_map(|row|row.report.commit.as_deref()))));
         Ok(wire::StatusView { boot_id: app.boot_id, state, runners, runner_checkouts, requires_input, comparison })
     }).await
 }

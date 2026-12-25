@@ -31,7 +31,7 @@ internal class ProjectSync private constructor(
         CHECKOUT_WAITING("Warte auf Integration"), CHECKOUT_CHANGES("Lokale Änderungen vorhanden"),
         CHECKOUT_OFFLINE("Synchronisation wartet auf Runner-Verbindung");
 
-        fun runnerLabel() = if (this == OFFLINE) "Synchronisation wartet auf Runner-Verbindung" else label
+        fun runnerLabel() = if (this == OFFLINE || this == CHECKOUT_OFFLINE) "Offline" else label
         fun color(): Int = when (this) {
             CURRENT -> GREEN
             RUNNING -> BLUE
@@ -105,7 +105,11 @@ internal class ProjectSync private constructor(
         for (map in listOfNotNull(observed, blocked, repairs)) for (key in map.keys()) {
             val id = key.substringBefore('/')
             try { UUID.fromString(id) } catch (_: IllegalArgumentException) { continue }
-            known.putIfAbsent(id, Row(id, "Runner $id", Status.OFFLINE, "", false, repairs?.has(id) == true, false, null))
+            val last = observed?.optString("$id/cache").orEmpty().ifEmpty {
+                observed?.keys()?.asSequence()?.firstOrNull { it.startsWith("$id/") }
+                    ?.let { observed.optString(it) }.orEmpty()
+            }
+            known.putIfAbsent(id, Row(id, "Runner $id", Status.OFFLINE, last, false, repairs?.has(id) == true, false, null))
         }
         rows = Collections.unmodifiableList(known.values.sortedWith(compareBy<Row> { it.name }.thenBy { it.id }))
         summary = summarize(online)
@@ -194,7 +198,7 @@ internal class ProjectSync private constructor(
     }
 
     fun repairInProgress() = rows.any { it.pending && it.status in listOf(Status.RUNNING, Status.QUEUED) }
-    fun targets(): MutableList<Row> = rows.filter { it.status != Status.CURRENT && !it.pending && it.supported }.toMutableList()
+    fun targets(): MutableList<Row> = rows.filter { it.connected && it.status != Status.CURRENT && !it.pending && it.supported }.toMutableList()
     fun revision() = state?.optLong("revision", -1) ?: -1L
 
     companion object {

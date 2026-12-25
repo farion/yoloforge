@@ -172,7 +172,7 @@ class ProjectSyncTest {
     @Test
     fun offlineRunnerNamesConnectionWaitAndUsesNeutralColor() {
         assertEquals(
-            "Synchronisation wartet auf Runner-Verbindung",
+            "Offline",
             ProjectSync.Status.OFFLINE.runnerLabel()
         )
         assertEquals(FactoryStyle.MUTED.toLong(), ProjectSync.Status.OFFLINE.color().toLong())
@@ -548,4 +548,3 @@ class ProjectSyncTest {
         )
     }
 }
-

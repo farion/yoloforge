@@ -34,7 +34,7 @@ async fn stateless_queue_sse_preserves_registration_and_authorization_failures()
     let source=include_str!("../../../src/runner_queue.rs");
     assert!(source.contains("!identity.active(&store)"));
     assert!(source.contains("work_routes::runner_access(app,runner,headers)"));
-    assert!(source.contains("receive_scheduled("),"Stored retry deadlines remain authoritative");
+    assert!(source.contains("receive_scheduled_with_events("),"Stored retry deadlines remain authoritative");
 }
 
 #[test]

@@ -169,11 +169,13 @@ fn activity(db: &Connection,states: &mut BTreeMap<ProjectId,wire::State>) -> Res
             bool_or(t.phase='unavailable'),bool_or(t.phase='local_changes')
             FROM (SELECT project_id,commit_oid,phase FROM project_local_targets
                 WHERE seen_ms >= $2 OR desktop_id=ANY($3::text[])
-                UNION ALL SELECT project_id,commit_oid,phase FROM project_runner_checkouts) t
+                UNION ALL SELECT t.project_id,t.commit_oid,t.phase FROM project_runner_checkouts t
+                    JOIN automatic_runner_contacts r ON r.runner_id=t.runner_id
+                    WHERE r.presence_online IS TRUE AND r.seen_ms >= $4) t
             JOIN project_sync s ON s.project_id=t.project_id
             WHERE t.project_id=ANY($1::text[]) GROUP BY t.project_id")?;
         for row in statement.query_map(params![keys,now.saturating_sub(wire::LOCAL_TARGET_FRESHNESS_MS),
-            db.connected_sync_desktops()],|r|Ok((r.get::<_,String>(0)?,
+            db.connected_sync_desktops(),now.saturating_sub(factory_core::RUNNER_LEASE_MS)],|r|Ok((r.get::<_,String>(0)?,
             wire::LocalTargetActivity {waiting:r.get(1)?,working:r.get(2)?,blocked:r.get(3)?,local_changes:r.get(4)?})))? {
             let (id,activity)=row?;selected(states,&id)?.local_targets=activity;
         }

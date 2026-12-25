@@ -8,8 +8,8 @@ internal fun runnerCheckoutTile(base: SyncTile?, checkout: JSONObject, connected
     val error = IntentFlow.field(checkout, "error")
     val pending = IntentFlow.field(checkout, "request").isNotEmpty()
     val status = when {
-        error.isNotEmpty() || base?.status == ProjectSync.Status.RETRYING -> ProjectSync.Status.RETRYING
         !connected -> ProjectSync.Status.CHECKOUT_OFFLINE
+        error.isNotEmpty() || base?.status == ProjectSync.Status.RETRYING -> ProjectSync.Status.RETRYING
         base?.status == ProjectSync.Status.RUNNING -> ProjectSync.Status.RUNNING
         IntentFlow.field(checkout, "phase") == "syncing" -> ProjectSync.Status.RUNNING
         base?.status == ProjectSync.Status.QUEUED -> ProjectSync.Status.QUEUED
@@ -29,11 +29,13 @@ internal fun runnerCheckoutTile(base: SyncTile?, checkout: JSONObject, connected
     }
     return SyncTile(base?.title ?: checkout.optString("name", "Runner"),
         listOfNotNull(base?.subtitle, IntentFlow.field(checkout, "path")).joinToString(" · "),
-        status, IntentFlow.field(checkout, "commit"), distance, status.runnerLabel(),
-        messages = (base?.messages.orEmpty() + if (error.isNotEmpty()) listOf(error) else emptyList()) +
-            listOfNotNull(waitReason),
+        status, IntentFlow.field(checkout, "commit").ifEmpty { base?.commit.orEmpty() },
+        if (connected) distance else "", status.runnerLabel(),
+        messages = if (!connected) emptyList() else
+            (base?.messages.orEmpty() + if (error.isNotEmpty()) listOf(error) else emptyList()) + listOfNotNull(waitReason),
         messageColor = if (error.isNotEmpty()) FactoryStyle.RED else base?.messageColor ?: FactoryStyle.MUTED,
-        open = base?.open, action = base?.action, secondaryAction = if (runnerCheckoutTakeoverAvailable(checkout)) integrate else null,
+        open = base?.open, action = if (connected) base?.action else null,
+        secondaryAction = if (connected && runnerCheckoutTakeoverAvailable(checkout)) integrate else null,
         autoSubmitAtMs = if (!connected || pending || IntentFlow.field(checkout, "phase") != "local_changes"
             || checkout.isNull("auto_submit_at_ms")) null else checkout.optLong("auto_submit_at_ms"))
 }

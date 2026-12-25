@@ -37,6 +37,18 @@ pub(super) fn start(url:String,schema:String,setup:String,
                     while !stopping.load(Ordering::Acquire) {
                         match notifications.timeout_iter(Duration::from_secs(1)).next() {
                             Ok(Some(notification))=>{
+                                if notification.channel()=="factory_events" && notification.payload()==format!("{schema}:auth") {
+                                    wakeups.auth.invalidate();
+                                    wakeups.background("auth").notify_waiters();
+                                    wakeups.events.notify_waiters();
+                                    continue;
+                                }
+                                if let Some(kind)=notification.payload().strip_prefix(&format!("{schema}:queue:")) {
+                                    if notification.channel()=="factory_events" {
+                                        wakeups.background(&format!("queue:{kind}")).notify_waiters();
+                                    }
+                                    continue;
+                                }
                                 if let Some(runner)=notification.payload().strip_prefix(&format!("{schema}:interrupt:"))
                                     .and_then(|id|id.parse().ok()) {
                                     if notification.channel()=="factory_events" {wakeups.interrupts.wake(runner);}
@@ -47,7 +59,6 @@ pub(super) fn start(url:String,schema:String,setup:String,
                                     continue;
                                 }
                                 if notification.channel()=="factory_events" && notification.payload()==schema {
-                                    wakeups.auth.invalidate();
                                     wakeups.events.notify_waiters();
                                     continue;
                                 }

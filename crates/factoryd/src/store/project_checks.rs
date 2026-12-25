@@ -339,9 +339,11 @@ impl Store {
                 project:r.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?,
                 commit:r.get(2)?,branch:r.get(3)?})).optional()?;
         if let Some(job)=&row {
-            db.execute("UPDATE project_validation_runs SET state='running',runner_id=$1,registration=$2,
-                 lease_until=$3,queued_ms=COALESCE(queued_ms,started_ms),started_ms=$4 WHERE id=$5",
-                params![runner.to_string(),registration.to_string(),crate::unix_ms()+LEASE,crate::unix_ms(),job.id.to_string()])?;
+            let integration:u64=db.query_row("UPDATE project_validation_runs SET state='running',runner_id=$1,registration=$2,
+                 lease_until=$3,queued_ms=COALESCE(queued_ms,started_ms),started_ms=$4 WHERE id=$5 RETURNING integration",
+                params![runner.to_string(),registration.to_string(),crate::unix_ms()+LEASE,crate::unix_ms(),job.id.to_string()],|r|r.get(0))?;
+            super::intent_state::integration_transition(&db,job.project,integration)?;
+            super::sync_targets::changed(&db,job.project)?;
         }
         db.commit()?;
         Ok(row)
@@ -357,7 +359,7 @@ impl Store {
             return self.renew_project_check(runner,registration,id,input.offset);
         }
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
-        let db=connection.transaction()?;
+        let db=if state=="running" {connection.observation_transaction()?} else {connection.transaction()?};
         // A terminal acknowledgement can be lost. Recognize an identical
         // replay without changing the result or executing the script again.
         if state!="running" {
@@ -388,10 +390,12 @@ impl Store {
             params![state,log,input.exit_code,(state!="running").then(crate::unix_ms),crate::unix_ms()+LEASE,id.to_string()])?;
         if state=="interrupted" {queue(&db,integration,&commit)?;}
         let project:ProjectId=project.parse().map_err(|_|StoreError::Internal)?;
-        super::intent_state::integration_transition(&db,project,integration)?;
-        super::sync_targets::changed(&db,project)?;
+        if state!="running" {
+            super::intent_state::integration_transition(&db,project,integration)?;
+            super::sync_targets::changed(&db,project)?;
+        }
         db.commit()?;
-        self.wake_scheduler();
+        if state!="running" {self.wake_scheduler();}
         Ok(true)
     }
 

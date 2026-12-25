@@ -40,6 +40,20 @@ async fn pipe<R:AsyncRead+Unpin>(mut reader:R,sender:mpsc::Sender<Vec<u8>>) {
     }
 }
 
+async fn output_batch(receiver:&mut mpsc::Receiver<Vec<u8>>,first:Vec<u8>)->String {
+    let mut log=String::from_utf8_lossy(&first).into_owned();
+    let deadline=tokio::time::Instant::now()+Duration::from_millis(250);
+    // Each pipe read is at most 8 KiB. Leave room for UTF-8 lossy expansion
+    // while staying below the existing 64 KiB update limit.
+    while log.len()<32*1024 {
+        match tokio::time::timeout_at(deadline,receiver.recv()).await {
+            Ok(Some(bytes))=>log.push_str(&String::from_utf8_lossy(&bytes)),
+            _=>break,
+        }
+    }
+    log
+}
+
 async fn report(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,id:RequestId,
     update:&wire::Update) -> Result<()> {
     // Same offset and bytes are safe to retry after an acknowledgement is lost.
@@ -171,7 +185,7 @@ async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire:
                 },
                 bytes=receiver.recv()=>match bytes {Some(bytes)=>bytes,None=>break},
             };
-            let log=String::from_utf8_lossy(&bytes).into_owned();
+            let log=output_batch(&mut receiver,bytes).await;
             report(client,runner,reg,job.id,&wire::Update {offset:offset.load(Ordering::SeqCst),
                 log:log.clone(),..Default::default()}).await?;
             offset.fetch_add(log.len() as u64,Ordering::SeqCst);

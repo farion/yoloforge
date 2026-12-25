@@ -1,4 +1,31 @@
 use super::*;
+
+#[tokio::test]
+async fn validation_output_batches_preserve_all_text_without_one_request_per_line() {
+    let (sender,mut receiver)=mpsc::channel(128);
+    let expected=(0..100).map(|i|format!("Zeile {i}: äöü\n")).collect::<Vec<_>>();
+    for line in &expected {sender.send(line.as_bytes().to_vec()).await.unwrap();}
+    drop(sender);
+    let first=receiver.recv().await.unwrap();
+    assert_eq!(output_batch(&mut receiver,first).await,expected.concat());
+    assert!(receiver.recv().await.is_none());
+}
+
+#[tokio::test]
+async fn validation_output_batches_stay_within_the_existing_wire_limit() {
+    let (sender,mut receiver)=mpsc::channel(16);
+    let raw=vec![0xff;8192];
+    for _ in 0..8 {sender.send(raw.clone()).await.unwrap();}
+    drop(sender);
+    let mut output=String::new();
+    while let Some(first)=receiver.recv().await {
+        let batch=output_batch(&mut receiver,first).await;
+        assert!(batch.len()<=64*1024);
+        output.push_str(&batch);
+    }
+    assert_eq!(output,String::from_utf8_lossy(&raw).repeat(8));
+}
+
 #[tokio::test]
 async fn validation_bash_uses_relative_script_and_preserves_failures() {
     let directory=tempfile::tempdir().unwrap();

@@ -14,10 +14,10 @@ pub(crate) fn streaming(headers:&HeaderMap,seconds:u8)->bool {
 }
 
 pub(crate) async fn receive<T,F>(
-    app:&App,runner:RunnerId,headers:&HeaderMap,principal:Principal,wait:Wait,
+    app:&App,runner:RunnerId,headers:&HeaderMap,principal:Principal,wait:Wait,kind:&'static str,
     read:F,ready:impl Fn(&T)->bool+Send+Sync+'static,
 )->Response
-where T:serde::Serialize+Send+'static,
+where T:serde::Serialize+Clone+Send+'static,
     F:Fn(store::Store)->std::result::Result<(T,Option<u64>),store::StoreError>+Clone+Send+Sync+'static,
 {
     let streaming=streaming(headers,wait.wait_seconds);
@@ -27,10 +27,10 @@ where T:serde::Serialize+Send+'static,
     let (app,headers)=(app.clone(),headers.clone());
     if streaming {
         return stream(async move {
-            receive_value(&app,runner,&headers,Some(principal),3600,read,ready).await
+            receive_value(&app,runner,&headers,Some(principal),3600,kind,read,ready).await
         });
     }
-    let result=receive_value(&app,runner,&headers,None,u64::from(wait.wait_seconds.min(20)),read,ready).await;
+    let result=receive_value(&app,runner,&headers,None,u64::from(wait.wait_seconds.min(20)),kind,read,ready).await;
     match result {
         Ok(value)=>([("x-factory-queue-wakeup","1")],Json(value)).into_response(),
         Err(response)=>response,
@@ -38,18 +38,22 @@ where T:serde::Serialize+Send+'static,
 }
 
 async fn receive_value<T,F>(
-    app:&App,runner:RunnerId,headers:&HeaderMap,principal:Option<Principal>,seconds:u64,
+    app:&App,runner:RunnerId,headers:&HeaderMap,principal:Option<Principal>,seconds:u64,kind:&str,
     read:F,ready:impl Fn(&T)->bool+Send+Sync,
 )->Result<T,Response>
-where T:Send+'static,
+where T:Clone+Send+'static,
     F:Fn(store::Store)->std::result::Result<(T,Option<u64>),store::StoreError>+Clone+Send+Sync+'static,
 {
     let deadline=tokio::time::Instant::now()
         +std::time::Duration::from_secs(seconds);
-    crate::work_wakeup::receive_scheduled(
-        app.store.events_changed(),deadline,|| {
+    let channel=app.store.0.work_wakeups.background(&format!("queue:{kind}"));
+    let access=app.store.0.work_wakeups.background("auth");
+    let cached=std::sync::Arc::new(std::sync::Mutex::new(None::<(T,Option<u64>)>));
+    crate::work_wakeup::receive_scheduled_with_events(
+        &channel,Some(&access),deadline,|cause| {
             let read=read.clone();
             let identity=principal.clone();
+            let cached=cached.clone();
             async move {
                 if app.stopping.load(std::sync::atomic::Ordering::Acquire) {
                     return Err(error(StatusCode::SERVICE_UNAVAILABLE,ErrorCode::Internal,"Server stopping"));
@@ -61,7 +65,12 @@ where T:Send+'static,
                     if identity.is_some_and(|identity|!identity.active(&store)) {
                         return Err(store::StoreError::Forbidden("Runner credential revoked"));
                     }
-                    read(store)
+                    if cause==crate::work_wakeup::ReadCause::Access {
+                        if let Some(value)=cached.lock().unwrap().as_ref() {return Ok(value.clone());}
+                    }
+                    let value=read(store)?;
+                    *cached.lock().unwrap()=Some(value.clone());
+                    Ok(value)
                 }).await {
                     Ok(Ok((value,due)))=>Ok((value,due.map(|due|tokio::time::Instant::now()
                         +std::time::Duration::from_millis(due.saturating_sub(crate::unix_ms()))))),

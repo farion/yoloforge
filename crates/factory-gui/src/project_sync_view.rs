@@ -159,7 +159,7 @@ enum Status { NeedsInput, Retrying, CheckFailed, IntegrationWaiting, LocalChange
 
 impl Status {
     fn runner_label(self) -> &'static str {
-        if self == Self::Offline { crate::tr!("Synchronisation wartet auf Runner-Verbindung") }
+        if self == Self::Offline { crate::tr!("Offline") }
         else { self.label() }
     }
 
@@ -250,7 +250,10 @@ fn rows(app: &App, project: ProjectId) -> Vec<Row> {
             if app.runner_removed(id) { continue; }
             result.entry(id).or_insert_with(|| Row {
                 id, name: format!("Runner {id}"), ip: None, status: Status::Offline,
-                applied: None, error: state.blocked.get(raw).cloned(),
+                applied: state.observed.get(&format!("{raw}/cache")).cloned()
+                    .or_else(||state.observed.iter().find(|(source,_)|source.starts_with(&format!("{raw}/")))
+                        .map(|(_,oid)|oid.clone())),
+                error: state.blocked.get(raw).cloned(),
                 supported: true, pending: state.repairs.contains_key(raw), connected: false,
             });
         }
@@ -278,9 +281,9 @@ fn repair_path(project: ProjectId) -> String {
 }
 
 fn runner_status(row: &Row, checkout: Option<&wire::RunnerCheckout>) -> Status {
+    if !row.connected { return Status::Offline; }
     let Some(checkout) = checkout else { return row.status; };
     if row.error.is_some() || checkout.error.is_some() { return Status::Retrying; }
-    if !row.connected { return Status::Offline; }
     // Neither receipt may hide active work or an outstanding repair.
     if row.status == Status::Syncing || checkout.report.phase == wire::TargetPhase::Syncing {
         return Status::Syncing;
@@ -575,10 +578,10 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
     let common_blocker = design::offline(app.online)
         .or((!server_supports(snapshot, wire::REPAIR_CAPABILITY)).then_some(crate::tr!("Server für sichere Sync-Reparaturen aktualisieren.")))
         .or((state.head.is_none() && state.conflict.is_empty()).then_some(crate::tr!("Noch kein gespeicherter Projektstand vorhanden.")));
-    let targets: Vec<_> = rows.iter().filter(|r| r.status != Status::Current && !r.pending && r.supported).map(|r| r.id).collect();
+    let targets: Vec<_> = rows.iter().filter(|r| r.connected && r.status != Status::Current && !r.pending && r.supported).map(|r| r.id).collect();
     let all_blocker = common_blocker
         .or((!state.conflict.is_empty()).then_some(crate::tr!("Zuerst einen Projektstand auswählen.")))
-        .or(rows.iter().any(|r| r.status != Status::Current && !r.supported)
+        .or(rows.iter().any(|r| r.connected && r.status != Status::Current && !r.supported)
             .then_some(crate::tr!("Runner für sichere Sync-Reparaturen aktualisieren.")))
         .or((!rows.is_empty() && rows.iter().all(|r| r.status == Status::Current))
             .then_some(crate::tr!("Alle Runner sind bereits synchron.")))
@@ -638,18 +641,18 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
             let address = ip.as_deref().unwrap_or(crate::tr!("IP nicht gemeldet"));
             let subtitle = checkout.map_or_else(|| address.to_owned(),
                 |checkout| format!("{address} · {}", checkout.report.path));
-            let submitting = checkout_write(app, project, row.id).map(|write|
+            let submitting = checkout_write(app, project, row.id).filter(|_|row.connected).map(|write|
                 (checkout_write_reason(app, write), app.in_flight.contains(&write.id)));
             let status = if submitting.is_some() { Status::Syncing } else { runner_status(&row, checkout) };
-            let commit = checkout.map_or(row.applied.as_deref(), |checkout| checkout.report.commit.as_deref());
-            let distance = distance_label(state, commit, comparison.as_ref());
+            let commit = checkout.and_then(|checkout|checkout.report.commit.as_deref()).or(row.applied.as_deref());
+            let distance = if row.connected {distance_label(state, commit, comparison.as_ref())} else {String::new()};
             let response = ui.push_id(row.id, |ui| design::sync_status_tile(ui, design::SyncTile {
                 title: &row.name, subtitle: Some(&subtitle), status: submitting.map_or(status.runner_label(), |(reason, _)| reason),
                 icon: if submitting.is_some_and(|(_, working)| !working) { egui_phosphor::regular::CLOCK } else { status.icon() },
                 color: status.color(), working: submitting.map_or(status == Status::Syncing, |(_, working)| working), clickable: true,
                 commit, distance: Some(&distance),
             }, |ui| {
-                if let Some(checkout) = checkout {
+                if let Some(checkout) = checkout.filter(|_|row.connected) {
                     if let Some(error) = &checkout.error {
                         ui.label(RichText::new(error).size(design::LIST_CARD_DETAIL_SIZE).color(RED));
                     }
@@ -684,6 +687,7 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
                 if row.status == Status::Offline {
                     ui.label(RichText::new(row.status.runner_label()).size(design::LIST_CARD_DETAIL_SIZE).color(MUTED));
                 }
+                if row.connected {
                 if let Some(error) = &row.error { ui.label(RichText::new(error).size(design::LIST_CARD_DETAIL_SIZE)); }
                 if row.pending && row.status != Status::Syncing {
                     ui.label(RichText::new(if !row.connected {
@@ -704,6 +708,7 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-sync-repair-runner", row.id)),
                         button.as_ref().map_or((egui::Rect::NOTHING,false), |link| (link.rect,link.enabled()))));
                     if button.is_some_and(|link| link.clicked()) { request(app, project, state.revision, vec![row.id], None); }
+                }
                 }
             })).inner;
             if response.clicked() {

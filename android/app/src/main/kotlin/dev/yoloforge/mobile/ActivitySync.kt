@@ -118,7 +118,7 @@ internal fun MainActivity.renderProjectSync() {
     val sync = projectSyncStatus(project)
     val common = syncBlocker(sync)
     val targets = sync.targets()
-    val allBlocker = common ?: if (sync.rows.any { it.status() != ProjectSync.Status.CURRENT && !it.supported() })
+    val allBlocker = common ?: if (sync.rows.any { it.connected() && it.status() != ProjectSync.Status.CURRENT && !it.supported() })
         "Nicht alle betroffenen Runner unterstützen sichere Sync-Reparaturen. Bitte aktualisiere die betroffenen Runner."
         else if (targets.isEmpty() && !sync.conflict) "Keine weiteren Syncprobleme behebbar." else null
     val factory = SyncTile("Projektstand", "", sync.factoryStatus(online), sync.head, "Referenzstand",
@@ -137,15 +137,14 @@ internal fun MainActivity.renderProjectSync() {
     }
     val runners = sync.rows.associate { row ->
         val messages = mutableListOf<String>()
-        if (row.pending() && !row.connected()) messages.add("Reparatur gespeichert. Sie startet nach Wiederverbindung des Runners.")
         val error = IntentFlow.field(IntentFlow.child(sync.state, "blocked"), row.id())
-        if (error.isNotEmpty()) messages.add(error)
-        else if (row.status() == ProjectSync.Status.RETRYING) messages.add("Der Sync wird automatisch wiederholt. Details stehen im Log.")
+        if (row.connected() && error.isNotEmpty()) messages.add(error)
+        else if (row.connected() && row.status() == ProjectSync.Status.RETRYING) messages.add("Der Sync wird automatisch wiederholt. Details stehen im Log.")
         val repairBlocker = common ?: if (!row.supported())
             "Dieser Runner unterstützt keine bestätigte Sync-Reparatur. Bitte aktualisiere diesen Runner."
             else if (row.pending()) "Für diesen Runner ist bereits eine Reparatur eingereiht." else null
         row.id() to SyncTile(row.name(), IntentFlow.field(row.runner(), "ip").ifEmpty { "IP nicht gemeldet" },
-            row.status(), row.applied(), sync.distance(row.applied(), sync.comparison).orEmpty(), row.status().runnerLabel(),
+            row.status(), row.applied(), if (row.connected()) sync.distance(row.applied(), sync.comparison) else "", row.status().runnerLabel(),
             messages, open = {
                 val runner = row.runner() ?: JSONObject().put("name", row.name()).put("connection", "unreachable")
                 openInfrastructureNode(Infrastructure.runner(runner, online, System.currentTimeMillis()), Runnable { projectSync() })
