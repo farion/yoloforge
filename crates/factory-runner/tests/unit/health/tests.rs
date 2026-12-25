@@ -2,6 +2,23 @@ use super::*;
 use anyhow::Context;
 
 #[test]
+fn all_blocked_statistics_sources_are_reported_and_only_recovered_sources_clear() {
+    let health=Health::default();
+    health.record("OpenCode service",&Err::<(),_>(anyhow::anyhow!("Runtime unavailable")));
+    health.statistics_imports(&[
+        ("ses_one".into(),"External path rejected".into()),
+        ("ses_two".into(),"Legacy final page changed".into()),
+    ]);
+    assert_eq!(health.issues().len(),3);
+    health.statistics_imports(&[("ses_two".into(),"Legacy final page changed".into())]);
+    assert_eq!(health.issues().len(),2);
+    assert!(!health.issues().iter().any(|issue|issue.operation.ends_with("ses_one")));
+    assert!(health.issues().iter().any(|issue|issue.operation.ends_with("ses_two")));
+    health.statistics_imports(&[]);
+    assert_eq!(health.issues()[0].operation,"OpenCode service");
+}
+
+#[test]
 fn runner_problems_are_logged_once_per_change_and_remain_in_diagnostics() {
     const CHILD:&str="YOLOFORGE_TEST_HEALTH_LOG_CHILD";
     if std::env::var_os(CHILD).is_some() {

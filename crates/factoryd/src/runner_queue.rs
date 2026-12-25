@@ -21,6 +21,9 @@ where T:serde::Serialize+Send+'static,
     F:Fn(store::Store)->std::result::Result<(T,Option<u64>),store::StoreError>+Clone+Send+Sync+'static,
 {
     let streaming=streaming(headers,wait.wait_seconds);
+    // A successful HTTP/SSE opening is also a receive-health observation.
+    // Reject obsolete registrations before returning streaming headers.
+    if let Err(response)=work_routes::runner_access(app,runner,headers).await {return *response;}
     let (app,headers)=(app.clone(),headers.clone());
     if streaming {
         return stream(async move {
