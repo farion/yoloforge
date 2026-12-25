@@ -2,7 +2,7 @@
 use crate::{Args,archive,health::Health,journal::Journal,statistics_source};
 use factory_protocol::client::FactoryClient;
 use factory_core::RegistrationId;
-use std::{collections::BTreeMap,path::PathBuf,sync::Arc,time::Duration};
+use std::{collections::{BTreeMap,BTreeSet},path::PathBuf,sync::Arc,time::Duration};
 use tokio::{sync::{Notify,oneshot},time::Instant};
 
 const RETRY:Duration=Duration::from_secs(30);
@@ -40,7 +40,7 @@ async fn run(client:&FactoryClient,journal:&Journal,args:&Args,
     let mut version=None;
     let mut due=Some(Instant::now());
     let mut factory=client.command_changes(args.id,registration);
-    let mut sources_failed=false;
+    let mut source_retry=None;
     let mut source_version=journal.statistics_source_version()?;
     loop {
         let local=changed.notified();
@@ -53,17 +53,19 @@ async fn run(client:&FactoryClient,journal:&Journal,args:&Args,
         let factory_changed=factory.has_changed().unwrap_or(false);
         if factory_changed {factory.borrow_and_update();}
         let mut native_changed=false;
+        let mut native_sessions=BTreeSet::new();
         for source in sources_state.values_mut() {
             let revision=source.output.revision();
             native_changed|=revision!=source.revision;
+            if revision!=source.revision {native_sessions.extend(source.output.take_activity_sessions());}
             source.revision=revision;
         }
-        if journal_changed || native_changed || factory_changed {
-            journal.wake_statistics_sources()?;
-        }
-        if journal_changed || sources_failed && due.is_some_and(|due|due<=Instant::now()) {
+        journal.wake_statistics_sources(&native_sessions)?;
+        if factory_changed {journal.wake_statistics_finalizations()?;}
+        if journal_changed || source_retry.is_some_and(|due|due<=Instant::now()) {
                 let result=sources(journal,args,&activity,&mut sources_state);
-                sources_failed=result.is_err();
+                let sources_failed=result.is_err();
+                source_retry=sources_failed.then(||Instant::now()+RETRY);
                 health.deferred("Historical import event sources",result)?;
         }
         if journal_changed || native_changed || factory_changed || due.is_some_and(|due|due<=Instant::now()) {
@@ -71,8 +73,10 @@ async fn run(client:&FactoryClient,journal:&Journal,args:&Args,
             // saving an import cursor must not feed back into another pass.
             version=Some(current);
             let statistics=statistics_source::step(client,journal,args,registration).await;
-            let stats_failed=statistics.is_err();
             if let Err(error)=&statistics {eprintln!("Statistics source import deferred: {error:#}");}
+            if statistics.as_ref().err().is_some_and(|error|error.downcast_ref::<rusqlite::Error>().is_some()) {
+                return statistics;
+            }
             let archive=archive::backfill(client,journal,args,registration).await;
             let busy=matches!(&archive,Ok(crate::maintenance_queues::Step::Busy));
             let archive_progress=matches!(&archive,Ok(crate::maintenance_queues::Step::Completed));
@@ -81,18 +85,17 @@ async fn run(client:&FactoryClient,journal:&Journal,args:&Args,
             let discovered=journal.statistics_source_version()?;
             if discovered!=source_version || archive_progress {
                 let result=sources(journal,args,&activity,&mut sources_state);
-                sources_failed=result.is_err();
+                let sources_failed=result.is_err();
+                source_retry=sources_failed.then(||Instant::now()+RETRY);
                 health.deferred("Historical import event sources",result)?;
                 source_version=discovered;
             }
             let stats_due=deadline(journal.statistics_deadline()?);
             let archive_due=deadline(journal.archive_backfill_deadline()?);
-            let archive_due=if busy {archive_due.map(|due|due.max(Instant::now()+Duration::from_secs(3)))}
+            let archive_due=if archive_failed {Some(archive_due.unwrap_or_else(Instant::now).max(Instant::now()+RETRY))}
+                else if busy {archive_due.map(|due|due.max(Instant::now()+Duration::from_secs(3)))}
                 else {archive_due};
-            due=stats_due.into_iter().chain(archive_due).min();
-            if stats_failed || archive_failed || sources_failed {
-                due=Some(due.unwrap_or_else(||Instant::now()+RETRY).max(Instant::now()+RETRY));
-            }
+            due=stats_due.into_iter().chain(archive_due).chain(source_retry).min();
             tokio::task::yield_now().await;
             continue;
         }

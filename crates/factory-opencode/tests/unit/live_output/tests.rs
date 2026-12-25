@@ -26,12 +26,30 @@ async fn service_activity_reads_only_the_existing_feed_without_discovering_sessi
     let server=tokio::spawn(async move {axum::serve(listener,router).await.unwrap()});
     let state=Mutex::new(Fragments::default());
     state.lock().unwrap().family.insert("some-session".into());
+    state.lock().unwrap().activity_dirty=Some(Default::default());
     let mut ready=None;
     let request=reqwest::Client::new().get(format!("{endpoint}/api/event"));
     let native=OpenCodeClient::from_credentials(endpoint,"test-password".into()).unwrap();
     read_feed(request,"",&state,&mut ready,Some(&native)).await.unwrap();
     assert_eq!(state.lock().unwrap().changes.published.load(Ordering::Acquire),2);
+    assert_eq!(state.lock().unwrap().activity_dirty.as_ref().unwrap(),
+        &std::collections::BTreeSet::from(["some-session".to_owned()]));
     server.abort();
+}
+
+#[test]
+fn activity_marks_only_changed_sessions_and_the_parent_of_a_new_child() {
+    let mut state=Fragments {family:std::collections::BTreeSet::from(["root".into(),"other".into()]),
+        activity_dirty:Some(Default::default()),..Fragments::default()};
+    state.apply("",&json!({"type":"session.status","data":{"sessionID":"root"}}));
+    assert_eq!(state.activity_dirty.take().unwrap(),std::collections::BTreeSet::from(["root".into()]));
+    state.activity_dirty=Some(Default::default());
+    state.apply("",&json!({"type":"session.created","data":{"sessionID":"child","parentID":"root"}}));
+    assert_eq!(state.activity_dirty.take().unwrap(),
+        std::collections::BTreeSet::from(["root".into(),"child".into()]));
+    state.activity_dirty=Some(Default::default());
+    state.apply("",&json!({"type":"session.status","data":{"sessionID":"unrelated"}}));
+    assert!(state.activity_dirty.unwrap().is_empty());
 }
 
 #[test]

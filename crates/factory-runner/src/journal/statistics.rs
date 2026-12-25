@@ -121,6 +121,18 @@ pub(super) fn enqueue(tx:&rusqlite::Transaction<'_>,record:&Record)->Result<()> 
     Ok(())
 }
 
+pub(super) fn boundary_changed(tx:&rusqlite::Transaction<'_>,record:&Record)->Result<()> {
+    tx.execute("UPDATE statistics_sessions SET next_read_ms='00000000000000000000'
+        WHERE command_id=?1 AND next_read_ms=?2 AND final_done=0
+        AND EXISTS(SELECT 1 FROM commands c LEFT JOIN archive_cursors a ON a.command_id=c.id
+            WHERE c.id=?1 AND (c.publication_unix_ms IS NOT ?3 OR c.reported<>?4
+                OR COALESCE(a.finished,0)<>?5))",
+        params![record.command.id.to_string(),unsigned(PARKED),
+            record.publication_notice.as_ref().map(|notice|unsigned(notice.unix_ms)),
+            record.reported,record.archive.finished])?;
+    Ok(())
+}
+
 impl Journal {
     pub(crate) fn resume_statistics_registration(&self,registration:RegistrationId)->Result<()> {
         self.write(|tx| {
@@ -130,10 +142,27 @@ impl Journal {
             Ok(())
         })
     }
-    pub(crate) fn wake_statistics_sources(&self)->Result<()> {
+    pub(crate) fn wake_statistics_sources(&self,sessions:&std::collections::BTreeSet<String>)->Result<()> {
+        if sessions.is_empty() {return Ok(());}
+        self.write(|tx| {
+            let sessions:Vec<_>=sessions.iter().collect();
+            for page in sessions.chunks(256) {
+                let placeholders=std::iter::repeat_n("?",page.len()).collect::<Vec<_>>().join(",");
+                let sql=format!("UPDATE statistics_sessions SET next_read_ms='00000000000000000000'
+                    WHERE next_read_ms=? AND session_id IN ({placeholders})");
+                let params=std::iter::once(unsigned(PARKED)).chain(page.iter().map(|session|(*session).clone()));
+                tx.execute(&sql,rusqlite::params_from_iter(params))?;
+            }
+            Ok(())
+        })
+    }
+    pub(crate) fn wake_statistics_finalizations(&self)->Result<()> {
         self.write(|tx| {
             tx.execute("UPDATE statistics_sessions SET next_read_ms='00000000000000000000'
-                WHERE next_read_ms=?1",[unsigned(PARKED)])?;
+                WHERE next_read_ms=?1 AND final_done=0 AND parent_session_id IS NULL
+                AND EXISTS(SELECT 1 FROM commands c JOIN archive_cursors a ON a.command_id=c.id
+                    WHERE c.id=statistics_sessions.command_id AND c.reported=1 AND a.finished=1
+                        AND c.publication_unix_ms IS NOT NULL)",[unsigned(PARKED)])?;
             Ok(())
         })
     }
@@ -236,6 +265,11 @@ impl Journal {
             tx.execute("UPDATE statistics_sessions SET after_sequence=MAX(after_sequence,?2),next_read_ms=?3,
                 children_cursor=?4,caught_up_ms=MAX(caught_up_ms,?5) WHERE session_id=?1",
                 params![session.id,unsigned(after),unsigned(next),cursor,unsigned(caught_up)])?;
+            if session.parent.is_some() && caught_up>0 {
+                tx.execute("UPDATE statistics_sessions SET next_read_ms='00000000000000000000'
+                    WHERE command_id=?1 AND parent_session_id IS NULL AND final_done=0 AND next_read_ms=?2",
+                    params![record.command.id.to_string(),unsigned(PARKED)])?;
+            }
             Ok(())
         })
     }

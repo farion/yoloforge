@@ -52,12 +52,28 @@ fn caught_up_statistics_park_until_an_input_changes_without_retiring_their_curso
     journal.statistics_progress(&session,&record,7,crate::journal::statistics::PARKED,&[],None,1).unwrap();
     assert!(journal.statistics_session(1000).unwrap().is_none());
     assert_eq!(journal.statistics_deadline().unwrap(),None);
-    journal.wake_statistics_sources().unwrap();
+    journal.statistics_enqueue_source(&command,"unrelated",None).unwrap();
+    let unrelated=journal.statistics_session(1000).unwrap().unwrap();
+    journal.statistics_progress(&unrelated,&record,11,crate::journal::statistics::PARKED,&[],None,1).unwrap();
+    let other_lane=journal.maintenance_lane().unwrap();
+    other_lane.save(&record).unwrap();
+    assert!(journal.statistics_session(1000).unwrap().is_none(),
+        "Unchanged command receipts on another lane must not wake parked historical sources");
+    journal.wake_statistics_finalizations().unwrap();
+    assert!(journal.statistics_session(1000).unwrap().is_none(),
+        "Factory revisions must not rescan sources without a pending publication finalization");
+    journal.wake_statistics_sources(&std::collections::BTreeSet::from(["session".into()])).unwrap();
     let session=journal.statistics_session(1000).unwrap().unwrap();
     assert_eq!(session.after,7);
     journal.statistics_retired("session").unwrap();
-    journal.wake_statistics_sources().unwrap();
-    assert!(journal.statistics_session(u64::MAX-2).unwrap().is_none(),"Retired sources stay retired");
+    journal.wake_statistics_sources(&std::collections::BTreeSet::from(["session".into()])).unwrap();
+    assert!(journal.statistics_session(u64::MAX-2).unwrap().is_none(),
+        "Retired sources stay retired and another session's native event leaves unrelated history parked");
+    let mut published=record.clone();
+    published.publication_notice=Some(PublicationNotice {unix_ms:2,outcome:PublicationOutcome::NotPublished});
+    journal.save(&published).unwrap();
+    assert_eq!(journal.statistics_session(1000).unwrap().unwrap().id,"unrelated",
+        "A genuinely changed publication boundary must wake its pending statistics");
 }
 
 #[test]

@@ -55,12 +55,13 @@ impl OpenCodeClient {
     /// Observe the existing native feed without fetching any session history.
     /// The empty scope is service-wide activity, not a synthetic session.
     pub fn observe_activity(&self,sessions:&std::collections::BTreeSet<String>)->LiveOutput {
-        let output=self.start_observing("").0;
-        output.watch_activity_sessions(sessions);
-        output
+        self.start_observing("",Some(sessions.clone())).0
     }
-    fn start_observing(&self, session: &str) -> (LiveOutput, oneshot::Receiver<()>) {
-        let state = Arc::new(Mutex::new(Fragments::default()));
+    fn start_observing(&self, session: &str,activity:Option<std::collections::BTreeSet<String>>) -> (LiveOutput, oneshot::Receiver<()>) {
+        let state = Arc::new(Mutex::new(Fragments {
+            family:activity.clone().unwrap_or_default(),
+            activity_dirty:activity.map(|_|Default::default()),..Fragments::default()
+        }));
         let (ready, wait) = oneshot::channel();
         let task = tokio::spawn(observe(
             self.clone(),
@@ -77,7 +78,7 @@ impl OpenCodeClient {
     }
 
     pub async fn observe_live_output(&self, session: &str) -> LiveOutput {
-        let (output, ready) = self.start_observing(session);
+        let (output, ready) = self.start_observing(session,None);
         let _ = tokio::time::timeout(Duration::from_millis(500), ready).await;
         output
     }
@@ -85,11 +86,14 @@ impl OpenCodeClient {
     /// Direct delivery need not wait for the optional live feed. The durable
     /// native history remains the source of truth for the turn.
     pub fn observe_live_output_in_background(&self, session: &str) -> LiveOutput {
-        self.start_observing(session).0
+        self.start_observing(session,None).0
     }
 }
 
 impl LiveOutput {
+    pub fn take_activity_sessions(&self)->std::collections::BTreeSet<String> {
+        self.state.lock().unwrap().activity_dirty.as_mut().map(std::mem::take).unwrap_or_default()
+    }
     pub fn watch_activity_sessions(&self,sessions:&std::collections::BTreeSet<String>) {
         self.state.lock().unwrap().family=sessions.clone();
     }
@@ -211,7 +215,12 @@ async fn read_feed(
                         let family=session_family(native,session).await?;
                         state.lock().unwrap().family=family;
                     }
-                    state.lock().unwrap().changes.changed(true);
+                    {
+                        let mut state=state.lock().unwrap();
+                        let family=state.family.clone();
+                        if let Some(dirty)=state.activity_dirty.as_mut() {dirty.extend(family);}
+                        state.changes.changed(true);
+                    }
                     if let Some(ready) = ready.take() {
                         let _ = ready.send(());
                     }
@@ -276,6 +285,7 @@ struct Fragments {
     reasoning: Part,
     changes: Arc<Changes>,
     family: std::collections::BTreeSet<String>,
+    activity_dirty:Option<std::collections::BTreeSet<String>>,
 }
 
 #[derive(Clone, Default)]
@@ -299,6 +309,12 @@ impl Fragments {
         let global=matches!(kind,"location.shutdown"|"config.updated"|"model.updated"|"provider.updated"|
             "credential.updated"|"credential.switched"|"integration.updated"|"mcp.status.changed");
         if global || (kind!="session.viewed" && target.is_some_and(|id|id==session || self.family.contains(id))) {
+            if let Some(dirty)=self.activity_dirty.as_mut() {
+                if let Some(target)=target {dirty.insert(target.to_owned());}
+                if kind=="session.created" {
+                    if let Some(parent)=data["parentID"].as_str() {dirty.insert(parent.to_owned());}
+                }
+            }
             self.changes.changed(urgent_event(kind));
         }
         if data["sessionID"] != session {

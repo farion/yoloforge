@@ -123,6 +123,13 @@ native changes resume it without replaying acknowledged measurements. Stored
 transfer/error deadlines remain automatic. Input purges have their own SSE
 consumer and cannot force a periodic historical import pass.
 
+Journal notifications are only reconciliation hints: unrelated receipts do
+not unpark statistics. Native activity names the changed session IDs (including
+the parent of a newly created child), and only those parked cursors resume.
+Publication/result/archive boundaries wake the affected command's pending
+statistics before their transaction commits. A Factory revision can wake
+pending publication finalizations, never the entire historical catalogue.
+
 Device authentication uses a bounded positive Moka cache of token hashes.
 Committed events invalidate its generation; local revocation is serialized
 against credential reads and invalidates after commit. Losing the PostgreSQL

@@ -439,6 +439,7 @@ impl Journal {
 
     pub fn save(&self, record: &Record) -> Result<()> {
         self.write(|tx| {
+            statistics::boundary_changed(tx,record)?;
             storage::save_record_in(tx, record, true)?;
             statistics::enqueue(tx,record)
         })
