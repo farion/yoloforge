@@ -36,4 +36,16 @@ class ProjectSyncEventReadsTest {
         cache.showTargetsAfter("next")
         assertNotNull(cache.begin(10, compare = true))
     }
+
+    @Test
+    fun localCopyReadFailuresRetryWithoutAnotherEvent() {
+        val cache = ProjectSyncCache()
+        cache.select("project", "boot")
+        val failedCopies = JSONObject().put("boot_id", "boot").put("copies_read_failed", true)
+        cache.complete(cache.begin(10, compare = true), failedCopies)
+        val retry = cache.begin(10, compare = true)
+        assertNotNull(retry)
+        cache.complete(retry, JSONObject().put("boot_id", "boot"))
+        assertNull(cache.begin(10, compare = true))
+    }
 }
