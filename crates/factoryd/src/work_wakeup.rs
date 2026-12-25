@@ -42,21 +42,26 @@ where F:std::future::Future<Output=Result<(T,Option<Instant>),E>> {
         let changed = channel.notified();
         tokio::pin!(changed);
         changed.as_mut().enable();
-        let secondary=events.map(Notify::notified);
-        tokio::pin!(secondary);
-        if let Some(secondary)=secondary.as_mut().as_pin_mut() {secondary.enable();}
-        let (work,due) = read(cause).await?;
-        if ready(&work, matches!(cause,ReadCause::Work|ReadCause::Access)) || Instant::now() >= deadline { return Ok(work); }
-        let changed=async {
-            tokio::select! {
-                _=&mut changed=>ReadCause::Work,
-                _=async {
-                    if let Some(secondary)=secondary.as_mut().as_pin_mut() {secondary.await;}
-                    else {std::future::pending::<()>().await;}
-                }=>ReadCause::Access,
-            }
-        };
-        cause=tokio::time::timeout_at(due.map_or(deadline,|due|due.min(deadline)),changed).await.unwrap_or(ReadCause::Deadline);
+        loop {
+            let secondary=events.map(Notify::notified);
+            tokio::pin!(secondary);
+            if let Some(secondary)=secondary.as_mut().as_pin_mut() {secondary.enable();}
+            let (work,due) = read(cause).await?;
+            if ready(&work, matches!(cause,ReadCause::Work|ReadCause::Access)) || Instant::now() >= deadline { return Ok(work); }
+            let wake=async {
+                tokio::select! {
+                    _=&mut changed=>ReadCause::Work,
+                    _=async {
+                        if let Some(secondary)=secondary.as_mut().as_pin_mut() {secondary.await;}
+                        else {std::future::pending::<()>().await;}
+                    }=>ReadCause::Access,
+                }
+            };
+            cause=tokio::time::timeout_at(due.map_or(deadline,|due|due.min(deadline)),wake).await.unwrap_or(ReadCause::Deadline);
+            // An access-only check must retain the armed work notification:
+            // a queue mutation during cached authorization must not be lost.
+            if cause!=ReadCause::Access {break;}
+        }
     }
 }
 

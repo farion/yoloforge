@@ -2,6 +2,23 @@ use super::*;
 use std::{cell::Cell,time::Duration};
 
 #[tokio::test]
+async fn stateless_queue_work_arriving_during_cached_authorization_is_not_lost() {
+    let channel=Notify::new();
+    let access=Notify::new();
+    let initial=Cell::new(true);
+    let result=receive_scheduled_with_events(&channel,Some(&access),
+        Instant::now()+Duration::from_secs(60),|cause| {
+            let (channel,access,initial)=(&channel,&access,&initial);
+            async move {
+                if initial.replace(false) {access.notify_waiters();}
+                if cause==ReadCause::Access {channel.notify_waiters();}
+                Ok::<_,()>((cause==ReadCause::Work,None))
+            }
+        },|ready,_|*ready);
+    assert!(tokio::time::timeout(Duration::from_millis(100),result).await.unwrap().unwrap());
+}
+
+#[tokio::test]
 async fn stateless_queue_access_changes_revalidate_without_becoming_new_work() {
     let queues=Wakeups::default();
     let channel=queues.background("queue:runtime");
