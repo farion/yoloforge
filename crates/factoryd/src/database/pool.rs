@@ -2,6 +2,13 @@
 use super::{Connection, Error, Result};
 use std::{sync::Arc, time::Duration};
 
+fn pool_builder<M:r2d2::ManageConnection>()->r2d2::Builder<M> {
+    // The driver detects closed connections, and has_broken fences failed or
+    // unfinished leases on return. A SELECT 1 before every actual operation is
+    // redundant (and cannot guarantee that the following operation succeeds).
+    r2d2::Pool::builder().test_on_check_out(false)
+}
+
 struct Runtime {
     url: String,
     schema: String,
@@ -140,7 +147,7 @@ impl Pool {
             runtime.work_wakeups.clone(),runtime.stopping.clone())?;
         drop(connection);
         let build = |capacity, read_only| {
-            r2d2::Pool::builder()
+            pool_builder()
                 .max_size(capacity)
                 .min_idle(Some(0))
                 .connection_timeout(Duration::from_secs(30))
@@ -157,12 +164,12 @@ impl Pool {
         let observations = build(2, false)?;
         // Background UI aggregates never borrow a request/heartbeat connection
         // or queue behind historical statistics/deletion planning.
-        let desktop_observations = r2d2::Pool::builder().max_size(1).min_idle(Some(1))
+        let desktop_observations = pool_builder().max_size(1).min_idle(Some(1))
             .connection_timeout(Duration::from_secs(3))
             .build_unchecked(Manager(runtime.clone(),true));
         // Establish the optional projection connection in the background. A
         // statistics connection failure must not prevent Factory startup.
-        let projections = r2d2::Pool::builder().max_size(1).min_idle(Some(1))
+        let projections = pool_builder().max_size(1).min_idle(Some(1))
             .connection_timeout(Duration::from_secs(3))
             .idle_timeout(Some(Duration::from_secs(300)))
             .build_unchecked(Manager(runtime.clone(),false));
@@ -248,6 +255,39 @@ impl Pool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stateless_pool_reuses_healthy_connections_without_a_database_health_query_and_replaces_broken_ones() {
+        use std::sync::atomic::{AtomicUsize,Ordering};
+        struct Counts {connected:AtomicUsize,validated:AtomicUsize,checked:AtomicUsize}
+        struct FakeManager(Arc<Counts>);
+        struct FakeConnection {id:usize,closed:bool}
+        impl r2d2::ManageConnection for FakeManager {
+            type Connection=FakeConnection;
+            type Error=Error;
+            fn connect(&self)->Result<FakeConnection> {
+                Ok(FakeConnection {id:self.0.connected.fetch_add(1,Ordering::SeqCst),closed:false})
+            }
+            fn is_valid(&self,_:&mut FakeConnection)->Result<()> {
+                self.0.validated.fetch_add(1,Ordering::SeqCst);
+                Ok(())
+            }
+            fn has_broken(&self,connection:&mut FakeConnection)->bool {
+                self.0.checked.fetch_add(1,Ordering::SeqCst);
+                connection.closed
+            }
+        }
+        let counts=Arc::new(Counts {connected:AtomicUsize::new(0),validated:AtomicUsize::new(0),checked:AtomicUsize::new(0)});
+        let pool=pool_builder().max_size(1).min_idle(Some(0)).connection_timeout(Duration::from_secs(2))
+            .build(FakeManager(counts.clone())).unwrap();
+        let first=pool.get().unwrap().id;
+        for _ in 0..100 {assert_eq!(pool.get().unwrap().id,first);}
+        assert_eq!(counts.validated.load(Ordering::SeqCst),0);
+        assert!(counts.checked.load(Ordering::SeqCst)>=100,"Broken-connection checks must remain active");
+        pool.get().unwrap().closed=true;
+        assert_ne!(pool.get().unwrap().id,first,"A closed connection must never be reused");
+        assert_eq!(counts.validated.load(Ordering::SeqCst),0);
+    }
 
     fn pool() -> Arc<Pool> {
         let connection = Connection::open_test(":memory:").unwrap();

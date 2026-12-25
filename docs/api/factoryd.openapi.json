@@ -16334,6 +16334,15 @@
               "format": "uuid"
             },
             "description": "Current registration ID from runner registration; invalidated by re-registration."
+          },
+          {
+            "name": "wait_seconds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
           }
         ],
         "responses": {

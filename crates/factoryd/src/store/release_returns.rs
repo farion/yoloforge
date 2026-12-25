@@ -1,14 +1,19 @@
 use super::*;
 use factory_protocol::releases::{ReturnCommit, ReturnFailure, ReturnJob, ReturnReceipt, Status};
 
-const PENDING: &str = "SELECT r.id,r.project_id,r.checkout_commit,r.status
-    FROM project_releases r JOIN active_projects p ON p.id=r.project_id
+const RETURNABLE: &str = "FROM project_releases r JOIN active_projects p ON p.id=r.project_id
     LEFT JOIN project_release_returns result ON result.release_id=r.id
     WHERE r.runner_id=$1 AND r.checkout_commit IS NOT NULL
       AND (r.status='succeeded' OR (r.status='failed' AND r.checkout_dirty IS NOT NULL))
-       AND (result.release_id IS NULL OR result.error IS NOT NULL OR NOT result.tags_returned)
-       AND COALESCE(result.retry_after_ms,0)<=$2
-    ORDER BY r.rowid DESC LIMIT 16";
+       AND (result.release_id IS NULL OR result.error IS NOT NULL OR NOT result.tags_returned)";
+
+fn pending_query()->String {
+    format!("SELECT r.id,r.project_id,r.checkout_commit,r.status {RETURNABLE}
+        AND COALESCE(result.retry_after_ms,0)<=$2 ORDER BY r.rowid DESC LIMIT 16")
+}
+fn deadline_query()->String {
+    format!("SELECT min(result.retry_after_ms) {RETURNABLE} AND result.retry_after_ms>$2")
+}
 
 fn job(db: &Connection, runner: RunnerId, release: RequestId) -> Result<ReturnJob> {
     db.query_row("SELECT id,project_id,checkout_commit,status FROM project_releases
@@ -54,8 +59,13 @@ fn needs_integration(base: &str, result: &str) -> bool {
 impl Store {
     pub(crate) fn pending_release_returns(&self, runner: RunnerId) -> Result<Vec<ReturnJob>> {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
-        db.prepare(PENDING)?.query_map(params![runner.to_string(),crate::unix_ms()],decode)?
+        db.prepare(&pending_query())?.query_map(params![runner.to_string(),crate::unix_ms()],decode)?
             .collect::<pg::Result<Vec<_>>>().map_err(Into::into)
+    }
+
+    pub(crate) fn release_return_deadline(&self,runner:RunnerId,after:u64)->Result<Option<u64>> {
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        Ok(db.query_row(&deadline_query(),params![runner.to_string(),after],|r|r.get(0))?)
     }
 
     pub(crate) fn submit_release_return(&self, runner: RunnerId, release: RequestId,
@@ -149,14 +159,18 @@ impl Store {
 
 #[test]
 fn stateless_release_return_recovers_completed_history_without_replaying_deployment() {
-    assert!(PENDING.contains("r.runner_id=$1"));
-    assert!(PENDING.contains("r.status='succeeded'"));
-    assert!(PENDING.contains("r.status='failed' AND r.checkout_dirty IS NOT NULL"));
-    assert!(PENDING.contains("result.release_id IS NULL OR result.error IS NOT NULL OR NOT result.tags_returned"));
-    assert!(PENDING.contains("result.retry_after_ms"));
-    assert!(!PENDING.contains("registration"));
-    assert!(!PENDING.contains("started_ms>"));
-    assert!(!PENDING.contains("active=1"));
+    let pending=pending_query();
+    assert!(pending.contains("r.runner_id=$1"));
+    assert!(pending.contains("r.status='succeeded'"));
+    assert!(pending.contains("r.status='failed' AND r.checkout_dirty IS NOT NULL"));
+    assert!(pending.contains("result.release_id IS NULL OR result.error IS NOT NULL OR NOT result.tags_returned"));
+    assert!(pending.contains("result.retry_after_ms"));
+    assert!(!pending.contains("registration"));
+    assert!(!pending.contains("started_ms>"));
+    assert!(!pending.contains("active=1"));
+    assert!(pending.contains(RETURNABLE) && deadline_query().contains(RETURNABLE));
+    assert!(deadline_query().contains("min(result.retry_after_ms)"));
+    assert!(deadline_query().contains("result.retry_after_ms>$2"));
     assert!(require_descendant(true).is_ok());
     assert!(require_descendant(false).is_err());
     let oid="a".repeat(40);

@@ -105,15 +105,18 @@ async fn return_one(client: &FactoryClient, runner: RunnerId, registration: Regi
 }
 
 pub(super) async fn maintain(client: &FactoryClient, runner: RunnerId, registration: RegistrationId, root: &Path) {
+    let client=client.waiting_for_work(20);
     loop {
+        let mut retry=false;
         match client.pending_release_returns(runner,registration).await {
             Ok(jobs)=>{
                 for job in jobs {
-                    if let Err(error)=return_one(client,runner,registration,root,&job).await {
+                    if let Err(error)=return_one(&client,runner,registration,root,&job).await {
                         eprintln!("Release {}: Rückführung wird automatisch erneut versucht: {error:#}",job.release);
                         let input=ReturnFailure {error:format!("{error:#}")};
                         if let Err(report)=client.release_return_failure(runner,registration,job.release,&input).await {
                             eprintln!("Release {}: Rückführungsfehler konnte nicht gemeldet werden: {report}",job.release);
+                            retry=true;
                         }
                     }
                 }
@@ -124,9 +127,12 @@ pub(super) async fn maintain(client: &FactoryClient, runner: RunnerId, registrat
                 tokio::time::sleep(Duration::from_secs(30)).await;
                 continue;
             }
-            Err(error)=>eprintln!("Release-Rückführung: Factory-Abfrage wird erneut versucht: {error}"),
+            Err(error)=>{
+                eprintln!("Release-Rückführung: Factory-Abfrage wird erneut versucht: {error}");
+                retry=true;
+            },
         }
-        tokio::time::sleep(Duration::from_secs(3)).await;
+        if retry {tokio::time::sleep(Duration::from_secs(3)).await;}
     }
 }
 

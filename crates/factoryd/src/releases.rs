@@ -280,10 +280,14 @@ pub(super) async fn detail(
 }
 
 pub(super) async fn pending_returns(State(app): State<App>, Path(runner): Path<RunnerId>,
-    headers: HeaderMap) -> Response {
-    if let Err(e)=runner_access(&app,runner,&headers).await {return *e;}
-    let store=app.store.clone();
-    db_call(RequestId::new(),move ||store.pending_release_returns(runner)).await
+    headers: HeaderMap, axum::extract::Query(wait):axum::extract::Query<crate::runner_queue::Wait>) -> Response {
+    let waiting=wait.wait_seconds>0;
+    crate::runner_queue::receive(&app,runner,&headers,wait,move |store| {
+        let before=crate::unix_ms();
+        let jobs=store.pending_release_returns(runner)?;
+        let due=if waiting && jobs.is_empty() {store.release_return_deadline(runner,before)?} else {None};
+        Ok((jobs,due))
+    },|jobs:&Vec<ReturnJob>|!jobs.is_empty()).await
 }
 
 pub(super) async fn return_result(State(app): State<App>, Path((runner,id)): Path<(RunnerId,RequestId)>,

@@ -60,3 +60,4 @@
 ## Technik
 
 - Das Projekt verwendet Rust Edition 2021
+- Pro Datei sind maximal 800 Codezeilen erlaubt, unabhängig von der Programmiersprache. Leerzeilen und reine Kommentarzeilen zählen nicht mit. Größere Dateien müssen fachlich sinnvoll in kleinere Dateien aufgeteilt werden; die Grenze gilt auch für Testcode.

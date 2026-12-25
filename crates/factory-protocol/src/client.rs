@@ -533,8 +533,8 @@ impl FactoryClient {
 
     pub async fn pending_release_returns(&self, runner: RunnerId, registration: RegistrationId)
         -> Result<Vec<releases::ReturnJob>, ClientError> {
-        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/releases/returns",self.base))
-            .header(RUNNER_HEADER,registration.to_string()).send().await).await
+        self.queue(format!("/v1/runners/{runner}/releases/returns"),registration,
+            |jobs:&Vec<releases::ReturnJob>|!jobs.is_empty()).await
     }
 
     pub async fn return_release(&self, runner: RunnerId, registration: RegistrationId, release: RequestId,
