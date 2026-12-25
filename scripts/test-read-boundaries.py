@@ -79,7 +79,7 @@ class ReadBoundaries(unittest.TestCase):
                             "Rust test files belong in the crate's tests/ directory")
 
     def test_background_events_preserve_history_and_shared_metadata_invalidation(self):
-        events = function("crates/factoryd/src/store/event_replay.rs", "event_schema")
+        events = function("crates/factoryd/src/store/event_replay/variants.rs", "event_schema")
         status_only = source("crates/factoryd/src/store/usage_totals.rs").split(
             "const STATUS_ONLY_EVENTS:", 1)[1].split("];", 1)[0]
         stable = source("crates/factoryd/src/store/desktop_reads.rs").split(

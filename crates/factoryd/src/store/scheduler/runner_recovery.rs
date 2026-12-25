@@ -22,7 +22,7 @@ impl Store {
                 ON CONFLICT(kind,project_id) DO UPDATE SET revision=excluded.revision,ready_ms=0",[])?;
         }
         if changed && previous!=Some(online) {
-            event(&db,"runner.connection",runner.to_string(),&serde_json::json!({"online":online}))?;
+            event(&db,"runner.connection",runner.to_string(),&online)?;
         }
         db.commit()?;
         if changed && !online {self.wake_scheduler();}
