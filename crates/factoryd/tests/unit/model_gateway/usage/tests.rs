@@ -1,4 +1,17 @@
 use super::*;
+
+#[test]
+fn stateless_usage_views_do_not_reload_catalogs_or_start_provider_requests() {
+    let source=include_str!("../../../../src/model_gateway/usage.rs");
+    let read=source.split("pub(crate) async fn provider_usage(").nth(1).unwrap()
+        .split("async fn load_provider_usage(").next().unwrap();
+    assert!(!read.contains("model_usage_inputs"));
+    assert!(!read.contains("spawn"));
+    assert!(!read.contains("refresh_usage"));
+    assert_eq!(source.matches("store.model_usage_inputs()").count(),1,
+        "Only the independent hourly/event catalog refresh may load the model catalog");
+    assert!(!source.contains("tokio::time::interval"));
+}
 #[test]
 fn stateless_quota_read_uses_completed_sample_without_waiting_for_inventory_refresh() {
     let catalog:factory_protocol::models::FactoryModelSettings=serde_json::from_value(json!({
@@ -43,23 +56,24 @@ fn stateless_quota_inventory_is_single_flight_and_reconnect_fences_old_results()
     assert!(!view.begin(&new),"Failures use automatic retry backoff");
     view.sampled=Some(Instant::now()-Duration::from_secs(3));
     assert!(!view.begin(&new),"An unavailable inventory must not trigger rapid checks");
-    view.sampled=Some(Instant::now()-Duration::from_secs(11));
+    view.sampled=Some(Instant::now()-Duration::from_secs(301));
     assert!(view.begin(&new));
     assert!(view.finish(&new,Some(vec![ProviderUsage {checked_unix_ms:Some(1),..Default::default()}])));
     view.sampled=Some(Instant::now()-Duration::from_secs(3));
     assert!(!view.begin(&new),"The inventory shares the warm quota cache lifetime");
 }
 #[test]
-fn stateless_provider_usage_health_checks_are_ten_seconds_apart_and_warm_samples_keep_thirty_seconds() {
-    assert_eq!(CHECK_INTERVAL,Duration::from_secs(10));
+fn stateless_provider_catalog_is_hourly_and_all_usage_checks_are_five_minutes_apart() {
+    assert_eq!(CATALOG_INTERVAL,Duration::from_secs(3600));
+    assert_eq!(USAGE_INTERVAL,Duration::from_secs(300));
     let mut value=ProviderUsage::default();
-    assert_eq!(refresh_interval(&value),Duration::from_secs(30));
+    assert_eq!(refresh_interval(&value),Duration::from_secs(300));
     for issue in [UsageIssue::RequestFailed,UsageIssue::AuthenticationRequired] {
         value.issue=Some(issue);
-        assert_eq!(refresh_interval(&value),Duration::from_secs(10));
+        assert_eq!(refresh_interval(&value),Duration::from_secs(300));
     }
     value.issue=Some(UsageIssue::NotReported);
-    assert_eq!(refresh_interval(&value),Duration::from_secs(30));
+    assert_eq!(refresh_interval(&value),Duration::from_secs(300));
 }
 #[test]
 fn stateless_provider_usage_accepts_the_same_legacy_openai_bindings_as_access_status() {

@@ -1,6 +1,9 @@
 //! Provider-reported account quotas, never estimates from local token counts.
 use serde::{Deserialize, Serialize};
 
+pub const REFRESH_SECONDS: u64 = 5 * 60;
+pub const MAX_AGE_MS: u64 = (REFRESH_SECONDS + 60) * 1000;
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ProviderUsage {
     pub access_id: String,
@@ -50,7 +53,7 @@ impl ProviderUsage {
 
     pub fn fresh(&self, now: u64) -> bool {
         self.checked_unix_ms.is_some_and(|checked|
-            checked <= now.saturating_add(5_000) && now.saturating_sub(checked) < 90_000)
+            checked <= now.saturating_add(5_000) && now.saturating_sub(checked) < MAX_AGE_MS)
     }
 
     pub fn remaining_percent(&self, now: u64) -> Option<f64> {

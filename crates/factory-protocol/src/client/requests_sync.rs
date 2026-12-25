@@ -2,6 +2,14 @@
 use super::*;
 
 impl FactoryClient {
+    pub async fn model_catalog_event(&self,runner:RunnerId,registration:RegistrationId,after:Option<RequestId>)
+        ->Result<RequestId,ClientError> {
+        let mut request=self.http.get(format!("{}/v1/runners/{runner}/model-catalog/events",self.base))
+            .header(RUNNER_HEADER,registration.to_string()).timeout(Duration::from_secs(65));
+        if let Some(after)=after {request=request.query(&[("after",after)]);}
+        Self::decode(request.send().await).await
+    }
+
     pub async fn poll_runner_diagnostics(&self, runner: RunnerId, registration: RegistrationId) -> Result<Option<runner_diagnostics::Job>, ClientError> {
         Self::decode(self.http.get(format!("{}/v1/runners/{runner}/diagnostics", self.base))
             .header(RUNNER_HEADER, registration.to_string()).timeout(Duration::from_secs(25)).send().await).await

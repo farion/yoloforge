@@ -1,6 +1,8 @@
 use crate::{RequestId, Revision, SubmitTask};
 use serde::{Deserialize, Serialize};
 
+pub const CATALOG_REFRESH_SECONDS: u64 = 60 * 60;
+
 /// An access ID is a stable Factory provider alias, never a credential.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]

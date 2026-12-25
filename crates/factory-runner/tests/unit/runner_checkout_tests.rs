@@ -123,7 +123,7 @@ fn background_checkout_sync_is_event_driven_and_independent_of_intent_admission(
     assert!(worker.contains("sleep_until"));
     assert!(!worker.contains("interval("));
     assert!(!worker.contains("no_intents"));
-    let source=include_str!("../../src/main.rs");
+    let source=include_str!("../../src/main_maintenance.rs");
     let worker=source.split("let _project_sync = connected_sync::spawn").nth(1).unwrap().split("loop {").next().unwrap();
     assert!(!worker.contains("no_intents"));
 }

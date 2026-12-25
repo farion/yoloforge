@@ -13,6 +13,25 @@ pub(super) async fn factory(State(app): State<App>) -> Response {
     db_call(RequestId::new(), move || app.store.factory_models()).await
 }
 
+#[derive(Default,serde::Deserialize)]
+pub(super) struct CatalogCursor { after:Option<RequestId> }
+
+pub(super) async fn catalog_changes(
+    State(app):State<App>,Path(runner):Path<RunnerId>,headers:HeaderMap,
+    axum::extract::Query(cursor):axum::extract::Query<CatalogCursor>,
+) -> Response {
+    let guard=match runner_access(&app,runner,&headers).await {
+        Ok(guard)=>guard,Err(error)=>return *error,
+    };
+    drop(guard);
+    let mut changes=app.store.0.work_wakeups.models.subscribe();
+    if Some(*changes.borrow_and_update())==cursor.after {
+        let _=tokio::time::timeout(std::time::Duration::from_secs(55),changes.changed()).await;
+    }
+    let revision=*changes.borrow_and_update();
+    Json(revision).into_response()
+}
+
 pub(super) async fn setup(
     gateway: Option<axum::Extension<model_gateway::Gateway>>,
 ) -> Json<serde_json::Value> {

@@ -31,7 +31,15 @@ fn save_factory(tx: &Transaction<'_>, settings: &FactoryModelSettings) -> Result
     if let Some(access) = stored.accesses.iter_mut().find(|a| a.id == CLAUDE_AGENT_ACCESS) {
         access.models.clear(); // The bound runner's catalog is the sole source of IDs.
     }
-    super::catalog_storage::save_factory_models(tx, &stored)
+    super::catalog_storage::save_factory_models(tx, &stored)?;
+    notify_catalog_changed(tx)
+}
+
+fn notify_catalog_changed(tx: &Transaction<'_>) -> Result<()> {
+    // Existing PostgreSQL transport: delivered only on commit, never on rollback.
+    tx.query_row("SELECT pg_notify('factory_events',
+        (current_schemas(false))[array_length(current_schemas(false),1)] || ':models')",[],|_|Ok(()))?;
+    Ok(())
 }
 
 fn claude_models(db: &Connection, runner: RunnerId) -> Result<Vec<String>> {
@@ -539,6 +547,7 @@ impl Store {
             }
         }
         let ready_changed = was_ready != claude_catalog_ready(&tx, runner)?;
+        if changed && selected==Some(runner) { notify_catalog_changed(&tx)?; }
         if changed || ready_changed {
             tx.execute("INSERT INTO background_work(kind,project_id)
                 SELECT kind,id FROM active_projects CROSS JOIN (VALUES('orchestration'),('desktop')) work(kind)
@@ -690,6 +699,7 @@ impl Store {
             &serde_json::json!({"access_id":alias}),
         )?;
         save_oauth_outcome(&tx, alias, attempt, &serde_json::json!({"connected":true}))?;
+        notify_catalog_changed(&tx)?;
         tx.commit()?;
         Ok(())
     }

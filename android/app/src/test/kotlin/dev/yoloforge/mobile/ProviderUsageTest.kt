@@ -9,6 +9,15 @@ import org.junit.Test
 
 class ProviderUsageTest {
     @Test
+    fun quotaReadsWaitFiveMinutesBetweenRequestsLikeDesktop() {
+        assertEquals(300_000L, ProviderUsage.REFRESH_INTERVAL_MS)
+        assertTrue(ProviderUsage.refreshDue(0, 1000))
+        assertFalse(ProviderUsage.refreshDue(1000, 31_000))
+        assertFalse(ProviderUsage.refreshDue(1000, 300_999))
+        assertTrue(ProviderUsage.refreshDue(1000, 301_000))
+    }
+
+    @Test
     fun quotaColorUsesPercentagePointDeficitLikeDesktop() {
         val cases = arrayOf<DoubleArray>(
             doubleArrayOf(50.01, 0.5),

@@ -35,6 +35,14 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(self.docs[name], gen.document(name == "model-gateway"))
         self.assertEqual(self.docs["factory-gui"], gen.gui_document())
 
+    def test_model_catalog_notifications_require_registration_and_use_an_opaque_cursor(self):
+        operation = self.docs["factoryd"]["paths"]["/v1/runners/{id}/model-catalog/events"]["get"]
+        parameters = {item["name"]: item for item in operation["parameters"]}
+        self.assertIn("after", parameters)
+        self.assertTrue(parameters["x-factory-runner-registration"]["required"])
+        schema = operation["responses"]["200"]["content"]["application/json"]["schema"]
+        self.assertEqual(schema, {"$ref": "#/components/schemas/core.RequestId"})
+
     def test_validation_long_poll_returns_only_the_job_not_internal_retry_metadata(self):
         operation = self.docs["factoryd"]["paths"]["/v1/runners/{id}/validations/next"]["post"]
         schema = operation["responses"]["200"]["content"]["application/json"]["schema"]
@@ -57,7 +65,7 @@ class ApiTests(unittest.TestCase):
         self.assertNotIn("default", schema)
 
     def test_all_registered_methods_are_present(self):
-        for name, source in (("factoryd", "lib.rs"), ("model-gateway", "model_gateway.rs")):
+        for name, source in (("factoryd", "http_router.rs"), ("model-gateway", "model_gateway.rs")):
             file = gen.ROOT / "crates/factoryd/src" / source
             expected = {(path, method) for path, method, _ in gen.routes(file)}
             actual = {(path, method) for path, item in self.docs[name]["paths"].items() for method in item}

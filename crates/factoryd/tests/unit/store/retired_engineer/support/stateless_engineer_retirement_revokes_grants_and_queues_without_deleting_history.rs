@@ -11,7 +11,7 @@ fn stateless_engineer_retirement_revokes_grants_and_queues_without_deleting_hist
     assert!(sql.contains("UPDATE directs SET state='archived' WHERE release_agent"));
     let retirement = include_str!("../../../../../src/store/retired_engineer.rs").split("#[test]").next().unwrap();
     assert!(retirement.contains("agent_policy::stop_with_reason"));
-    let router = include_str!("../../../../../src/lib.rs");
+    let router = include_str!("../../../../../src/http_router.rs");
     for path in ["/engineer-runtime/{runner}/{command}", "/v1/projects/{id}/project-engineer",
         "/v1/projects/{id}/release-agent", "/v1/projects/{id}/agents/engineer/reset"] {
         assert!(!router.contains(&format!(".route(\"{path}\"")));

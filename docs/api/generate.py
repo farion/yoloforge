@@ -328,7 +328,9 @@ def handler_source(handler, route_file):
         path = base.joinpath(*parts[:-1]).with_suffix(".rs")
     else:
         path = route_file
-    choices = [path, path.with_suffix("") / "mod.rs", route_file.with_suffix("").joinpath(*parts[:-1]).with_suffix(".rs"), ROOT / "crates/factoryd/src/access.rs", ROOT / "crates/factoryd/src/work_routes.rs", ROOT / "crates/factoryd/src/live.rs"]
+    choices = [path, path.with_suffix("") / "mod.rs", route_file.with_suffix("").joinpath(*parts[:-1]).with_suffix(".rs"),
+               *(ROOT / "crates/factoryd/src" / name for name in
+                 ("lib.rs", "runner_registration.rs", "access.rs", "work_routes.rs", "live.rs"))]
     for path in choices:
         text = SOURCES.get(path, "")
         m = re.search(r"\basync fn " + name + r"\s*\(", text)
@@ -344,7 +346,7 @@ def response(value, description="Success", media="application/json"):
 
 
 def document(gateway=False):
-    route_file = ROOT / "crates/factoryd/src" / ("model_gateway.rs" if gateway else "lib.rs")
+    route_file = ROOT / "crates/factoryd/src" / ("model_gateway.rs" if gateway else "http_router.rs")
     doc = {
         "openapi": "3.1.0",
         "info": {
@@ -424,6 +426,7 @@ def document(gateway=False):
         if constructor := re.search(r"\bJson\(\s*([A-Z]\w*)\s*\{", body):
             op["responses"]["200"] = response(schema(constructor[1], file))
         known_responses = {
+            "model_routes::catalog_changes": "RequestId",
             "releases::next_validation": "Option<factory_protocol::project_checks::Job>",
             "register": "Registration", "heartbeat": "Registration",
             "snapshot": "Snapshot", "desktop_snapshot": "Snapshot",

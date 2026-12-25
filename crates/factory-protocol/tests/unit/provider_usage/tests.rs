@@ -43,7 +43,9 @@ fn runner_quota_rejects_stale_future_or_unbounded_telemetry() {
     let mut sample = ProviderUsage { checked_unix_ms: Some(100_000), ..Default::default() };
     assert!(sample.valid());
     assert!(sample.fresh(100_000));
-    assert!(!sample.fresh(190_000));
+    assert!(sample.fresh(100_000 + REFRESH_SECONDS * 1000));
+    assert!(sample.fresh(100_000 + MAX_AGE_MS - 1));
+    assert!(!sample.fresh(100_000 + MAX_AGE_MS));
     assert!(!sample.fresh(94_999));
     sample.windows.push(UsageWindow { scope: None, duration_seconds: 18_000,
         remaining_percent: 101.0, resets_unix_ms: None });

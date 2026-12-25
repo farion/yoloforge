@@ -12,7 +12,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def source(path):
-    return (ROOT / path).read_text()
+    text = (ROOT / path).read_text()
+    if path == "crates/factory-runner/src/main.rs":
+        for module in ("main_execution.rs", "main_maintenance.rs"):
+            text += "\n" + (ROOT / "crates/factory-runner/src" / module).read_text()
+    if path == "crates/factoryd/src/lib.rs":
+        for module in ("http_router.rs", "runner_registration.rs"):
+            text += "\n" + (ROOT / "crates/factoryd/src" / module).read_text()
+    return text
 
 
 def function(path, name):

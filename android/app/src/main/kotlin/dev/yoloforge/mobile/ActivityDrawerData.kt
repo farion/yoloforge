@@ -8,14 +8,8 @@ import org.json.JSONObject
 import java.util.function.Consumer
 
 internal fun MainActivity.refreshProviderUsage() {
-    var interval = 30000L
-    for (row in records(providerUsageRows)) if (row.isNull("issue") && row.isNull("checked_unix_ms") ||
-        row.optString("issue") in listOf("request_failed", "authentication_required")) {
-        interval = 2000L
-        break
-    }
-    if (providerUsageError != null || providerUsageRows.length() == 0) interval = 2000L
-    if (!online || providerUsageLoading || SystemClock.elapsedRealtime() - providerUsagePolled < interval && providerUsagePolled != 0L) return
+    if (!online || providerUsageLoading ||
+        !ProviderUsage.refreshDue(providerUsagePolled, SystemClock.elapsedRealtime())) return
     providerUsageLoading = true
     if (providerUsageRows.length() == 0) renderProviderUsage()
     val request = ++providerUsageRequest

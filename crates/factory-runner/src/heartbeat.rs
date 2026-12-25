@@ -146,7 +146,7 @@ impl Lease {
         self.usage_task = Some(crate::lifecycle::spawn(async move {
             loop {
                 quota.send_replace(Some(super::claude_usage::sample(&settings, &client).await));
-                tokio::time::sleep(Duration::from_secs(30)).await;
+                tokio::time::sleep(Duration::from_secs(factory_protocol::provider_usage::REFRESH_SECONDS)).await;
             }
         }));
     }

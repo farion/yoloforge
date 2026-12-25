@@ -54,8 +54,22 @@ pub(crate) struct Wakeups {
     channels: Mutex<BTreeMap<RunnerId, RunnerWakeup>>,
     pub(crate) events: Notify,
     pub(crate) sync: crate::sync_work::SyncWork,
+    pub(crate) models: CatalogChanges,
     background: Mutex<BTreeMap<String, Arc<Notify>>>,
 }
+
+pub(crate) struct CatalogChanges(tokio::sync::watch::Sender<factory_core::RequestId>);
+impl Default for CatalogChanges {
+    fn default() -> Self { Self(tokio::sync::watch::channel(factory_core::RequestId::new()).0) }
+}
+impl CatalogChanges {
+    pub(crate) fn subscribe(&self) -> tokio::sync::watch::Receiver<factory_core::RequestId> { self.0.subscribe() }
+    pub(crate) fn signal(&self) { self.0.send_replace(factory_core::RequestId::new()); }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/work_wakeup/catalog_tests.rs"]
+mod catalog_tests;
 
 #[derive(Default)]
 struct RunnerWakeup {

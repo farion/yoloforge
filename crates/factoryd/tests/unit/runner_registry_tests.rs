@@ -58,7 +58,7 @@ fn stateless_presence_and_check_leases_do_not_wait_for_workflow_writers() {
     let update=checks.split("pub(crate) fn update_project_check(").nth(1).unwrap()
         .split("fn renew_project_check(").next().unwrap();
     assert!(update.find("input.log.is_empty()").unwrap()<update.find(".0.get()").unwrap());
-    let heartbeat=include_str!("../../src/lib.rs").split("\nasync fn heartbeat(").nth(1).unwrap()
+    let heartbeat=include_str!("../../src/runner_registration.rs").split("async fn heartbeat(").nth(1).unwrap()
         .split("\nasync fn snapshot(").next().unwrap();
     let foreground=heartbeat.split("tokio::task::spawn_blocking(move ||").nth(1).unwrap();
     for recovery in ["autostart_runner_at","recover_local_projects","observe_claude_catalog"] {

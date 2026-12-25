@@ -3,9 +3,8 @@ use factory_protocol::{models::{CLAUDE_AGENT_ACCESS, OPENCODE_FREE_ACCESS},
     provider_usage::{ProviderUsage, UsageIssue, UsageWindow}};
 use std::time::Instant;
 
-// Quota inventory and health checks are not command admission or prompt delivery.
-// In particular, do not reload the relational model catalog once per second.
-const CHECK_INTERVAL: Duration = Duration::from_secs(10);
+const CATALOG_INTERVAL: Duration = Duration::from_secs(factory_protocol::models::CATALOG_REFRESH_SECONDS);
+const USAGE_INTERVAL: Duration = Duration::from_secs(factory_protocol::provider_usage::REFRESH_SECONDS);
 
 pub(super) struct Cached {
     sampled: Option<Instant>,
@@ -17,6 +16,7 @@ pub(super) struct Cached {
 pub(super) struct UsageView {
     // Opaque binding IDs, never credential values. A reconnect fences late data.
     identity: Option<(factory_core::Revision,BTreeMap<String,String>)>,
+    catalog: Option<factory_protocol::models::FactoryModelSettings>,
     sampled: Option<Instant>,
     loading: bool,
     rows: Vec<ProviderUsage>,
@@ -27,13 +27,9 @@ type UsageIdentity=(factory_core::Revision,BTreeMap<String,String>);
 impl UsageView {
     fn begin(&mut self, identity: &UsageIdentity) -> bool {
         if self.identity.as_ref()!=Some(identity) {
-            *self=Self {identity:Some(identity.clone()),..Default::default()};
+            *self=Self {identity:Some(identity.clone()),catalog:self.catalog.take(),..Default::default()};
         }
-        let interval=if self.failed || self.rows.is_empty()
-            || self.rows.iter().any(|row|row.checked_unix_ms.is_none() && row.issue.is_none()) {
-                CHECK_INTERVAL
-            } else {Duration::from_secs(30)};
-        if self.loading || self.sampled.is_some_and(|sampled|sampled.elapsed()<interval) {return false;}
+        if self.loading || self.sampled.is_some_and(|sampled|sampled.elapsed()<USAGE_INTERVAL) {return false;}
         self.loading=true;
         true
     }
@@ -47,11 +43,7 @@ impl UsageView {
     }
 }
 
-fn refresh_interval(value: &ProviderUsage) -> Duration {
-    if matches!(value.issue,
-        Some(UsageIssue::RequestFailed | UsageIssue::AuthenticationRequired)) {CHECK_INTERVAL}
-        else {Duration::from_secs(30)}
-}
+fn refresh_interval(_value: &ProviderUsage) -> Duration { USAGE_INTERVAL }
 
 fn bound_provider<'a>(alias: &str, entry: &'a Entry) -> Option<&'a str> {
     if let Some(provider)=KeyModelProvider::from_access_id(alias) {
@@ -102,15 +94,40 @@ impl Gateway {
         self.start_google_usage(store.clone(),stopping.clone());
         let gateway=self.clone();
         runtime.spawn(async move {
-            let mut timer=tokio::time::interval(CHECK_INTERVAL);
-            timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut changes=store.0.work_wakeups.models.subscribe();
+            let mut catalog_due=tokio::time::Instant::now();
+            let mut usage_due=catalog_due;
+            let mut catalog_dirty=true;
             loop {
-                timer.tick().await;
                 if stopping.load(std::sync::atomic::Ordering::Relaxed) {break;}
-                let _=gateway.refresh_usage_inventory(store.clone()).await;
-                // Refresh each account independently of inventory and UI polling.
-                let ids=gateway.0.usage_cache.lock().await.keys().cloned().collect::<Vec<_>>();
-                for id in ids {gateway.refresh_usage_sample(&id).await;}
+                let changed=changes.has_changed().unwrap_or(false);
+                if catalog_dirty || changed || tokio::time::Instant::now()>=catalog_due {
+                    // A change during the read remains pending for the next pass.
+                    changes.borrow_and_update();
+                    catalog_dirty=false;
+                    match gateway.refresh_usage_catalog(store.clone()).await {
+                        Ok(rebound)=>{
+                            catalog_due=tokio::time::Instant::now()+CATALOG_INTERVAL;
+                            if rebound {usage_due=tokio::time::Instant::now();}
+                        },
+                        Err(error)=>{
+                            eprintln!("Provider catalog unavailable; retry in five minutes: {error:#}");
+                            catalog_due=tokio::time::Instant::now()+USAGE_INTERVAL;
+                        },
+                    }
+                }
+                if tokio::time::Instant::now()>=usage_due {
+                    if let Err(error)=gateway.refresh_usage_inventory().await {
+                        eprintln!("Provider usage unavailable; retry in five minutes: {error:#}");
+                    }
+                    let ids=gateway.0.usage_cache.lock().await.keys().cloned().collect::<Vec<_>>();
+                    futures_util::future::join_all(ids.iter().map(|id|gateway.refresh_usage_sample(id))).await;
+                    usage_due=tokio::time::Instant::now()+USAGE_INTERVAL;
+                }
+                tokio::select! {
+                    _=changes.changed()=>{catalog_dirty=true;},
+                    _=tokio::time::sleep_until(catalog_due.min(usage_due))=>{},
+                }
             }
         });
     }
@@ -120,16 +137,13 @@ impl Gateway {
         let Some(entry)=cache.get_mut(id) else {return;};
         if entry.loading || entry.sampled.is_some_and(|sampled|sampled.elapsed()<refresh_interval(&entry.value)) {return;}
         entry.loading=true;
-        let gateway=self.clone();
-        let credential=id.to_owned();
-        tokio::spawn(async move {
-            let value=gateway.sample_usage(&credential).await;
-            if let Some(entry)=gateway.0.usage_cache.lock().await.get_mut(&credential) {
-                entry.value=value;
-                entry.loading=false;
-                entry.sampled=Some(Instant::now());
-            }
-        });
+        drop(cache);
+        let value=self.sample_usage(id).await;
+        if let Some(entry)=self.0.usage_cache.lock().await.get_mut(id) {
+            entry.value=value;
+            entry.loading=false;
+            entry.sampled=Some(Instant::now());
+        }
     }
 
     async fn sample_usage(&self, id: &str) -> ProviderUsage {
@@ -142,33 +156,46 @@ impl Gateway {
         }
     }
 
-    async fn refresh_usage_inventory(&self, store: Store) -> Result<()> {
+    async fn refresh_usage_catalog(&self, store: Store) -> Result<bool> {
         let (catalog,bindings)=tokio::task::spawn_blocking({
             let store=store.clone();
             move ||store.model_usage_inputs()
         }).await?.map_err(|error|anyhow::anyhow!("Model catalog: {error:?}"))?;
         let mut view=self.0.usage_view.lock().await;
         let identity=(catalog.revision,bindings.clone());
-        if view.begin(&identity) {
-            let gateway=self.clone();
-            tokio::spawn(async move {
-                let started=Instant::now();
-                let result=tokio::time::timeout(Duration::from_secs(15),gateway.load_provider_usage(catalog,bindings)).await;
-                if crate::read_diagnostics::enabled() {
-                    eprintln!("factory_read_work operation=provider_usage duration_us={} succeeded={}",
-                        started.elapsed().as_micros(),matches!(&result,Ok(Ok(_))));
-                }
-                let mut view=gateway.0.usage_view.lock().await;
-                view.finish(&identity,result.ok().and_then(Result::ok));
-            });
+        let changed=view.identity.as_ref()!=Some(&identity);
+        if changed {
+            *view=UsageView {identity:Some(identity),..Default::default()};
         }
+        view.catalog=Some(catalog);
+        // A removed/rebound account must not keep refreshing in the background.
+        self.0.usage_cache.lock().await.retain(|id,_|bindings.values().any(|bound|bound==id));
+        Ok(changed)
+    }
+
+    async fn refresh_usage_inventory(&self) -> Result<()> {
+        let (catalog,identity)={
+            let mut view=self.0.usage_view.lock().await;
+            let Some(catalog)=view.catalog.clone() else {return Ok(());};
+            let identity=view.identity.clone().expect("Installed catalog identity");
+            if !view.begin(&identity) {return Ok(());}
+            (catalog,identity)
+        };
+        let started=Instant::now();
+        let result=tokio::time::timeout(Duration::from_secs(15),
+            self.load_provider_usage(catalog,identity.1.clone())).await;
+        if crate::read_diagnostics::enabled() {
+            eprintln!("factory_read_work operation=provider_usage duration_us={} succeeded={}",
+                started.elapsed().as_micros(),matches!(&result,Ok(Ok(_))));
+        }
+        self.0.usage_view.lock().await.finish(&identity,result.ok().and_then(Result::ok));
         Ok(())
     }
 
-    pub(crate) async fn provider_usage(&self, store: Store, claude: Option<ProviderUsage>) -> Result<Vec<ProviderUsage>> {
-        let (catalog,bindings)=tokio::task::spawn_blocking(move ||store.model_usage_inputs())
-            .await?.map_err(|error|anyhow::anyhow!("Model catalog: {error:?}"))?;
+    pub(crate) async fn provider_usage(&self, _store: Store, claude: Option<ProviderUsage>) -> Result<Vec<ProviderUsage>> {
         let view=self.0.usage_view.lock().await;
+        let Some(catalog)=view.catalog.clone() else {return Ok(Vec::new());};
+        let bindings=view.identity.as_ref().expect("Installed catalog identity").1.clone();
         let cache=self.0.usage_cache.lock().await;
         let mut rows=usage_rows(catalog,bindings,&view,&cache,claude);
         drop(cache);

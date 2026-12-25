@@ -1,4 +1,12 @@
 use super::*;
+
+#[test]
+fn provider_quota_reads_wait_five_minutes_between_requests() {
+    assert_eq!(poll_remaining(None),Duration::ZERO);
+    assert!(poll_remaining(Some(Instant::now()-Duration::from_secs(299)))>Duration::ZERO);
+    assert_eq!(poll_remaining(Some(Instant::now()-Duration::from_secs(300))),Duration::ZERO);
+    assert!(poll_remaining(Some(Instant::now()-Duration::from_secs(30)))>Duration::from_secs(260));
+}
 #[test]
 fn sidebar_rail_provider_uses_highest_known_usage_and_opens_cached_details() {
     use factory_protocol::provider_usage::UsageWindow;

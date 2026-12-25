@@ -191,7 +191,7 @@ impl Gateway {
                     for row in cache.rows.values_mut() {*row=failed(UsageIssue::RequestFailed);}
                 }
                 tokio::select! {
-                    _=tokio::time::sleep(Duration::from_secs(60))=>{},
+                    _=tokio::time::sleep(Duration::from_secs(factory_protocol::provider_usage::REFRESH_SECONDS))=>{},
                     _=gateway.0.google_usage_wake.notified()=>{},
                 }
             }

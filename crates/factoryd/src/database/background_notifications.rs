@@ -30,10 +30,15 @@ pub(super) fn start(url:String,schema:String,setup:String,
                     bootstrap=false;
                     wakeups.background_all();
                     wakeups.events.notify_waiters();
+                    wakeups.models.signal();
                     let mut notifications=client.notifications();
                     while !stopping.load(Ordering::Acquire) {
                         match notifications.timeout_iter(Duration::from_secs(1)).next() {
                             Ok(Some(notification))=>{
+                                if notification.channel()=="factory_events" && notification.payload()==format!("{schema}:models") {
+                                    wakeups.models.signal();
+                                    continue;
+                                }
                                 if notification.channel()=="factory_events" && notification.payload()==schema {
                                     wakeups.events.notify_waiters();
                                     continue;

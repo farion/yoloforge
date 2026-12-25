@@ -4,6 +4,11 @@ use std::time::{Duration, Instant};
 
 const ORANGE: egui::Color32 = egui::Color32::from_rgb(244, 145, 54);
 
+fn poll_remaining(last:Option<Instant>)->Duration {
+    let interval=Duration::from_secs(factory_protocol::provider_usage::REFRESH_SECONDS);
+    last.map_or(Duration::ZERO,|last|interval.saturating_sub(last.elapsed()))
+}
+
 fn bar_color(remaining: Option<f64>, time_remaining: Option<f64>) -> egui::Color32 {
     let Some(percent)=remaining else {return MUTED;};
     if let Some(time)=time_remaining {
@@ -32,10 +37,7 @@ pub(crate) fn poll(app: &mut App, ctx: &egui::Context) {
         *state=State {scope,request:state.request,..Default::default()};
     }
     if !app.online || !app.backend.is_connected() || scope.is_none() || state.loading {return;}
-    let interval=Duration::from_secs(if state.error.is_some() || state.rows.is_empty() || state.rows.iter().any(|row|
-        row.issue.is_none() && row.checked_unix_ms.is_none()
-        || matches!(row.issue,Some(UsageIssue::RequestFailed | UsageIssue::AuthenticationRequired))) {2} else {30});
-    let remaining=state.polled.map_or(Duration::ZERO,|last|interval.saturating_sub(last.elapsed()));
+    let remaining=poll_remaining(state.polled);
     if remaining.is_zero() {
         state.request=state.request.wrapping_add(1);
         state.loading=true;
