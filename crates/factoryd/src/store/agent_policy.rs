@@ -213,6 +213,7 @@ pub(super) fn stop_with_reason(tx: &Transaction<'_>, command: &RunnerCommand, re
     } else if command.runner_id==super::factory_merger::actor() {
         tx.execute("INSERT INTO session_interrupts(request_id,command_id) VALUES($1,$2)",
             params![RequestId::new().to_string(),command.id.to_string()])?;
+        super::session_prompt_queue::notify_interrupt(tx,command.runner_id)?;
     } else {
         super::tasks::stop_closed_command(tx,command.clone())?;
     }

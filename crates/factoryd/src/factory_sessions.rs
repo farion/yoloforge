@@ -768,6 +768,8 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
             let channel = store.session_interrupt_wakeup(factoryd::store::factory_merger::actor());
             while !stopping.load(Ordering::Relaxed) {
                 let changed = channel.notified();
+                tokio::pin!(changed);
+                changed.as_mut().enable();
                 let pending = tokio::task::block_in_place(||store.pending_session_interrupts(factoryd::store::factory_merger::actor()));
                 let retry = pending.as_ref().map_or(true,|ids|!ids.is_empty());
                 if let Ok(pending) = pending {
@@ -780,8 +782,11 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
                         }
                     }
                 }
-                let wait = if retry {Duration::from_millis(100)} else {Duration::from_secs(20)};
-                let _ = tokio::time::timeout(wait,changed).await;
+                if retry {
+                    let _=tokio::time::timeout(Duration::from_millis(100),changed).await;
+                } else {
+                    changed.await;
+                }
             }
         })
     };

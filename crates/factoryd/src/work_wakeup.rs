@@ -61,6 +61,9 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/work_wakeup/support/st
 #[cfg(test)]
 #[path = "../tests/unit/work_wakeup/multiple_sources_tests.rs"]
 mod multiple_sources_tests;
+#[cfg(test)]
+#[path = "../tests/unit/work_wakeup/interrupt_tests.rs"]
+mod interrupt_tests;
 
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/work_wakeup/support/stateless_runner_revision_survives_listener_turnover_and_only_changes_for_its_inputs.rs"));
@@ -74,7 +77,8 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/work_wakeup/support/st
 #[derive(Default)]
 pub(crate) struct Wakeups {
     pub(crate) auth:crate::device_auth_cache::Cache,
-    channels: Mutex<BTreeMap<RunnerId, RunnerWakeup>>,
+    runners: RunnerSignals,
+    pub(crate) interrupts: RunnerSignals,
     pub(crate) events: Notify,
     pub(crate) sync: crate::sync_work::SyncWork,
     pub(crate) models: CatalogChanges,
@@ -100,6 +104,27 @@ struct RunnerWakeup {
     revision: u64,
 }
 
+/// Independent revisions on the existing notification transport.
+#[derive(Default)]
+pub(crate) struct RunnerSignals {
+    channels: Mutex<BTreeMap<RunnerId, RunnerWakeup>>,
+}
+
+#[derive(Default)]
+pub(crate) struct RevisionRead<T>(Mutex<Option<(u64,T)>>);
+
+impl<T:Clone> RevisionRead<T> {
+    pub(crate) fn read<E>(&self,revision:u64,read:impl FnOnce()->Result<T,E>)->Result<T,E> {
+        let mut cached=self.0.lock().unwrap();
+        if let Some((_,value))=cached.as_ref().filter(|(seen,_)|*seen==revision) {
+            return Ok(value.clone());
+        }
+        let value=read()?;
+        *cached=Some((revision,value.clone()));
+        Ok(value)
+    }
+}
+
 impl Wakeups {
     pub(crate) fn background(&self, kind: &str) -> Arc<Notify> {
         self.background.lock().unwrap().entry(kind.to_owned()).or_default().clone()
@@ -109,6 +134,16 @@ impl Wakeups {
         for channel in self.background.lock().unwrap().values() { channel.notify_one(); }
     }
 
+    pub(crate) fn channel(&self, runner: RunnerId) -> Arc<Notify> {
+        self.runners.channel(runner)
+    }
+
+    pub(crate) fn revision(&self,runner:RunnerId)->u64 {self.runners.revision(runner)}
+    pub(crate) fn wake(&self,runner:RunnerId) {self.runners.wake(runner);}
+    pub(crate) fn wake_all(&self) {self.runners.wake_all();}
+}
+
+impl RunnerSignals {
     pub(crate) fn channel(&self, runner: RunnerId) -> Arc<Notify> {
         let mut channels = self.channels.lock().unwrap();
         let entry=channels.entry(runner).or_default();

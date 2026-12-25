@@ -2,6 +2,15 @@ use super::*;
 mod logic;
 use logic::{native_inbox_open, prompt_admission, PromptAdmission};
 
+pub(super) fn notify_interrupt(tx:&Transaction<'_>,runner:RunnerId)->Result<()> {
+    // PostgreSQL delivers this scoped hint only after commit, including to
+    // other Factory processes. Reconnects reconcile the durable inbox.
+    tx.query_row("SELECT pg_notify('factory_events',
+        (current_schemas(false))[array_length(current_schemas(false),1)] || ':interrupt:' || $1)",
+        [runner.to_string()],|_|Ok(()))?;
+    Ok(())
+}
+
 impl Store {
     /// Release a completed conversational turn only when an accepted continuation
     /// is waiting behind it. Native questions are never answered by this path.
@@ -121,8 +130,10 @@ impl Store {
             }
             super::agent_handoff::supersede(tx, session_root)?;
             // Multiple gestures before the Runner polls mean one interruption.
-            tx.execute("INSERT INTO session_interrupts(request_id,command_id) VALUES($1,$2) ON CONFLICT DO NOTHING",
-                params![body.request_id.to_string(), command.id.to_string()])?;
+            if tx.execute("INSERT INTO session_interrupts(request_id,command_id) VALUES($1,$2) ON CONFLICT DO NOTHING",
+                params![body.request_id.to_string(), command.id.to_string()])?>0 {
+                notify_interrupt(tx,command.runner_id)?;
+            }
             tx.wake_runner_on_commit(command.runner_id);
             Ok(body.clone())
     }
@@ -166,7 +177,11 @@ impl Store {
     }
 
     pub fn session_interrupt_wakeup(&self, runner: RunnerId) -> std::sync::Arc<tokio::sync::Notify> {
-        self.command_wakeup(runner)
+        self.0.work_wakeups.interrupts.channel(runner)
+    }
+
+    pub(crate) fn session_interrupt_revision(&self,runner:RunnerId)->u64 {
+        self.0.work_wakeups.interrupts.revision(runner)
     }
 
     pub fn queue_session_prompt(

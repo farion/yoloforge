@@ -48,7 +48,7 @@ pub(super) async fn pending_session_interrupts(
 async fn receive_session_interrupts(app:App,runner:RunnerId,headers:HeaderMap,
     principal:Principal,streaming:bool)->Result<Vec<CommandId>,Response> {
     let channel = app.store.session_interrupt_wakeup(runner);
-    let cached=std::sync::Arc::new(std::sync::Mutex::new(None::<(u64,Vec<CommandId>)>));
+    let cached=std::sync::Arc::new(crate::work_wakeup::RevisionRead::<Vec<CommandId>>::default());
     crate::work_wakeup::receive_with_events(&channel,streaming.then(||app.store.events_changed()),
         tokio::time::Instant::now()+std::time::Duration::from_secs(if streaming {3600} else {20}), || async {
             if app.stopping.load(std::sync::atomic::Ordering::Acquire) {
@@ -57,17 +57,12 @@ async fn receive_session_interrupts(app:App,runner:RunnerId,headers:HeaderMap,
             let guard = match runner_access(&app,runner,&headers).await { Ok(g)=>g,Err(e)=>return Err(*e) };
             let store = app.store.clone();
             let identity=principal.clone();
-            let revision=store.command_work_revision(runner);
+            let revision=store.session_interrupt_revision(runner);
             let cached=cached.clone();
             drop(guard);
             let result = tokio::task::spawn_blocking(move || {
                 if !identity.active(&store) {return Err(StoreError::Forbidden("Runner credential revoked"));}
-                if let Some((_,ids))=cached.lock().unwrap().as_ref().filter(|(seen,_)|*seen==revision) {
-                    return Ok(ids.clone());
-                }
-                let ids=store.pending_session_interrupts(runner)?;
-                *cached.lock().unwrap()=Some((revision,ids.clone()));
-                Ok(ids)
+                cached.read(revision,||store.pending_session_interrupts(runner))
             }).await;
             match result {
                 Ok(Ok(ids))=>Ok(ids),
