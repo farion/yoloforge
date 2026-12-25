@@ -344,6 +344,8 @@ pub struct ReturnCommit {
 #[serde(deny_unknown_fields)]
 pub struct ReturnFailure {
     pub error: String,
+    #[serde(default)]
+    pub retry_on_change:bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

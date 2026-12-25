@@ -28,6 +28,10 @@ fn stateless_release_return_recovers_completed_history_without_replaying_deploym
 
 #[test]
 fn stateless_release_retry_deadline_never_republishes_an_unchanged_failure() {
+    assert_eq!(retry_after(true,1234),i64::MAX as u64);
+    assert_eq!(retry_after(false,1234),61_234);
+    assert!(deadline_query().contains("result.retry_after_ms<9223372036854775807"),
+        "A known local blocker waits for inputs, not an idle timer");
     assert!(failure_changed(None,"tag conflict"));
     assert!(!failure_changed(Some("tag conflict"),"tag conflict"));
     assert!(failure_changed(Some("tag conflict"),"remote unavailable"));

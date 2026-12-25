@@ -20,6 +20,16 @@ fn measurement_valid(file:&FileMeasurement)->bool {
         && (!(file.binary||!file.complete||file.before_hash==file.after_hash)||(file.added==0&&file.removed==0))
 }
 
+const SNAPSHOT_PATHS:&str="SELECT DISTINCT f.path FROM statistics_files f
+    JOIN statistics_sources s ON s.id=f.source_id
+    LEFT JOIN statistics_native_events e ON e.id=f.native_event_id
+    WHERE s.scope_kind='intent' AND s.scope_id=ANY($1::text[]) AND f.path>$2
+      AND f.at_ms<=$3 AND COALESCE(e.kind,'')<>'intent.final' ORDER BY f.path LIMIT 64";
+
+fn final_boundary(requested:Option<u64>,recorded:Option<u64>)->u64 {
+    requested.into_iter().chain(recorded).min().unwrap_or(i64::MAX as u64).min(i64::MAX as u64)
+}
+
 impl Store {
     pub fn report_native_statistics(&self,runner:RunnerId,id:CommandId,
         body:factory_protocol::statistics::ReportNativeStatistics)->Result<bool> {
@@ -204,12 +214,13 @@ impl Store {
         if projected<native_through || replay {return Ok(NativeStatisticsPaths {ready:false,paths:vec![]});}
         let intents=super::statistics::scopes(&db,id)?.into_iter().filter(|(kind,_)|kind=="intent")
             .map(|(_,id)|id).collect::<Vec<_>>();
-        let paths=db.prepare("SELECT DISTINCT f.path FROM statistics_files f
-            JOIN statistics_sources s ON s.id=f.source_id
-            LEFT JOIN statistics_native_events e ON e.id=f.native_event_id
-            WHERE s.scope_kind='intent' AND s.scope_id=ANY($1::text[]) AND f.path>$2
-               AND f.at_ms<=$3 AND COALESCE(e.kind,'')<>'intent.final' ORDER BY f.path LIMIT 64")?
-            .query_map(params![intents,after,through.unwrap_or(i64::MAX as u64).min(i64::MAX as u64)],|r|r.get::<_,String>(0))?
+        // A final event belongs to the immutable publication, not to all later
+        // continuations of the same Intent. The retained legacy event supplies
+        // this boundary even when an older Runner replays its measurement.
+        let recorded:Option<u64>=db.query_row("SELECT min(at_ms) FROM statistics_native_events
+            WHERE command_id=$1 AND kind='intent.final'",[id.to_string()],|r|r.get(0))?;
+        let paths=db.prepare(SNAPSHOT_PATHS)?
+            .query_map(params![intents,after,final_boundary(through,recorded)],|r|r.get::<_,String>(0))?
             .collect::<pg::Result<Vec<_>>>()?;
         Ok(NativeStatisticsPaths {ready:true,paths})
     }

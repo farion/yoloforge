@@ -27,6 +27,7 @@ impl Listener {
         registration: RegistrationId,
         cache_root: &Path,
         no_intents: bool,
+        health:&crate::health::Health,
     ) -> Result<()> {
         if self
             .0
@@ -38,9 +39,10 @@ impl Listener {
         self.stop().await?;
         let client = client.clone();
         let cache_root=cache_root.to_path_buf();
+        let health=health.clone();
         self.0 = Some((
             registration,
-            crate::lifecycle::spawn(listen(client, runner, registration,cache_root,no_intents)),
+            crate::lifecycle::spawn(listen(client, runner, registration,cache_root,no_intents,health)),
         ));
         Ok(())
     }
@@ -64,17 +66,17 @@ impl Drop for Listener {
     }
 }
 
-async fn listen(client: FactoryClient, runner: RunnerId, registration: RegistrationId,cache_root:PathBuf,no_intents:bool) {
+async fn listen(client: FactoryClient, runner: RunnerId, registration: RegistrationId,cache_root:PathBuf,no_intents:bool,health:crate::health::Health) {
     if no_intents {
         // Preserve delivery of existing release results without polling new
         // checks, discovering release scripts or preparing release checkouts.
-        returns::maintain(&client,runner,registration,&cache_root).await;
+        returns::maintain(&client,runner,registration,&cache_root,&health).await;
         return;
     }
     // Both futures belong to the Listener's task, so reconnect/drop cancels both.
     tokio::join!(
         listen_automation(&client,runner,registration,&cache_root),
-        returns::maintain(&client,runner,registration,&cache_root),
+        returns::maintain(&client,runner,registration,&cache_root,&health),
     );
 }
 
@@ -399,6 +401,8 @@ async fn execute(client: &FactoryClient, runner: RunnerId, registration: Registr
     let inspect = job.clone();
     let workspace_root = cache_root.to_owned();
     let result = async {
+        client.sync_git_tags(job.run.project,Some((runner,registration)),
+            &crate::project_sync::repo(cache_root,job.run.project),git_bulk).await?;
         // The pre-upgrade Factory already pins the source commit. Its Runner
         // cache is sufficient; installing the server must not call new APIs.
         let job = crate::lifecycle::spawn_blocking(move ||snapshot_job(&inspect,&workspace_root)).await??;

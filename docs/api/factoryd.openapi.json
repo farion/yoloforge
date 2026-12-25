@@ -21693,6 +21693,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "through",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
           }
         ],
         "responses": {
@@ -50124,6 +50133,9 @@
         "properties": {
           "error": {
             "type": "string"
+          },
+          "retry_on_change": {
+            "type": "boolean"
           }
         },
         "required": [

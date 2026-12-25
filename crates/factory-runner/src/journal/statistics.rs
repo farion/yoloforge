@@ -142,9 +142,10 @@ pub(super) fn publication_changed(tx:&rusqlite::Transaction<'_>,command:CommandI
 }
 
 impl Journal {
-    pub(crate) fn statistics_import_failure(&self)->Result<Option<String>> {
-        Ok(self.db.query_row("SELECT import_error FROM statistics_sessions WHERE import_error<>''
-            ORDER BY session_id LIMIT 1",[],|row|row.get(0)).optional()?)
+    pub(crate) fn statistics_import_failures(&self)->Result<Vec<(String,String)>> {
+        Ok(self.db.prepare("SELECT session_id,import_error FROM statistics_sessions WHERE import_error<>''
+            ORDER BY session_id")?.query_map([],|row|Ok((row.get(0)?,row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?)
     }
     pub(crate) fn resume_statistics_registration(&self,registration:RegistrationId)->Result<()> {
         self.write(|tx| {

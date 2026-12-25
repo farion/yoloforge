@@ -40,13 +40,13 @@ async fn unreadable_local_snapshot_never_polls_factory_paths_and_preserves_a_rec
     let args=Args::parse_from(["runner","--id",&runner.to_string(),"--name","test","--server",&endpoint]);
     step(&factory,&journal,&args,registration).await.unwrap();
     assert_eq!(requests.load(Ordering::SeqCst),0);
-    assert!(journal.statistics_import_failure().unwrap().is_some(),"The concrete error must remain visible");
+    assert!(!journal.statistics_import_failures().unwrap().is_empty(),"The concrete error must remain visible");
     assert_eq!(journal.statistics_cursor(&session.id).unwrap(),0);
     journal.save_publication(command.id,&plan).unwrap();
     assert!(journal.statistics_session(1).unwrap().is_none(),"Re-saving unchanged plans must not manufacture another retry");
     plan.published=true;
     journal.save_publication(command.id,&plan).unwrap();
-    assert!(journal.statistics_import_failure().unwrap().is_none());
+    assert!(journal.statistics_import_failures().unwrap().is_empty());
     assert_eq!(journal.statistics_session(1).unwrap().unwrap().after,0,
         "An actual workflow recovery resumes the retained cursor automatically");
     server.abort();

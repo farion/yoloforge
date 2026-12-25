@@ -68,6 +68,19 @@ impl Health {
         if issues.len()!=before {self.0.changed.send_modify(|revision|*revision+=1);}
     }
 
+    pub(crate) fn statistics_imports(&self,failures:&[(String,String)]) {
+        let mut issues=self.0.issues.lock().unwrap();
+        let before=issues.len();
+        issues.retain(|operation,_|operation.strip_prefix("Historical statistics source ").is_none_or(|session|
+            failures.iter().any(|(id,_)|id==session)));
+        let changed=issues.len()!=before;
+        drop(issues);
+        if changed {self.0.changed.send_modify(|revision|*revision+=1);}
+        for (session,error) in failures {
+            self.record(&format!("Historical statistics source {session}"),&Err::<(),_>(anyhow::anyhow!("{error}")));
+        }
+    }
+
     pub(crate) fn issues(&self) -> Vec<RunnerIssue> {
         self.0.issues.lock().unwrap().iter().take(64).map(|(operation, (message, retrying))| RunnerIssue {
             operation: operation.clone(), message: message.clone(), retrying: Some(*retrying),

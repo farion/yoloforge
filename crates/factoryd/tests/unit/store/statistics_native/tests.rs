@@ -1,5 +1,16 @@
 use super::*;
 #[test]
+fn stateless_final_paths_use_the_immutable_publication_not_later_intent_continuations() {
+    assert_eq!(final_boundary(Some(100),None),100);
+    assert_eq!(final_boundary(None,Some(100)),100,"Legacy migration reuses its retained event boundary");
+    assert_eq!(final_boundary(Some(200),Some(100)),100,"A replay cannot expand the old publication");
+    assert_eq!(final_boundary(Some(u64::MAX),None),i64::MAX as u64);
+    assert!(SNAPSHOT_PATHS.contains("f.at_ms<=$3"));
+    assert!(SNAPSHOT_PATHS.find("f.at_ms<=$3").unwrap()<SNAPSHOT_PATHS.find("LIMIT 64").unwrap(),
+        "Filter before paging so excluded later paths do not truncate the original page");
+    assert!(SNAPSHOT_PATHS.contains("COALESCE(e.kind,'')<>'intent.final'"));
+}
+#[test]
 fn stateless_statistics_measurements_validate_presence_binary_counts_and_compact_identities() {
     let before=FileState::from_bytes(b"");
     let after=FileState::from_bytes(b"added\n");

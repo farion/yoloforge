@@ -42,7 +42,7 @@ async fn authenticated_idle_sse_clears_only_queue_errors_without_receiving_work_
     crate::lifecycle::scope(async {
         tokio::select! {
             result=run(&client,&journal,&args,RegistrationId::new(),&health)=>panic!("Idle queues returned: {result:?}"),
-            _=tokio::time::timeout(Duration::from_secs(2),async {
+            outcome=tokio::time::timeout(Duration::from_secs(2),async {
                 let mut changed=health.changed();
                 while health.issues().iter().any(|issue|issue.operation.ends_with(" queue")) {
                     changed.changed().await.unwrap();
@@ -50,7 +50,7 @@ async fn authenticated_idle_sse_clears_only_queue_errors_without_receiving_work_
                 assert_eq!(health.issues()[0].message,"Native session deletion failed");
                 tokio::time::sleep(Duration::from_millis(40)).await;
                 assert_eq!(calls.load(Ordering::SeqCst),7,"Reconnection must not add probes or empty receives");
-            })=>{},
+            })=>outcome.unwrap(),
         }
         assert_eq!(health.issues().len(),1);
         Ok(())

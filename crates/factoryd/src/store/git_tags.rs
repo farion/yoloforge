@@ -32,8 +32,8 @@ impl Store {
         if tags::parse(&advertisement).map_err(failure)?!=incoming {
             return Err(StoreError::Invalid("Ungültige Tag-Referenzen"));
         }
-        tags::additions(&incoming,&tags::list(&repo,git).map_err(failure)?).map_err(failure)?;
-        let available=tags::available(&repo,&incoming,git);
+        let outgoing=tags::additions(&incoming,&tags::list(&repo,git).map_err(failure)?).map_err(failure)?;
+        let available=tags::available(&repo,&outgoing,git);
         for name in available.keys() {
             // A tag may name a reviewed integration or release result that main
             // has not yet integrated. It must still belong to this project.
@@ -44,11 +44,14 @@ impl Store {
         }
         // Git is the only tag store. The ordinary project event wakes Runner
         // and desktop background workers even when main did not change.
-        let missing=tags::additions(&incoming,&available).map_err(failure)?;
+        let missing=tags::additions(&outgoing,&available).map_err(failure)?;
         if available.is_empty() {return Ok(missing);}
         tags::publish(&repo,&available,git).map_err(failure)?;
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
         let db=connection.transaction()?;
+        db.execute("UPDATE project_release_returns result SET retry_after_ms=0 FROM project_releases r
+            WHERE result.release_id=r.id AND r.project_id=$1 AND result.retry_after_ms=9223372036854775807",
+            [project.to_string()])?;
         super::sync_targets::changed(&db,project)?;
         db.commit()?;
         Ok(missing)
