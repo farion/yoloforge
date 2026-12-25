@@ -3,6 +3,10 @@ use factory_protocol::{models::{CLAUDE_AGENT_ACCESS, OPENCODE_FREE_ACCESS},
     provider_usage::{ProviderUsage, UsageIssue, UsageWindow}};
 use std::time::Instant;
 
+// Quota inventory and health checks are not command admission or prompt delivery.
+// In particular, do not reload the relational model catalog once per second.
+const CHECK_INTERVAL: Duration = Duration::from_secs(10);
+
 pub(super) struct Cached {
     sampled: Option<Instant>,
     loading: bool,
@@ -25,8 +29,10 @@ impl UsageView {
         if self.identity.as_ref()!=Some(identity) {
             *self=Self {identity:Some(identity.clone()),..Default::default()};
         }
-        let interval=Duration::from_secs(if self.failed || self.rows.is_empty()
-            || self.rows.iter().any(|row|row.checked_unix_ms.is_none() && row.issue.is_none()) {2} else {30});
+        let interval=if self.failed || self.rows.is_empty()
+            || self.rows.iter().any(|row|row.checked_unix_ms.is_none() && row.issue.is_none()) {
+                CHECK_INTERVAL
+            } else {Duration::from_secs(30)};
         if self.loading || self.sampled.is_some_and(|sampled|sampled.elapsed()<interval) {return false;}
         self.loading=true;
         true
@@ -42,8 +48,9 @@ impl UsageView {
 }
 
 fn refresh_interval(value: &ProviderUsage) -> Duration {
-    Duration::from_secs(if matches!(value.issue,
-        Some(UsageIssue::RequestFailed | UsageIssue::AuthenticationRequired)) {2} else {30})
+    if matches!(value.issue,
+        Some(UsageIssue::RequestFailed | UsageIssue::AuthenticationRequired)) {CHECK_INTERVAL}
+        else {Duration::from_secs(30)}
 }
 
 fn bound_provider<'a>(alias: &str, entry: &'a Entry) -> Option<&'a str> {
@@ -95,7 +102,7 @@ impl Gateway {
         self.start_google_usage(store.clone(),stopping.clone());
         let gateway=self.clone();
         runtime.spawn(async move {
-            let mut timer=tokio::time::interval(Duration::from_secs(1));
+            let mut timer=tokio::time::interval(CHECK_INTERVAL);
             timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 timer.tick().await;

@@ -42,18 +42,21 @@ fn stateless_quota_inventory_is_single_flight_and_reconnect_fences_old_results()
     assert!(view.failed);
     assert!(!view.begin(&new),"Failures use automatic retry backoff");
     view.sampled=Some(Instant::now()-Duration::from_secs(3));
+    assert!(!view.begin(&new),"An unavailable inventory must not trigger rapid checks");
+    view.sampled=Some(Instant::now()-Duration::from_secs(11));
     assert!(view.begin(&new));
     assert!(view.finish(&new,Some(vec![ProviderUsage {checked_unix_ms:Some(1),..Default::default()}])));
     view.sampled=Some(Instant::now()-Duration::from_secs(3));
     assert!(!view.begin(&new),"The inventory shares the warm quota cache lifetime");
 }
 #[test]
-fn stateless_provider_usage_retries_startup_failures_without_caching_them_for_thirty_seconds() {
+fn stateless_provider_usage_health_checks_are_ten_seconds_apart_and_warm_samples_keep_thirty_seconds() {
+    assert_eq!(CHECK_INTERVAL,Duration::from_secs(10));
     let mut value=ProviderUsage::default();
     assert_eq!(refresh_interval(&value),Duration::from_secs(30));
     for issue in [UsageIssue::RequestFailed,UsageIssue::AuthenticationRequired] {
         value.issue=Some(issue);
-        assert_eq!(refresh_interval(&value),Duration::from_secs(2));
+        assert_eq!(refresh_interval(&value),Duration::from_secs(10));
     }
     value.issue=Some(UsageIssue::NotReported);
     assert_eq!(refresh_interval(&value),Duration::from_secs(30));
