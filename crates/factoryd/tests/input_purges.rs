@@ -122,9 +122,9 @@ fn execution_purge_requires_runner_confirmation_and_fences_late_writes() {
     assert_eq!(store.command_payload(command.id).unwrap().agent_spec.unwrap().files[0].data, ticket.files[0].data,
         "Original remains until its remote copies are confirmed deleted");
     assert!(matches!(store.report_input_purge(RunnerId::new(), jobs[0].request_id,
-        InputPurgeReport { complete: true, blocker: None }), Err(StoreError::WorkConflict)));
+        InputPurgeReport { complete: true, blocker: None, retryable: true }), Err(StoreError::WorkConflict)));
     let result = store.report_input_purge(command.runner_id, jobs[0].request_id,
-        InputPurgeReport { complete: true, blocker: None }).unwrap();
+        InputPurgeReport { complete: true, blocker: None, retryable: true }).unwrap();
     assert_eq!(result.ticket_id, ticket.id);
     complete_cleanup(&store, ticket.id);
     assert!(store.command_payload(command.id).unwrap().agent_spec.unwrap().files.is_empty());
@@ -139,7 +139,7 @@ fn execution_purge_requires_runner_confirmation_and_fences_late_writes() {
         progress: AgentProgress { session_id: command.session_id(), message_id: agent_message_id(command.id),
             phase: AgentPhase::Running, summary: "Late writer".into() } }), Err(StoreError::WorkConflict)));
     assert!(store.report_input_purge(command.runner_id, jobs[0].request_id,
-        InputPurgeReport { complete: true, blocker: None }).unwrap().complete);
+        InputPurgeReport { complete: true, blocker: None, retryable: true }).unwrap().complete);
 }
 
 #[test]

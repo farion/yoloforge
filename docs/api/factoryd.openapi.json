@@ -46398,6 +46398,9 @@
                 "type": "null"
               }
             ]
+          },
+          "retryable": {
+            "type": "boolean"
           }
         },
         "required": [

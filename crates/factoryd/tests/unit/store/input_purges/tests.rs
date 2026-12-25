@@ -91,12 +91,32 @@ fn stateless_purge_scope_selects_only_typed_relationships_in_the_selected_scope(
 
 #[test]
 fn stateless_blocked_runner_deletions_keep_their_job_and_use_a_slower_recheck() {
-    assert!(PENDING_RUNNER_JOBS_SQL.contains("runner_id=$1 AND complete=0"));
+    assert!(PENDING_RUNNER_JOBS_SQL.contains("runner_id=$1 AND complete=0 AND retryable"));
     assert!(PENDING_RUNNER_JOBS_SQL.contains("CASE WHEN blocker IS NULL THEN $2::bigint ELSE $3::bigint END"));
     assert!(PENDING_RUNNER_JOBS_SQL.contains("ORDER BY checked_ms,rowid LIMIT 10"));
     assert!(PENDING_RUNNER_JOBS_SQL.contains("LEFT JOIN input_purge_job_commands"));
     assert!(!PENDING_RUNNER_JOBS_SQL.contains("UPDATE"));
     assert!(!PENDING_RUNNER_JOBS_SQL.contains("DELETE"));
+}
+
+#[test]
+fn stateless_purge_retry_policy_stops_delivery_without_faking_deletion_or_reactivating_old_errors() {
+    let migration = include_str!("../../../../postgres/181_purge_retry_policy.sql");
+    assert!(migration.contains("retryable boolean NOT NULL DEFAULT true"));
+    assert!(!migration.contains("UPDATE input_purge_jobs"));
+    assert!(!migration.contains("DELETE FROM"));
+    let source = include_str!("../../../../src/store/input_purges.rs");
+    let report = source.split("pub fn report_input_purge(").nth(1).unwrap();
+    assert!(report.contains("retryable=retryable AND $5"), "Stale retry reports cannot restart a stopped job");
+    let status = source.split("pub fn input_purge_status(").nth(1).unwrap()
+        .split("pub fn pending_input_purges(").next().unwrap();
+    assert!(status.contains("ORDER BY retryable,rowid"), "Do not hide a stopped error behind queued work");
+    assert!(status.contains("else if stopped"));
+    assert!(status.contains("Automatische Löschversuche sind beendet."));
+    let cleanup = source.split("fn finish(").nth(1).unwrap()
+        .split("let mut ids").next().unwrap();
+    assert!(cleanup.contains("complete=0"), "A stopped runner job must still prevent a false deletion receipt");
+    assert!(!cleanup.contains("retryable"), "Do not purge server copies past an unsuccessful runner deletion");
 }
 
 // Compile-only without explicit database test permission.

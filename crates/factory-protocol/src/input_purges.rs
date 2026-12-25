@@ -22,7 +22,14 @@ pub struct InputPurgeJob {
 pub struct InputPurgeReport {
     pub complete: bool,
     pub blocker: Option<String>,
+    /// False for missing provenance/identity: time alone cannot repair these.
+    /// Omit the default to remain compatible with older Factory servers.
+    #[serde(default = "retryable_default", skip_serializing_if = "is_retryable")]
+    pub retryable: bool,
 }
+
+fn retryable_default() -> bool { true }
+fn is_retryable(value: &bool) -> bool { *value }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct InputPurgeStatus {

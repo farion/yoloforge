@@ -14,7 +14,7 @@ const NEXT_PURGE_SQL: &str = "SELECT ticket_id,prepared FROM input_purges p WHER
 // visible and durable, but recheck failed prerequisites at a lower rate.
 const PENDING_RUNNER_JOBS_SQL: &str = "WITH pending AS (
     SELECT request_id,ticket_id,checked_ms,rowid FROM input_purge_jobs
-    WHERE runner_id=$1 AND complete=0
+    WHERE runner_id=$1 AND complete=0 AND retryable
       AND checked_ms<=CASE WHEN blocker IS NULL THEN $2::bigint ELSE $3::bigint END
     ORDER BY checked_ms,rowid LIMIT 10)
     SELECT p.request_id,p.ticket_id,c.command_id,c.root_command_id,
@@ -676,15 +676,19 @@ impl Store {
             "SELECT complete,blocker,solution FROM input_purges WHERE ticket_id=$1",
             [ticket.to_string()], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).optional()?;
         let (complete, blocker, solution) = row.ok_or(StoreError::NotFound)?;
-        let pending: Option<String> = db.query_row("SELECT blocker FROM input_purge_jobs WHERE ticket_id=$1 AND complete=0
-            ORDER BY rowid LIMIT 1", [ticket.to_string()], |row| row.get::<_, Option<String>>(0)).optional()?.flatten();
+        let pending: Option<(Option<String>, bool)> = db.query_row("SELECT blocker,retryable FROM input_purge_jobs WHERE ticket_id=$1 AND complete=0
+            ORDER BY retryable,rowid LIMIT 1", [ticket.to_string()], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
+        let stopped = pending.as_ref().is_some_and(|(_, retryable)| !retryable);
+        let pending = pending.and_then(|(blocker, _)| blocker);
         let cleaning: bool = db.query_row("SELECT prepared=1 AND NOT EXISTS(
             SELECT 1 FROM input_purge_jobs j WHERE j.ticket_id=p.ticket_id AND complete=0)
             FROM input_purges p WHERE ticket_id=$1", [ticket.to_string()], |row| row.get(0))?;
         Ok(InputPurgeStatus { ticket_id: ticket, complete,
             blocker: if complete { None } else if cleaning { Some("Serverseitige Anhangbereinigung läuft in begrenzten Schritten.".into()) }
+                else if stopped { pending.or(blocker) }
                 else { blocker.or(pending).or(Some("Runner-Löschbestätigung fehlt.".into())) },
             solution: if complete { None } else if cleaning { Some("Die Hintergrundverarbeitung setzt den gespeicherten Löschauftrag automatisch fort; kein erneutes Löschen nötig.".into()) }
+                else if stopped { Some("Automatische Löschversuche sind beendet. Der konkrete Löschfehler bleibt gespeichert; mögliche Datenreste wurden nicht als gelöscht bestätigt.".into()) }
                 else { solution.or(Some("Die betroffenen Runner verbinden bzw. aktualisieren; sie setzen den gespeicherten Löschauftrag automatisch fort.".into())) },
         })
     }
@@ -731,15 +735,20 @@ impl Store {
         let (id, complete) = row.ok_or(StoreError::WorkConflict)?;
         let ticket = id.parse().map_err(|_| StoreError::Internal)?;
         if !complete {
-            tx.execute("UPDATE input_purge_jobs SET complete=$1,blocker=$2,checked_ms=$4 WHERE request_id=$3",
-                params![report.complete, if report.complete { None } else { report.blocker.as_deref() }, request.to_string(), super::super::unix_ms()])?;
+            tx.execute("UPDATE input_purge_jobs SET complete=$1,blocker=$2,checked_ms=$4,
+                retryable=retryable AND $5 WHERE request_id=$3",
+                params![report.complete, if report.complete { None } else { report.blocker.as_deref() }, request.to_string(), super::super::unix_ms(), report.retryable])?;
             if report.complete {
                 tx.execute("UPDATE input_purges SET blocker=NULL,solution=NULL WHERE ticket_id=$1", [id])?;
             }
             else {
                 blocker(&tx, ticket,
                     report.blocker.as_deref().unwrap_or("Runner-Löschbestätigung fehlt."),
-                    "Die betroffenen Runner verbinden und die genannte Voraussetzung beheben. Der gespeicherte Löschauftrag wird automatisch erneut versucht.")?;
+                    if report.retryable {
+                        "Die betroffenen Runner verbinden und die genannte Voraussetzung beheben. Der gespeicherte Löschauftrag wird automatisch erneut versucht."
+                    } else {
+                        "Automatische Löschversuche sind beendet. Der konkrete Löschfehler bleibt gespeichert; mögliche Datenreste wurden nicht als gelöscht bestätigt."
+                    })?;
             }
         }
         tx.commit()?;

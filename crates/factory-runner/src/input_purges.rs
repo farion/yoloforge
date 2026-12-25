@@ -13,6 +13,39 @@ pub(crate) struct Receipt {
     pub(crate) complete: bool,
 }
 
+#[derive(Debug)]
+struct PermanentPurgeFailure(&'static str);
+
+impl std::fmt::Display for PermanentPurgeFailure {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { out.write_str(self.0) }
+}
+impl std::error::Error for PermanentPurgeFailure {}
+
+fn require_identity(valid: bool, reason: &'static str) -> Result<()> {
+    if valid { Ok(()) } else { Err(PermanentPurgeFailure(reason).into()) }
+}
+
+fn deletion_report(result: Result<()>) -> InputPurgeReport {
+    match result {
+        Ok(()) => InputPurgeReport { complete: true, blocker: None, retryable: true },
+        Err(error) => {
+            let permanent = error.downcast_ref::<PermanentPurgeFailure>();
+            let retryable = permanent.is_none();
+            let reason = permanent.map_or_else(|| error.to_string(), ToString::to_string);
+            let reason = if ["Native Session", "Die Session", "Runner-Journal", "Ursprüngliches Runner-Journal",
+                "OpenCode-Endpunkt", "OpenCode-Registrierung", "Archivcache", "Lokale Ausführungsidentität",
+                "Löschauftrag"].iter().any(|prefix| reason.starts_with(prefix)) { reason.as_str() }
+                else { "Runner-Speicher oder ursprüngliche OpenCode-Runtime ist nicht verfügbar" };
+            let next = if retryable { "Factory versucht den Löschauftrag erneut." }
+                else { "Automatische Löschversuche sind beendet. Mögliche Datenreste wurden nicht als gelöscht bestätigt." };
+            InputPurgeReport { complete: false, retryable, blocker: Some(format!(
+                "Anhänge konnten nicht vollständig gelöscht werden: {}. {}",
+                reason.chars().take(400).collect::<String>(), next,
+            )) }
+        }
+    }
+}
+
 fn save(journal: &Journal, receipt: &Receipt) -> Result<()> {
     journal.save_input_purge_receipt(receipt)
 }
@@ -28,29 +61,16 @@ pub(crate) async fn step(factory: &FactoryClient, journal: &Journal, args: &Args
         else { return Ok(()); };
     let request = job.request_id;
     let result = discard(journal, args, job).await;
-    let report = match result {
-        Ok(()) => InputPurgeReport { complete: true, blocker: None },
-        Err(error) => {
-            eprintln!("Input purge {request} deferred: {error:#}");
-            let reason = error.to_string();
-            let reason = if ["Native Session", "Die Session", "Runner-Journal", "Ursprüngliches Runner-Journal",
-                "OpenCode-Endpunkt", "OpenCode-Registrierung", "Archivcache", "Lokale Ausführungsidentität"]
-                .iter().any(|prefix| reason.starts_with(prefix)) { reason.as_str() }
-                else { "Runner-Speicher oder ursprüngliche OpenCode-Runtime ist nicht verfügbar" };
-            InputPurgeReport { complete: false, blocker: Some(format!(
-                "Anhänge konnten nicht vollständig gelöscht werden: {}. Runner-Journal, Speicherplatz, Zugriffsrechte und OpenCode-Zuordnung prüfen; aktive oder verknüpfte Sessions zuerst sichern und beenden. Factory versucht den Löschauftrag erneut.",
-                reason.chars().take(400).collect::<String>(),
-            )) }
-        }
-    };
+    if let Err(error) = &result { eprintln!("Input purge {request} failed: {error:#}"); }
+    let report = deletion_report(result);
     factory.report_input_purge(args.id, registration, request, &report).await?;
     Ok(())
 }
 
 async fn discard(journal: &Journal, args: &Args, job: InputPurgeJob) -> Result<()> {
-    ensure!(job.runner_id == args.id, "Löschauftrag gehört zu einem anderen Runner");
+    require_identity(job.runner_id == args.id, "Löschauftrag gehört zu einem anderen Runner")?;
     let mut receipt = if let Some(receipt) = journal.input_purge_receipt(job.request_id)? {
-        ensure!(receipt.job == job, "Löschauftrag wurde nachträglich verändert");
+        require_identity(receipt.job == job, "Löschauftrag wurde nachträglich verändert")?;
         receipt
     } else {
         Receipt { job, verified_roots: BTreeSet::new(), complete: false }
@@ -59,13 +79,13 @@ async fn discard(journal: &Journal, args: &Args, job: InputPurgeJob) -> Result<(
     if !receipt.complete {
         for item in &receipt.job.commands {
             let Some(mut record) = tokio::task::block_in_place(|| journal.record(item.id))? else {
-                ensure!(!item.may_have_session, "Ursprüngliches Runner-Journal fehlt; zur sicheren Zuordnung aus der Sicherung wiederherstellen");
+                require_identity(!item.may_have_session, "Ursprüngliches Runner-Journal fehlt; Session und Arbeitsbereich können nicht sicher zugeordnet werden")?;
                 continue;
             };
-            ensure!(!record.recovery_required && record.command.runner_id == args.id
+            require_identity(!record.recovery_required && record.command.runner_id == args.id
                 && record.command.id == item.id && record.command.session_root() == item.root
                 && record.command.ownership_epoch == item.ownership_epoch,
-                "Lokale Ausführungsidentität stimmt nicht mit dem Löschauftrag überein");
+                "Lokale Ausführungsidentität stimmt nicht mit dem Löschauftrag überein")?;
             // The authenticated manifest is issued only for server-terminal commands.
             // A lost old result receipt must not block unrelated work while purge retries.
             if !record.reported {
@@ -77,14 +97,14 @@ async fn discard(journal: &Journal, args: &Args, job: InputPurgeJob) -> Result<(
             if let Some(execution) = &record.agent {
                 if !receipt.verified_roots.contains(&item.root) {
                     let api = OpenCodeClient::from_registration(effective.opencode_registration.as_ref()
-                        .context("OpenCode-Registrierung fehlt; die ursprüngliche Runtime-Zuordnung wiederherstellen")?)?;
-                    ensure!(api.endpoint() == execution.endpoint, "OpenCode-Endpunkt wurde ersetzt; ursprüngliche Runtime-Zuordnung wiederherstellen");
+                        .ok_or(PermanentPurgeFailure("OpenCode-Registrierung fehlt; die ursprüngliche Runtime-Zuordnung fehlt"))?)?;
+                    require_identity(api.endpoint() == execution.endpoint, "OpenCode-Endpunkt wurde ersetzt; ursprüngliche Runtime-Zuordnung fehlt")?;
                     let id = record.command.session_id();
                     if let Some(session) = api.session(&id).await? {
-                        ensure!(session["id"] == id
+                        require_identity(session["id"] == id
                             && session["metadata"]["factory_command"] == item.root.to_string()
                             && session["location"]["directory"] == execution.workspace.path,
-                            "Native Session gehört nicht zur protokollierten Ausführung");
+                            "Native Session gehört nicht zur protokollierten Ausführung")?;
                         ensure!(!api.active(&id).await?, "Native Session ist noch aktiv; zuerst beenden");
                         for kind in ["inbox", "form", "permission"] {
                             ensure!(api.session_items(&id, kind).await?.as_array().is_some_and(|items| items.is_empty()),
@@ -101,13 +121,15 @@ async fn discard(journal: &Journal, args: &Args, job: InputPurgeJob) -> Result<(
                     }
                 } else {
                     // A verification marker is not a deletion receipt. Always confirm absence.
-                    let api = OpenCodeClient::from_registration(effective.opencode_registration.as_ref().context("OpenCode-Registrierung fehlt")?)?;
-                    ensure!(api.endpoint() == execution.endpoint, "OpenCode-Endpunkt wurde ersetzt");
+                    let api = OpenCodeClient::from_registration(effective.opencode_registration.as_ref()
+                        .ok_or(PermanentPurgeFailure("OpenCode-Registrierung fehlt"))?)?;
+                    require_identity(api.endpoint() == execution.endpoint, "OpenCode-Endpunkt wurde ersetzt")?;
                     let id = record.command.session_id();
                     if let Some(session) = api.session(&id).await? {
-                        ensure!(session["metadata"]["factory_command"] == item.root.to_string()
-                            && session["location"]["directory"] == execution.workspace.path
-                            && !api.active(&id).await?, "Sessionidentität oder Aktivität wurde seit dem Löschversuch geändert");
+                        require_identity(session["metadata"]["factory_command"] == item.root.to_string()
+                            && session["location"]["directory"] == execution.workspace.path,
+                            "Native Session gehört nicht mehr zur protokollierten Ausführung")?;
+                        ensure!(!api.active(&id).await?, "Native Session ist noch aktiv; zuerst beenden");
                         for kind in ["inbox", "form", "permission"] {
                             ensure!(api.session_items(&id, kind).await?.as_array().is_some_and(|items| items.is_empty()),
                                 "Native Session hat seit dem Löschversuch neue offene Eingaben");
@@ -170,17 +192,17 @@ fn purge_spool(args: &Args, command: CommandId) -> Result<()> {
     let root = parent.join("archive-blobs");
     let directory = root.join(command.to_string());
     if !directory.try_exists()? { return Ok(()); }
-    ensure!(fs::symlink_metadata(&root)?.is_dir() && root.canonicalize()? == root
+    require_identity(fs::symlink_metadata(&root)?.is_dir() && root.canonicalize()? == root
         && fs::symlink_metadata(&directory)?.is_dir() && directory.canonicalize()? == directory,
-        "Archivkopien wurden umgeleitet; keine fremden Dateien löschen");
+        "Archivcache wurde umgeleitet; keine fremden Dateien löschen")?;
     let mut files = Vec::new();
     for entry in fs::read_dir(&directory)? {
         let entry = entry?;
         let name = entry.file_name();
         let name = name.to_str().context("Unbekannter Name im Archivcache")?;
-        ensure!(entry.file_type()?.is_file()
+        require_identity(entry.file_type()?.is_file()
             && (name.starts_with(".tmp") || (name.len() == 64 && name.bytes().all(|c| c.is_ascii_hexdigit()))),
-            "Archivcache enthält fremde Einträge; vor dem Löschen prüfen und sichern");
+            "Archivcache enthält fremde Einträge; keine fremden Dateien löschen")?;
         files.push(entry.path());
     }
     for file in files { fs::remove_file(file)?; }

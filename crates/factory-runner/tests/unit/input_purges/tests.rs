@@ -5,6 +5,55 @@ use serde_json::json;
 use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}};
 
 #[test]
+fn purge_retry_policy_keeps_transport_failures_retryable_and_identity_failures_stopped() {
+    let report = deletion_report(Err(anyhow::anyhow!("Factory nicht erreichbar")));
+    assert!(!report.complete && report.retryable);
+    assert!(report.blocker.unwrap().contains("versucht den Löschauftrag erneut"));
+    let report = deletion_report(require_identity(false,
+        "Lokale Ausführungsidentität stimmt nicht mit dem Löschauftrag überein")
+        .context("deletion preflight"));
+    assert!(!report.complete && !report.retryable, "Typed identity failures survive error context");
+    assert!(report.blocker.unwrap().contains("Automatische Löschversuche sind beendet"));
+    let report = deletion_report(Ok(()));
+    assert!(report.complete && report.blocker.is_none());
+}
+
+#[test]
+fn purge_retry_policy_defaults_old_reports_to_retryable_without_changing_their_wire_format() {
+    let legacy = json!({"complete":false,"blocker":"temporary failure"});
+    let report: InputPurgeReport = serde_json::from_value(legacy.clone()).unwrap();
+    assert!(report.retryable);
+    assert_eq!(serde_json::to_value(report).unwrap(), legacy);
+    let report = deletion_report(require_identity(false, "Ursprüngliches Runner-Journal fehlt"));
+    let encoded = serde_json::to_value(report).unwrap();
+    assert_eq!(encoded["retryable"], false);
+    let report: InputPurgeReport = serde_json::from_value(encoded).unwrap();
+    assert!(!report.complete && !report.retryable);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn purge_retry_policy_missing_journal_stops_without_deleting_or_claiming_success() {
+    let state = tempfile::tempdir().unwrap();
+    let runner = RunnerId::new();
+    let path = state.path().join("runner.sqlite3");
+    let args = Args::parse_from(["factory-runner", "--id", &runner.to_string(), "--name", "test",
+        "--journal", path.to_str().unwrap()]);
+    let journal = Journal::open(&path, "http://factory", runner).unwrap();
+    let command = CommandId::new();
+    let spool = state.path().join("archive-blobs").join(command.to_string());
+    fs::create_dir_all(&spool).unwrap();
+    fs::write(spool.join("a".repeat(64)), b"unattributed input").unwrap();
+    let job = InputPurgeJob { request_id: RequestId::new(), ticket_id: TicketId::new(), runner_id: runner,
+        commands: vec![InputPurgeCommand { id: command, root: command, ownership_epoch: 1, may_have_session: true }] };
+    let report = deletion_report(discard(&journal, &args, job.clone()).await);
+    assert!(!report.complete && !report.retryable);
+    assert!(report.blocker.unwrap().contains("Ursprüngliches Runner-Journal fehlt"));
+    assert!(!journal.input_purge_receipt(job.request_id).unwrap().unwrap().complete);
+    assert_eq!(fs::read(spool.join("a".repeat(64))).unwrap(), b"unattributed input");
+    assert!(journal.record(command).unwrap().is_none(), "Never reconstruct an execution identity");
+}
+
+#[test]
 fn deletion_checkpoint_yields_to_live_readers_without_locking_runner_writes() {
     let state=tempfile::tempdir().unwrap();
     let journal=Journal::open(&state.path().join("journal"),"http://factory",RunnerId::new()).unwrap();
