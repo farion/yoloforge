@@ -25,3 +25,18 @@ fn stateless_release_return_recovers_completed_history_without_replaying_deploym
     assert!(schema.contains("UNIQUE REFERENCES project_integrations"));
     for duplicate in ["oid text","status text","project_id text"] {assert!(!schema.contains(duplicate));}
 }
+
+#[test]
+fn stateless_release_retry_deadline_never_republishes_an_unchanged_failure() {
+    assert!(failure_changed(None,"tag conflict"));
+    assert!(!failure_changed(Some("tag conflict"),"tag conflict"));
+    assert!(failure_changed(Some("tag conflict"),"remote unavailable"));
+    // Error state is durable across restarts, not guessed from a bounded log.
+    let migration=include_str!("../../../../../postgres/179_release_tag_error.sql");
+    assert!(migration.contains("project_release_returns ADD COLUMN tag_error text"));
+    let source=include_str!("../../../../../src/store/release_returns.rs");
+    assert!(source.contains("tags_returned=true,tag_error=NULL,retry_after_ms=0"));
+    let tag_failure=source.split("if !returned {").nth(1).unwrap().split("return Ok(())").next().unwrap();
+    assert!(tag_failure.find("if failure_changed(").unwrap()<tag_failure.find("append_return_log(").unwrap());
+    assert!(tag_failure.find("if failure_changed(").unwrap()<tag_failure.find("sync_targets::changed(").unwrap());
+}

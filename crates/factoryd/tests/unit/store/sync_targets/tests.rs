@@ -13,6 +13,23 @@ fn stateless_runner_requests_survive_offline_restarts_and_deduplicate_completed_
     assert!(source.contains("ORDER BY sequence LIMIT 1"));
     assert!(source.contains("if count>0"));
 }
+
+#[test]
+fn stateless_identical_local_reports_do_not_become_sync_changes_as_they_age() {
+    let source=include_str!("../../../../src/store/sync_targets.rs");
+    let report=source.split("pub(crate) fn report_local_target(").nth(1).unwrap()
+        .split("pub(crate) fn remove_local_target(").next().unwrap();
+    let comparison=report.split("let changed:bool=").nth(1).unwrap().split("db.execute(").next().unwrap();
+    for field in ["name=$3","path=$4","commit_oid IS NOT DISTINCT FROM $5","phase=$6",
+        "auto_submit_at_ms IS NOT DISTINCT FROM $7"] {
+        assert!(comparison.contains(field),"Missing actual checkout input {field}");
+    }
+    assert!(!comparison.contains("seen_ms"));
+    assert!(!comparison.contains("FRESHNESS"));
+    assert!(report.contains("if changed {super::sync_targets::changed("));
+    let reads=include_str!("../../../../src/store/project_sync_storage.rs");
+    assert!(reads.contains("db.connected_sync_desktops()"),"Presence remains transport-owned");
+}
 #[test]
 fn sync_revision_decodes_full_unsigned_numeric_range() {
     assert_eq!(super::parse_revision("0").unwrap(),0);

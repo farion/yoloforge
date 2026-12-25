@@ -680,6 +680,11 @@ impl Store {
             tx.execute_batch("UPDATE factory_schema SET version=178")?;
             version=178;
         }
+        if version==178 {
+            tx.execute_batch(include_str!("../../postgres/179_release_tag_error.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=179")?;
+            version=179;
+        }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         intent_state::ensure_contract(&tx)
             .map_err(|error|anyhow::anyhow!("Current Intent state contract installation failed: {error:?}"))?;

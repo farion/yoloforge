@@ -142,12 +142,13 @@ impl Store {
             wire::TargetPhase::Unavailable=>"unavailable",
         };
         let now=super::super::unix_ms();
-        // An identical report still changes the project summary after the desktop was offline.
+        // Transport presence is maintained by SyncWork. Aging an unchanged Git
+        // report must never manufacture another synchronization input event.
         let changed:bool=db.query_row("SELECT NOT EXISTS(SELECT 1 FROM project_local_targets
-            WHERE project_id=$1 AND desktop_id=$2 AND name=$3 AND path=$4 AND commit_oid IS NOT DISTINCT FROM $5 AND phase=$6 AND seen_ms >= $7
-            AND auto_submit_at_ms IS NOT DISTINCT FROM $8)",
+            WHERE project_id=$1 AND desktop_id=$2 AND name=$3 AND path=$4 AND commit_oid IS NOT DISTINCT FROM $5 AND phase=$6
+            AND auto_submit_at_ms IS NOT DISTINCT FROM $7)",
             params![project.to_string(),desktop.to_string(),input.name,input.path,input.commit,phase,
-                now.saturating_sub(wire::LOCAL_TARGET_FRESHNESS_MS),input.auto_submit_at_ms],|r|r.get(0))?;
+                input.auto_submit_at_ms],|r|r.get(0))?;
         db.execute("INSERT INTO project_local_targets(project_id,desktop_id,name,path,commit_oid,phase,seen_ms,auto_submit_at_ms)
             VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(project_id,desktop_id) DO UPDATE SET
             name=excluded.name,path=excluded.path,commit_oid=excluded.commit_oid,

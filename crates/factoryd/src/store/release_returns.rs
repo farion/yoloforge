@@ -96,7 +96,7 @@ impl Store {
         let work=job(&db,runner,release)?;
         if let Some(result)=accepted(&db,&work,&input.oid)? {
             if input.tags_returned {
-                db.execute("UPDATE project_release_returns SET tags_returned=true,retry_after_ms=0 WHERE release_id=$1",
+                db.execute("UPDATE project_release_returns SET tags_returned=true,tag_error=NULL,retry_after_ms=0 WHERE release_id=$1",
                     [release.to_string()])?;
             }
             db.commit()?;
@@ -132,14 +132,16 @@ impl Store {
         let previous=db.query_row("SELECT integration,error FROM project_release_returns WHERE release_id=$1",
             [release.to_string()],|r|Ok((r.get::<_,Option<u64>>(0)?,r.get::<_,Option<String>>(1)?))).optional()?;
         if previous.as_ref().is_some_and(|(_,error)|error.is_none()) {
-            let returned:bool=db.query_row("SELECT tags_returned FROM project_release_returns WHERE release_id=$1",
-                [release.to_string()],|r|r.get(0))?;
+            let (returned,previous_error)=db.query_row("SELECT tags_returned,tag_error FROM project_release_returns WHERE release_id=$1",
+                [release.to_string()],|r|Ok((r.get::<_,bool>(0)?,r.get::<_,Option<String>>(1)?)))?;
             if !returned {
-                db.execute("UPDATE project_release_returns SET retry_after_ms=$2 WHERE release_id=$1",
-                    params![release.to_string(),crate::unix_ms().saturating_add(60_000)])?;
-                super::releases::append_return_log(&db,release,
-                    &format!("\nTag-Rückführung wartet: {message}. Automatischer Neuversuch folgt ohne erneutes Deployment.\n"))?;
-                super::sync_targets::changed(&db,work.project)?;
+                db.execute("UPDATE project_release_returns SET retry_after_ms=$2,tag_error=$3 WHERE release_id=$1",
+                    params![release.to_string(),crate::unix_ms().saturating_add(60_000),message])?;
+                if failure_changed(previous_error.as_deref(),&message) {
+                    super::releases::append_return_log(&db,release,
+                        &format!("\nTag-Rückführung wartet: {message}. Automatischer Neuversuch folgt ohne erneutes Deployment.\n"))?;
+                    super::sync_targets::changed(&db,work.project)?;
+                }
                 db.commit()?;
             }
             return Ok(());
@@ -147,7 +149,7 @@ impl Store {
         db.execute("INSERT INTO project_release_returns(release_id,error,retry_after_ms) VALUES($1,$2,$3)
             ON CONFLICT(release_id) DO UPDATE SET error=excluded.error,retry_after_ms=excluded.retry_after_ms",
             params![release.to_string(),message,crate::unix_ms().saturating_add(60_000)])?;
-        if previous.and_then(|(_,error)|error).as_deref()!=Some(&message) {
+        if failure_changed(previous.and_then(|(_,error)|error).as_deref(),&message) {
             super::releases::append_return_log(&db,release,
                 &format!("\nRelease-Rückführung wartet: {message}. Der Runner versucht die Rückführung automatisch erneut; das Deployment wird nicht wiederholt.\n"))?;
             super::sync_targets::changed(&db,work.project)?;
@@ -155,6 +157,10 @@ impl Store {
         db.commit()?;
         Ok(())
     }
+}
+
+fn failure_changed(previous:Option<&str>,reported:&str)->bool {
+    previous!=Some(reported)
 }
 
 #[cfg(test)]

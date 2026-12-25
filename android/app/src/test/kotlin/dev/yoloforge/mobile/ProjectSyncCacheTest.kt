@@ -30,7 +30,7 @@ class ProjectSyncCacheTest {
         cache.select("project", "boot")
         val initial = ProjectSyncCacheTest.Companion.status("boot", "first")
         assertTrue(cache.complete(cache.begin(), initial))
-        val read = cache.begin()
+        val read = cache.begin(1)
         // A different view can replace the snapshot without changing the scope.
         cache.select("project", "boot")
         assertSame(initial, cache.status("project"))
@@ -38,10 +38,10 @@ class ProjectSyncCacheTest {
         val updated = ProjectSyncCacheTest.Companion.status("boot", "second")
         assertTrue(cache.complete(read, updated))
         assertSame(updated, cache.status("project"))
-        assertFalse(cache.complete(cache.begin(), null))
+        assertFalse(cache.complete(cache.begin(2), null))
         assertFalse(
             cache.complete(
-                cache.begin(),
+                cache.begin(2),
                 ProjectSyncCacheTest.Companion.status("old-boot", "stale")
             )
         )
@@ -54,7 +54,7 @@ class ProjectSyncCacheTest {
         cache.select("project", "boot")
         val initial = ProjectSyncCacheTest.Companion.status("boot", "first")
         assertTrue(cache.complete(cache.begin(), initial))
-        val oldProject = cache.begin()
+        val oldProject = cache.begin(1)
         cache.select("other", "boot")
         assertNull(cache.status("project"))
         assertNull(cache.status("other"))
@@ -82,7 +82,7 @@ class ProjectSyncCacheTest {
                     .put("copies", JSONObject().put("next", "cursor"))
             )
         )
-        val previous = cache.begin()
+        val previous = cache.begin(1)
         cache.showTargetsAfter("cursor")
         assertEquals("cursor", cache.targetCursor())
         assertFalse(requireNotNull(cache.status("project")).has("copies"))
@@ -109,4 +109,3 @@ class ProjectSyncCacheTest {
 
     }
 }
-

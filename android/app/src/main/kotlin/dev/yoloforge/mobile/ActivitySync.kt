@@ -12,9 +12,9 @@ internal fun MainActivity.projectSyncStatus(project: String?): ProjectSync =
 
 internal fun MainActivity.refreshProjectSync() {
     if (!online || !separateSyncStatus()) return
-    val read = syncStatus.begin() ?: return
     val compare = section == Section.SYNC
     val headerCopies = connectionHeader != null
+    val read = syncStatus.begin(snapshot?.optLong("event_cursor") ?: 0, compare, headerCopies) ?: return
     val loadCopies = (compare || headerCopies) && IntentFlow(snapshot).supports(ProjectSync.TARGETS_CAPABILITY)
     val cursor = if (headerCopies) "" else syncStatus.targetCursor()
     val previousCopies = IntentFlow.child(syncStatus.status(read.scope().project()), "copies")
