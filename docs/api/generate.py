@@ -424,6 +424,7 @@ def document(gateway=False):
         if constructor := re.search(r"\bJson\(\s*([A-Z]\w*)\s*\{", body):
             op["responses"]["200"] = response(schema(constructor[1], file))
         known_responses = {
+            "releases::next_validation": "Option<factory_protocol::project_checks::Job>",
             "register": "Registration", "heartbeat": "Registration",
             "snapshot": "Snapshot", "desktop_snapshot": "Snapshot",
             "desktop::clients": "Vec<ClientPresence>",

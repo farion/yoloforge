@@ -29,6 +29,9 @@ class FeatureKotlinMigration(unittest.TestCase):
     def test_android_production_sources_are_java_free(self):
         self.assertEqual([], list(ROOT.rglob("*.java")))
 
+    def test_all_android_source_sets_including_tests_are_java_free(self):
+        self.assertEqual([], list(ROOT.parent.rglob("*.java")))
+
     def test_migrated_content_does_not_embed_native_widgets(self):
         for name, screen in (
             ("ConnectionHeaderView", "ConnectionHeaderScreen"),

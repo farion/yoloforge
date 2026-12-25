@@ -144,12 +144,8 @@ pub(super) fn list_directs(db: &Connection, project: Option<ProjectId>) -> Resul
     )
 }
 
-#[test]
-fn stateless_engineer_retirement_archives_all_historical_pointers_not_only_the_visible_owner() {
-    let sql = include_str!("../../postgres/161_retire_engineer.sql");
-    assert!(sql.contains("UPDATE directs SET state='archived' WHERE release_agent"));
-    assert!(!sql.contains("release_agents"), "superseded Engineer records are retired too");
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/workflow_storage/support/stateless_engineer_retirement_archives_all_historical_pointers_not_only_the_visible_owner.rs"));
 
 pub(super) fn directs_for_ids(db: &Connection, ids: Vec<String>) -> Result<Vec<Direct>> {
     if ids.is_empty() { return Ok(Vec::new()); }
@@ -179,21 +175,8 @@ fn lifecycle_direct_by_stream_sql() -> String {
     format!("SELECT {DIRECT_COLS} FROM directs d WHERE d.stream_id=$1 AND NOT d.deleted")
 }
 
-#[test]
-fn stateless_result_delivery_does_not_reenter_deleted_chat_lifecycle() {
-    let sql = lifecycle_direct_by_stream_sql();
-    assert_eq!(sql.split(" FROM directs d ").nth(1),
-        Some("WHERE d.stream_id=$1 AND NOT d.deleted"));
-    // Both initial completion and receipt replay use the same active-only
-    // lookup. Neither may turn a retained tombstone into a visible chat.
-    for (source, marker) in [
-        (include_str!("directs.rs"), "pub(super) fn completed("),
-        (include_str!("work.rs"), "pub fn complete("),
-    ] {
-        let completion = source.split(marker).nth(1).expect("completion handler");
-        assert!(completion.contains("workflow_storage::direct_by_stream("));
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/workflow_storage/support/stateless_result_delivery_does_not_reenter_deleted_chat_lifecycle.rs"));
 
 pub(super) fn direct_by_stream(db: &Connection, stream: StreamId) -> Result<Option<Direct>> {
     Ok(query_directs(

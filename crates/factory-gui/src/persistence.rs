@@ -85,23 +85,7 @@ fn desktop_page<'de, D: serde::Deserializer<'de>>(d: D) -> Result<crate::model::
 }
 
 #[cfg(test)]
-#[test]
-fn retired_sidebar_pages_restore_to_their_replacements() {
-    use crate::model::Page;
-    for (legacy, page) in [
-        ("Orchestrator", Page::Tasks),
-        ("Reviewer", Page::Tasks),
-        ("Merger", Page::Tasks),
-        ("Supervisor", Page::ProjectActivity),
-        ("Memorizer", Page::ProjectActivity),
-        ("Directs", Page::Sessions),
-        ("Sessions", Page::Sessions),
-        ("Releases", Page::Releases),
-    ] {
-        let settings: Settings = serde_json::from_value(serde_json::json!({"page": legacy})).unwrap();
-        assert_eq!(settings.page, page);
-    }
-}
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/persistence/support/retired_sidebar_pages_restore_to_their_replacements.rs"));
 impl Settings {
     pub fn startup_server(&self, requested: String) -> String {
         if requested.is_empty() {
@@ -298,54 +282,14 @@ pub(crate) enum RememberedConnection {
 }
 
 #[cfg(test)]
-#[test]
-fn remembered_connection_survives_unrelated_settings_writes_and_bad_desktop_json() {
-    let directory = tempfile::tempdir().unwrap();
-    let credential = save_connection_token_in(&directory.path().join("credentials"), "https://factory.example", "test-secret").unwrap();
-    let profile = RememberedFactory { local: Some(false), server: "https://factory.example".into(), credential_file: credential };
-    write_remembered_factory(directory.path(), &RememberedConnection::Connected(profile.clone())).unwrap();
-    let desktop = directory.path().join("desktop.json");
-    for content in [b"{\"server\":\"https://old.example\"}".as_slice(), b"invalid json".as_slice()] {
-        fs::write(&desktop, content).unwrap();
-        let mut settings: Settings = serde_json::from_slice(&fs::read(&desktop).unwrap()).unwrap_or_default();
-        settings.apply_remembered_factory(read_remembered_factory(directory.path()).unwrap().unwrap());
-        let url = settings.startup_server(String::new());
-        assert_eq!(url, profile.server);
-        assert_eq!(settings.credential_for(&url), Some(&profile.credential_file));
-        assert!(settings.credential_for("https://old.example").is_none());
-    }
-    assert!(!fs::read_to_string(directory.path().join("last-factory.json")).unwrap().contains("test-secret"));
-}
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/persistence/support/remembered_connection_survives_unrelated_settings_writes_and_bad_desktop_json.rs"));
 
 pub(crate) fn load_remembered_factory() -> Result<Option<RememberedConnection>> {
     read_remembered_factory(&data_dir()?)
 }
 
-#[test]
-fn stateless_disconnect_overrides_legacy_credentials_and_reconnect_restores_them() {
-    let directory = tempfile::tempdir().unwrap();
-    assert!(read_remembered_factory(directory.path()).unwrap().is_none());
-    let profile = RememberedFactory {
-        local: Some(false),
-        server: "https://factory.example".into(), credential_file: "saved.token".into(),
-    };
-    // The existing on-disk object format remains readable.
-    fs::write(directory.path().join("last-factory.json"), serde_json::to_vec(&profile).unwrap()).unwrap();
-    let mut settings = Settings::default();
-    settings.apply_remembered_factory(read_remembered_factory(directory.path()).unwrap().unwrap());
-    let legacy = serde_json::to_vec(&settings).unwrap();
-    write_remembered_factory(directory.path(), &RememberedConnection::Disconnected(())).unwrap();
-    for desktop in [legacy.as_slice(), b"invalid json".as_slice()] {
-        let mut restored: Settings = serde_json::from_slice(desktop).unwrap_or_default();
-        restored.apply_remembered_factory(read_remembered_factory(directory.path()).unwrap().unwrap());
-        assert!(restored.startup_server(String::new()).is_empty());
-        assert!(restored.credential_file.is_none());
-    }
-    write_remembered_factory(directory.path(), &RememberedConnection::Connected(profile.clone())).unwrap();
-    settings.apply_remembered_factory(read_remembered_factory(directory.path()).unwrap().unwrap());
-    assert_eq!(settings.startup_server(String::new()), profile.server);
-    assert_eq!(settings.credential_file, Some(profile.credential_file));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/persistence/support/stateless_disconnect_overrides_legacy_credentials_and_reconnect_restores_them.rs"));
 
 fn read_remembered_factory(directory: &Path) -> Result<Option<RememberedConnection>> {
     match fs::read(directory.join("last-factory.json")) {
@@ -367,34 +311,8 @@ pub(crate) fn save_local_factory_choice() -> Result<()> {
     })
 }
 
-#[test]
-fn local_factory_choice_survives_restart_before_startup_finishes_and_disconnect_clears_it() {
-    let directory = tempfile::tempdir().unwrap();
-    let profile = RememberedFactory {
-        local: Some(true), server: LOCAL_FACTORY_URL.into(),
-        // The token may not exist yet when the first startup is still running.
-        credential_file: directory.path().join("local/token"),
-    };
-    write_remembered_factory(directory.path(), &RememberedConnection::Connected(profile.clone())).unwrap();
-    let remembered = read_remembered_factory(directory.path()).unwrap().unwrap();
-    let RememberedConnection::Connected(restored) = &remembered else { panic!("Expected saved choice"); };
-    assert!(restored.starts_local());
-    assert!(!restored.credential_file.exists());
-    let mut settings = Settings::default();
-    settings.apply_remembered_factory(remembered);
-    assert_eq!(settings.startup_server(String::new()), LOCAL_FACTORY_URL);
-    write_remembered_factory(directory.path(), &RememberedConnection::Disconnected(())).unwrap();
-    settings.apply_remembered_factory(read_remembered_factory(directory.path()).unwrap().unwrap());
-    assert!(settings.server.is_empty());
-    assert!(settings.credential_file.is_none());
-    // Legacy profiles resume local startup; an explicit remote choice at the
-    // same address still remains remote.
-    let legacy: RememberedFactory = serde_json::from_value(serde_json::json!({
-        "server": LOCAL_FACTORY_URL, "credential_file": "local/token",
-    })).unwrap();
-    assert!(legacy.starts_local());
-    assert!(!RememberedFactory { local: Some(false), ..legacy }.starts_local());
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/persistence/support/local_factory_choice_survives_restart_before_startup_finishes_and_disconnect_clears_it.rs"));
 
 pub(crate) fn save_disconnected_factory() -> Result<()> {
     write_remembered_factory(&data_dir()?, &RememberedConnection::Disconnected(()))
@@ -829,204 +747,5 @@ pub async fn start_local(progress: impl Fn(crate::local_startup::Step)) -> Resul
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn factory_claude_consent_is_opt_in_and_only_passes_an_absolute_path() {
-        use super::*;
-        let root = tempfile::tempdir().unwrap();
-        assert!(Settings::default().local_factory_claude_login.is_none());
-        assert_eq!(factoryd_arguments(root.path(), None).len(), 4);
-        assert_eq!(factoryd_arguments(root.path(), Some(Path::new("relative"))).len(), 4);
-        let login = root.path().join(".claude");
-        assert_eq!(factoryd_arguments(root.path(), Some(&login))[4..],
-            ["--claude-agent-config-dir", login.to_str().unwrap()]);
-    }
-    use super::*;
-    #[cfg(windows)]
-    #[test]
-    #[ignore = "subprocess fixture for the Windows executable-lock regression"]
-    fn development_runtime_process_fixture() {
-        let ready = std::env::var_os("YOLOFORGE_RUNTIME_TEST_READY").expect("fixture ready path");
-        fs::write(ready, b"ready").unwrap();
-        // This is only the test harness, not a GUI or Factory service.
-        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn development_runtime_running_process_leaves_build_output_replaceable() {
-        struct Child(std::process::Child);
-        impl Drop for Child {
-            fn drop(&mut self) {
-                let _ = self.0.kill();
-                let _ = self.0.wait();
-            }
-        }
-        let root = tempfile::tempdir().unwrap();
-        let source = root.path().join("factory-runner.exe");
-        fs::copy(std::env::current_exe().unwrap(), &source).unwrap();
-        let cache = root.path().join("runtime");
-        let runtime = development_companion(&source, "factory-runner", &cache).unwrap();
-        let ready = root.path().join("ready");
-        let mut child = Child(factory_platform::background_command(&runtime)
-            .args(["--ignored", "--exact", "persistence::tests::development_runtime_process_fixture"])
-            .env("YOLOFORGE_RUNTIME_TEST_READY", &ready)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
-            .spawn().unwrap());
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !ready.exists() {
-            assert!(child.0.try_wait().unwrap().is_none(), "fixture exited before readiness");
-            assert!(std::time::Instant::now() < deadline, "fixture did not become ready");
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        // Confirm this is a real Windows image lock, not just an open file.
-        assert_eq!(fs::remove_file(&runtime).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
-        assert_eq!(development_companion(&source, "factory-runner", &cache).unwrap(), runtime);
-        // Cargo removes its previous executable before publishing the next build.
-        fs::remove_file(&source).unwrap();
-        fs::write(&source, b"next build").unwrap();
-        let next = development_companion(&source, "factory-runner", &cache).unwrap();
-        assert_ne!(runtime, next);
-        assert_eq!(fs::read(next).unwrap(), b"next build");
-        assert!(child.0.try_wait().unwrap().is_none());
-    }
-
-    #[test]
-    fn development_runtime_does_not_lock_or_overwrite_build_outputs() {
-        let root = tempfile::tempdir().unwrap();
-        let source = root.path().join(format!("factory-runner{}", std::env::consts::EXE_SUFFIX));
-        let cache = root.path().join("runtime");
-        fs::write(&source, b"first build").unwrap();
-        let first = development_companion(&source, "factory-runner", &cache).unwrap();
-        assert_ne!(first, source);
-        assert_eq!(fs::read(&first).unwrap(), b"first build");
-        factory_platform::ensure_private(&first).unwrap();
-        assert_eq!(development_companion(&source, "factory-runner", &cache).unwrap(), first);
-
-        // Deny writes/deletes of the runtime copy, like a Windows image loader.
-        let mut options = fs::OpenOptions::new();
-        options.read(true);
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            options.share_mode(1); // FILE_SHARE_READ
-        }
-        let running = options.open(&first).unwrap();
-        assert_eq!(development_companion(&source, "factory-runner", &cache).unwrap(), first);
-        fs::remove_file(&source).unwrap();
-        fs::write(&source, b"second build").unwrap();
-        let second = development_companion(&source, "factory-runner", &cache).unwrap();
-        assert_ne!(second, first);
-        assert_eq!(fs::read(&second).unwrap(), b"second build");
-        assert_eq!(fs::read(&first).unwrap(), b"first build");
-        drop(running);
-    }
-
-    #[test]
-    fn development_runtime_preserves_missing_optional_binary_fallback() {
-        let root = tempfile::tempdir().unwrap();
-        let missing = root.path().join("missing-opencode");
-        let cache = root.path().join("runtime");
-        assert_eq!(development_companion(&missing, "opencode", &cache).unwrap(), missing);
-        assert!(!cache.exists());
-        assert!(development_companion(root.path(), "factory-runner", &cache).is_err());
-    }
-
-    #[test]
-    fn embedded_runtime_extracts_privately_and_repairs_damaged_cache() {
-        let root = tempfile::tempdir().unwrap();
-        let runtime: &[(&str, &[u8])] = &[("factoryd", b"factory fixture"), ("opencode", b"open fixture")];
-        let cache = root.path().join("runtime");
-        let directory = unpack_runtime(runtime, &cache).unwrap();
-        let server = directory.join(format!("factoryd{}", std::env::consts::EXE_SUFFIX));
-        factory_platform::ensure_private(&server).unwrap();
-        assert_eq!(fs::read(&server).unwrap(), b"factory fixture");
-        fs::write(&server, b"bad runtime!!!!").unwrap();
-        assert_eq!(unpack_runtime(runtime, &cache).unwrap(), directory);
-        assert_eq!(fs::read(&server).unwrap(), b"factory fixture");
-    }
-    #[test]
-    fn desktop_identity_survives_restart_and_simultaneous_first_starts() {
-        let root = tempfile::tempdir().unwrap();
-        let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
-        let threads: Vec<_> = (0..8).map(|_| {
-            let directory = root.path().to_path_buf();
-            let barrier = barrier.clone();
-            std::thread::spawn(move || {
-                barrier.wait();
-                desktop_client_id_in(&directory).unwrap()
-            })
-        }).collect();
-        let ids: Vec<_> = threads.into_iter().map(|thread| thread.join().unwrap()).collect();
-        assert!(ids.iter().all(|id| *id == ids[0]));
-        assert_eq!(desktop_client_id_in(root.path()).unwrap(), ids[0]);
-        let path = root.path().join("desktop-client-id");
-        assert_eq!(fs::read_to_string(&path).unwrap(), ids[0].to_string());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o600);
-        }
-        let other = tempfile::tempdir().unwrap();
-        assert_ne!(desktop_client_id_in(other.path()).unwrap(), ids[0]);
-    }
-
-    #[test]
-    fn corrupt_desktop_identity_is_not_replaced_with_another_desktop() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("desktop-client-id");
-        fs::write(&path, "invalid identity").unwrap();
-        assert!(desktop_client_id_in(root.path()).is_err());
-        assert_eq!(fs::read_to_string(path).unwrap(), "invalid identity");
-    }
-
-    #[test]
-    fn saved_connection_tokens_are_private_replaceable_and_server_scoped() {
-        let root = tempfile::tempdir().unwrap();
-        let directory = root.path().join("yoloforge");
-        let server = "https://factory.example";
-        let path = save_connection_token_in(&directory, server, "first-secret").unwrap();
-        let settings = Settings {
-            server: server.into(),
-            credential_file: Some(path.clone()),
-            ..Default::default()
-        };
-        let json = serde_json::to_string(&settings).unwrap();
-        assert!(!json.contains("first-secret"));
-        let restored: Settings = serde_json::from_str(&json).unwrap();
-        assert_eq!(restored.server, server);
-        assert_eq!(fs::read_to_string(restored.credential_file.unwrap()).unwrap(), "first-secret");
-        assert_eq!(save_connection_token_in(&directory, server, "new-secret").unwrap(), path);
-        let other = save_connection_token_in(&directory, "https://other.example", "other-secret").unwrap();
-        assert_ne!(path, other);
-        assert_eq!(fs::read_to_string(&path).unwrap(), "new-secret");
-        assert_eq!(fs::read_to_string(&other).unwrap(), "other-secret");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(fs::metadata(&directory).unwrap().permissions().mode() & 0o777, 0o700);
-            for file in [&path, &other] {
-                assert_eq!(fs::metadata(file).unwrap().permissions().mode() & 0o777, 0o600);
-            }
-        }
-        assert_eq!(fs::read_dir(directory).unwrap().count(), 2);
-    }
-
-    #[test]
-    fn private_export_never_overwrites() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("file");
-        write_new(&path, b"original").unwrap();
-        assert!(write_new(&path, b"overwrite").is_err());
-        assert_eq!(fs::read(&path).unwrap(), b"original");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(
-                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-                0o600
-            );
-        }
-    }
-}
+#[path = "../tests/unit/persistence/tests.rs"]
+mod tests;

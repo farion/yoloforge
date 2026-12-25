@@ -8,8 +8,13 @@ use factory_protocol::{client::FactoryClient, worktree_cleanup::Candidate};
 use std::{collections::{BTreeMap, VecDeque}, fs, path::{Path, PathBuf}, time::Duration};
 use tokio::sync::oneshot;
 
-const INTERVAL: Duration=Duration::from_secs(5);
+// Retirement is housekeeping, never command admission or prompt delivery.
+const INTERVAL: Duration=Duration::from_secs(30);
 const RESCAN: Duration=Duration::from_secs(60);
+
+fn next_scan(empty:bool,retired:bool)->Duration {
+    if retired {Duration::ZERO} else if empty {RESCAN} else {INTERVAL}
+}
 
 #[derive(Clone, Debug)]
 struct Worktree {
@@ -249,26 +254,28 @@ fn retire(journal: &Journal, root: &Path, worktree: &Worktree) -> Result<()> {
 }
 
 async fn step(client: &FactoryClient, journal: &Journal, args: &Args,
-    registration: RegistrationId, queue: &mut VecDeque<Worktree>, health: &crate::health::Health) -> Result<()> {
-    let Some(configured)=args.workspace_root.as_deref() else {return Ok(())};
-    if !configured.try_exists()? {return Ok(());}
+    registration: RegistrationId, queue: &mut VecDeque<Worktree>, health: &crate::health::Health) -> Result<bool> {
+    let Some(configured)=args.workspace_root.as_deref() else {return Ok(false)};
+    if !configured.try_exists()? {return Ok(false);}
     let root=configured.canonicalize()?;
     if queue.is_empty() {
         *queue=discover(journal,&root)?;
         health.retain_worktree_cleanups(&queue.iter().map(|worktree|worktree.key.clone()).collect::<Vec<_>>());
     }
+    let mut retired=false;
     if let Some(worktree)=queue.pop_front() {
-        let Some(_claim)=journal.claim(Some(worktree.candidate.stream),CommandId::new()) else {return Ok(())};
+        let Some(_claim)=journal.claim(Some(worktree.candidate.stream),CommandId::new()) else {return Ok(false)};
         let result=async {
             if client.worktree_cleanup_allowed(args.id,registration,&worktree.candidate).await? {
                 retire(journal,&root,&worktree).with_context(||format!(
                     "Intent worktree cleanup {} (automatic retry follows)",worktree.path.display()))?;
+                retired=true;
             }
             Ok(())
         }.await;
         health.deferred(&format!("Intent worktree cleanup {}",worktree.key),result)?;
     }
-    Ok(())
+    Ok(retired)
 }
 
 pub(crate) fn start(client: FactoryClient, journal: Journal, args: Args,
@@ -283,13 +290,14 @@ pub(crate) fn start(client: FactoryClient, journal: Journal, args: Args,
                     _=&mut stopped=>return,
                     result=step(&client,&journal,&args,registration,&mut queue,&health)=>result,
                 };
-                if let Err(error)=health.deferred("Intent worktree discovery",result) {
+                let retired=result.as_ref().is_ok_and(|retired|*retired);
+                if let Err(error)=health.deferred("Intent worktree discovery",result.map(|_|())) {
                     eprintln!("Intent worktree cleanup deferred: {error:#}");
                 }
                 tokio::select! {
                     biased;
                     _=&mut stopped=>return,
-                    _=tokio::time::sleep(if queue.is_empty() {RESCAN} else {INTERVAL})=>{},
+                    _=tokio::time::sleep(next_scan(queue.is_empty(),retired))=>{},
                 }
             }
         });
@@ -298,5 +306,5 @@ pub(crate) fn start(client: FactoryClient, journal: Journal, args: Args,
 }
 
 #[cfg(test)]
-#[path = "worktree_cleanup_tests.rs"]
+#[path = "../tests/unit/worktree_cleanup_tests.rs"]
 mod tests;

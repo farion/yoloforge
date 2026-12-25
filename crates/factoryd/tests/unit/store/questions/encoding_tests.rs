@@ -1,0 +1,60 @@
+use super::*;
+use axum::{body::Body, extract::FromRequest, http::Request, Json};
+use serde_json::{json, Value};
+
+#[test]
+fn stateless_terminal_maintenance_reads_only_saved_handoff_replies() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../../shared/question-answer-utf8.json")).unwrap();
+    let form: Question = serde_json::from_value(fixture["question"].clone()).unwrap();
+    let mut handoff = form.clone();
+    handoff.external.kind = QuestionKind::Permission;
+    handoff.external.payload = json!({"action":FACTORY_HANDOFF_ACTION});
+    handoff.state = QuestionState::AnswerQueued;
+    handoff.answer = Some(json!({"decision":"once"}));
+    for state in [CommandState::Succeeded, CommandState::Failed] {
+        for delivery in [QuestionState::AnswerQueued, QuestionState::Unknown] {
+            handoff.state = delivery;
+            let result = terminal_handoff_replies(state, vec![form.clone(), handoff.clone()]).unwrap();
+            assert_eq!(result.len(), 1);
+            assert_eq!(result[0].question, handoff);
+            assert!(result[0].answer_images.is_empty());
+        }
+        for settled in [QuestionState::Pending, QuestionState::Answered, QuestionState::Rejected] {
+            handoff.state = settled;
+            assert!(terminal_handoff_replies(state, vec![handoff.clone()]).unwrap().is_empty());
+        }
+        handoff.state = QuestionState::AnswerQueued;
+        let mut unsaved = handoff.clone();
+        unsaved.answer_request = None;
+        assert!(terminal_handoff_replies(state, vec![unsaved]).unwrap().is_empty());
+    }
+    for state in [CommandState::Pending, CommandState::Accepted] {
+        assert!(terminal_handoff_replies(state, vec![handoff.clone()]).is_none());
+    }
+}
+
+#[tokio::test]
+async fn stateless_yolo720_http_value_reaches_queued_storage_without_recoding() {
+    let fixture:Value=serde_json::from_str(include_str!(
+        "../../../../../../shared/question-answer-utf8.json")).unwrap();
+    let original:Question=serde_json::from_value(fixture["question"].clone()).unwrap();
+    let option=original.external.payload["fields"][0]["options"][0]["value"].clone();
+    for answer in [json!({"q0":option}),original.answer.clone().unwrap()] {
+        let body=json!({"request_id":original.answer_request.unwrap(),"answer":answer});
+        let request=Request::builder().header("content-type","application/json")
+            .body(Body::from(serde_json::to_vec(&body).unwrap())).unwrap();
+        let Json(received)=Json::<AnswerQuestionWithImages>::from_request(request,&()).await.unwrap();
+        let native=AnswerQuestion {request_id:received.request_id,
+            legacy_revision:received.legacy_revision,answer:received.answer};
+        let mut question=original.clone();
+        // Same mutation called by queue_answer immediately before save.
+        record_queued_answer(&mut question,&native);
+        assert_eq!(question.answer_request,original.answer_request);
+        assert_eq!(question.state,QuestionState::AnswerQueued);
+        assert_eq!(question.external,original.external);
+        let stored=super::super::question_answers::parse(question.answer.as_ref()).unwrap().unwrap();
+        assert_eq!(serde_json::to_value(stored).unwrap(),answer);
+    }
+    assert_eq!(original.answer.unwrap()["q0"],"Standardlizenz bestÃ¤tigen");
+}

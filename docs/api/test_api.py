@@ -35,6 +35,15 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(self.docs[name], gen.document(name == "model-gateway"))
         self.assertEqual(self.docs["factory-gui"], gen.gui_document())
 
+    def test_validation_long_poll_returns_only_the_job_not_internal_retry_metadata(self):
+        operation = self.docs["factoryd"]["paths"]["/v1/runners/{id}/validations/next"]["post"]
+        schema = operation["responses"]["200"]["content"]["application/json"]["schema"]
+        self.assertEqual(schema, {"anyOf": [
+            {"$ref": "#/components/schemas/protocol.project_checks.Job"}, {"type": "null"}]})
+        parameters = {item["name"] for item in operation["parameters"]}
+        self.assertIn("wait_seconds", parameters)
+        self.assertIn("x-factory-runner-registration", parameters)
+
     def test_intent_states_are_the_shared_typed_contract_not_prose(self):
         rows = [line.split("\t") for line in (gen.ROOT / "shared/intent-states.tsv").read_text(encoding="utf-8").splitlines()
                 if line and not line.startswith("#")]

@@ -181,40 +181,11 @@ pub(super) fn git_output_result(repo: &std::path::Path, args: &[&str]) -> std::r
     Ok(text)
 }
 
-#[test]
-fn stateless_read_observations_retry_on_events_but_reuse_immutable_results() {
-    assert!(due::<bool>(None));
-    assert!(!due(Some(&Sample {value:Some(false),running:false})));
-    assert!(due::<bool>(Some(&Sample {value:None,running:false})));
-    assert_eq!(status::<bool>(None),ObservationStatus::Pending);
-    assert_eq!(status::<bool>(Some(&Sample {value:None,running:true})),ObservationStatus::Running);
-    assert!(!due::<bool>(Some(&Sample {value:None,running:true})));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/read_observations/support/stateless_read_observations_retry_on_events_but_reuse_immutable_results.rs"));
 
-#[test]
-fn stateless_late_observation_cannot_cross_project_head_or_target_identity() {
-    let project=ProjectId::new();
-    let mut cache=Observations::default();
-    cache.distances.insert((project,"head-old".into(),"copy".into()),
-        Sample {value:Some(CommitDistance {ahead:1,behind:2}),running:false});
-    for key in [(project,"head-new","copy"),(project,"head-old","copy-new"),(ProjectId::new(),"head-old","copy")] {
-        assert_eq!(status(cache.distances.get(&(key.0,key.1.into(),key.2.into()))),ObservationStatus::Pending);
-    }
-    let same=cache.distances.get(&(project,"head-old".into(),"copy".into()));
-    assert_eq!(status(same),ObservationStatus::Ready);
-    assert!(!due(same));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/read_observations/support/stateless_late_observation_cannot_cross_project_head_or_target_identity.rs"));
 
-#[test]
-fn stateless_git_distance_errors_name_the_blocker() {
-    let repo = tempfile::tempdir().unwrap();
-    let oid = "a".repeat(40);
-    assert_eq!(super::project_sync::commit_distance_result(repo.path(), "--all", &oid),
-        Err("Git-Abstand: ungültige Commit-ID".into()));
-    assert_eq!(super::project_sync::commit_distance_result(repo.path(), &oid, &oid),
-        Err("Git-Abstand: Factory-Repository fehlt".into()));
-    std::fs::write(repo.path().join("HEAD"), "ref: refs/heads/main\n").unwrap();
-    std::fs::write(repo.path().join("shallow"), &oid).unwrap();
-    assert_eq!(super::project_sync::commit_distance_result(repo.path(), &oid, &oid),
-        Err("Git-Abstand: Repository enthält nur einen Teil der Historie".into()));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/read_observations/support/stateless_git_distance_errors_name_the_blocker.rs"));

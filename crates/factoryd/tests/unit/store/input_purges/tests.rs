@@ -1,0 +1,130 @@
+use super::*;
+
+#[test]
+fn stateless_purge_history_deduplicates_ownership_before_serialized_writes() {
+    assert!(TICKET_HISTORY_SQL.contains("SELECT DISTINCT project_id,entity_key,command_id"));
+    assert!(TICKET_HISTORY_SQL.contains("aggregate_id=$1"));
+    assert!(TICKET_HISTORY_SQL.contains("ticket_id=$1"));
+    assert!(TICKET_HISTORY_SQL.contains("project_id IS NOT NULL"));
+    assert!(!TICKET_HISTORY_SQL.contains("sequence"));
+    let migration=include_str!("../../../../postgres/170_purge_history_lookup.sql");
+    assert!(migration.contains("events(aggregate_id,ticket_id,project_id,entity_key,command_id)"));
+    assert!(migration.contains("WHERE ticket_id IS NOT NULL AND project_id IS NOT NULL"));
+    let source=include_str!("../../../../src/store/input_purges.rs");
+    let prepare=source.split("fn prepare(").nth(1).unwrap().split("let keys =").next().unwrap();
+    assert!(prepare.contains("collect::<BTreeSet<_>>()"));
+}
+
+#[test]
+fn stateless_request_latency_cleanup_budgets_yield_without_stranding_a_large_record() {
+    use std::time::Duration;
+    assert!(cleanup_step_allowed(0, usize::MAX, Duration::MAX));
+    assert!(cleanup_step_allowed(1, 0, Duration::ZERO));
+    assert!(!cleanup_step_allowed(1, 0, CLEANUP_TIME_BUDGET));
+    assert!(!cleanup_step_allowed(1, CLEANUP_MAX_BYTES, Duration::ZERO));
+    assert!(!cleanup_step_allowed(CLEANUP_MAX_STEPS, 0, Duration::ZERO));
+    assert!(cleanup_step_allowed(CLEANUP_MAX_STEPS - 1, CLEANUP_MAX_BYTES - 1,
+        CLEANUP_TIME_BUDGET - Duration::from_nanos(1)));
+}
+
+#[test]
+fn stateless_request_latency_purge_queries_start_with_scope_and_preserve_historical_owners() {
+    assert!(NEXT_SCOPED_RECEIPT_SQL.contains("FROM request_scopes WHERE scope_id=ANY($1::text[])"));
+    assert!(NEXT_SCOPED_RECEIPT_SQL.contains("r.rowid>$2"));
+    assert!(NEXT_SCOPED_RECEIPT_SQL.contains("ORDER BY r.rowid LIMIT 1"));
+    assert!(!RETAINED_SESSION_SQL.contains("retained AS MATERIALIZED"));
+    assert_eq!(RETAINED_SESSION_SQL.matches("ticket_id=aggregate_id").count(), 2);
+    assert!(RETAINED_SESSION_SQL.contains("NOT EXISTS(SELECT 1 FROM deleted_intents"));
+    assert!(RETAINED_SESSION_SQL.contains("t.project_id=$1"));
+    for sql in [NEXT_SCOPED_RECEIPT_SQL, RETAINED_SESSION_SQL, NEXT_PURGE_SQL] {
+        for forbidden in ["json", "payload", "SELECT *", "OFFSET"] {
+            assert!(!sql.contains(forbidden));
+        }
+    }
+}
+
+#[test]
+fn stateless_purge_scope_selects_only_typed_relationships_in_the_selected_scope() {
+    for forbidden in ["json","data","SELECT *","prompt","summary"] {
+        assert!(!EXPAND_SCOPE_SQL.contains(forbidden));
+    }
+    assert_eq!(EXPAND_SCOPE_SQL.matches("s.project_id=$1").count(),3);
+    assert!(EXPAND_SCOPE_SQL.contains("c.id=ANY($2::text[])"));
+    assert!(EXPAND_SCOPE_SQL.contains("target_command_id=ANY($2::text[])"));
+}
+
+#[test]
+fn stateless_blocked_runner_deletions_keep_their_job_and_use_a_slower_recheck() {
+    assert!(PENDING_RUNNER_JOBS_SQL.contains("runner_id=$1 AND complete=0"));
+    assert!(PENDING_RUNNER_JOBS_SQL.contains("CASE WHEN blocker IS NULL THEN $2::bigint ELSE $3::bigint END"));
+    assert!(PENDING_RUNNER_JOBS_SQL.contains("ORDER BY checked_ms,rowid LIMIT 10"));
+    assert!(PENDING_RUNNER_JOBS_SQL.contains("LEFT JOIN input_purge_job_commands"));
+    assert!(!PENDING_RUNNER_JOBS_SQL.contains("UPDATE"));
+    assert!(!PENDING_RUNNER_JOBS_SQL.contains("DELETE"));
+}
+
+// Compile-only without explicit database test permission.
+#[test]
+fn scoped_shared_session_query_keeps_historical_owners_and_project_boundaries() {
+    let db = Connection::open_test(":memory:").unwrap();
+    db.execute_batch("CREATE TABLE tickets(id text PRIMARY KEY,project_id text,key text,
+            execution_command text,requested_session text);
+        CREATE TABLE deleted_intents(ticket_id text PRIMARY KEY);
+        CREATE TABLE events(command_id text,ticket_id text,aggregate_id text,requested_session_id text);
+        INSERT INTO tickets VALUES('retained','project','KEEP',NULL,NULL),
+            ('foreign','elsewhere','FOREIGN','command','session');
+        INSERT INTO events VALUES('command','retained','retained',NULL)").unwrap();
+    let owner = || db.query_row(RETAINED_SESSION_SQL,
+        params!["project",vec!["command".to_string()],vec!["session".to_string()]],
+        |r| r.get::<_,String>(0)).optional().unwrap();
+    assert_eq!(owner().as_deref(),Some("KEEP"),"Historical execution still owns the session");
+    db.execute_batch("UPDATE events SET command_id=NULL,requested_session_id='session'").unwrap();
+    assert_eq!(owner().as_deref(),Some("KEEP"),"Historical requested session also protects originals");
+    db.execute_batch("UPDATE events SET aggregate_id='unrelated'").unwrap();
+    assert_eq!(owner(),None,"Do not attribute unrelated event references");
+    db.execute_batch("UPDATE events SET aggregate_id='retained';
+        INSERT INTO deleted_intents VALUES('retained')").unwrap();
+    assert_eq!(owner(),None,"Deleted owners release references; other projects do not claim them");
+    db.execute_batch("DELETE FROM deleted_intents; DELETE FROM events;
+        UPDATE tickets SET execution_command='command' WHERE id='retained'").unwrap();
+    assert_eq!(owner().as_deref(),Some("KEEP"),"Current execution owner remains protected");
+}
+
+// Compile-only without explicit database test permission.
+#[test]
+fn relational_purge_scope_expands_sessions_and_supervisor_cycles_without_project_history() {
+    let mut db=Connection::open_test(std::path::Path::new(":memory:")).unwrap();
+    db.execute_batch("CREATE TABLE streams(id text PRIMARY KEY,project_id text NOT NULL);
+        CREATE TABLE commands(id text PRIMARY KEY,stream_id text NOT NULL REFERENCES streams(id));
+        CREATE TABLE command_agents(command_id text PRIMARY KEY REFERENCES commands(id),continuation_root text);
+        CREATE TABLE supervisor_evaluations(command_id text PRIMARY KEY,target_command_id text NOT NULL)").unwrap();
+    let project=ProjectId::new();
+    db.execute("INSERT INTO streams(id,project_id) VALUES('local',$1),('foreign',$2)",
+        params![project.to_string(),ProjectId::new().to_string()]).unwrap();
+    db.execute_batch("INSERT INTO commands(id,stream_id) VALUES
+        ('root','local'),('tail','local'),('sibling','local'),('supervisor','local'),
+        ('supervisor-tail','local'),('unrelated','local'),('foreign','foreign');
+        INSERT INTO command_agents(command_id,continuation_root) VALUES
+        ('tail','root'),('sibling','root'),('supervisor-tail','supervisor'),('foreign','root');
+        INSERT INTO supervisor_evaluations(command_id,target_command_id) VALUES
+        ('supervisor','sibling'),('root','supervisor-tail')").unwrap();
+    let tx=db.read_transaction().unwrap();
+    let expected=["root","tail","sibling","supervisor","supervisor-tail"]
+        .into_iter().map(str::to_owned).collect::<BTreeSet<_>>();
+    assert_eq!(expand_scope(&tx,project,BTreeSet::from(["tail".into()])).unwrap(),expected);
+    assert!(expand_scope(&tx,project,BTreeSet::new()).unwrap().is_empty());
+    assert_eq!(expand_scope(&tx,project,BTreeSet::from(["unrelated".into()])).unwrap(),
+        BTreeSet::from(["unrelated".into()]));
+}
+
+#[test]
+fn typed_excerpt_phase_preserves_durable_cleanup_cursor_positions() {
+    assert_eq!(CLEANUP_TABLES[0],("tickets","","id"));
+    assert_eq!(CLEANUP_TABLES[1],("commands","","id"));
+    assert_eq!(CLEANUP_TABLES[4],("archive_messages","data","command_id"));
+    assert_eq!(CLEANUP_TABLES[5],("excerpts","","command_id"));
+    assert_eq!(CLEANUP_TABLES[6],("session_prompt_queue","","command_id"));
+    let mut cursor=CleanupCursor {phase:5,item:17,after:9876543210};
+    cursor.advance_phase();
+    assert_eq!((cursor.phase,cursor.item,cursor.after),(6,0,0));
+}

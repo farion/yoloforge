@@ -45,46 +45,15 @@ fn trim_timeline(view: &mut wire::MergerView, through_ms: u64, through_integrati
     view.handoffs.retain(|handoff| handoff.at_ms > through_ms);
 }
 
-#[test]
-fn stateless_integrator_cleanup_clears_projection_without_changing_intent_logs() {
-    use factory_protocol::project_checks::{Run,Handoff,HandoffReason};
-    let project = ProjectId::new();
-    let run = Run { id: RequestId::new(), integration: 7, project, commit: "a".repeat(40),
-        state: "passed".into(), runner: None, started_ms: 10, queued_ms: None,
-        finished_ms: Some(20), exit_code: Some(0), log: "retained Intent log".into(),
-        engineer: None, next_action: String::new() };
-    let progress = wire::MergerIntegrationProgress { integration: 7, status: wire::IntegrationStatus::Integrated,
-        commit: None, validation_state: None, branch: None, target_confirmed: true,
-        working: false, blocker: None, delivery_reason: None };
-    let task = wire::MergerTask { integration: 7, source: "personal/runner".into(), title: None,
-        intent_key: None, source_name: None, commands: vec![], progress: progress.clone() };
-    let mut view = wire::MergerView { tasks: vec![task], validations: vec![run.clone()],
-        handoffs: vec![Handoff { sequence: 1, at_ms: 20, reason: HandoffReason::ValidationRetry,
-            release: None, integration: Some(7) }], integration_progress: Some(progress), ..Default::default() };
-    trim_timeline(&mut view, 20, 7);
-    assert!(view.tasks.is_empty() && view.validations.is_empty() && view.handoffs.is_empty());
-    assert!(view.integration_progress.is_none());
-    assert_eq!(run.log, "retained Intent log");
-    for state in ["queued", "running", "passed"] {
-        view.validations.push(Run { state: state.into(), finished_ms: Some(21), ..run.clone() });
-    }
-    trim_timeline(&mut view, 20, 7);
-    assert_eq!(view.validations.len(), 3);
-    trim_timeline(&mut view, 30, 7);
-    assert_eq!(view.validations.iter().map(|r|r.state.as_str()).collect::<Vec<_>>(), ["queued", "running"]);
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/project_merger/support/stateless_integrator_cleanup_clears_projection_without_changing_intent_logs.rs"));
 
 const MERGER_WORKTREE_BUSY: &str = "SELECT EXISTS(SELECT 1 FROM project_mergers m
     JOIN commands c ON c.id=m.command_id
     WHERE m.project_id=$1 AND c.state IN ('pending','accepted'))";
 
-#[test]
-fn stateless_merger_serializes_only_its_shared_worktree() {
-    assert!(MERGER_WORKTREE_BUSY.contains("c.id=m.command_id"));
-    for unrelated in ["command_agents", "role", "streams", "processing_token"] {
-        assert!(!MERGER_WORKTREE_BUSY.contains(unrelated), "{unrelated}");
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/project_merger/support/stateless_merger_serializes_only_its_shared_worktree.rs"));
 
 pub(super) fn prepared(db: &Transaction<'_>, project: ProjectId) -> Result<Option<(Workstream,RunnerCommand)>> {
     // Only the command using this shared agent worktree can occupy it.

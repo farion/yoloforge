@@ -249,7 +249,7 @@ vollständigen Abgleich aller unveränderlichen Eingabefelder.
 ## Nachweise
 
 Neue Regressionstests in
-`crates/factory-runner/src/journal/atomicity_tests.rs`:
+`crates/factory-runner/tests/unit/journal/atomicity_tests.rs`:
 
 1. Fehler während des ersten Empfangs hinterlässt weder Header noch Teilrecord.
 2. Fehler nach Headeränderung, Löschung und ersten Detail-Inserts erhält den

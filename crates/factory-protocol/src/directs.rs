@@ -81,45 +81,8 @@ pub fn accepts_startup_step(command: &RunnerCommand, step: &str) -> bool {
 }
 
 #[cfg(test)]
-mod startup_tests {
-    use super::*;
-
-    #[test]
-    fn late_startup_updates_do_not_replace_command_outcomes_or_regular_waits() {
-        let mut command: RunnerCommand = serde_json::from_value(serde_json::json!({
-            "id": CommandId::new(), "stream_id": StreamId::new(), "runner_id": RunnerId::new(),
-            "ownership_epoch": 1, "kind": "run_agent", "state": "accepted", "created_unix_ms": 1,
-            "agent_spec": {"role": ROLE, "prompt": "", "profile": ExecutionProfile::default()}
-        })).unwrap();
-        command.state = CommandState::Pending;
-        assert!(accepts_startup_step(&command, "runner_wait"));
-        assert!(!accepts_startup_step(&command, "session"));
-        command.state = CommandState::Accepted;
-        assert!(!accepts_startup_step(&command, "runner_wait"));
-        assert!(accepts_startup_step(&command, "opencode"));
-        assert!(!accepts_startup_step(&command, "clone"));
-        command.agent_spec.as_mut().unwrap().role = "implementer".into();
-        assert!(accepts_startup_step(&command, "mcp_wait"));
-        command.agent_spec.as_mut().unwrap().discussion = true;
-        assert!(!accepts_startup_step(&command, "opencode"));
-        command.agent_spec.as_mut().unwrap().discussion = false;
-        let mut progress = startup_progress(&command, "session", "");
-        progress.summary = AGENT_START_GRANT.into();
-        command.agent_progress = Some(progress.clone());
-        assert!(accepts_startup_step(&command, "session"));
-        for summary in [PROMPT_DELIVERY_WAIT, PROMPT_QUEUED_WAIT, PROMPT_HISTORY_WAIT, "Wartet auf MCP: GitHub"] {
-            progress.summary = summary.into();
-            command.agent_progress = Some(progress.clone());
-            assert!(!accepts_startup_step(&command, "send"));
-        }
-        progress.phase = AgentPhase::Running;
-        command.agent_progress = Some(progress);
-        assert!(!accepts_startup_step(&command, "opencode_retry"));
-        command.agent_progress = None;
-        command.state = CommandState::Failed;
-        assert!(!accepts_startup_step(&command, "send"));
-    }
-}
+#[path = "../tests/unit/directs/startup_tests.rs"]
+mod startup_tests;
 
 /// A Direct prompt keeps the same execution identity while preparing, queued,
 /// and running. The mutation request ID is unique across submissions.
@@ -180,37 +143,8 @@ pub fn allows_failed_predecessor(spec: &AgentSpec, previous: &RunnerCommand, res
                 || (spec.manual_turn || spec.prompt == INTENT_RECOVERY_PROMPT) && prior.role.is_empty()))
 }
 
-#[test]
-fn direct_and_engineer_continue_after_failure_without_crossing_roles() {
-    for role in [ROLE, crate::releases::AGENT_ROLE] {
-        let mut previous: RunnerCommand = serde_json::from_value(serde_json::json!({
-            "id":CommandId::new(), "stream_id":StreamId::new(), "runner_id":RunnerId::new(),
-            "ownership_epoch":1, "kind":"run_agent", "state":"failed", "created_unix_ms":1,
-            "agent_spec":{"role":role,"prompt":"failed script", "profile":ExecutionProfile::default()}
-        })).unwrap();
-        let failure = Some(CommandOutput::Agent { agent: AgentProgress {
-            session_id:previous.session_id(), message_id:agent_message_id(previous.id),
-            phase:AgentPhase::Failed, summary:"exit code: 1".into(),
-        }});
-        let mut spec=previous.agent_spec.clone().unwrap();
-        spec.prompt="next prompt".into();
-        assert!(allows_failed_predecessor(&spec,&previous,&failure));
-        assert!(!allows_failed_predecessor(&spec,&previous,&None));
-        let mut running=failure.clone();
-        if let Some(CommandOutput::Agent { agent })=&mut running {agent.phase=AgentPhase::Running;}
-        assert!(!allows_failed_predecessor(&spec,&previous,&running));
-        spec.read_only=true;
-        assert!(!allows_failed_predecessor(&spec,&previous,&failure));
-        spec.read_only=false;
-        previous.agent_spec.as_mut().unwrap().read_only=true;
-        assert!(!allows_failed_predecessor(&spec,&previous,&failure));
-        previous.agent_spec.as_mut().unwrap().read_only=false;
-        for different in ["reviewer", MERGER_ROLE, ""] {
-            previous.agent_spec.as_mut().unwrap().role=different.into();
-            assert!(!allows_failed_predecessor(&spec,&previous,&failure));
-        }
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/directs/support/direct_and_engineer_continue_after_failure_without_crossing_roles.rs"));
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -263,39 +197,11 @@ impl DirectIntent {
     }
 }
 
-#[test]
-fn chat_creation_submits_a_saved_draft_or_enqueued_intent() {
-    let project = ProjectId::new();
-    for enqueue in [false, true] {
-        let intent = DirectIntent { title: "Suche verbessern".into(),
-            prompt: "Suche verbessern\n\nNach Datum sortieren.".into(), enqueue };
-        let request = RequestId::new();
-        let submission = intent.submission(project, request);
-        assert_eq!(submission.draft, !enqueue);
-        assert_eq!(submission.task.prompt, intent.prompt);
-        assert_eq!(submission.task.project_id, project);
-        assert_eq!(submission.task.request_id, request);
-        assert_eq!(submission.task.expected_revision, Revision(0));
-        assert!(submission.task.id.is_none());
-        assert!(submission.task.requested_session.is_none(), "the Direct must remain independent");
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/directs/support/chat_creation_submits_a_saved_draft_or_enqueued_intent.rs"));
 
-#[test]
-fn chat_saved_links_require_a_factory_result_not_merely_approval() {
-    let ticket = TicketId::new();
-    let mut question = ExternalQuestion { kind: QuestionKind::Permission, external_id: "chat".into(),
-        payload: serde_json::json!({"action":INTENT_APPROVAL,
-            "metadata":{"direct_intent":{"title":"Title","prompt":"Brief","enqueue":false}}}) };
-    assert!(DirectIntent::saved_result(&question).is_none());
-    let original = question.clone();
-    for (stage, draft) in [("draft", true), ("queued", false)] {
-        question.payload["ticket_id"] = serde_json::json!(ticket);
-        question.payload["stage"] = stage.into();
-        assert_eq!(DirectIntent::saved_result(&question), Some((ticket, draft)));
-        assert_eq!(DirectIntent::native_request(&question), original, "saved links cannot change native request identity");
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/directs/support/chat_saved_links_require_a_factory_result_not_merely_approval.rs"));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -337,35 +243,8 @@ impl Direct {
     }
 }
 
-#[test]
-fn unused_chat_deletion_never_matches_work_or_engineers() {
-    let empty: Direct = serde_json::from_value(serde_json::json!({
-        "id":CommandId::new(), "project_id":ProjectId::new(), "state":"open",
-        "created_unix_ms":1, "stream_id":null, "selection":null,
-        "root_command_id":null, "current_command_id":null, "preparation_failed":false
-    })).unwrap();
-    assert!(empty.is_unused());
-    for (field, value) in [
-        ("release_agent", serde_json::json!(true)),
-        ("state", serde_json::json!("archived")),
-        ("state", serde_json::json!("archiving")),
-        ("stream_id", serde_json::json!(StreamId::new())),
-        ("root_command_id", serde_json::json!(CommandId::new())),
-        ("current_command_id", serde_json::json!(CommandId::new())),
-        ("selection", serde_json::json!({"runner_id":RunnerId::new(),"model":null,"optional_mcps":null})),
-        ("queue_wait", serde_json::json!({"kind":"admission"})),
-        ("decision_pending", serde_json::json!(true)),
-        ("preparation_failed", serde_json::json!(true)),
-    ] {
-        let mut wire = serde_json::to_value(&empty).unwrap();
-        wire[field] = value;
-        assert!(!serde_json::from_value::<Direct>(wire).unwrap().is_unused(), "{field}");
-    }
-    let legacy = serde_json::json!({"request_id":RequestId::new()});
-    let delete: DeleteDirect = serde_json::from_value(legacy.clone()).unwrap();
-    assert!(!delete.only_if_empty);
-    assert_eq!(serde_json::to_value(delete).unwrap(), legacy, "preserve receipt fingerprints");
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/directs/support/unused_chat_deletion_never_matches_work_or_engineers.rs"));
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "detail", rename_all = "snake_case")]
@@ -377,29 +256,8 @@ pub enum DirectQueueWait {
     Retry(String),
 }
 
-#[test]
-fn direct_queue_wait_is_optional_and_has_the_same_wire_shape_for_both_clients() {
-    let legacy=serde_json::json!({
-        "id":CommandId::new(),"project_id":ProjectId::new(),"state":"open","created_unix_ms":1,
-        "stream_id":null,"selection":null,"root_command_id":null,"current_command_id":null,
-        "preparation_failed":false
-    });
-    let mut direct:Direct=serde_json::from_value(legacy).unwrap();
-    assert!(direct.queue_wait.is_none());
-    assert!(serde_json::to_value(&direct).unwrap().get("queue_wait").is_none());
-    for (wait,wire) in [
-        (DirectQueueWait::Publication,serde_json::json!({"kind":"publication"})),
-        (DirectQueueWait::Admission,serde_json::json!({"kind":"admission"})),
-        (DirectQueueWait::CurrentTurn,serde_json::json!({"kind":"current_turn"})),
-        (DirectQueueWait::Paused,serde_json::json!({"kind":"paused"})),
-        (DirectQueueWait::Retry("fetch failed".into()),serde_json::json!({"kind":"retry","detail":"fetch failed"})),
-    ] {
-        direct.queue_wait=Some(wait.clone());
-        let value=serde_json::to_value(&direct).unwrap();
-        assert_eq!(value["queue_wait"],wire);
-        assert_eq!(serde_json::from_value::<Direct>(value).unwrap().queue_wait,Some(wait));
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/directs/support/direct_queue_wait_is_optional_and_has_the_same_wire_shape_for_both_clients.rs"));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SuggestedAction { FollowUp, Release }
@@ -450,84 +308,8 @@ pub fn assistant_decision(stopped: bool, text: &str, needs_input: bool) -> bool 
 }
 
 #[cfg(test)]
-mod decision_tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn minimal_assistant_facts_match_native_decision_semantics() {
-        for text in ["Fertig.","Bereit.\n\n[Release anlegen](yoloforge://direct/release)",
-            "Weiter.\n\n[Folge-Intent erstellen](yoloforge://direct/follow-up)",
-            "```md\nWeiter.\n\n[Folge-Intent erstellen](yoloforge://direct/follow-up)"] {
-            for stopped in [false,true] {
-                for needs_input in [false,true] {
-                    let mut native=answer(text);
-                    native["finish"]=json!(if stopped {"stop"} else {"tool-calls"});
-                    native["content"].as_array_mut().unwrap().extend(signal(if needs_input {"needs_input"} else {"idle"})["content"]
-                        .as_array().unwrap().iter().cloned());
-                    assert_eq!(assistant_decision(stopped,text,needs_input),pending_turn_decision(&[native],""));
-                }
-            }
-        }
-    }
-
-    fn answer(text: &str) -> serde_json::Value {
-        json!({"type":"assistant","finish":"stop","content":[{"type":"text","text":text}]})
-    }
-
-    fn signal(status: &str) -> serde_json::Value {
-        json!({"type":"assistant","content":[{"type":"tool","name":"factory_turn_signal",
-            "state":{"status":"completed","input":{"status":status,"reason":"Turn finished"}}}]})
-    }
-
-    #[test]
-    fn padded_action_labels_keep_exact_destinations_and_markdown_context() {
-        let brief = "Blockierten Chat automatisch freigeben\n\nBeendete Läufe blockieren keine weiteren Prompts.";
-        for padding in [" ", "  ", "\t"] {
-            let offer = format!("{brief}\n\n[{padding}Folge-Intent erstellen{padding}](yoloforge://direct/follow-up)");
-            assert_eq!(suggestion(&offer), Some((SuggestedAction::FollowUp, brief)));
-            assert!(pending_turn_decision(&[answer(&offer)], ""));
-            for invalid in [
-                offer.replace("/follow-up", "/follow-up?project=other"),
-                format!("```md\n{offer}"),
-                format!("> {}", offer.replace('\n', "\n> ")),
-                format!("{offer}\nWeiterer Text"),
-            ] {
-                assert!(suggestion(&invalid).is_none(), "{invalid}");
-            }
-        }
-        assert_eq!(suggestion("Bereit.\n\n[ Release anlegen ](yoloforge://direct/release)"),
-            Some((SuggestedAction::Release, "Bereit.")));
-        assert!(suggestion("Bereit.\n\n[ Release anlegen ](yoloforge://direct/follow-up)").is_none());
-    }
-
-    #[test]
-    fn offered_follow_up_wins_over_idle_and_completed_answers_until_user_decides() {
-        let offer = "Statusermittlung korrigieren.\n\n[Folge-Intent erstellen](yoloforge://direct/follow-up)";
-        let mut messages = vec![json!({"type":"user"}), signal("idle"), answer(offer)];
-        assert!(pending_turn_decision(&messages, offer));
-        messages.extend([signal("idle"), answer("Antwort abgeschlossen.")]);
-        assert!(pending_turn_decision(&messages, "Antwort abgeschlossen."));
-        messages.extend([json!({"type":"user","id":"msg_factory_signal_repair"}), signal("idle")]);
-        assert!(pending_turn_decision(&messages, ""));
-        messages.extend([json!({"type":"user","content":[{"type":"text","text":"Nein, danke."}]}),
-            signal("idle"), answer("In Ordnung.")]);
-        assert!(!pending_turn_decision(&messages, "In Ordnung."));
-        assert!(pending_turn_decision(&[], offer), "Completion covers the archive sync interval");
-    }
-
-    #[test]
-    fn explicit_decisions_survive_completion_but_plain_answers_need_no_input() {
-        assert!(pending_turn_decision(&[signal("needs_input"), answer("Fertig.")], "Fertig."));
-        assert!(!pending_turn_decision(&[signal("needs_input"), json!({"type":"user"}),
-            signal("idle"), answer("Erledigt.")], "Erledigt."));
-        for text in ["Fertig.", "Ein Folge-Intent ist nicht nötig.",
-            "```md\nBeispiel\n\n[Folge-Intent erstellen](yoloforge://direct/follow-up)\n```",
-            "> Beispiel\n>\n> [Folge-Intent erstellen](yoloforge://direct/follow-up)"] {
-            assert!(!pending_turn_decision(&[signal("idle"), answer(text)], text), "{text}");
-        }
-    }
-}
+#[path = "../tests/unit/directs/decision_tests.rs"]
+mod decision_tests;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

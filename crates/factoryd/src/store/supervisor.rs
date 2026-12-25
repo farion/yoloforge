@@ -330,15 +330,8 @@ fn postprocessing_action(action: SupervisorAction) -> bool {
     matches!(action,SupervisorAction::Wait|SupervisorAction::Close)
 }
 
-#[test]
-fn stateless_supervisor_postprocessing_cannot_spawn_or_control_other_jobs() {
-    for action in [SupervisorAction::Continue,SupervisorAction::Compact,
-        SupervisorAction::Terminate,SupervisorAction::Reallocate] {
-        assert!(!postprocessing_action(action));
-    }
-    assert!(postprocessing_action(SupervisorAction::Wait));
-    assert!(postprocessing_action(SupervisorAction::Close));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/supervisor/support/stateless_supervisor_postprocessing_cannot_spawn_or_control_other_jobs.rs"));
 
 fn resolve(
     tx: &Transaction<'_>,

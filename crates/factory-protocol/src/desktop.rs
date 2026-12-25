@@ -37,21 +37,8 @@ pub fn client_operating_system() -> &'static str {
 }
 
 #[cfg(test)]
-mod client_presence_tests {
-    use super::*;
-
-    #[test]
-    fn operating_system_is_backward_compatible_and_round_trips() {
-        let mut client: ClientPresence = serde_json::from_value(serde_json::json!({
-            "id": "desktop:test", "name": "Desktop", "device_id": null, "observed_unix_ms": 1
-        })).unwrap();
-        assert!(client.operating_system.is_none());
-        assert!(serde_json::to_value(&client).unwrap().get("operating_system").is_none());
-        client.operating_system = Some("Windows".into());
-        let decoded: ClientPresence = serde_json::from_value(serde_json::to_value(client).unwrap()).unwrap();
-        assert_eq!(decoded.operating_system.as_deref(), Some("Windows"));
-    }
-}
+#[path = "../tests/unit/desktop/client_presence_tests.rs"]
+mod client_presence_tests;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ArchiveWindow {
     /// Deprecated compatibility field, always false. Positions arrive with
@@ -135,11 +122,8 @@ pub fn task_routing_level(note: &str) -> TaskHistoryLevel {
     }
 }
 
-#[test]
-fn continuing_a_failed_intent_is_informational() {
-    assert_eq!(task_routing_level(INTENT_CONTINUED_AFTER_FAILURE_NOTE), TaskHistoryLevel::Info);
-    assert_eq!(task_routing_level("Fortsetzung fehlgeschlagen"), TaskHistoryLevel::Error);
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/desktop/support/continuing_a_failed_intent_is_informational.rs"));
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AccessView {
     pub role: DeviceRole,

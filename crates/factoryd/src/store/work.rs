@@ -1,22 +1,7 @@
 use super::*;
 
-#[test]
-fn stateless_runner_inbox_pages_only_new_work_not_already_accepted_commands() {
-    let source=include_str!("work.rs");
-    let inbox=source.split("\n    pub(crate) fn pending_with_direct_support(").nth(1).unwrap()
-        .split("pub fn acknowledge(").next().unwrap();
-    assert!(inbox.contains("WHERE state='accepted' OR id IN ("));
-    let pending=inbox.split("OR id IN (").nth(1).unwrap().split("LIMIT 16)").next().unwrap();
-    assert!(pending.contains("WHERE state='pending'"));
-    assert_eq!(inbox.matches("LIMIT 16").count(),1,
-        "Sixteen historical accepted turns must not hide a new Review or Implementer");
-    assert!(!inbox.contains("c.id LIMIT 16"));
-    let validation=include_str!("validation.rs");
-    let controller=validation.split("fn controller(").nth(1).unwrap()
-        .split("pub(super) fn retry(").next().unwrap();
-    assert!(controller.contains("controller_lifecycle::runner_online(tx,source.runner_id)?"),
-        "An offline implementation owner must not pin fresh Reviews to an unavailable Runner");
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/work/support/stateless_runner_inbox_pages_only_new_work_not_already_accepted_commands.rs"));
 
 const INDEPENDENT_SESSION_ROLES: [&str; 2] = [MERGER_ROLE, factory_protocol::directs::ROLE];
 
@@ -36,24 +21,8 @@ fn requires_prepared_workspace(role: &str) -> bool {
     !factory_protocol::directs::is_manual_role(role) && !super::factory_orchestrator::is_role(role)
 }
 
-#[test]
-fn stateless_chat_starts_without_factory_workspace_preparation() {
-    assert!(!requires_prepared_workspace(factory_protocol::directs::ROLE));
-    assert!(!requires_prepared_workspace(factory_protocol::releases::AGENT_ROLE));
-    for role in ["orchestrator", "orchestrator-question", "orchestrator-memory"] {
-        assert!(!requires_prepared_workspace(role));
-        assert!(!requires_synced_runner_receipt(role));
-    }
-    for role in ["", "implementer", "reviewer", MERGER_ROLE] {
-        assert!(requires_prepared_workspace(role), "{role}: Factory execution retains workspace preparation");
-    }
-    let source = include_str!("directs.rs");
-    let admission = source.split("let turn = Turn { request_id: Some(body.request_id)").nth(1).unwrap()
-        .split("event(tx, \"direct.prompted\"").next().unwrap();
-    assert!(admission.contains("enqueue_turn(tx, &mut direct, turn)?"));
-    assert!(!admission.contains("prepare_turn("));
-    assert!(!admission.contains("save_direct_pending_turn("));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/work/support/stateless_chat_starts_without_factory_workspace_preparation.rs"));
 
 fn valid_workspace_result(command: &RunnerCommand, workspace: &Workspace) -> bool {
     let Some(spec) = command.workspace_spec.as_ref() else { return false; };
@@ -69,60 +38,22 @@ fn valid_workspace_result(command: &RunnerCommand, workspace: &Workspace) -> boo
         && valid_base
 }
 
-#[test]
-fn stateless_chat_workspace_receipt_has_no_head_or_automatic_sync_dependency() {
-    let mut command: RunnerCommand = serde_json::from_value(serde_json::json!({
-        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
-        "ownership_epoch":1,"kind":"prepare_workspace","state":"accepted","created_unix_ms":1,
-        "workspace_spec":{"project_id":ProjectId::new(),"branch":factory_protocol::directs::CHECKOUT_WORKSPACE,
-            "base_branch":"main"}
-    })).unwrap();
-    let mut workspace = Workspace { path:"/existing/checkout".into(),
-        branch:factory_protocol::directs::CHECKOUT_WORKSPACE.into(), base_commit:String::new() };
-    assert!(valid_workspace_result(&command, &workspace));
-    assert!(!sync_first_turn(&command));
-    workspace.base_commit = "a".repeat(40);
-    assert!(!valid_workspace_result(&command, &workspace), "Chat cannot produce a Git snapshot receipt");
-    command.workspace_spec.as_mut().unwrap().branch = "factory/work".into();
-    workspace.branch = "factory/work".into();
-    assert!(valid_workspace_result(&command, &workspace));
-    workspace.base_commit.clear();
-    assert!(!valid_workspace_result(&command, &workspace), "Implementations still require a verified Git base");
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/work/support/stateless_chat_workspace_receipt_has_no_head_or_automatic_sync_dependency.rs"));
 
-#[test]
-fn stateless_manual_workspace_admission_does_not_depend_on_automatic_runner_sync() {
-    for role in [factory_protocol::directs::ROLE, factory_protocol::releases::AGENT_ROLE] {
-        assert!(!requires_synced_runner_receipt(role));
-    }
-    for role in ["", "implementer", MERGER_ROLE] {
-        assert!(requires_synced_runner_receipt(role));
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/work/support/stateless_manual_workspace_admission_does_not_depend_on_automatic_runner_sync.rs"));
 
-#[test]
-fn stateless_automatic_maintenance_starts_a_fresh_native_turn_context() {
-    assert!(scoped_merger_prompt(&format!("{PROJECT_MERGER_PREFIX}{}", "a".repeat(40))));
-    assert!(scoped_merger_prompt(&format!("{PERSONAL_MERGER_PREFIX}1 base source")));
-    assert!(!scoped_merger_prompt("Continue an interactive Merger conversation"));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/work/support/stateless_automatic_maintenance_starts_a_fresh_native_turn_context.rs"));
 
 fn uses_factory_session_slot(kind: CommandKind, agent: Option<(&str, bool)>) -> bool {
     kind == CommandKind::RunAgent && agent.is_some_and(|(role, read_only)|
         !read_only && !INDEPENDENT_SESSION_ROLES.contains(&role))
 }
 
-#[test]
-fn stateless_directs_do_not_need_a_factory_session_slot() {
-    for role in [factory_protocol::directs::ROLE, MERGER_ROLE] {
-        assert!(!uses_factory_session_slot(CommandKind::RunAgent, Some((role, false))));
-    }
-    assert!(!uses_factory_session_slot(CommandKind::PrepareWorkspace, None));
-    assert!(!uses_factory_session_slot(CommandKind::RunAgent, Some(("reviewer", true))));
-    for role in ["", "implementer"] {
-        assert!(uses_factory_session_slot(CommandKind::RunAgent, Some((role, false))));
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/work/support/stateless_directs_do_not_need_a_factory_session_slot.rs"));
 
 /// Only an unstarted, fresh workspace/implementation can follow a newer sync
 /// head by starting over. Continuations and delivery jobs own an existing
@@ -223,36 +154,11 @@ fn require_agent_observation(kind: CommandKind, state: CommandState, phase: Agen
     Ok(())
 }
 
-#[test]
-fn stateless_agent_observation_conflicts_name_the_rejected_transition() {
-    assert!(require_agent_observation(CommandKind::RunAgent, CommandState::Accepted, AgentPhase::Running).is_ok());
-    for (state, expected) in [(CommandState::Pending,"pending"),
-        (CommandState::Succeeded,"already succeeded"),(CommandState::Failed,"already failed")] {
-        assert!(matches!(require_agent_observation(CommandKind::RunAgent,state,AgentPhase::Starting),
-            Err(StoreError::WorkState(reason)) if reason.contains(expected)));
-    }
-    for phase in [AgentPhase::Succeeded, AgentPhase::Failed, AgentPhase::Interrupted] {
-        assert!(matches!(require_agent_observation(CommandKind::RunAgent,CommandState::Accepted,phase),
-            Err(StoreError::WorkState(reason)) if reason.contains("result delivery")));
-    }
-    assert!(matches!(require_agent_observation(CommandKind::PrepareWorkspace,CommandState::Accepted,AgentPhase::Starting),
-        Err(StoreError::WorkState(reason)) if reason.contains("non-agent")));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/work/support/stateless_agent_observation_conflicts_name_the_rejected_transition.rs"));
 
-#[test]
-fn stateless_ack_replay_returns_current_completion_and_never_resurrects_cached_progress() {
-    for state in [CommandState::Accepted, CommandState::Succeeded, CommandState::Failed] {
-        assert!(!acknowledgement_needs_admission(true,state).unwrap());
-        assert!(!acknowledgement_needs_admission(false,state).unwrap());
-    }
-    assert!(acknowledgement_needs_admission(false,CommandState::Pending).unwrap());
-    assert!(acknowledgement_needs_admission(true,CommandState::Pending).is_err());
-    let body=AckCommand {request_id:RequestId::new(),ownership_epoch:1};
-    let fingerprint=super::mutation::fingerprint("command.ack/runner/command",&body).unwrap();
-    assert_ne!(fingerprint,super::mutation::fingerprint("command.ack/runner/other",&body).unwrap());
-    assert_ne!(fingerprint,super::mutation::fingerprint("command.ack/runner/command",
-        &AckCommand {ownership_epoch:2,..body}).unwrap());
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/work/support/stateless_ack_replay_returns_current_completion_and_never_resurrects_cached_progress.rs"));
 pub(super) fn save_command(tx: &Transaction<'_>, value: &RunnerCommand, state: &str) -> Result<()> {
     if super::command_storage::state_name(value.state)!=state {return Err(StoreError::WorkConflict);}
     super::command_storage::save(tx,value)?;
@@ -1584,23 +1490,8 @@ fn continuation_profile_matches(
     previous == *next
 }
 
-#[test]
-fn stateless_rework_admits_session_model_override_without_relaxing_profile_checks() {
-    let previous = ExecutionProfile {
-        provider_id: "factory-google".into(), model_id: "gemini-4-carbon".into(),
-        ..ExecutionProfile::default()
-    };
-    let selected = factory_protocol::models::ModelSelection {
-        access_id: "factory-openai".into(), model_id: "gpt-6.1-sol".into(),
-    };
-    let mut next = previous.clone();
-    super::models::apply(&mut next, &selected);
-    assert!(continuation_profile_matches(&previous, &next, Some(&selected)));
-    assert!(!continuation_profile_matches(&previous, &next, None));
-    assert!(continuation_profile_matches(&next, &next, None));
-    next.test_command = "different toolchain configuration".into();
-    assert!(!continuation_profile_matches(&previous, &next, Some(&selected)));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/work/support/stateless_rework_admits_session_model_override_without_relaxing_profile_checks.rs"));
 
 pub(super) fn can_continue_after(parent: &RunnerCommand, recover_failed: bool) -> bool {
     parent.state == CommandState::Succeeded || (parent.state == CommandState::Failed
@@ -1621,27 +1512,8 @@ fn continuation_requires_archive(
         || factory_protocol::interactive::background_archive(parent))
 }
 
-#[test]
-fn stateless_failed_implementer_continuation_does_not_wait_for_archive_delivery() {
-    let mut parent: RunnerCommand=serde_json::from_value(serde_json::json!({
-        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
-        "ownership_epoch":1,"kind":"run_agent","state":"failed","created_unix_ms":1,
-        "agent_spec":{"role":"implementer","prompt":"Implement","profile":ExecutionProfile::default()}
-    })).unwrap();
-    assert!(!continuation_requires_archive(&parent,true,false,false),
-        "Automatic recovery must not reintroduce the archive gate at final admission");
-    assert!(continuation_requires_archive(&parent,false,false,false));
-    parent.agent_spec.as_mut().unwrap().manual_turn=true;
-    assert!(!continuation_requires_archive(&parent,true,true,false));
-    for role in ["reviewer","orchestrator",MERGER_ROLE] {
-        let spec=parent.agent_spec.as_mut().unwrap();
-        spec.role=role.into();
-        spec.manual_turn=false;
-        spec.read_only=true;
-        assert!(continuation_requires_archive(&parent,true,false,false),
-            "Recovery does not bypass automatic review/integration requirements: {role}");
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/work/support/stateless_failed_implementer_continuation_does_not_wait_for_archive_delivery.rs"));
 
 pub(crate) fn absolute_runner_path(path: &str) -> bool {
     let bytes = path.as_bytes();

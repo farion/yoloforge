@@ -20,7 +20,7 @@ const QUOTAS: [&str;9] = [
 ];
 
 #[cfg(test)]
-#[path = "google_usage_tests.rs"]
+#[path = "../../tests/unit/model_gateway/google_usage_tests.rs"]
 mod tests;
 
 #[derive(Default, Serialize, Deserialize)]

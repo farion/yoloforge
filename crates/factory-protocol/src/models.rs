@@ -73,12 +73,8 @@ pub struct ClaudeRunnerOptions {
     pub factory_granted: bool,
 }
 
-#[test]
-fn claude_runner_options_remain_compatible_with_older_factories() {
-    let options: ClaudeRunnerOptions = serde_json::from_value(
-        serde_json::json!({"selected":null,"runners":[]})).unwrap();
-    assert!(!options.factory_granted);
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/models/support/claude_runner_options_remain_compatible_with_older_factories.rs"));
 
 pub fn is_copilot_access(id: &str) -> bool {
     id.strip_prefix(COPILOT_ACCESS_PREFIX).is_some_and(|suffix| {

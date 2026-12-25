@@ -10,27 +10,23 @@ const CLAIM_CHECK: &str = "SELECT v.id,i.project_id,v.commit_oid,p.base_branch F
     WHERE v.state='queued' AND NOT p.paused AND i.status='proposed' AND i.resolution_oid=v.commit_oid
     ORDER BY v.started_ms LIMIT 1 FOR UPDATE OF v SKIP LOCKED";
 
-#[test]
-fn stateless_project_validation_is_independent_of_checkout_placement_and_intent_capacity() {
-    assert!(CLAIM_CHECK.contains("i.resolution_oid=v.commit_oid"));
-    assert!(CLAIM_CHECK.contains("NOT p.paused"));
-    assert!(CLAIM_CHECK.contains("FOR UPDATE OF v SKIP LOCKED"));
-    for dependency in ["project_runner_bindings", "project_mirrors", "scheduler_policies",
-        "streams", "commands", "execution_command"] {
-        assert!(!CLAIM_CHECK.contains(dependency), "{dependency}");
-    }
-    assert!(!CLAIM_CHECK.contains("project_releases"));
-    for retired in ["mapping_kind", "mapping_runner", "runner_mapping", "project_sync_ready"] {
-        assert!(!CLAIM_CHECK.contains(retired));
-    }
-    let migration = include_str!("../../postgres/129_retire_project_runner_mapping.sql");
-    assert!(migration.contains("CHECK (mapping_kind IS NOT DISTINCT FROM 'automatic' AND mapping_runner IS NULL)"));
-    assert!(migration.contains("r.runner_id=p.mapping_runner"));
-    for independent in ["DELETE FROM directs", "UPDATE directs", "DELETE FROM project_runner_bindings",
-        "DELETE FROM project_mirrors", "UPDATE tickets", "DELETE FROM commands"] {
-        assert!(!migration.contains(independent));
-    }
+fn check_readiness_sql()->String {
+    let candidate=CLAIM_CHECK.strip_suffix(" FOR UPDATE OF v SKIP LOCKED").expect("Validation claim locking clause");
+    format!("SELECT (EXISTS({candidate}) OR EXISTS(SELECT 1 FROM project_validation_runs
+        WHERE state='running' AND lease_until<$1)),
+        (SELECT min(lease_until+1) FROM project_validation_runs WHERE state='running' AND lease_until>=$1)")
 }
+
+fn claim_ready_check<T>(ready:bool,deadline:Option<u64>,claim:impl FnOnce()->Result<Option<T>>)
+    ->Result<(Option<T>,Option<u64>)> {
+    if ready {Ok((claim()?,deadline))} else {Ok((None,deadline))}
+}
+
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/project_checks/support/stateless_empty_validation_queue_never_takes_a_writer_and_keeps_real_lease_deadlines.rs"));
+
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/project_checks/support/stateless_project_validation_is_independent_of_checkout_placement_and_intent_capacity.rs"));
 
 /// Read the same script the Runner executes, from the immutable Factory head.
 /// A failed Git read must not be reported as a missing script.
@@ -42,34 +38,8 @@ pub(super) fn validation_script(repository: &std::path::Path, head: &str) -> Opt
         path == wire::SCRIPT && (object.starts_with("100644 blob ") || object.starts_with("100755 blob ")))))
 }
 
-#[test]
-fn stateless_validate_script_presence_comes_from_the_requested_commit_not_working_files() {
-    let repository = tempfile::tempdir().unwrap();
-    let git = |args: &[&str]| {
-        let output = std::process::Command::new("git").current_dir(repository.path())
-            .args(["-c", "user.name=Test", "-c", "user.email=test@example.invalid",
-                "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"])
-            .args(args).output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        String::from_utf8(output.stdout).unwrap().trim().to_owned()
-    };
-    git(&["init", "-b", "main"]);
-    git(&["commit", "--allow-empty", "-m", "No validation yet"]);
-    let absent = git(&["rev-parse", "HEAD"]);
-    assert_eq!(validation_script(repository.path(), &absent), Some(false));
-    std::fs::create_dir(repository.path().join(".factory")).unwrap();
-    std::fs::write(repository.path().join(wire::SCRIPT), "#!/bin/bash\nexit 0\n").unwrap();
-    assert_eq!(validation_script(repository.path(), &absent), Some(false), "Uncommitted files are not Factory content");
-    git(&["add", "."]);
-    git(&["commit", "-m", "Add validation"]);
-    let present = git(&["rev-parse", "HEAD"]);
-    assert_eq!(validation_script(repository.path(), &present), Some(true));
-    assert_eq!(validation_script(repository.path(), &absent), Some(false));
-    std::fs::remove_file(repository.path().join(wire::SCRIPT)).unwrap();
-    assert_eq!(validation_script(repository.path(), &present), Some(true), "Read the committed script, not local deletions");
-    assert_eq!(validation_script(repository.path(), &"f".repeat(40)), None);
-    assert_eq!(validation_script(repository.path(), "invalid"), None);
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/project_checks/support/stateless_validate_script_presence_comes_from_the_requested_commit_not_working_files.rs"));
 
 fn chat_validation_reader(runner:RunnerId,command:&RunnerCommand,owner:&Workstream) -> bool {
     command.runner_id==runner && owner.runner_id==runner && command.stream_id==owner.id
@@ -78,31 +48,8 @@ fn chat_validation_reader(runner:RunnerId,command:&RunnerCommand,owner:&Workstre
         && command.agent_spec.as_ref().is_some_and(|spec|spec.role==factory_protocol::directs::ROLE)
 }
 
-#[test]
-fn stateless_chat_validation_history_is_bound_to_the_active_owned_command() {
-    let runner=RunnerId::new();
-    let owner=Workstream {id:StreamId::new(),project_id:ProjectId::new(),runner_id:runner,
-        ownership_epoch:3,revision:Revision(1),checkpoint:None,goal:String::new(),branch:String::new(),
-        ticket_ids:vec![],status:StreamState::Running,created_unix_ms:1};
-    let command=RunnerCommand {id:CommandId::new(),stream_id:owner.id,runner_id:runner,
-        ownership_epoch:3,kind:CommandKind::RunAgent,state:CommandState::Accepted,intent_key:None,
-        result:None,workspace_spec:None,agent_progress:None,created_unix_ms:1,
-        agent_spec:Some(serde_json::from_value(serde_json::json!({
-            "role":factory_protocol::directs::ROLE,"prompt":"","profile":ExecutionProfile::default()
-        })).unwrap())};
-    assert!(chat_validation_reader(runner,&command,&owner));
-    assert!(!chat_validation_reader(RunnerId::new(),&command,&owner));
-    let mut transferred=owner.clone();transferred.runner_id=RunnerId::new();
-    assert!(!chat_validation_reader(runner,&command,&transferred));
-    transferred=owner.clone();transferred.ownership_epoch+=1;
-    assert!(!chat_validation_reader(runner,&command,&transferred));
-    let mut finished=command.clone();finished.state=CommandState::Succeeded;
-    assert!(!chat_validation_reader(runner,&finished,&owner));
-    let mut worker=command.clone();worker.agent_spec.as_mut().unwrap().role.clear();
-    assert!(!chat_validation_reader(runner,&worker,&owner));
-    worker.agent_spec.as_mut().unwrap().role = factory_protocol::releases::AGENT_ROLE.into();
-    assert!(!chat_validation_reader(runner,&worker,&owner));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/project_checks/support/stateless_chat_validation_history_is_bound_to_the_active_owned_command.rs"));
 
 fn append_output(log:&mut Vec<u8>,input:&wire::Update) -> Result<bool> {
     let offset=usize::try_from(input.offset).map_err(|_|StoreError::WorkConflict)?;
@@ -183,29 +130,21 @@ pub(super) fn queue(db: &Transaction<'_>, integration: u64, commit: &str) -> Res
             WHERE owner.sequence=$1 AND v.commit_oid=$2 ORDER BY v.sequence DESC LIMIT 1)",
         params![integration,commit],|r|Ok((r.get::<_,bool>(0)?,r.get::<_,Option<String>>(1)?)))?;
     if !validation_required(current,succeeded(db,integration,commit)?,latest.as_deref()) {return Ok(());}
-    db.execute("INSERT INTO project_validation_runs(id,integration,commit_oid,state,started_ms,queued_ms)
+    let inserted=db.execute("INSERT INTO project_validation_runs(id,integration,commit_oid,state,started_ms,queued_ms)
         VALUES($1,$2,$3,'queued',$4,$4)
         ON CONFLICT(integration,commit_oid) WHERE state IN ('queued','running','succeeded') DO NOTHING",
         params![RequestId::new().to_string(),integration,commit,crate::unix_ms()])?;
+    if inserted>0 {
+        // Existing committed invalidation transport; no synthetic workflow
+        // event and no timer are needed to admit a newly queued validation.
+        db.query_row("SELECT pg_notify('factory_events',
+            (current_schemas(false))[array_length(current_schemas(false),1)])",[],|_|Ok(()))?;
+    }
     Ok(())
 }
 
-#[test]
-fn stateless_shared_candidate_validation_has_one_run_and_only_interruptions_are_repeated() {
-    for current in [false,true] {
-        for validated in [false,true] {
-            for latest in [None,Some("queued"),Some("running"),Some("succeeded"),
-                Some("failed"),Some("script_error"),Some("interrupted")] {
-                assert_eq!(validation_required(current,validated,latest),
-                    current && !validated && (latest.is_none() || latest==Some("interrupted")));
-            }
-        }
-    }
-    // A disconnected runner retries the same candidate, not an agent prompt.
-    assert!(validation_required(true,false,Some("interrupted")));
-    assert!(!validation_required(true,false,Some("running")));
-    assert!(!validation_required(false,false,Some("interrupted")));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/project_checks/support/stateless_shared_candidate_validation_has_one_run_and_only_interruptions_are_repeated.rs"));
 
 // Validation belongs to the immutable candidate, not to the submission that
 // happened to introduce it. Reuse its latest completed result within this
@@ -347,6 +286,18 @@ pub(super) fn excerpt(bytes:&[u8]) -> String {
 }
 
 impl Store {
+    pub(crate) fn project_check_queue(&self,runner:RunnerId,registration:RegistrationId)
+        ->Result<(Option<wire::Job>,Option<u64>)> {
+        let (ready,deadline)={
+            let db=self.0.read().map_err(|_|StoreError::Internal)?;
+            if !super::runner_identities::accepts_intents(&db,runner)? {return Ok((None,None));}
+            db.query_row(&check_readiness_sql(),[crate::unix_ms()],|r|Ok((r.get(0)?,r.get(1)?)))?
+        };
+        // Keep the original transactional claim/epoch fences after the cheap
+        // read-only eligibility check. A lost race claims nothing.
+        claim_ready_check(ready,deadline,||self.claim_project_check(runner,registration))
+    }
+
     #[doc(hidden)]
     pub fn engineer_repair_commits(&self,project:ProjectId,integration:u64) -> Result<Vec<String>> {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
@@ -544,81 +495,5 @@ pub(super) fn retry_failed_candidate(db:&Transaction<'_>,integration:u64,commit:
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn stateless_runner_observations_do_not_schedule_proactive_maintenance() {
-        let listener=include_str!("../releases.rs")
-            .split("async fn dispatch_engineer_release").next().unwrap();
-        assert!(!listener.contains("integrator_observe"));
-        assert!(!listener.contains("project_merger::enqueue"));
-        // include_str! preserves checkout line endings, including Windows CRLF.
-        let source=include_str!("project_checks.rs").replace("\r\n","\n");
-        let source=source.split("#[cfg(test)]").next().unwrap();
-        assert!(!source.contains("fn integrator_observe"));
-        assert!(!source.contains("SETUP_AUTOMATION"));
-        assert!(source.contains("DELETE FROM project_engineer_requests"));
-        assert!(source.contains("AND validation_run IS NULL AND release_id IS NULL"));
-        assert!(source.contains("project_scope(project,\"project_id\")"));
-        assert!(source.contains("request_source(db,project,None,None,Some(release))"));
-    }
-
-    #[test]
-    fn stateless_legacy_transport_errors_are_retried_without_relabeling_real_script_failures() {
-        let log=b"\nValidation execution error: Runner validation lease could not be renewed; execution stopped\n";
-        assert!(legacy_lease_interruption("script_error",Some(2),log));
-        assert!(!legacy_lease_interruption("failed",Some(2),log));
-        assert!(!legacy_lease_interruption("script_error",Some(1),log));
-        assert!(!legacy_lease_interruption("script_error",Some(2),b"compiler failed\n"));
-        let mut extended=log.to_vec();extended.extend_from_slice(b"project script failed\n");
-        assert!(!legacy_lease_interruption("script_error",Some(2),&extended));
-    }
-    #[test]
-    fn stateless_candidate_validation_reuse_requires_exact_commit_same_project_and_latest_result() {
-        assert!(CANDIDATE_SUCCEEDED.contains("checked.project_id=candidate.project_id"));
-        assert!(CANDIDATE_SUCCEEDED.contains("candidate.sequence=$1 AND v.commit_oid=$2"));
-        assert!(CANDIDATE_SUCCEEDED.contains("v.state='succeeded'"));
-        assert!(CANDIDATE_SUCCEEDED.contains("v.state IN ('succeeded','failed','script_error')"));
-        assert!(CANDIDATE_SUCCEEDED.contains("ORDER BY v.sequence DESC LIMIT 1"));
-        assert!(!CANDIDATE_SUCCEEDED.contains("log_utf8"));
-    }
-    #[test]
-    fn stateless_proposal_without_a_validation_is_schedulable_but_active_and_failed_runs_are_not_repeated() {
-        assert!(validation_required(true,false,None),"a repaired candidate needs its first validation");
-        assert!(validation_required(true,false,Some("interrupted")));
-        for state in ["queued","running","succeeded","failed","script_error"] {
-            assert!(!validation_required(true,false,Some(state)),"must not reschedule {state}");
-        }
-        assert!(CANDIDATE_NEEDS_VALIDATION.contains("checked.project_id=candidate.project_id"));
-        assert!(CANDIDATE_NEEDS_VALIDATION.contains("candidate.sequence=$1 AND v.commit_oid=$2"));
-        assert!(CANDIDATE_NEEDS_VALIDATION.contains("ORDER BY v.sequence DESC LIMIT 1),true)"));
-        assert!(CANDIDATE_NEEDS_VALIDATION.contains("v.state='interrupted'"));
-        assert!(!CANDIDATE_NEEDS_VALIDATION.contains("AND v.state"),
-            "queued and running checks must participate in the latest-state selection");
-    }
-
-    #[test]
-    fn stateless_validation_log_retries_are_idempotent_and_cannot_rewrite_output() {
-        let mut log=Vec::new();
-        let first=wire::Update {offset:0,log:"prüfen\n".into(),..Default::default()};
-        assert!(append_output(&mut log,&first).unwrap());
-        assert!(!append_output(&mut log,&first).unwrap());
-        assert_eq!(String::from_utf8(log.clone()).unwrap(),"prüfen\n");
-        let bad=wire::Update{log:"rewrite".into(),..first.clone()};
-        assert!(append_output(&mut log,&bad).is_err());
-        let gap=wire::Update{offset:100,..first.clone()};
-        assert!(append_output(&mut log,&gap).is_err());
-        let next=wire::Update{offset:log.len() as u64,log:"ok\n".into(),..Default::default()};
-        assert!(append_output(&mut log,&next).unwrap());
-        assert_eq!(String::from_utf8(log).unwrap(),"prüfen\nok\n");
-    }
-    #[test]
-    fn stateless_engineer_migration_preserves_existing_sessions_and_uses_typed_relations() {
-        let sql=include_str!("../../postgres/100_project_engineer.sql");
-        assert!(sql.contains("REFERENCES project_integrations(sequence)"));
-        assert!(sql.contains("WHERE state IN ('queued','running','succeeded')"));
-        assert!(!sql.to_lowercase().contains("json"));
-        assert!(!sql.contains("DROP TABLE"));
-        assert!(!sql.contains("DELETE FROM release_agents"));
-    }
-}
+#[path = "../../tests/unit/store/project_checks/tests.rs"]
+mod tests;

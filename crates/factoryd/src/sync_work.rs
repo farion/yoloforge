@@ -57,68 +57,14 @@ pub(crate) fn project_event(kind: &str) -> bool {
         | "project.deleted" | "project.paused" | "project.setup" | "project.automatic_setup")
 }
 
-#[tokio::test]
-async fn stateless_sync_events_coalesce_and_survive_running_work() {
-    use std::future::Future;
-    let work = SyncWork::default();
-    let project = ProjectId::new();
-    work.enqueue([project, project]);
-    assert_eq!(work.next().await, BTreeSet::from([project]));
-    // The first batch is still being processed when new events arrive.
-    work.enqueue([project, project]);
-    assert_eq!(work.next().await, BTreeSet::from([project]));
-    // Even arbitrarily elapsed time cannot manufacture another batch.
-    let mut next = std::pin::pin!(work.next());
-    assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(next.as_mut().poll(cx).is_pending())).await);
-    work.enqueue([project]);
-    assert_eq!(next.await, BTreeSet::from([project]));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/sync_work/support/stateless_sync_events_coalesce_and_survive_running_work.rs"));
 
-#[test]
-fn stateless_only_project_input_events_trigger_sync() {
-    for kind in ["project.created", "project.updated", "project.mirror", "project.sync",
-        "project.deleted", "project.paused", "project.setup", "project.automatic_setup"] {
-        assert!(project_event(kind));
-    }
-    for kind in ["runner.heartbeat", "command.output", "project.session_limit", "archive.updated"] {
-        assert!(!project_event(kind));
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/sync_work/support/stateless_only_project_input_events_trigger_sync.rs"));
 
-#[tokio::test]
-async fn stateless_restart_scan_runs_once_then_waits_for_an_event() {
-    use std::future::Future;
-    let projects = BTreeSet::from([ProjectId::new(), ProjectId::new()]);
-    for _restart in 0..2 {
-        let work = SyncWork::default();
-        // The Store's startup scan seeds every project, not just the first page.
-        work.enqueue(projects.clone());
-        assert_eq!(work.next().await, projects);
-        let mut idle = std::pin::pin!(work.next());
-        for _ in 0..100 {
-            assert!(std::future::poll_fn(|cx| std::task::Poll::Ready(idle.as_mut().poll(cx).is_pending())).await);
-        }
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/sync_work/support/stateless_restart_scan_runs_once_then_waits_for_an_event.rs"));
 
-#[tokio::test]
-async fn stateless_client_events_survive_running_work_and_presence_is_not_sync_work() {
-    use std::future::Future;
-    let work=SyncWork::default();
-    let mut events=work.subscribe();
-    let before=*events.borrow_and_update();
-    work.desktop_connected(RequestId::new());
-    assert!(!events.has_changed().unwrap());
-    // Queue bookkeeping and checkout reports do not ask clients to recalculate.
-    work.enqueue([ProjectId::new()]);
-    let _=work.next().await;
-    assert!(!events.has_changed().unwrap());
-    // Commits during a client's processing coalesce, but remain observable.
-    work.signal();
-    work.signal();
-    events.changed().await.unwrap();
-    assert_ne!(*events.borrow_and_update(),before);
-    assert!(!events.has_changed().unwrap());
-    let mut idle=std::pin::pin!(work.next());
-    assert!(std::future::poll_fn(|cx|std::task::Poll::Ready(idle.as_mut().poll(cx).is_pending())).await);
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/sync_work/support/stateless_client_events_survive_running_work_and_presence_is_not_sync_work.rs"));

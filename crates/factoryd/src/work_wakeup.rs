@@ -37,63 +37,17 @@ where F:std::future::Future<Output=Result<(T,Option<Instant>),E>> {
     }
 }
 
-#[tokio::test]
-async fn stateless_notification_during_the_durable_read_is_not_lost() {
-    let channel=Notify::new();
-    let reads=std::cell::Cell::new(0);
-    let result=tokio::time::timeout(std::time::Duration::from_millis(50),
-        receive(&channel,Instant::now()+std::time::Duration::from_secs(20),||async {
-            reads.set(reads.get()+1);
-            if reads.get()==1 {channel.notify_waiters();}
-            Ok::<_,()>(reads.get())
-        },|_,woken|woken)).await.unwrap().unwrap();
-    assert_eq!(result,2);
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/work_wakeup/support/stateless_notification_during_the_durable_read_is_not_lost.rs"));
 
-#[test]
-fn stateless_runner_revision_survives_listener_turnover_and_only_changes_for_its_inputs() {
-    let wakes=Wakeups::default();
-    let runner=RunnerId::new();
-    let other=RunnerId::new();
-    let channel=wakes.channel(runner);
-    assert_eq!(wakes.revision(runner),0);
-    drop(channel);
-    wakes.wake(runner);
-    assert_eq!(wakes.revision(runner),1);
-    assert_eq!(wakes.revision(other),0);
-    let _next=wakes.channel(runner);
-    assert_eq!(wakes.revision(runner),1);
-    wakes.wake_all();
-    assert_eq!(wakes.revision(runner),2);
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/work_wakeup/support/stateless_runner_revision_survives_listener_turnover_and_only_changes_for_its_inputs.rs"));
 
-#[tokio::test]
-async fn stateless_queue_uses_its_stored_deadline_and_does_not_read_while_idle() {
-    let channel=Notify::new();
-    let calls=std::cell::Cell::new(0);
-    let due=Instant::now()+std::time::Duration::from_millis(20);
-    let result=tokio::time::timeout(std::time::Duration::from_millis(200),
-        receive_scheduled(&channel,Instant::now()+std::time::Duration::from_secs(20),||async {
-            calls.set(calls.get()+1);
-            let ready=Instant::now()>=due;
-            Ok::<_,()>((ready,(!ready).then_some(due)))
-        },|ready,_|*ready)).await.unwrap().unwrap();
-    assert!(result);
-    assert_eq!(calls.get(),2,"Only the initial read and the actual job deadline may read the queue");
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/work_wakeup/support/stateless_queue_uses_its_stored_deadline_and_does_not_read_while_idle.rs"));
 
-#[tokio::test]
-async fn stateless_unrelated_events_do_not_finish_an_empty_queue_receive() {
-    let channel=Notify::new();
-    let calls=std::cell::Cell::new(0);
-    let receive=receive(&channel,Instant::now()+std::time::Duration::from_secs(20),||async {
-        calls.set(calls.get()+1);
-        if calls.get()==1 {channel.notify_waiters();}
-        Ok::<_,()>(Vec::<u8>::new())
-    },|work,_|!work.is_empty());
-    assert!(tokio::time::timeout(std::time::Duration::from_millis(20),receive).await.is_err());
-    assert_eq!(calls.get(),2);
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/work_wakeup/support/stateless_unrelated_events_do_not_finish_an_empty_queue_receive.rs"));
 /// A hint, not a second queue: commands and ownership live in the Store.
 #[derive(Default)]
 pub(crate) struct Wakeups {
@@ -150,52 +104,8 @@ impl Wakeups {
     }
 }
 
-#[tokio::test]
-async fn stateless_committed_work_wakes_only_its_runner_without_a_poll_tick() {
-    use std::time::Duration;
-    use factory_core::CommandKind;
-    let wakes = Wakeups::default();
-    let runner = RunnerId::new();
-    let channel = wakes.channel(runner);
-    let other = wakes.channel(RunnerId::new());
-    let not_for_other = other.notified();
-    for kind in [CommandKind::PrepareWorkspace, CommandKind::RunAgent] {
-        let durable = std::cell::Cell::new(None);
-        let (scanned, initial_scan) = tokio::sync::oneshot::channel();
-        let scanned = std::cell::Cell::new(Some(scanned));
-        let inbox = receive(&channel, Instant::now() + Duration::from_secs(10), || async {
-            let result = durable.get();
-            if let Some(first) = scanned.take() { let _ = first.send(()); }
-            Ok::<_, ()>(result)
-        }, |found, _| found.is_some());
-        let commit = async {
-            initial_scan.await.unwrap();
-            let at = Instant::now();
-            durable.set(Some((kind, at)));
-            wakes.wake(runner);
-        };
-        let ((actual, at), ()) = tokio::time::timeout(Duration::from_millis(50), async {
-            let (work, ()) = tokio::join!(inbox, commit);
-            (work.unwrap().unwrap(), ())
-        }).await.unwrap();
-        assert_eq!(actual, kind);
-        assert!(at.elapsed() < Duration::from_millis(50));
-        // A dropped request does not consume any work. A new request reconciles
-        // immediately, even though no notification is sent on reconnect.
-        assert_eq!(receive(&channel, Instant::now() + Duration::from_secs(10),
-            || async { Ok::<_, ()>(durable.get()) }, |found, _| found.is_some()).await.unwrap().unwrap().0, kind);
-    }
-    assert!(tokio::time::timeout(Duration::from_millis(2), not_for_other).await.is_err());
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/work_wakeup/support/stateless_committed_work_wakes_only_its_runner_without_a_poll_tick.rs"));
 
-#[tokio::test]
-async fn stateless_long_poll_future_is_send_with_borrowed_request_data() {
-    fn require_send<T: Send>(future: T) -> T { future }
-    let channel = Notify::new();
-    let headers = axum::http::HeaderMap::new();
-    let work = receive(&channel, Instant::now(), || async {
-        tokio::task::yield_now().await;
-        Ok::<_, ()>(headers.len())
-    }, |_, _| false);
-    assert_eq!(require_send(work).await, Ok(0));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/work_wakeup/support/stateless_long_poll_future_is_send_with_borrowed_request_data.rs"));

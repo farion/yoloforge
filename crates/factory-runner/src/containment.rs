@@ -19,6 +19,7 @@ use std::{
 use tokio::process::Command;
 
 #[cfg(all(test, unix))]
+#[path = "../tests/unit/containment/tests.rs"]
 mod tests;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

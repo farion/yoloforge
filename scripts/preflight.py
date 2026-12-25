@@ -50,6 +50,7 @@ def source_checks():
     return [
         [python, "android/tools/check_kotlin_size.py"],
         [python, "-m", "unittest", "discover", "-s", "android/tools", "-p", "test_*.py"],
+        [python, "scripts/test-loc-histogram.py"],
         [python, "scripts/test-read-boundaries.py"],
         [python, "docs/api/generate.py", "--check"],
         [python, "-m", "unittest", "discover", "-s", "docs/api", "-p", "test_*.py"],

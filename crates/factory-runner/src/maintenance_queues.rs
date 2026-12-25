@@ -12,7 +12,7 @@ mod recovery;
 pub(crate) enum Step { Empty, Completed, Busy }
 
 #[derive(Clone,Copy)]
-enum Queue { Runtime, Session, Direct, Draft, Publication, ReviewSnapshot }
+enum Queue { Runtime, Session, Direct, Draft, Publication, ReviewSnapshot, Validation }
 
 impl Queue {
     fn label(self)->&'static str {
@@ -20,11 +20,18 @@ impl Queue {
             Self::Runtime=>"Runtime cleanup",Self::Session=>"Agent session deletion",
             Self::Direct=>"Direct cleanup",Self::Draft=>"Draft reset",
             Self::Publication=>"Publication recovery",Self::ReviewSnapshot=>"Review snapshot recovery",
+            Self::Validation=>"Project validation",
         }
     }
 
     async fn step(self,client:&FactoryClient,journal:&Journal,args:&Args,registration:RegistrationId,position:usize)->Result<Step> {
         match self {
+            Self::Validation=>if args.no_intents || args.containment.is_some() {std::future::pending().await}
+                else if let Some(job)=client.next_project_check(args.id,registration).await? {
+                    let root=args.workspace_root.as_deref().ok_or_else(||anyhow::anyhow!("Workspace root missing"))?;
+                    crate::project_checks::execute(client,args.id,registration,job,root).await;
+                    Ok(Step::Completed)
+                } else {Ok(Step::Empty)},
             Self::Publication|Self::ReviewSnapshot=>recovery::step(client,journal,args,registration,
                 matches!(self,Self::ReviewSnapshot),position).await,
             Self::Session=>crate::agent_session_cleanup::step(client,journal,args,registration).await,
@@ -56,7 +63,7 @@ pub(crate) async fn run(client:&FactoryClient,journal:&Journal,args:&Args,
     registration:RegistrationId,health:&Health)->Result<()> {
     let mut tasks=FuturesUnordered::new();
     let mut stops=Vec::new();
-    for queue in [Queue::Runtime,Queue::Session,Queue::Direct,Queue::Draft,Queue::Publication,Queue::ReviewSnapshot] {
+    for queue in [Queue::Runtime,Queue::Session,Queue::Direct,Queue::Draft,Queue::Publication,Queue::ReviewSnapshot,Queue::Validation] {
         let client=client.waiting_for_work(20);
         let journal=journal.maintenance_lane()?;
         let (args,health)=(args.clone(),health.clone());
@@ -88,61 +95,5 @@ pub(crate) async fn run(client:&FactoryClient,journal:&Journal,args:&Args,
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use axum::{routing::get,Router};
-    use clap::Parser;
-    use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
-
-    #[tokio::test]
-    async fn empty_maintenance_queues_wait_independently_and_cancel_without_detaching_workers() {
-        let calls=Arc::new(AtomicUsize::new(0));
-        let entered=Arc::new(tokio::sync::Notify::new());
-        let route=get({
-            let (calls,entered)=(calls.clone(),entered.clone());
-            move || {
-                let (calls,entered)=(calls.clone(),entered.clone());
-                async move {
-                    calls.fetch_add(1,Ordering::SeqCst);
-                    entered.notify_one();
-                    std::future::pending::<()>().await;
-                    axum::Json(serde_json::Value::Null)
-                }
-            }
-        });
-        let router=Router::new()
-            .route("/v1/runners/{runner}/runtime-cleanups",route.clone())
-            .route("/v1/runners/{runner}/agent-session-deletions",route.clone())
-            .route("/v1/runners/{runner}/direct-discard",route.clone())
-            .route("/v1/runners/{runner}/draft-reset",route.clone())
-            .route("/v1/runners/{runner}/publication-recovery",route.clone())
-            .route("/v1/runners/{runner}/review-snapshot-recovery",route);
-        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint=format!("http://{}",listener.local_addr().unwrap());
-        let server=tokio::spawn(async move {axum::serve(listener,router).await.unwrap()});
-        let args=Args::parse_from(["runner","--id",&factory_core::RunnerId::new().to_string(),
-            "--name","maintenance-test","--server",&endpoint,"--managed-opencode","unused-in-idle-test"]);
-        let temp=tempfile::tempdir().unwrap();
-        let journal=Journal::open(&temp.path().join("journal"),&endpoint,args.id).unwrap();
-        let client=FactoryClient::new(&endpoint,"test-maintenance-queues-token-at-least-32").unwrap();
-        let health=Health::default();
-        crate::lifecycle::scope(async {
-            tokio::select! {
-                result=run(&client,&journal,&args,RegistrationId::new(),&health)=>{
-                    panic!("Queues ended before cancellation: {result:?}");
-                },
-                _=async {
-                    loop {
-                        let changed=entered.notified();
-                        if calls.load(Ordering::SeqCst)==6 {break;}
-                        tokio::time::timeout(Duration::from_secs(2),changed).await.unwrap();
-                    }
-                    tokio::time::sleep(Duration::from_millis(30)).await;
-                    assert_eq!(calls.load(Ordering::SeqCst),6,"Empty receives must remain in flight");
-                }=>{},
-            }
-            Ok(())
-        }).await.unwrap();
-        server.abort();
-    }
-}
+#[path = "../tests/unit/maintenance_queues/tests.rs"]
+mod tests;

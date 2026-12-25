@@ -73,13 +73,14 @@ mod termination;
 mod target_git;
 mod workspace;
 #[cfg(test)]
+#[path = "../tests/unit/session_loss_tests.rs"]
 mod session_loss_tests;
 use journal::{Journal, Record};
 
-#[cfg(all(test, unix))]
-use std::os::unix::fs::symlink as test_symlink_file;
-#[cfg(all(test, windows))]
-use std::os::windows::fs::symlink_file as test_symlink_file;
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/main/support/imports_79.rs"));
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/main/support/imports_81.rs"));
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum Location {
@@ -448,9 +449,7 @@ fn independent_sessions(left: &RunnerCommand, right: &RunnerCommand) -> bool {
 }
 
 #[cfg(test)]
-fn paths_overlap(left: &std::path::Path, right: &std::path::Path) -> bool {
-    left.starts_with(right) || right.starts_with(left)
-}
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/main/support/paths_overlap.rs"));
 
 fn continue_agent_start(command: &RunnerCommand, progress: &AgentProgress, already_continued: bool) -> bool {
     !already_continued && command.kind == CommandKind::RunAgent && progress.phase == AgentPhase::Starting
@@ -459,145 +458,8 @@ fn continue_agent_start(command: &RunnerCommand, progress: &AgentProgress, alrea
 }
 
 #[cfg(test)]
-mod dispatch_tests {
-    use super::*;
-
-    #[tokio::test(flavor="multi_thread",worker_threads=2)]
-    async fn journal_wakeups_preserve_delivery_backoff_without_delaying_new_results() {
-        use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
-        use axum::{routing::post,Router,http::StatusCode};
-        let calls=Arc::new(AtomicUsize::new(0));
-        let app=Router::new().route("/v1/runners/{runner}/commands/{command}/ack",post({
-            let calls=calls.clone();
-            move || {
-                calls.fetch_add(1,Ordering::SeqCst);
-                async {StatusCode::SERVICE_UNAVAILABLE}
-            }
-        }));
-        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint=format!("http://{}",listener.local_addr().unwrap());
-        let server=tokio::spawn(async move {axum::serve(listener,app).await.unwrap()});
-        let runner=RunnerId::new();
-        let args=Args::parse_from(["runner","--id",&runner.to_string(),"--name","delivery-test","--server",&endpoint]);
-        let temp=tempfile::tempdir().unwrap();
-        let journal=Journal::open(&temp.path().join("journal"),&endpoint,runner).unwrap();
-        let command=RunnerCommand {
-            id:CommandId::new(),stream_id:StreamId::new(),runner_id:runner,intent_key:None,
-            ownership_epoch:1,kind:CommandKind::CheckOpenCode,state:CommandState::Pending,
-            created_unix_ms:1,result:None,agent_spec:None,workspace_spec:None,agent_progress:None,
-        };
-        let mut record=journal.receive(command.clone()).unwrap();
-        record.result=Some(OpenCodeStatus::NotConfigured.into());
-        journal.save(&record).unwrap();
-        let client=FactoryClient::new(&endpoint,"test-result-delivery-token-at-least-32").unwrap();
-        let registration=RegistrationId::new();
-        let health=health::Health::default();
-        let mut next=0;
-        let mut retries=std::collections::HashMap::new();
-        let due=command_maintenance(&client,&journal,&args,registration,&mut next,&mut retries,&health).await.unwrap();
-        assert_eq!(calls.load(Ordering::SeqCst),1);
-        assert!(due.is_some_and(|due|due>std::time::Instant::now()));
-        assert_eq!(command_maintenance(&client,&journal,&args,registration,&mut next,&mut retries,&health).await.unwrap(),due);
-        assert_eq!(calls.load(Ordering::SeqCst),1,"A local wakeup must not retry the same HTTP failure");
-        let mut newer=command;
-        newer.id=CommandId::new();
-        newer.stream_id=StreamId::new();
-        let mut record=journal.receive(newer).unwrap();
-        record.result=Some(OpenCodeStatus::NotConfigured.into());
-        journal.save(&record).unwrap();
-        command_maintenance(&client,&journal,&args,registration,&mut next,&mut retries,&health).await.unwrap();
-        assert_eq!(calls.load(Ordering::SeqCst),2,"A new result must not inherit another result's retry deadline");
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn receives_workspace_and_agent_while_maintenance_is_blocked() {
-        let (entered, waiting) = tokio::sync::oneshot::channel();
-        let (release, blocked) = std::sync::mpsc::channel();
-        let maintenance = spawn_maintenance(move || {
-            tokio::runtime::Handle::current().block_on(async move {
-                tokio::task::block_in_place(|| {
-                    entered.send(()).unwrap();
-                    blocked.recv().unwrap();
-                });
-            });
-        });
-        waiting.await.unwrap();
-        let (factory, mut inbox) = tokio::sync::mpsc::channel(1);
-        for kind in [CommandKind::PrepareWorkspace, CommandKind::RunAgent] {
-            let committed = tokio::time::Instant::now();
-            factory.try_send(kind).unwrap();
-            let received = tokio::time::timeout_at(committed + Duration::from_millis(50), inbox.recv()).await;
-            assert_eq!(received.unwrap(), Some(kind));
-            assert!(committed.elapsed() < Duration::from_millis(50));
-        }
-        assert!(!maintenance.is_finished());
-        release.send(()).unwrap();
-        maintenance.await.unwrap();
-    }
-
-    fn direct() -> RunnerCommand {
-        serde_json::from_value(serde_json::json!({
-            "id": CommandId::new(), "stream_id": StreamId::new(), "runner_id": RunnerId::new(),
-            "ownership_epoch": 1, "kind": "run_agent", "state": "pending", "created_unix_ms": 1,
-            "agent_spec": {"role": factory_protocol::directs::ROLE, "prompt": "Hello",
-                "profile": ExecutionProfile::default()}
-        })).unwrap()
-    }
-
-    #[test]
-    fn every_new_agent_session_continues_immediately_and_only_once() {
-        let mut command = direct();
-        let mut progress = AgentProgress {
-            session_id: command.session_id(), message_id: agent_message_id(command.id),
-            phase: AgentPhase::Starting, summary: agent::SESSION_CREATED_WITHOUT_PROMPT.into(),
-        };
-        for role in [factory_protocol::directs::ROLE, "implementer", "orchestrator", "reviewer",
-            factory_protocol::releases::AGENT_ROLE, ""] {
-            command.agent_spec.as_mut().unwrap().role = role.into();
-            assert!(continue_agent_start(&command, &progress, false), "{role}");
-            assert!(!continue_agent_start(&command, &progress, true), "{role}");
-        }
-        progress.summary = "Wartet auf MCP".into();
-        assert!(!continue_agent_start(&command, &progress, false));
-        for summary in [factory_protocol::directs::PROMPT_DELIVERY_WAIT,
-            factory_protocol::directs::PROMPT_QUEUED_WAIT, factory_protocol::directs::PROMPT_HISTORY_WAIT] {
-            progress.summary = summary.into();
-            assert!(!continue_agent_start(&command, &progress, false));
-        }
-        progress.summary = agent::SESSION_CREATED_WITHOUT_PROMPT.into();
-        for phase in [AgentPhase::Running, AgentPhase::WaitingInput, AgentPhase::Failed, AgentPhase::Succeeded] {
-            progress.phase = phase;
-            assert!(!continue_agent_start(&command, &progress, false));
-        }
-        progress.phase = AgentPhase::Starting;
-        command.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
-            root_command_id: CommandId::new(), previous_command_id: CommandId::new(),
-        });
-        assert!(!continue_agent_start(&command, &progress, false));
-        command.agent_spec.as_mut().unwrap().continuation = None;
-        command.kind = CommandKind::PrepareWorkspace;
-        assert!(!continue_agent_start(&command, &progress, false));
-    }
-
-    #[test]
-    fn overlapping_sessions_and_nested_workspace_paths_stay_ordered() {
-        use std::path::Path;
-        let first = direct();
-        let mut second = direct();
-        assert!(independent_sessions(&first, &second));
-        second.stream_id = first.stream_id;
-        assert!(independent_sessions(&first, &second));
-        second.stream_id = StreamId::new();
-        second.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
-            root_command_id: first.id, previous_command_id: first.id,
-        });
-        assert!(!independent_sessions(&first, &second));
-        assert!(paths_overlap(Path::new("repo"), Path::new("repo/worktree")));
-        assert!(!paths_overlap(Path::new("repo/first"), Path::new("repo/second")));
-    }
-
-}
+#[path = "../tests/unit/main/dispatch_tests.rs"]
+mod dispatch_tests;
 
 async fn process_command(client: &FactoryClient, journal: &Journal, args: &Args,
     registration: RegistrationId, health: &health::Health,
@@ -1166,38 +1028,11 @@ fn runner_registration_capabilities(managed: bool, contained: bool, no_intents: 
     capabilities
 }
 
-#[test]
-fn registration_feature_sets_fit_server_limit_and_keep_publication() {
-    for managed in [false, true] {
-        for contained in [false, true] {
-            let capabilities = runner_registration_capabilities(managed, contained, true);
-            assert!(capabilities.len() <= MAX_RUNNER_CAPABILITIES);
-            assert_eq!(capabilities.iter().collect::<std::collections::BTreeSet<_>>().len(),
-                capabilities.len(), "Duplicate capabilities waste registration capacity");
-            for required in [REVIEWED_PUBLICATION_CAPABILITY, REVIEWED_MERGER_CAPABILITY,
-                INTENT_RECOVERY_CAPABILITY, factory_protocol::SESSION_PROMPT_QUEUE_CAPABILITY] {
-                assert!(capabilities.iter().any(|c| c == required));
-            }
-        }
-    }
-    assert!(runner_registration_capabilities(true, false, false).len() > 32,
-        "Regression fixture must cover the old server limit");
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/main/support/registration_feature_sets_fit_server_limit_and_keep_publication.rs"));
 
-#[test]
-fn no_intents_is_opt_in_and_does_not_remove_chat_tools() {
-    let base=["factory-runner","--id","00000000-0000-4000-8000-000000000001","--name","test"];
-    assert!(!Args::try_parse_from(base).unwrap().no_intents);
-    assert!(Args::try_parse_from(base.into_iter().chain(["--no-intents"])).unwrap().no_intents);
-    let normal=runner_registration_capabilities(true,false,false);
-    let restricted=runner_registration_capabilities(true,false,true);
-    assert!(!normal.iter().any(|c|c==factory_protocol::NO_INTENTS_CAPABILITY));
-    assert!(restricted.iter().any(|c|c==factory_protocol::NO_INTENTS_CAPABILITY));
-    assert!(normal.iter().all(|c|restricted.contains(c)));
-    let mut legacy=restricted;
-    legacy_registration_capabilities(&mut legacy);
-    assert!(legacy.iter().any(|c|c==factory_protocol::NO_INTENTS_CAPABILITY));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/main/support/no_intents_is_opt_in_and_does_not_remove_chat_tools.rs"));
 
 fn legacy_registration_capabilities(capabilities: &mut Vec<String>) {
     capabilities.retain(|capability| {
@@ -1810,218 +1645,12 @@ async fn serve(args: Args) -> Result<()> {
 }
 
 #[cfg(test)]
-mod chat_tests {
-    use super::*;
-    use axum::{routing::{get, post, put}, Json, Router};
-    use serde_json::json;
-    use std::sync::{Arc, Mutex};
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn chat_reports_native_completion_without_git_bundle_or_full_history_capture() {
-        let dir = tempfile::tempdir().unwrap();
-        let runner = RunnerId::new();
-        let journal = Journal::open(&dir.path().join("journal"), "http://127.0.0.1:1", runner).unwrap();
-        let mut record = journal.receive(serde_json::from_value(json!({
-            "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
-            "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1,
-            "agent_spec":{"role":factory_protocol::directs::ROLE,"prompt":"Write a brief","profile":ExecutionProfile::default()}
-        })).unwrap()).unwrap();
-        record.agent = Some(serde_json::from_value(json!({
-            "workspace":{"path":dir.path(),"branch":factory_protocol::directs::CHECKOUT_WORKSPACE,"base_commit":""},
-            "endpoint":"http://127.0.0.1:1","session_attempted":true,"prompt_attempted":true
-        })).unwrap());
-        let summary = "Brief.\n\n[Folge-Intent erstellen](yoloforge://direct/follow-up)";
-        let progress = AgentProgress {
-            session_id:record.command.session_id(), message_id:agent_message_id(record.command.id),
-            phase:AgentPhase::Succeeded, summary:summary.into(),
-        };
-        let id = record.command.id;
-        let mut receipt = record.command.clone();
-        receipt.state = CommandState::Succeeded;
-        receipt.result = Some(CommandOutput::Agent { agent: progress.clone() });
-        let received = Arc::new(Mutex::new(Vec::new()));
-        let seen = received.clone();
-        let archives = Arc::new(Mutex::new(Vec::<ReportArchive>::new()));
-        let archived = archives.clone();
-        let order = Arc::new(Mutex::new(Vec::new()));
-        let result_order = order.clone();
-        let archive_order = order.clone();
-        let answer = json!({"id":"reply","type":"assistant","finish":"stop",
-            "time":{"created":1,"completed":2},
-            "content":[{"type":"text","text":summary}]});
-        let native_answer = answer.clone();
-        let unexpected = Arc::new(Mutex::new(Vec::new()));
-        let extra = unexpected.clone();
-        let directory = record.agent.as_ref().unwrap().workspace.path.clone();
-        let router = Router::new()
-            .route("/v1/runners/{runner}/commands/{id}/control", get(|| async { Json(json!(null)) }))
-            .route("/api/session/{sid}", get(move |axum::extract::Path(sid): axum::extract::Path<String>| {
-                let directory = directory.clone();
-                async move { Json(json!({"data":{"id":sid,"metadata":{"factory_command":id},
-                    "location":{"directory":directory}}})) }
-            }))
-            .route("/api/session/{sid}/message", get(move |axum::extract::Query(query): axum::extract::Query<std::collections::BTreeMap<String,String>>| {
-                assert_eq!(query.get("order").map(String::as_str), Some("desc"),
-                    "Completion reads only the native tail, never the full history");
-                let answer = native_answer.clone();
-                assert_eq!(query.get("factory_archive").map(String::as_str), Some("1"));
-                async move { Json(json!({"data":[answer],"positions":{"reply":49},"cursor":{"next":"older-history"}})) }
-            }))
-            .route("/v1/runners/{runner}/commands/{id}/archive", put(move |Json(body): Json<ReportArchive>| {
-                let mut archives = archived.lock().unwrap();
-                archives.push(body.clone());
-                archive_order.lock().unwrap().push("archive");
-                let first = archives.len() == 1;
-                async move {
-                    use axum::response::IntoResponse;
-                    if first { return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response(); }
-                    Json(ArchiveStatus { session_id:body.batch.session_id, revision:body.batch.revision,
-                        captured_unix_ms:body.batch.captured_unix_ms,
-                        final_scan_complete:body.batch.final_scan_complete }).into_response()
-                }
-            }))
-            .route("/v1/runners/{runner}/commands/{id}/termination", get(|| async { Json(json!(null)) }))
-            .route("/v1/runners/{runner}/commands/{id}/compaction", get(|| async { Json(json!(null)) }))
-            .route("/v1/runners/{runner}/commands/{id}/result", post(move |Json(body): Json<CommandResult>| {
-                let receipt = receipt.clone();
-                seen.lock().unwrap().push(body);
-                result_order.lock().unwrap().push("result");
-                async move { Json(receipt) }
-            }))
-            .fallback(move |uri: axum::http::Uri| {
-                extra.lock().unwrap().push(uri.to_string());
-                async { axum::http::StatusCode::INTERNAL_SERVER_ERROR }
-            });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = format!("http://{}", listener.local_addr().unwrap());
-        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        let client = FactoryClient::new(&endpoint, "test-chat-token-0123456789abcdef01").unwrap();
-        let service = dir.path().join("service.json");
-        std::fs::write(&service, json!({"url":endpoint,"password":"test"}).to_string()).unwrap();
-        let args = Args::try_parse_from(["factory-runner","--id",&runner.to_string(),"--name","test",
-            "--opencode-registration",service.to_str().unwrap()]).unwrap();
-        record.agent.as_mut().unwrap().endpoint = endpoint;
-        record.archive.pending = Some(ArchiveBatch {
-            session_id:record.command.session_id(), revision:1, captured_unix_ms:1,
-            final_scan_complete:false, messages:vec![json!({"id":"reply","type":"assistant",
-                "content":[{"type":"text","text":"Br"}]})],
-        });
-        journal.save(&record).unwrap();
-        assert!(finish_chat(&client, &journal, RegistrationId::new(), record, &args, progress.clone()).await.is_err());
-        assert!(received.lock().unwrap().is_empty(), "A failed tail delivery must not close the turn");
-        let record = journal.record(id).unwrap().unwrap();
-        assert!(record.result.is_none(), "Retry must still deliver the native tail");
-        finish_chat(&client, &journal, RegistrationId::new(), record, &args, progress).await.unwrap();
-        let stored = journal.record(id).unwrap().unwrap();
-        assert!(stored.reported);
-        assert!(!stored.archive.finished, "History mirroring is not a completion prerequisite");
-        assert!(!journal.has_conversation_archive(id), "No frozen full-history export at Chat completion");
-        assert!(stored.checkpoint.is_none());
-        assert!(stored.publication_notice.is_none());
-        let received = received.lock().unwrap();
-        assert_eq!(received.len(), 1);
-        assert!(matches!(&received[0].result, CommandOutput::Agent { agent }
-            if agent.summary == summary && agent.phase == AgentPhase::Succeeded));
-        let archives = archives.lock().unwrap();
-        assert_eq!(archives.len(), 3);
-        assert_eq!(archives[0].batch, archives[1].batch, "Replay the durable partial batch");
-        let mut delivered = archives[2].batch.messages.clone();
-        assert_eq!(factory_core::conversation_order::unwrap(&mut delivered[0]), Ok(Some(49)),
-            "Preserve native order when delivering the completed answer");
-        assert_eq!(delivered, vec![answer], "Deliver the complete reply with its Intent link");
-        assert!(!archives[2].batch.final_scan_complete, "Full history remains background work");
-        assert_eq!(*order.lock().unwrap(), vec!["archive","archive","archive","result"]);
-        assert!(unexpected.lock().unwrap().is_empty(), "No full history, snapshot, excerpt or bundle endpoint");
-        server.abort();
-    }
-}
+#[path = "../tests/unit/main/chat_tests.rs"]
+mod chat_tests;
 
 #[cfg(test)]
-mod startup_identity_tests {
-    use super::*;
-
-    #[test]
-    fn opencode_read_failures_are_retried_without_restarting_the_runner() {
-        let error = anyhow::Error::new(factory_opencode::ObservationReadFailed(
-            "OpenCode read transport unavailable".into(),
-        )).context("Reading an existing session outside agent::step");
-        assert!(retryable_opencode_read(&error));
-        assert!(!retryable_opencode_read(&anyhow::anyhow!("OpenCode write failed")));
-        assert!(!retryable_opencode_read(&anyhow::Error::new(ClientError::Transport)));
-    }
-
-    #[test]
-    fn managed_runner_registration_fits_server_limit_without_losing_git_recovery() {
-        for managed in [false, true] {
-            let mut capabilities = registration_capabilities(managed);
-            assert!(capabilities.len() <= 32);
-            assert!(capabilities.iter().any(|cap|cap==factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY));
-            assert!(capabilities.iter().any(|cap|cap==INTENT_STATE_CAPABILITY));
-            assert!(capabilities.iter().any(|cap| cap == factory_protocol::project_sync::REPAIR_CAPABILITY));
-            assert!(capabilities.iter().any(|cap| cap == TARGET_GIT_CAPABILITY));
-            assert!(capabilities.iter().any(|cap| cap == MERGER_CAPABILITY));
-            assert!(capabilities.iter().any(|cap| cap == factory_protocol::settings_values::CAPABILITY));
-            assert_eq!(capabilities.iter().any(|cap| cap == factory_protocol::project_knowledge::CAPABILITY), managed);
-            capabilities.push(AUTOMATIC_CHECKPOINT_CAPABILITY.into());
-            legacy_registration_capabilities(&mut capabilities);
-            assert!(capabilities.len() <= 16);
-            assert!(capabilities.iter().any(|cap| cap == TARGET_GIT_CAPABILITY));
-            assert!(capabilities.iter().any(|cap| cap == CHECKPOINT_CAPABILITY));
-            assert!(!capabilities.iter().any(|cap| cap == MERGER_CAPABILITY));
-            assert!(!capabilities.iter().any(|cap| cap == factory_protocol::directs::CAPABILITY));
-            assert!(!capabilities.iter().any(|cap| cap == AUTOMATIC_CHECKPOINT_CAPABILITY));
-            assert!(!capabilities.iter().any(|cap|cap==factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY));
-            assert!(!capabilities.iter().any(|cap|cap==INTENT_STATE_CAPABILITY));
-            for unsupported in [factory_protocol::settings_values::CAPABILITY,
-                factory_protocol::project_knowledge::CAPABILITY,
-                factory_protocol::runner_diagnostics::CAPABILITY] {
-                assert!(!capabilities.iter().any(|cap| cap == unsupported));
-            }
-        }
-    }
-
-    #[test]
-    fn v018_registration_keeps_merger_and_checkpoint_handoff() {
-        let mut capabilities = registration_capabilities(true);
-        capabilities.push(AUTOMATIC_CHECKPOINT_CAPABILITY.into());
-        assert!(fit_registration_to_v018(&mut capabilities));
-        assert_eq!(capabilities.len(), 18);
-        assert!(capabilities.iter().any(|c| c == MERGER_CAPABILITY));
-        assert!(capabilities.iter().any(|c| c == AUTOMATIC_CHECKPOINT_CAPABILITY));
-        for unsupported in [factory_protocol::settings_values::CAPABILITY,
-            factory_protocol::project_knowledge::CAPABILITY,
-            factory_protocol::runner_diagnostics::CAPABILITY] {
-            assert!(!capabilities.iter().any(|cap| cap == unsupported));
-        }
-        assert!(!fit_registration_to_v018(&mut capabilities));
-    }
-
-    #[test]
-    fn desktop_can_select_the_exact_startup_instance_without_changing_runner_identity() {
-        let runner = RunnerId::new();
-        let instance = InstanceId::new();
-        let args = Args::try_parse_from([
-            "factory-runner", "--id", &runner.to_string(), "--name", "Local",
-            "--instance-id", &instance.to_string(),
-        ]).unwrap();
-        assert_eq!(args.id, runner);
-        assert_eq!(args.instance_id, Some(instance));
-        let args = Args::try_parse_from([
-            "factory-runner", "--id", &runner.to_string(), "--name", "Local",
-        ]).unwrap();
-        assert!(args.instance_id.is_none(), "Existing runner launch commands stay compatible");
-        assert!(!args.replace_managed_opencode, "normal recovery must preserve adopted sessions");
-    }
-
-    #[test]
-    fn desktop_restart_can_replace_an_orphan_only_with_a_managed_runtime() {
-        let runner = RunnerId::new().to_string();
-        let args = ["factory-runner", "--id", &runner, "--name", "Local",
-            "--replace-managed-opencode"];
-        assert!(Args::try_parse_from(args).is_err());
-        let args = Args::try_parse_from(args.into_iter().chain(["--managed-opencode", "/managed.json"])).unwrap();
-        assert!(args.replace_managed_opencode);
-    }
-}
+#[path = "../tests/unit/main/startup_identity_tests.rs"]
+mod startup_identity_tests;
 #[cfg(test)]
+#[path = "../tests/unit/native_git_fixture.rs"]
 mod native_git_fixture;

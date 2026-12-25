@@ -604,29 +604,10 @@ pub fn question_description(payload: &serde_json::Value) -> Option<&str> {
 }
 
 #[cfg(test)]
-pub fn question_field_count(q: &Question) -> usize {
-    q.external.payload["fields"].as_array().into_iter().flatten()
-        .filter(|field| field["hidden"] != true).count()
-}
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/model/support/question_field_count.rs"));
 
 #[cfg(test)]
-pub fn question_summary(q: &Question) -> String {
-    if let Some(title) = q.external.payload["title"].as_str()
-        .map(str::trim).filter(|title| !title.is_empty() && !generic_question_title(title))
-    {
-        return title.to_string();
-    }
-    let titles: Vec<_> = q.external.payload["fields"].as_array().into_iter().flatten()
-        .filter(|field| field["hidden"] != true)
-        .filter_map(|field| field["title"].as_str().or(field["description"].as_str()))
-        .map(str::trim).filter(|title| !title.is_empty()).collect();
-    if !titles.is_empty() {
-        return titles.join(" · ");
-    }
-    q.external.payload["description"].as_str().filter(|text| !text.trim().is_empty())
-        .unwrap_or(if q.external.kind == QuestionKind::Permission { crate::tr!("Berechtigung") } else { crate::tr!("Rückfrage") })
-        .to_string()
-}
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/model/support/question_summary.rs"));
 
 pub fn question_status(state: QuestionState) -> &'static str {
     match state {
@@ -639,9 +620,7 @@ pub fn question_status(state: QuestionState) -> &'static str {
 }
 
 #[cfg(test)]
-pub(crate) fn command_waits_for_answer(s: &Snapshot, c: &RunnerCommand) -> bool {
-    waits_for_answer(s, c, !c.agent_spec.as_ref().is_some_and(|spec| spec.discussion))
-}
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/model/support/command_waits_for_answer.rs"));
 
 fn waits_for_answer(s: &Snapshot, c: &RunnerCommand, use_phase_hint: bool) -> bool {
     if s.tickets.iter().any(|t|t.execution_command==Some(c.id)
@@ -724,28 +703,7 @@ fn session_status_with_answer_hint(s: &Snapshot, c: &RunnerCommand, use_phase_hi
 }
 
 #[cfg(test)]
-pub fn question_groups(
-    s: &Snapshot,
-    project: ProjectId,
-    only_pending: bool,
-) -> BTreeMap<String, Vec<Question>> {
-    let mut groups = BTreeMap::new();
-    for q in &s.questions {
-        if only_pending && !needs_answer(q) {
-            continue;
-        }
-        if s.commands
-            .iter()
-            .any(|c| c.id == q.command_id && !is_direct(c) && command_project(s, c) == Some(project))
-        {
-            groups
-                .entry(q.session_id.clone())
-                .or_insert_with(Vec::new)
-                .push(q.clone());
-        }
-    }
-    groups
-}
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/model/support/question_groups.rs"));
 
 pub fn sessions(s: &Snapshot, project: ProjectId, controller: bool) -> Vec<RunnerCommand> {
     let mut latest = BTreeMap::new();
@@ -950,76 +908,17 @@ pub(crate) fn intent_run_summary(
     status()
 }
 
-/// Include both assigned and queued Intents. An explicitly selected Intent can
-/// also be shown here when viewing a run outside its original session.
 #[cfg(test)]
-pub fn session_intents(s: &Snapshot, root: CommandId, selected: Option<TicketId>) -> Vec<&Ticket> {
-    let commands: Vec<_> = s.commands.iter()
-        .filter(|c| c.kind == CommandKind::RunAgent && c.session_root() == root)
-        .collect();
-    let project = commands.iter().min_by_key(|c| c.created_unix_ms).and_then(|c| command_project(s, c));
-    // Publication moves an Intent's execution pointer to the Merger. Use
-    // its explicit source chain to put the Intent back in the original session.
-    let executions: BTreeMap<_, _> = s.tickets.iter().filter_map(|ticket| {
-        let id = ticket.execution_command?;
-        let source = s.commands.iter().find(|c| c.id == id)
-            .and_then(|c| publication_session_source(s, c))
-            .map_or(id, |c| c.id);
-        Some((ticket.id, source))
-    }).collect();
-    let runs: Vec<_> = commands.iter().filter_map(|c| {
-        Some((c.id, s.streams.iter().find(|w| w.id == c.stream_id)?))
-    }).collect();
-    let mut intents: Vec<_> = s.tickets.iter().filter(|t| {
-        selected == Some(t.id) || (t.status != TicketState::Draft && (
-            (t.requested_session == Some(root) && t.execution_command.is_none() && Some(t.project_id) == project)
-            || runs.iter().any(|(id, stream)| stream.project_id == t.project_id
-                && (t.execution_command == Some(*id) || executions.get(&t.id) == Some(id)
-                    || (t.execution_command.is_none() && *id == root && stream.ticket_ids.contains(&t.id))))
-        ))
-    }).collect();
-    intents.sort_by_key(|t| std::cmp::Reverse((t.created_unix_ms, t.id)));
-    intents
-}
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/model/support/session_intents.rs"));
 
 #[cfg(test)]
-pub fn question_groups_for_tab(
-    s: &Snapshot,
-    project: ProjectId,
-    archived: bool,
-) -> BTreeMap<String, Vec<Question>> {
-    question_groups(s, project, false)
-        .into_iter()
-        .filter_map(|(session, mut questions)| {
-            questions.retain(|q| (q.state == QuestionState::Answered) == archived);
-            (!questions.is_empty()).then_some((session, questions))
-        })
-        .collect()
-}
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/model/support/question_groups_for_tab.rs"));
 
 #[cfg(test)]
-pub struct QuestionTaskGroup<'a> {
-    pub command: &'a RunnerCommand,
-    pub questions: Vec<Question>,
-}
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/model/support/QuestionTaskGroup.rs"));
 
 #[cfg(test)]
-pub fn question_task_groups(s: &Snapshot, project: ProjectId, archived: bool) -> Vec<QuestionTaskGroup<'_>> {
-    let mut groups: Vec<QuestionTaskGroup<'_>> = Vec::new();
-    for q in &s.questions {
-        let Some(command) = s.commands.iter().find(|c| c.id == q.command_id
-            && command_project(s, c) == Some(project)
-            && !c.agent_spec.as_ref().is_some_and(|spec| spec.discussion)) else { continue };
-        if let Some(group) = groups.iter_mut().find(|group| group.command.id == command.id) {
-            group.questions.push(q.clone());
-        } else {
-            groups.push(QuestionTaskGroup {command,questions:vec![q.clone()]});
-        }
-    }
-    groups.retain(|group| group.questions.iter().all(|q| q.state == QuestionState::Answered) == archived);
-    groups.reverse();
-    groups
-}
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/model/support/question_task_groups.rs"));
 
 pub fn session_closed(s: &Snapshot, command: &RunnerCommand) -> bool {
     s.session_closures
@@ -1071,18 +970,7 @@ pub fn session_archived_for_page(
 }
 
 #[cfg(test)]
-pub fn assignable_sessions(s: &Snapshot, project: ProjectId) -> Vec<RunnerCommand> {
-    sessions(s, project, false)
-        .into_iter()
-        .filter(|c| {
-            !s.session_closures
-                .iter()
-                .any(|v| v.root_command_id == c.session_root())
-                && !s.runtime_terminations.iter().any(|v| v.command_id == c.id)
-                && !s.commands.iter().any(|v| v.stream_id == c.stream_id && is_merger(v))
-        })
-        .collect()
-}
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/model/support/assignable_sessions.rs"));
 
 /// A normal closure retires scheduling but can be reopened by a user prompt.
 /// An explicitly terminated runtime must not be restarted through this editor.
@@ -1274,42 +1162,7 @@ pub fn session_last_task<'a>(s: &'a Snapshot, c: &RunnerCommand) -> Option<&'a T
 }
 
 #[cfg(test)]
-pub fn session_last_activity(s: &Snapshot, c: &RunnerCommand) -> u64 {
-    let commands = s
-        .commands
-        .iter()
-        .filter(|command| command.session_root() == c.session_root())
-        .map(|command| command.created_unix_ms)
-        .max()
-        .unwrap_or(c.created_unix_ms);
-    let closed = s
-        .session_closures
-        .iter()
-        .filter(|v| v.root_command_id == c.session_root())
-        .map(|v| v.closed_unix_ms)
-        .max()
-        .unwrap_or(0);
-    let tasks = s
-        .tickets
-        .iter()
-        .filter(|ticket| {
-            ticket.execution_command.is_some_and(|id| {
-                s.commands
-                    .iter()
-                    .any(|command| command.id == id && command.session_root() == c.session_root())
-            })
-        })
-        .map(|ticket| ticket.updated_unix_ms)
-        .max()
-        .unwrap_or(0);
-    s.session_activity_unix_ms
-        .get(&c.session_id())
-        .copied()
-        .unwrap_or(0)
-        .max(commands)
-        .max(closed)
-        .max(tasks)
-}
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/model/support/session_last_activity.rs"));
 
 pub fn session_row_status(s: &Snapshot, c: &RunnerCommand) -> &'static str {
     if c.agent_spec.as_ref().is_some_and(|a| a.read_only) && controller_archived(s, c) {
@@ -1362,11 +1215,5 @@ pub fn viewed_execution(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn pages_are_scoped_and_time_is_safe() {
-        assert_eq!(Page::Tasks.title(), "Intents");
-        assert!(!timestamp(0).is_empty());
-    }
-}
+#[path = "../tests/unit/model/tests.rs"]
+mod tests;

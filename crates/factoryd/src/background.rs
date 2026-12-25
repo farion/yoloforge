@@ -181,87 +181,8 @@ impl Store {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use tokio::sync::Notify;
-
-    #[tokio::test]
-    async fn stateless_empty_background_queue_waits_without_a_poll_timeout() {
-        let channel=Notify::new();
-        let idle=wait_for_change(channel.notified(),None);
-        assert!(tokio::time::timeout(Duration::from_millis(20),idle).await.is_err());
-        channel.notify_one();
-        tokio::time::timeout(Duration::from_millis(20),wait_for_change(channel.notified(),None)).await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn stateless_background_deadlines_and_changes_both_resume_work() {
-        let channel=Notify::new();
-        wait_for_change(channel.notified(),Some(crate::unix_ms().saturating_sub(1))).await;
-        // A notification arriving between the durable read and awaiting is retained.
-        let changed=channel.notified();
-        channel.notify_one();
-        tokio::time::timeout(Duration::from_millis(20),
-            wait_for_change(changed,Some(crate::unix_ms()+60_000))).await.unwrap();
-    }
-
-    #[test]
-    fn stateless_background_acknowledgement_is_revision_fenced_and_restart_safe() {
-        let source=include_str!("background.rs").split("#[cfg(test)]").next().unwrap();
-        assert!(source.contains("project_id=$2 AND revision=$3"));
-        let migration=include_str!("../postgres/175_background_work.sql");
-        assert!(migration.contains("revision=excluded.revision"));
-        assert!(migration.contains("LEAST(background_work.ready_ms,excluded.ready_ms)"));
-        assert!(!migration.contains("AFTER DELETE ON background_work"));
-        assert!(migration.contains("pg_notify('factory_background'"));
-        let listener=include_str!("database/background_notifications.rs");
-        assert!(listener.find("LISTEN factory_background").unwrap()<listener.find("if bootstrap").unwrap());
-        assert!(listener.contains("wakeups.background_all()"));
-    }
-
-    #[test]
-    fn stateless_background_projection_outputs_do_not_feed_workflow_inputs() {
-        let migration=include_str!("../postgres/175_background_work.sql");
-        let event=migration.split("CREATE FUNCTION factory_background_event").nth(1).unwrap();
-        assert!(event.find("'statistics.updated','desktop.aggregates'").unwrap()
-            <event.find("factory_background_project(project)").unwrap());
-        assert!(migration.contains("OLD IS NOT DISTINCT FROM NEW"));
-        for table in ["statistics_work","direct_decision_work","token_projection_work","statistics_native_sessions"] {
-            assert!(migration.contains(&format!("ON {table}\n")));
-        }
-        let archive=include_str!("store/archive.rs");
-        assert!(archive.contains("if content_changed {\n            super::conversation_order::publications"));
-    }
-
-    #[test]
-    fn stateless_background_migration_separates_durable_and_runtime_relations() {
-        let migration=include_str!("../postgres/175_background_work.sql");
-        let runtime=include_str!("../postgres/runtime.sql");
-        for definition in runtime.split("CREATE UNLOGGED TABLE").skip(1) {
-            let table=definition.split('(').next().unwrap().trim();
-            assert!(!migration.contains(&format!("ON {table}\n")),
-                "Runtime relation {table} is created only after the durable migration commits");
-        }
-        assert!(runtime.contains("AFTER DELETE ON project_sync_ready"));
-        let command=migration.split("CREATE FUNCTION factory_background_command(id text)").nth(1).unwrap()
-            .split("CREATE FUNCTION").next().unwrap();
-        assert!(command.contains("WHERE c.id=$1"),
-            "The command argument must not conflict with joined id columns");
-        let ingress=include_str!("store/structured_storage.rs");
-        assert!(ingress.contains("history_kind,has_attachment,project_id,command_id)"));
-    }
-
-    #[test]
-    fn stateless_summary_only_statistics_have_a_changed_source_event_and_busy_publication_retries() {
-        let native=include_str!("store/statistics_native.rs").split("#[cfg(test)]").next().unwrap();
-        assert!(native.contains("if summaries_changed {"));
-        assert!(native.contains("if updated>0 {"));
-        let statistics=include_str!("store/statistics.rs").split("pub fn publish_statistics_updates").nth(1).unwrap()
-            .split("pub fn statistics(").next().unwrap();
-        assert!(statistics.contains("else {return Err(StoreError::WorkConflict);}"),
-            "A busy writer must retain a retry deadline, never spin an immediate empty projection");
-    }
-}
+#[path = "../tests/unit/background/tests.rs"]
+mod tests;
 
 pub async fn run(store:Store,kind:&'static str,stopping:Arc<AtomicBool>) {
     while let Some(work)=store.next_background(kind,&stopping).await {

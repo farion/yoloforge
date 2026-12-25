@@ -128,57 +128,14 @@ pub(super) fn chat_context(db: &Connection, runner: RunnerId, registration: Regi
         Ok((project,command_storage::load(db,command)?.session_root()))
 }
 
-#[test]
-fn stateless_chat_session_list_reads_numeric_timestamps_through_the_unsigned_text_decoder() {
-    // commands.created_ms is NUMERIC(20,0), not BIGINT. A direct integer
-    // Row::get fails even for ordinary timestamps; casting to BIGINT would
-    // instead reject the upper half of the stored unsigned range.
-    let schema=include_str!("../../postgres/071_relational_commands.sql");
-    assert!(schema.contains("ADD COLUMN created_ms numeric(20,0)"));
-    assert!(SESSION_LIST_SQL.contains("c.created_ms::text AS created_ms"));
-    assert!(!SESSION_LIST_SQL.contains("created_ms::bigint"));
-    assert!(SESSION_LIST_SQL.contains("s.project_id=$1"));
-    assert!(SESSION_LIST_SQL.contains("c.rowid<$2"));
-    assert!(SESSION_LIST_SQL.contains("ORDER BY c.rowid DESC LIMIT 26"));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/chat_tools/support/stateless_chat_session_list_reads_numeric_timestamps_through_the_unsigned_text_decoder.rs"));
 
-#[test]
-fn stateless_chat_analysis_cannot_cross_project_boundaries_or_mutate() {
-    let project=ProjectId::new();
-    assert!(same_project(project,project).is_ok());
-    assert!(same_project(project,ProjectId::new()).is_err());
-    assert!(serde_json::from_value::<Tool>(json!({"action":"project_log","before":null,"project":"foreign"})).is_err());
-    assert!(serde_json::from_value::<Tool>(json!({"action":"intent_action","intent":TicketId::new(),
-        "body":{"request_id":RequestId::new(),"action":"merge"}})).is_err(),
-        "Analysis tools must not accept mutations");
-    for action in ["create_intent", "prompt_session", "interrupt_session", "start_release"] {
-        assert!(serde_json::from_value::<Tool>(json!({"action":action})).is_err());
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/chat_tools/support/stateless_chat_analysis_cannot_cross_project_boundaries_or_mutate.rs"));
 
-#[test]
-fn stateless_chat_analysis_rejects_other_roles_and_retired_contexts() {
-    assert!(chat_access("direct",false));
-    for role in ["merger","implementer","release-agent","reviewer",""] {
-        assert!(!chat_access(role,false));
-    }
-    assert!(!chat_access("direct",true));
-    let grant = factory_protocol::settings_values::RunGrant {
-        token: "scoped-token".into(), session_root: CommandId::new(),
-        publish: false, analysis: true,
-    };
-    let value = serde_json::to_value(grant).unwrap();
-    assert_eq!(value["analysis"], true);
-    assert_eq!(value["publish"], false);
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/chat_tools/support/stateless_chat_analysis_rejects_other_roles_and_retired_contexts.rs"));
 
-#[test]
-fn stateless_chat_analysis_pagination_keeps_the_last_returned_cursor() {
-    let rows=(1..=26).rev().map(|id|(id,json!({"id":id}))).collect();
-    let result=page(rows,25,"sessions");
-    assert_eq!(result["sessions"].as_array().unwrap().len(),25);
-    assert_eq!(result["sessions"][24]["id"],2);
-    assert_eq!(result["next_before"],2);
-    assert!(page(vec![],25,"sessions")["next_before"].is_null());
-    assert!(page(vec![(1,json!({"id":1}))],25,"sessions")["next_before"].is_null());
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/chat_tools/support/stateless_chat_analysis_pagination_keeps_the_last_returned_cursor.rs"));

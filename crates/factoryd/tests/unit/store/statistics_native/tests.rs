@@ -1,0 +1,34 @@
+use super::*;
+#[test]
+fn stateless_statistics_measurements_validate_presence_binary_counts_and_compact_identities() {
+    let before=FileState::from_bytes(b"");
+    let after=FileState::from_bytes(b"added\n");
+    let valid=FileMeasurement {path:"src/a.rs".into(),before_hash:before.identity(false),after_hash:after.identity(true),
+        before_exists:false,after_exists:true,complete:true,binary:false,added:1,removed:0};
+    assert!(measurement_valid(&valid));
+    let mut invalid=valid.clone();
+    invalid.before_exists=true;
+    assert!(!measurement_valid(&invalid));
+    invalid=valid.clone();invalid.binary=true;
+    assert!(!measurement_valid(&invalid));
+    invalid=valid.clone();invalid.complete=false;
+    assert!(!measurement_valid(&invalid));
+    invalid=valid.clone();invalid.path="../outside".into();
+    assert!(!measurement_valid(&invalid));
+    invalid=valid.clone();invalid.before_hash=format!("0:{}","1".repeat(64));
+    assert!(!measurement_valid(&invalid));
+}
+#[test]
+fn stateless_statistics_native_sources_have_relational_ownership_and_bounded_archive_invalidation() {
+    let schema=include_str!("../../../../postgres/153_statistics.sql");
+    assert_eq!(schema.matches("FOREIGN KEY(command_id,session_id) REFERENCES statistics_native_sessions").count(),2);
+    assert!(schema.contains("UNIQUE(session_id,sequence,kind,origin)"));
+    assert!(schema.contains("CHECK(before_exists OR octet_length(before_content)=0)"));
+    let source=include_str!("../../../../src/store/statistics_native.rs").split("#[cfg(test)]").next().unwrap();
+    assert!(source.contains("event.files.len()).sum::<usize>()>256"));
+    assert!(source.contains("m.message_id=$3"));
+    assert!(source.contains("LIMIT 1) owner"));
+    assert!(source.contains("WHERE session_id=$1 AND command_id=$2"));
+    assert!(source.contains("observed_open_interval("));
+    assert!(!source.contains("end:now"));
+}

@@ -96,18 +96,8 @@ fn inferred_mcps(value: &serde_json::Value, choices: &BTreeMap<String, String>) 
     Some(ids)
 }
 
-#[test]
-fn stateless_title_inference_accepts_only_offered_ids() {
-    let choices = BTreeMap::from([("blender".into(), "Blender".into())]);
-    for (response, expected) in [
-        (serde_json::json!(["blender", "unknown", "blender"]), Some(BTreeSet::from(["blender".into()]))),
-        (serde_json::json!([]), Some(BTreeSet::new())),
-        (serde_json::json!([42]), None),
-        (serde_json::Value::Null, None),
-    ] {
-        assert_eq!(inferred_mcps(&response, &choices), expected);
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/routing/support/stateless_title_inference_accepts_only_offered_ids.rs"));
 
 fn save_title(tx: &Transaction<'_>, ticket: &mut Ticket, title: String) -> Result<()> {
     if ticket.intent_title.is_none() {
@@ -139,15 +129,8 @@ fn streamed_title(text: &str) -> Option<String> {
     intent_title(&title)
 }
 
-#[test]
-fn streamed_intent_title_requires_a_complete_nonempty_value() {
-    for text in [r#"{"action":"new"}"#, r#"{"intent_title":"  "}"#,
-        r#"{"intent_title":"Partial"#, r#"{"intent_title":"Missing delimiter""#] {
-        assert_eq!(streamed_title(text), None, "{text}");
-    }
-    assert_eq!(streamed_title("```json\n{\"intent_title\":\"  Suche   schneller  machen \",").as_deref(),
-        Some("Suche schneller machen"));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/routing/support/streamed_intent_title_requires_a_complete_nonempty_value.rs"));
 
 pub(super) fn save_streamed_title(
     tx: &Transaction<'_>, command: &RunnerCommand, messages: &[serde_json::Value],
@@ -315,55 +298,11 @@ fn changed_locations(tx: &Transaction<'_>,project: ProjectId) -> Result<std::col
 // An OpenCode location switch does not update Factory's pinned workspace.
 // Until the runner can attest a new binding, keep that session out of routing.
 #[cfg(test)]
-fn session_location_changed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<bool> {
-    let root = command.session_root().to_string();
-    Ok(tx.query_row(
-        &super::structured_storage::archive_header_query("SELECT EXISTS(SELECT 1 FROM commands c
-            LEFT JOIN command_agents ca ON ca.command_id=c.id
-            JOIN archive_messages a ON a.command_id=c.id
-            WHERE c.stream_id=$1
-              AND COALESCE(ca.continuation_root,c.id)=$2
-               AND a.location_switched)"),
-        params![command.stream_id.to_string(), root],
-        |row| row.get(0),
-    )?)
-}
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/routing/support/session_location_changed.rs"));
 
 #[cfg(test)]
-mod native_archive_tests {
-    use super::*;
-
-    #[test]
-    fn location_routing_preserves_native_nuls_and_detects_real_location_changes() {
-        let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
-        let mut db = store.0.get().unwrap();
-        let tx = db.transaction().unwrap();
-        tx.execute_batch("SET CONSTRAINTS ALL DEFERRED").unwrap();
-        let command = RunnerCommand {
-            id: CommandId::new(), stream_id: StreamId::new(), runner_id: RunnerId::new(),
-            intent_key: None, ownership_epoch: 1, kind: CommandKind::RunAgent,
-            state: CommandState::Succeeded, result: None, workspace_spec: None,
-            agent_spec: None, agent_progress: None, created_unix_ms: 1,
-        };
-        super::command_storage::insert(&tx, &command).unwrap();
-        for (index, (message, changed)) in [
-            (serde_json::json!({"type":"assistant","content":[{"text":"U\u{0000}T\u{0000}F\u{0000}"}]}), false),
-            (serde_json::json!({"type":"location-switched","previous":{"location":{"directory":"C:\\work"}},
-                "location":{"directory":"C:\\work"},"note":"\u{0000}"}), false),
-            (serde_json::json!({"type":"location-switched","previous":{"location":{"directory":"C:\\work"}},
-                "location":{"directory":"C:\\other"},"note":"\u{0000}"}), true),
-        ].into_iter().enumerate() {
-            let raw = message.to_string();
-            let id = format!("message-{index}");
-            let seq = super::structured_storage::insert_archive_message(
-                &tx, command.id, &id, "test", 1, 1, &message, raw.len(),
-            ).unwrap();
-            assert_eq!(session_location_changed(&tx, &command).unwrap(), changed);
-            let retained = super::structured_storage::archive_messages_by_sequences(&tx, &[seq]).unwrap();
-            assert_eq!(retained.get(&seq), Some(&message));
-        }
-    }
-}
+#[path = "../../tests/unit/store/routing/native_archive_tests.rs"]
+mod native_archive_tests;
 
 fn cannot_continue(command: &RunnerCommand) -> bool {
     command.agent_spec.as_ref().is_some_and(|spec|
@@ -409,15 +348,8 @@ fn initial_route(requested: Option<CommandId>, session_prompt: bool) -> Route {
     }
 }
 
-#[test]
-fn stateless_new_intents_are_fresh_unless_explicitly_submitted_to_a_session() {
-    let root = CommandId::new();
-    for requested in [None, Some(root)] {
-        assert!(matches!(initial_route(requested, false), Route::New));
-    }
-    assert!(matches!(initial_route(None, true), Route::New));
-    assert!(matches!(initial_route(Some(root), true), Route::Session(actual) if actual == root));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/routing/support/stateless_new_intents_are_fresh_unless_explicitly_submitted_to_a_session.rs"));
 
 /// Naming is Factory control-plane metadata, not an implementation admission
 /// gate. Failures stay in history; no Runner or project checkout is required.

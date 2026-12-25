@@ -62,27 +62,5 @@ pub fn is_local(target: &str) -> bool {
             && target[2..].starts_with(['/', '\\']))
 }
 
-#[test]
-fn classifies_only_local_destinations() {
-    for target in [
-        "docs/report.md#L1",
-        "README.md",
-        "./a:b",
-        "/tmp/a",
-        "file:///tmp/a",
-        "C:\\work\\a.md",
-    ] {
-        assert!(is_local(target), "{target}");
-    }
-    for target in [
-        "https://example.com/a",
-        "mailto:a@b",
-        "//host/share",
-        "\\\\host\\share",
-        "#overview",
-        "javascript:alert(1)",
-        "",
-    ] {
-        assert!(!is_local(target), "{target}");
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/file_preview/support/classifies_only_local_destinations.rs"));

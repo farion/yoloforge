@@ -496,7 +496,13 @@ App- und Test-APK, Lint und Preflight. Der Read-Boundary-Test verweist auf
 `FactoryStyle`, `Infrastructure`, `IntentFlow`, `IntentState`, `ProjectAutomation`,
 `OverviewLane` und `OverviewMotion` sind nun vollständig Kotlin. Ihre
 Java-Implementierungen wurden entfernt; es gibt keinen Java-Legacy-Unterbau.
-Die bestehende Android-/JVM-Testbasis in Java bleibt als Interop-Vertrag aktiv.
+Die bestehende Android-/JVM-Testbasis ist inzwischen ebenfalls vollständig nach
+Kotlin portiert: 59 Java-Dateien mit 274 JVM-Tests und 110 Instrumentierungstests.
+`IntentFlowTest`, `AppFlowTest` und `ContractTest` wurden fachlich aufgeteilt;
+gemeinsame Instrumentierungshelfer liegen in `AppFlowFixture` und `ContractFixture`.
+Alle Android-Quelldateien einschließlich Tests bleiben unter 801 Codezeilen.
+Der vorhandene Source-Check verhindert Java-Dateien jetzt in sämtlichen Source-Sets.
+Die vom Smoke-Skript angesprochenen Rust-Server-Testmethoden bleiben in `AppFlowTest`.
 
 `IntentFlow` enthält die gemeinsame Zustands-/Indexgrenze und die bisherigen
 Java-Einstiegspunkte. Die tatsächliche Aktions-, Lauf-/Phasen-, Session- und

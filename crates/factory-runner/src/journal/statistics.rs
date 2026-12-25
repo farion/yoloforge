@@ -170,24 +170,8 @@ impl Journal {
         ->Result<(Vec<MeasuredEvent>,Vec<FileSummary>)> {
         reduction::measure(self,command,events)
     }
-    #[cfg(test)]
-    pub(crate) fn statistics_cursor(&self,session:&str)->Result<u64> {
-        let value:Option<String>=self.db.query_row("SELECT after_sequence FROM statistics_sessions WHERE session_id=?1",
-            [session],|r|r.get(0)).optional()?;
-        value.map(|value|value.parse().map_err(Into::into)).unwrap_or(Ok(0))
-    }
-    #[cfg(test)]
-    pub(crate) fn statistics_flushed(&self,command:&RunnerCommand,session:&str,parent:Option<&str>,after:u64)->Result<()> {
-        let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
-        self.write(|tx|{
-            tx.execute("INSERT INTO statistics_sessions(session_id,command_id,parent_session_id,source_order,after_sequence,caught_up_ms)
-                VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(session_id) DO UPDATE SET
-                after_sequence=MAX(statistics_sessions.after_sequence,excluded.after_sequence),
-                caught_up_ms=MAX(statistics_sessions.caught_up_ms,excluded.caught_up_ms)",
-                params![session,command.id.to_string(),parent,unsigned(command.created_unix_ms),unsigned(after),unsigned(now)])?;
-            Ok(())
-        })
-    }
+    
+    
     pub(crate) fn statistics_retired(&self,session:&str)->Result<()> {
         self.write(|tx|{
             tx.execute("UPDATE statistics_sessions SET next_read_ms=?2 WHERE session_id=?1",params![session,unsigned(u64::MAX)])?;
@@ -243,6 +227,9 @@ impl Journal {
     }
 }
 
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/journal/statistics/support/impl_Journal.rs"));
+
 fn read_ledger(tx:&rusqlite::Connection,scope:&str,path:&str)->Result<Option<LocalFileLedger>> {
     Ok(tx.query_row("SELECT f.initial_order,f.initial_exists,i.hash,i.binary,i.lines,
         f.latest_order,f.latest_exists,l.hash,l.binary,l.lines,f.revision
@@ -262,46 +249,5 @@ fn read_unsigned(row:&rusqlite::Row<'_>,column:usize)->rusqlite::Result<u64> {
 }
 
 #[cfg(test)]
-mod measurement_tests {
-    use super::*;
-    #[test]
-    fn statistics_local_state_survives_restart_reordering_and_repeated_delivery_without_history_copies() {
-        let directory=tempfile::tempdir().unwrap();
-        let runner=RunnerId::new();
-        let path=directory.path().join("journal");
-        let command:RunnerCommand=serde_json::from_value(serde_json::json!({
-            "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
-            "ownership_epoch":1,"kind":"run_agent","state":"pending","created_unix_ms":1
-        })).unwrap();
-        let event=|sequence,before:&[u8],after:&[u8]| NativeStatisticEvent {
-            sequence,at_ms:sequence,kind:"session.file.boundary".into(),origin:String::new(),
-            tool_id:Some(format!("tool-{sequence}")),wait_id:None,file_order:sequence*1000,message_id:None,missing_files:false,
-            files:vec![factory_core::statistics_native::NativeStatisticFile {path:"a.rs".into(),
-                before:before.into(),after:after.into(),states:None,before_exists:true,after_exists:true,complete:true}],
-        };
-        let edit=event(1,b"user\n",b"user\nagent\n");
-        let mut compact_edit=edit.clone();
-        compact_edit.files[0].states=Some((FileState::from_bytes(b"user\n"),FileState::from_bytes(b"user\nagent\n")));
-        compact_edit.files[0].before.clear();compact_edit.files[0].after.clear();
-        let revert=event(2,b"user\nagent\n",b"user\n");
-        let journal=Journal::open(&path,"http://test",runner).unwrap();
-        let (measured,_)=journal.measure_statistics(&command,&[revert.clone()]).unwrap();
-        assert_eq!((measured[0].files[0].added,measured[0].files[0].removed),(0,1));
-        drop(journal);
-        let journal=Journal::open(&path,"http://test",runner).unwrap();
-        let (_,summaries)=journal.measure_statistics(&command,&[edit.clone()]).unwrap();
-        assert_eq!((summaries[0].added,summaries[0].removed),(0,0));
-        let (_,replayed)=journal.measure_statistics(&command,&[edit,revert]).unwrap();
-        assert_eq!(summaries,replayed);
-        let (_,compact_replay)=journal.measure_statistics(&command,&[compact_edit]).unwrap();
-        assert_eq!(summaries,compact_replay);
-        let states:u64=journal.db.query_row("SELECT COUNT(*) FROM statistics_local_states",[],|row|row.get(0)).unwrap();
-        assert_eq!(states,1,"Only live baseline/endpoints remain; reverted intermediate states are not backups");
-        let text=serde_json::to_string(&measured).unwrap();
-        for forbidden in ["\"before\"","\"after\"","\"states\"","\"lines\"","user\\n","agent\\n"] {assert!(!text.contains(forbidden));}
-        let repeated=FileState::from_bytes("same\n".repeat(1000).as_bytes());
-        let bytes=packed(&repeated).unwrap();
-        assert!(bytes.len()<5000);
-        assert_eq!(unpacked(repeated.hash.clone(),repeated.binary,bytes).unwrap(),repeated);
-    }
-}
+#[path = "../../tests/unit/journal/statistics/measurement_tests.rs"]
+mod measurement_tests;

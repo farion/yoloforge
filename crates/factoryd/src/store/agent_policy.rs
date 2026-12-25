@@ -250,80 +250,17 @@ impl Store {
     }
 }
 
-#[test]
-fn stateless_postprocessing_never_treats_auxiliary_agents_as_new_work() {
-    for role in ["","implementer","direct","release-agent"] {assert!(primary_role(role,false));assert!(!primary_role(role,true));}
-    for role in ["supervisor","memorizer","merger","reviewer","orchestrator","orchestrator-question"] {
-        assert!(!primary_role(role,false));
-    }
-    for role in ["supervisor","memorizer","orchestrator-memory","orchestrator","orchestrator-question"] {
-        assert!(!question_source(role));
-    }
-    for role in ["","implementer","direct","release-agent","reviewer",MERGER_ROLE] {
-        assert!(question_source(role));
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/agent_policy/support/stateless_postprocessing_never_treats_auxiliary_agents_as_new_work.rs"));
 
-#[test]
-fn stateless_unresolved_integrations_are_not_limited_to_one_agent_turn() {
-    assert!(continuing_repair(Repair::Integration(1)));
-    assert!(!continuing_repair(Repair::Intent(TicketId::new())));
-    assert!(!continuing_repair(Repair::Release(RequestId::new())));
-    let migration=include_str!("../../postgres/152_automatic_integration_recovery.sql");
-    assert!(migration.contains("DROP INDEX agent_repair_integration_once"));
-    assert!(migration.contains("ON agent_repair_attempts(integration,command_id)"));
-    for other_budget in ["agent_repair_intent_once","agent_repair_release_once"] {
-        assert!(!migration.contains(other_budget));
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/agent_policy/support/stateless_unresolved_integrations_are_not_limited_to_one_agent_turn.rs"));
 
-#[test]
-fn stateless_repair_budget_survives_reload_and_requires_a_new_user_authorization() {
-    assert!(repair_available(None,None));
-    // The baseline receipt survives process restarts; command IDs, actors and
-    // scheduler timestamps deliberately do not participate in this decision.
-    // Serialize the row itself, because JSON null cannot distinguish no row
-    // from a row whose authorization_sequence is SQL NULL.
-    let row=serde_json::to_string(&(true,None::<u64>)).unwrap();
-    for _new_command in [CommandId::new(),CommandId::new(),CommandId::new()] {
-        let (exists,generation):(bool,Option<u64>)=serde_json::from_str(&row).unwrap();
-        assert!(exists);
-        assert!(!repair_available(None,Some(generation)));
-    }
-    assert!(repair_available(Some(41),Some(None)));
-    assert!(!repair_available(Some(41),Some(Some(41))));
-    assert!(repair_available(Some(42),Some(Some(41))));
-    assert!(!repair_available(Some(42),Some(Some(42))));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/agent_policy/support/stateless_repair_budget_survives_reload_and_requires_a_new_user_authorization.rs"));
 
-#[test]
-fn stateless_repair_identity_is_bound_to_the_source_not_the_agent() {
-    let ticket=TicketId::new();
-    let cause=Repair::Intent(ticket);
-    let reloaded=Repair::Intent(ticket.to_string().parse().unwrap());
-    assert_eq!(cause.aggregate(),reloaded.aggregate());
-    assert_eq!(cause.columns(),reloaded.columns());
-    assert_ne!(cause.aggregate(),Repair::Intent(TicketId::new()).aggregate());
-    assert_ne!(Repair::Integration(1).aggregate(),Repair::Integration(2).aggregate());
-    let migration=include_str!("../../postgres/142_causal_agent_work.sql");
-    for source in ["ticket_id","release_id","integration"] {
-        assert!(migration.contains(&format!("({source},COALESCE(authorization_sequence,0))")));
-    }
-    assert!(!migration.contains("DELETE FROM"));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/agent_policy/support/stateless_repair_identity_is_bound_to_the_source_not_the_agent.rs"));
 
-#[test]
-fn stateless_agent_policy_events_have_closed_replay_contracts() {
-    let check=super::structured_storage::event_replay::check_original;
-    for (kind,payload) in [
-        ("agent.repair_authorized",serde_json::Value::Null),
-        ("agent.user_requested",serde_json::Value::Null),
-        ("agent.policy_stopped",serde_json::json!("Auftragsbezogener Auslöser fehlt")),
-        ("validation.retry_exhausted",serde_json::json!({
-            "source_command_id":CommandId::new(),"command_id":CommandId::new(),
-        })),
-    ] {
-        let id=CommandId::new().to_string();
-        assert!(check(Some((kind,&id)),&id,&payload).is_ok(),"{kind}");
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/agent_policy/support/stateless_agent_policy_events_have_closed_replay_contracts.rs"));

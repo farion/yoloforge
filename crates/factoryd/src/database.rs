@@ -173,50 +173,8 @@ macro_rules! pg_params {
 pub use crate::pg_params as params;
 
 #[cfg(test)]
-mod array_parameter_tests {
-    use super::*;
-    fn text(value: Value) -> Option<String> {
-        match value { Value::Text(text) => text, _ => panic!("Expected text parameter") }
-    }
-    #[test]
-    fn stateless_text_arrays_preserve_literal_null_quotes_backslashes_and_delimiters() {
-        assert_eq!(text(Vec::<String>::new().to_value()).as_deref(),Some("{}"));
-        let values:Vec<String>=vec!["NULL".into(),"a,b".into(),"{x}".into(),"a\"b".into(),"a\\b".into(),"".into(),"λ".into()];
-        assert_eq!(text(values.to_value()).as_deref(),Some(r#"{"NULL","a,b","{x}","a\"b","a\\b","","λ"}"#));
-        let nullable:Vec<Option<String>>=vec![None,Some("NULL".into()),Some(String::new()),Some("a\"b\\c".into())];
-        assert_eq!(text(nullable.to_value()).as_deref(),Some(r#"{NULL,"NULL","","a\"b\\c"}"#));
-    }
-
-    #[test]
-    fn stateless_bytea_parameters_are_binary_lossless_and_share_cloned_buffers() {
-        use postgres::types::{ToSql, Type, Format, IsNull};
-        for bytes in [vec![], vec![0, b'\\', 255, b'\''], vec![0xa5; 1024 * 1024]] {
-            let value = bytes.to_value();
-            let cloned = value.clone();
-            let (Value::Binary(left), Value::Binary(right)) = (&value, &cloned) else { panic!("Binary expected") };
-            assert_eq!(left.as_ptr(), right.as_ptr());
-            assert!(matches!(value.encode_format(&Type::BYTEA), Format::Binary));
-            let mut encoded = bytes::BytesMut::new();
-            assert!(matches!(value.to_sql(&Type::BYTEA, &mut encoded).unwrap(), IsNull::No));
-            assert_eq!(&encoded[..], bytes);
-        }
-        assert!(matches!(Option::<Vec<u8>>::None.to_value(), Value::Text(None)));
-    }
-
-    #[test]
-    fn stateless_bytea_array_parameters_use_native_binary_encoding() {
-        use postgres::types::{ToSql, Type, FromSql};
-        let originals=vec![None,Some(vec![]),Some(vec![0,255,b'\\',b'"'])];
-        let value=bytea_array(originals.iter().map(|v|v.as_deref()));
-        let mut encoded=bytes::BytesMut::new();
-        value.to_sql(&Type::BYTEA_ARRAY,&mut encoded).unwrap();
-        let decoded=Vec::<Option<Vec<u8>>>::from_sql(&Type::BYTEA_ARRAY,&encoded).unwrap();
-        assert_eq!(decoded,originals);
-        let Value::BinaryArray(values)=value.clone() else {panic!("Array expected")};
-        let Value::BinaryArray(original)=value else {panic!("Array expected")};
-        assert!(std::sync::Arc::ptr_eq(&values,&original));
-    }
-}
+#[path = "../tests/unit/database/array_parameter_tests.rs"]
+mod array_parameter_tests;
 pub trait Params {
     fn values(self) -> Vec<Value>;
 }
@@ -499,12 +457,7 @@ impl Connection {
             standalone_write: matches!(sql.split_whitespace().next(), Some("INSERT" | "UPDATE" | "DELETE")),
         })
     }
-    /// Driver query/execute calls and explicit prepare calls, not protocol
-    /// round-trips. Test-only so production connection behavior is unchanged.
-    #[cfg(test)]
-    pub(crate) fn test_statement_counts(&self)->(u64,u64) {
-        self.statement_counts.get()
-    }
+    
     pub fn transaction(&mut self) -> Result<Transaction<'_>> {
         // The previous Store serialized all access. Retain that invariant across
         // processes too, including event cursor commit order, during this port.
@@ -565,6 +518,9 @@ impl Connection {
         })
     }
 }
+
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/database/support/impl_Connection.rs"));
 static NEXT_TEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn serialized<T>(
@@ -767,32 +723,8 @@ impl<T> RowStream<T> {
     }
 }
 #[cfg(test)]
-mod row_stream_tests {
-    use super::*;
-    #[test]
-    fn stateless_row_stream_bounds_raw_results_and_propagates_completion_errors() {
-        let (send,mut rows)=row_channel::<usize>();
-        for value in 0..8 {send.try_send(Ok(Some(value))).unwrap();}
-        assert!(matches!(send.try_send(Ok(Some(8))),Err(mpsc::TrySendError::Full(_))));
-        for value in 0..8 {assert_eq!(rows.next().unwrap(),Some(value));}
-        send.send(Err(Error::Conversion)).unwrap();
-        assert!(matches!(rows.next(),Err(Error::Conversion)));
-        assert_eq!(rows.next().unwrap(),None);
-        drop(rows);
-        assert!(matches!(send.try_send(Ok(None)),Err(mpsc::TrySendError::Disconnected(_))));
-    }
-
-    #[test]
-    fn stateless_row_stream_requires_the_workers_final_commit_result() {
-        let (send,mut rows)=row_channel::<usize>();
-        send.send(Ok(None)).unwrap();
-        assert_eq!(rows.next().unwrap(),None);
-        assert_eq!(rows.next().unwrap(),None);
-        let (send,mut rows)=row_channel::<usize>();
-        drop(send);
-        assert!(matches!(rows.next(),Err(Error::Closed)));
-    }
-}
+#[path = "../tests/unit/database/row_stream_tests.rs"]
+mod row_stream_tests;
 pub struct Rows {
     rows: std::vec::IntoIter<Row>,
     current: Option<Row>,

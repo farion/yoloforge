@@ -122,56 +122,11 @@ impl FileChanges {
     }
 }
 
-#[test]
-fn native_changes_ignore_reads_and_git_housekeeping_but_keep_user_changes() {
-    use notify::event::{AccessKind, ModifyKind};
-    use std::path::Path;
-    let root = Path::new("/checkout").to_path_buf();
-    for path in ["file", "Cargo.lock", "nested/yarn.lock", ".git/HEAD", ".git/index", ".git/refs/heads/main", ".git/refs/tags/v1", ".git/packed-refs"] {
-        assert!(relevant(&Event::new(EventKind::Modify(ModifyKind::Any)).add_path(root.join(path)), &[(root.clone(),false)]));
-    }
-    for path in [".git/factory-sync-quiet-123", ".git/index.lock", ".git/objects/aa/object", ".git/logs/HEAD",
-        ".git/FETCH_HEAD", ".git/refs/remotes/factory/main"] {
-        assert!(!relevant(&Event::new(EventKind::Modify(ModifyKind::Any)).add_path(root.join(path)), &[(root.clone(),false)]));
-    }
-    assert!(!relevant(&Event::new(EventKind::Access(AccessKind::Any)).add_path(root.join("file")), &[(root,true)]));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/file_changes/support/native_changes_ignore_reads_and_git_housekeeping_but_keep_user_changes.rs"));
 
-#[test]
-fn linked_worktree_git_directories_are_watched_without_git_processes() {
-    let temp=tempfile::tempdir().unwrap();
-    // Native notifications use canonical paths (including /private on macOS
-    // and the extended-length prefix on Windows), just like update's gitdirs.
-    let root=temp.path().canonicalize().unwrap();
-    let checkout=root.join("checkout");
-    let metadata=root.join("metadata");
-    let common=root.join("common");
-    for path in [&checkout,&metadata,&common] { std::fs::create_dir(path).unwrap(); }
-    std::fs::write(checkout.join(".git"),"gitdir: ../metadata\n").unwrap();
-    std::fs::write(metadata.join("commondir"),"../common\n").unwrap();
-    let (send,receive)=std::sync::mpsc::channel();
-    let mut watcher=FileChanges::new(move || { let _=send.send(()); }).unwrap();
-    watcher.update(vec![checkout.clone()]).unwrap();
-    let roots=watcher.requested.lock().unwrap();
-    assert!(roots.contains(&(metadata.canonicalize().unwrap(),true)));
-    assert!(roots.contains(&(common.canonicalize().unwrap(),true)));
-    use notify::event::ModifyKind;
-    let change=|path|Event::new(EventKind::Modify(ModifyKind::Any)).add_path(path);
-    assert!(relevant(&change(metadata.join("HEAD")),&roots));
-    assert!(relevant(&change(common.join("refs/heads/main")),&roots));
-    assert!(!relevant(&change(common.join("refs/remotes/factory/main")),&roots));
-    drop(roots);
-    std::fs::write(metadata.join("HEAD"),"ref: refs/heads/main\n").unwrap();
-    receive.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
-    watcher.check().unwrap();
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/file_changes/support/linked_worktree_git_directories_are_watched_without_git_processes.rs"));
 
-#[test]
-fn native_file_write_delivers_a_change_without_a_poll_tick() {
-    let temp=tempfile::tempdir().unwrap();
-    let (send,receive)=std::sync::mpsc::channel();
-    let mut watcher=FileChanges::new(move || { let _=send.send(()); }).unwrap();
-    watcher.update(vec![temp.path().canonicalize().unwrap()]).unwrap();
-    std::fs::write(temp.path().join("changed"),"user edit").unwrap();
-    receive.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/file_changes/support/native_file_write_delivers_a_change_without_a_poll_tick.rs"));

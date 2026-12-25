@@ -1,0 +1,2 @@
+include!("tests/reviewed_native_fetch_negotiates_diverged_history_without_advancing_main.rs");
+include!("tests/project_sync_large_first_import_starts_intent_on_confirmed_commit.rs");

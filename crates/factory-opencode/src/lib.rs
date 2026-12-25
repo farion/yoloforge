@@ -24,15 +24,8 @@ fn supported_version(version: &str) -> bool {
     )
 }
 
-#[test]
-fn native_v2_versions_are_not_pinned_to_one_patch() {
-    for version in ["2.0.27", "2.0.99", "2.4.1", "2.9.0+build"] {
-        assert!(supported_version(version), "{version}");
-    }
-    for version in ["1.4.1", "2.0.26", "3.0.0", "2.1", "not-a-version"] {
-        assert!(!supported_version(version), "{version}");
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/native_v2_versions_are_not_pinned_to_one_patch.rs"));
 mod excerpt;
 mod admission;
 pub use admission::validate_prompt_input;
@@ -78,39 +71,11 @@ pub fn retryable_mcp_registration(error: &anyhow::Error) -> bool {
         e.is_connect() || e.is_timeout() || e.is_request() || e.is_body())
 }
 
-#[tokio::test]
-async fn mcp_registration_preserves_disconnect_and_timeout_causes() {
-    for timeout in [false, true] {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        let server = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            // Read the request, then either drop the connection or hold it open.
-            use tokio::io::AsyncReadExt;
-            let mut buffer = [0; 4096];
-            let _ = socket.read(&mut buffer).await;
-            if timeout { std::future::pending::<()>().await; }
-        });
-        let client = OpenCodeClient::with_credentials(url, "test".into(), Duration::from_millis(100)).unwrap();
-        let error = client.connect_local_mcp("/prepared", "yf-test", &["test".into()]).await.unwrap_err();
-        assert!(retryable_mcp_registration(&error), "{error:#}");
-        let cause = error.downcast_ref::<reqwest::Error>().expect("typed transport cause preserved");
-        assert_eq!(cause.is_timeout(), timeout);
-        assert!(format!("{error:#}").contains("yf-test"));
-        assert!(error.chain().count() > 1);
-        server.abort();
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/mcp_registration_preserves_disconnect_and_timeout_causes.rs"));
 
-#[test]
-fn mcp_registration_retries_transient_http_errors_but_not_permissions() {
-    for (status, retry) in [(408, true), (429, true), (500, true), (503, true),
-        (400, false), (401, false), (403, false), (404, false)] {
-        let error = anyhow::Error::new(McpRegistrationRejected(StatusCode::from_u16(status).unwrap()));
-        assert_eq!(retryable_mcp_registration(&error), retry);
-        assert!(error.to_string().contains(&status.to_string()));
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/mcp_registration_retries_transient_http_errors_but_not_permissions.rs"));
 
 fn claude_agent_model_ids(value: &serde_json::Value) -> Result<Vec<String>> {
     let models = value["data"].as_array().context("Invalid OpenCode model catalog")?;
@@ -140,268 +105,41 @@ fn claude_agent_login_problem(value: &serde_json::Value) -> Result<Option<String
         .map(|connection| connection["status"]["message"].as_str().unwrap_or("needs_auth").to_owned()))
 }
 
-#[test]
-fn claude_agent_login_problem_reports_only_unauthenticated_references() {
-    let missing = serde_json::json!({"data":[{"id":"claude-agent","connections":[{"id":"c",
-        "status":{"status":"needs_auth","message":"Claude Code is not logged in."}}]}]});
-    assert_eq!(claude_agent_login_problem(&missing).unwrap().as_deref(), Some("Claude Code is not logged in."));
-    let healthy = serde_json::json!({"data":[{"id":"claude-agent","connections":[{"id":"c","status":{"status":"connected"}}]}]});
-    assert_eq!(claude_agent_login_problem(&healthy).unwrap(), None);
-    let ready = serde_json::json!({"data":[{"id":"claude-agent","connections":[{"id":"c"}]},
-        {"id":"openai","connections":[{"id":"o","status":{"status":"needs_auth","message":"x"}}]}]});
-    assert_eq!(claude_agent_login_problem(&ready).unwrap(), None);
-    assert!(claude_agent_login_problem(&serde_json::json!({})).is_err());
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/claude_agent_login_problem_reports_only_unauthenticated_references.rs"));
 
-#[test]
-fn claude_agent_connection_is_detected_only_for_claude_agent() {
-    let connected = serde_json::json!({"data":[{"id":"openai","connections":[{"id":"a"}]},
-        {"id":"claude-agent","connections":[{"type":"credential","id":"cred_1","method":"external"}]}]});
-    assert!(claude_agent_has_connection(&connected).unwrap());
-    assert!(!claude_agent_has_connection(&serde_json::json!({"data":[{"id":"claude-agent","connections":[]},
-        {"id":"openai","connections":[{"id":"a"}]}]})).unwrap());
-    assert!(!claude_agent_has_connection(&serde_json::json!({"data":[]})).unwrap());
-    assert!(claude_agent_has_connection(&serde_json::json!({"items":[]})).is_err());
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/claude_agent_connection_is_detected_only_for_claude_agent.rs"));
 
-#[test]
-fn claude_catalog_uses_enabled_native_ids_not_provider_ids_or_variants() {
-    let catalog = serde_json::json!({"data":[
-        {"providerID":"claude-agent","id":"opus","modelID":"upstream","enabled":true,"variants":{"high":{}}},
-        {"providerID":"claude-agent","id":"sonnet","enabled":true},
-        {"providerID":"claude-agent","id":"opus","enabled":true},
-        {"providerID":"claude-agent","id":"haiku","enabled":false},
-        {"providerID":"anthropic","id":"opus-api","enabled":true}
-    ]});
-    assert_eq!(claude_agent_model_ids(&catalog).unwrap(), ["opus", "sonnet"]);
-    assert!(claude_agent_model_ids(&serde_json::json!({})).is_err());
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/claude_catalog_uses_enabled_native_ids_not_provider_ids_or_variants.rs"));
 
-#[tokio::test]
-async fn session_escape_interrupt_stops_without_resuming_pending_input() {
-    use axum::{extract::Query, routing::post, Json, Router};
-    use std::{collections::BTreeMap, sync::{Arc, Mutex}};
-    let queries = Arc::new(Mutex::new(Vec::new()));
-    let observed = queries.clone();
-    let router = Router::new().route("/api/session/ses_test/interrupt", post(
-        move |Query(query): Query<BTreeMap<String, String>>| {
-            observed.lock().unwrap().push(query["resume"].clone());
-            async { Json(serde_json::json!({"data":{"interrupted":true}})) }
-        }));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let client = OpenCodeClient::from_credentials(format!("http://{}", listener.local_addr().unwrap()), "test".into()).unwrap();
-    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    client.interrupt_turn("ses_test").await.unwrap();
-    assert!(client.interrupt_and_resume("ses_test").await.unwrap());
-    assert_eq!(*queries.lock().unwrap(), ["false", "true"],
-        "ESC must stop; only an explicit interrupt-and-resume may continue steering/control input");
-    assert!(client.interrupt_turn("../other").await.is_err());
-    server.abort();
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/session_escape_interrupt_stops_without_resuming_pending_input.rs"));
 
-#[tokio::test]
-async fn session_escape_interrupt_retries_failed_delivery_but_never_a_later_turn() {
-    use axum::{http::StatusCode, routing::{get, post}, Json, Router};
-    use std::sync::{Arc, Mutex};
-    // Failed delivery remains retryable. An idle retry is a native no-op;
-    // a newer turn must never receive the old interruption.
-    let state = Arc::new(Mutex::new((100.0, true, 0)));
-    let native = state.clone();
-    let calls = state.clone();
-    let router = Router::new()
-        .route("/api/session/ses_test", get(move || {
-            let busy = native.lock().unwrap().0;
-            async move { Json(serde_json::json!({"data":{"id":"ses_test","time":{"busy":busy}}})) }
-        }))
-        .route("/api/session/ses_test/interrupt", post(move || {
-            let mut state = calls.lock().unwrap();
-            state.2 += 1;
-            let interrupted = state.1;
-            let status = if state.2 == 1 { StatusCode::SERVICE_UNAVAILABLE } else {
-                state.1 = false;
-                StatusCode::OK
-            };
-            async move { (status, Json(serde_json::json!({"data":{"interrupted":interrupted}}))) }
-        }));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let client = OpenCodeClient::from_credentials(format!("http://{}", listener.local_addr().unwrap()), "test".into()).unwrap();
-    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    assert!(client.interrupt_turn_if_current("ses_test", 100.0).await.is_err());
-    client.interrupt_turn_if_current("ses_test", 100.0).await.unwrap();
-    assert_eq!(state.lock().unwrap().2, 2);
-    // Simulate retry after losing the delivery/settlement acknowledgement.
-    client.interrupt_turn_if_current("ses_test", 100.0).await.unwrap();
-    assert_eq!(*state.lock().unwrap(), (100.0, false, 3), "Idle retry must remain a native no-op");
-    *state.lock().unwrap() = (200.0, true, 3);
-    client.interrupt_turn_if_current("ses_test", 100.0).await.unwrap();
-    assert_eq!(*state.lock().unwrap(), (200.0, true, 3), "An old ESC may not stop a later native turn");
-    client.interrupt_turn_if_current("ses_test", 200.0).await.unwrap();
-    assert_eq!(*state.lock().unwrap(), (200.0, false, 4), "A new ESC can stop the new turn");
-    server.abort();
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/session_escape_interrupt_retries_failed_delivery_but_never_a_later_turn.rs"));
 
-#[tokio::test]
-async fn session_escape_interrupt_requires_a_native_receipt() {
-    use axum::{routing::post, Json, Router};
-    for router in [
-        Router::new(),
-        Router::new().route("/api/session/ses_test/interrupt", post(|| async {
-            Json(serde_json::json!({"data":{}}))
-        })),
-    ] {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let client = OpenCodeClient::from_credentials(format!("http://{}", listener.local_addr().unwrap()), "test".into()).unwrap();
-        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        assert!(client.interrupt_turn("ses_test").await.is_err(),
-            "A missing endpoint or malformed receipt must not silently settle ESC");
-        server.abort();
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/session_escape_interrupt_requires_a_native_receipt.rs"));
 
-#[tokio::test]
-async fn claude_catalog_uses_the_registered_opencode_server() {
-    use axum::{http::{HeaderMap, StatusCode}, routing::get, Json, Router};
-    let server = Router::new().route("/api/model", get(|headers: HeaderMap| async move {
-        if headers.get("authorization").and_then(|value| value.to_str().ok())
-            != Some("Basic b3BlbmNvZGU6Y2F0YWxvZy10ZXN0") {
-            return Err(StatusCode::UNAUTHORIZED);
-        }
-        Ok(Json(serde_json::json!({"data":[{"providerID":"claude-agent","id":"runner-model","enabled":true}]})))
-    }));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
-    let client = OpenCodeClient::from_credentials(url, "catalog-test".into()).unwrap();
-    let result = client.claude_agent_models(None).await;
-    server.abort();
-    assert_eq!(result.unwrap(), ["runner-model"]);
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/claude_catalog_uses_the_registered_opencode_server.rs"));
 
-#[tokio::test]
-async fn live_archive_shows_new_prompt_without_traversing_older_pages() {
-    use axum::{extract::Query, routing::get, Json, Router};
-    use serde_json::json;
-    use std::collections::BTreeMap;
-    let server = Router::new().route("/api/session/ses_test/message", get(
-        |Query(query): Query<BTreeMap<String, String>>| async move {
-            assert_eq!(query.get("limit").map(String::as_str), Some("16"));
-            assert_eq!(query.get("factory_archive").map(String::as_str), Some("1"));
-            Json(match (query.get("order").map(String::as_str), query.get("cursor").map(String::as_str)) {
-                (Some("desc"), None) => json!({"data":[{"id":"reply"},{"id":"current-prompt"}],"positions":{"reply":49,"current-prompt":47},"cursor":{"next":"older"}}),
-                (Some("asc"), None) => json!({"data":[{"id":"old-prompt"}],"positions":{"old-prompt":0},"cursor":{"next":"newer"}}),
-                (None, Some("newer")) => json!({"data":[{"id":"current-prompt"},{"id":"reply"}],"positions":{"reply":49,"current-prompt":47},"cursor":{"next":null}}),
-                _ => panic!("unexpected archive request: {query:?}"),
-            })
-        },
-    ));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
-    let client = OpenCodeClient::from_credentials(url, "test".into()).unwrap();
-    let live = client.live_archive_page("ses_test").await.unwrap();
-    let mut expected=vec![json!({"id":"current-prompt"}), json!({"id":"reply"})];
-    for (message,position) in expected.iter_mut().zip([47,49]) {factory_core::conversation_order::wrap(message,position);}
-    assert_eq!(live, expected);
-    let (old, next) = client.archive_page("ses_test", None).await.unwrap();
-    let mut expected=json!({"id":"old-prompt"});
-    factory_core::conversation_order::wrap(&mut expected,0);
-    assert_eq!(old, vec![expected]);
-    assert_eq!(client.archive_page("ses_test", next.as_deref()).await.unwrap(), (live, None));
-    server.abort();
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/live_archive_shows_new_prompt_without_traversing_older_pages.rs"));
 
-#[tokio::test]
-async fn archive_and_excerpt_timeouts_are_retryable_observations_not_runner_failures() {
-    use axum::{routing::get, Router};
-    let app = Router::new().route("/api/session/ses_test/message", get(|| async {
-        std::future::pending::<()>().await;
-        StatusCode::OK
-    }));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let mut client = OpenCodeClient::from_credentials(url, "test".into()).unwrap();
-    client.client = Client::builder().timeout(Duration::from_millis(50)).build().unwrap();
-    let errors = [
-        client.archive_page("ses_test", Some("next-page")).await.err().unwrap(),
-        client.excerpt("ses_test", "msg_test").await.err().unwrap(),
-    ];
-    server.abort();
-    for error in errors {
-        assert!(error.downcast_ref::<ObservationReadFailed>().is_some(), "{error:#}");
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/archive_and_excerpt_timeouts_are_retryable_observations_not_runner_failures.rs"));
 
-#[tokio::test]
-async fn switches_model_and_checks_the_native_session_receipt() {
-    use axum::{http::StatusCode, routing::get, Json, Router};
-    use std::sync::{Arc, Mutex};
-    let active = Arc::new(Mutex::new(serde_json::json!({"providerID":"old","id":"old"})));
-    let read = Arc::clone(&active);
-    let server = Router::new().route("/api/session/ses_test/model", axum::routing::post(
-        move |Json(body): Json<serde_json::Value>| async move {
-            if body["model"]["id"] != "ignored" { *active.lock().unwrap() = body["model"].clone(); }
-            StatusCode::NO_CONTENT
-        },
-    )).route("/api/session/ses_test",get(move || async move {
-        Json(serde_json::json!({"data":{"id":"ses_test","model":*read.lock().unwrap()}}))
-    }));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
-    let client = OpenCodeClient::from_credentials(url,"test".into()).unwrap();
-    client.set_session_model("ses_test","provider","selected").await.unwrap();
-    assert!(client.set_session_model("ses_test","provider","ignored").await.is_err());
-    server.abort();
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/switches_model_and_checks_the_native_session_receipt.rs"));
 
-#[tokio::test]
-async fn unchanged_session_permissions_are_read_only() {
-    use axum::{routing::get, Json, Router};
-    let rules=serde_json::json!([{"action":"read","resource":"*","decision":"allow"}]);
-    let persisted=rules.clone();
-    // No PATCH route: an unnecessary write would fail with HTTP 405.
-    let app=Router::new().route("/api/session/ses_permissions",get(move || {
-        let permissions=persisted.clone();
-        async move {Json(serde_json::json!({"data":{"id":"ses_permissions","permissions":permissions}}))}
-    }));
-    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let client=OpenCodeClient::from_credentials(format!("http://{}",listener.local_addr().unwrap()),"test".into()).unwrap();
-    let server=tokio::spawn(async move {axum::serve(listener,app).await.unwrap()});
-    client.ensure_session_permissions("ses_permissions",&rules).await.unwrap();
-    client.ensure_session_permissions("ses_permissions",&rules).await.unwrap();
-    server.abort();
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/unchanged_session_permissions_are_read_only.rs"));
 
-#[tokio::test]
-async fn session_creation_selects_build_and_keeps_rejection_details() {
-    use axum::{http::StatusCode, routing::post, Json, Router};
-    use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
-    let attempts=Arc::new(AtomicUsize::new(0));
-    let calls=attempts.clone();
-    let app=Router::new().route("/api/session",post(move |Json(body):Json<serde_json::Value>| {
-        assert_eq!(body["agent"],"build");
-        assert_eq!(body["location"]["directory"],"/factory/project");
-        assert_eq!(body["metadata"]["factory_command"],"command");
-        calls.fetch_add(1,Ordering::SeqCst);
-        async {
-            (StatusCode::BAD_REQUEST,Json(serde_json::json!({"issues":[{
-                "path":["model","id"],"code":"invalid_type","input":"secret","message":"secret"
-            }]})))
-        }
-    }));
-    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let client=OpenCodeClient::from_credentials(format!("http://{}",listener.local_addr().unwrap()),"test".into()).unwrap();
-    let task=tokio::spawn(async move {axum::serve(listener,app).await.unwrap()});
-    let error=client.create_session("ses_test","/factory/project","command","provider","model",
-        Some(serde_json::json!([])),false).await.unwrap_err();
-    let failure=error.downcast_ref::<RequestFailure>().unwrap();
-    assert!(failure.permanent());
-    assert!(failure.to_string().contains("POST /api/session (model.id: invalid_type)"));
-    assert!(!failure.to_string().contains("secret"));
-    assert_eq!(attempts.load(Ordering::SeqCst),1,"A rejected request is not repeated by the adapter");
-    task.abort();
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/session_creation_selects_build_and_keeps_rejection_details.rs"));
 
 impl OpenCodeClient {
     /// A local, user-facing entry into OpenCode's provider and MCP sign-in UI.
@@ -1472,17 +1210,8 @@ pub fn discussion_permissions() -> serde_json::Value {
     ])
 }
 
-#[test]
-fn discussion_only_allows_native_reads_search_and_questions() {
-    let rules = discussion_permissions();
-    let rules = rules.as_array().unwrap();
-    assert_eq!(rules[0], serde_json::json!({"action":"*","resource":"*","effect":"deny"}));
-    let allowed: Vec<_> = rules[1..].iter().map(|rule| {
-        assert_eq!(rule["effect"], "allow");
-        rule["action"].as_str().unwrap()
-    }).collect();
-    assert_eq!(allowed, ["read", "glob", "grep", "question", "factory_turn_signal"]);
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/discussion_only_allows_native_reads_search_and_questions.rs"));
 
 pub fn session_permissions(read_only: bool, repo_skills: Option<&[String]>, factory_skills: &[String], local_mcps: &[String], managed: bool) -> Option<serde_json::Value> {
     if read_only {
@@ -1528,70 +1257,10 @@ fn matches_factory_session(session: &serde_json::Value, id: &str, owner: &str) -
 }
 
 #[cfg(test)]
-#[test]
-fn cleanup_rejects_an_unowned_or_mismatched_session() {
-    let session = serde_json::json!({"id":"ses_owner","metadata":{"factory_command":"owner"}});
-    assert!(matches_factory_session(&session, "ses_owner", "owner"));
-    assert!(!matches_factory_session(&session, "ses_other", "owner"));
-    assert!(!matches_factory_session(&session, "ses_owner", "other"));
-    assert!(!matches_factory_session(&serde_json::json!({"id":"ses_owner"}), "ses_owner", "owner"));
-}
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/cleanup_rejects_an_unowned_or_mismatched_session.rs"));
 
-#[tokio::test]
-async fn cleanup_does_not_send_delete_for_an_active_session() {
-    use axum::{routing::get, Json, Router};
-    use serde_json::json;
-    let server = Router::new()
-        .route("/api/session/ses_owner", get(|| async { Json(json!({"data": {
-            "id":"ses_owner", "metadata":{"factory_command":"owner"}, "location":{"directory":"/owned"}
-        }})) }))
-        .route("/api/session/active", get(|| async { Json(json!({"data":{"ses_owner":{}}})) }));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
-    let client = OpenCodeClient::from_credentials(url, "cleanup-test".into()).unwrap();
-    let error = client.delete_idle_factory_session("ses_owner", "owner", |session|
-        session["location"]["directory"] == "/owned").await.unwrap_err();
-    server.abort();
-    assert_eq!(error.to_string(), "OpenCode-Session ist noch aktiv");
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/cleanup_does_not_send_delete_for_an_active_session.rs"));
 
-#[tokio::test]
-async fn cleanup_deletes_only_after_safety_checks_and_retries_an_already_deleted_session() {
-    use axum::{extract::Query, http::StatusCode, response::IntoResponse, routing::get, Json, Router};
-    use serde_json::json;
-    use std::{collections::HashMap, sync::{Arc, atomic::{AtomicUsize, Ordering}}};
-
-    let deletes = Arc::new(AtomicUsize::new(0));
-    let read = deletes.clone();
-    let delete = deletes.clone();
-    let server = Router::new()
-        .route("/api/session/ses_old", get(move || async move {
-            if read.load(Ordering::SeqCst) != 0 {
-                return StatusCode::NOT_FOUND.into_response();
-            }
-            Json(json!({"data":{"id":"ses_old","metadata":{"factory_command":"root"},
-                "location":{"directory":"/old-checkout"}}})).into_response()
-        }).delete(move || async move {
-            delete.fetch_add(1, Ordering::SeqCst);
-            StatusCode::NO_CONTENT
-        }))
-        .route("/api/session/active", get(|| async { Json(json!({"data":{}})) }))
-        .route("/api/session/ses_old/{resource}", get(|| async { Json(json!({"data":[]})) }))
-        .route("/api/session", get(|Query(query): Query<HashMap<String, String>>| async move {
-            assert_eq!(query.get("parentID").map(String::as_str), Some("ses_old"));
-            Json(json!({"data":[],"cursor":{"next":null}}))
-        }));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
-    let client = OpenCodeClient::from_credentials(url, "cleanup-test".into()).unwrap();
-    assert!(client.delete_idle_factory_session("ses_old", "root", |_| false).await.is_err());
-    assert_eq!(deletes.load(Ordering::SeqCst), 0);
-    for _ in 0..2 {
-        client.delete_idle_factory_session("ses_old", "root", |session|
-            session["location"]["directory"] == "/old-checkout").await.unwrap();
-    }
-    assert_eq!(deletes.load(Ordering::SeqCst), 1);
-    server.abort();
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/cleanup_deletes_only_after_safety_checks_and_retries_an_already_deleted_session.rs"));

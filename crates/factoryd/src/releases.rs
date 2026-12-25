@@ -40,62 +40,11 @@ impl Listening {
     }
 }
 
-#[test]
-fn stateless_release_observation_survives_listener_turnover_and_expires() {
-    let (sender, receiver) = oneshot::channel();
-    let mut slot = Listening {
-        registration: RegistrationId::new(), observations: vec![],
-        observed_at: std::time::Instant::now(), sender: Some(sender),
-        pending: None, dispatched: false,
-    };
-    drop(receiver);
-    assert!(slot.fresh(), "closing a poll must not remove Runner availability");
-    slot.observed_at -= Duration::from_secs(31);
-    assert!(!slot.fresh(), "old observations must not advertise availability indefinitely");
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/releases/support/stateless_release_observation_survives_listener_turnover_and_expires.rs"));
 
-#[test]
-fn stateless_release_dispatch_bridges_closed_poll_exactly_once() {
-    let project = ProjectId::new();
-    let (sender, receiver) = oneshot::channel();
-    drop(receiver);
-    let mut slot = Listening {
-        registration: RegistrationId::new(), observations: vec![],
-        observed_at: std::time::Instant::now(), sender: Some(sender),
-        pending: None, dispatched: false,
-    };
-    let job = Job {
-        run: Release { id: RequestId::new(), project, runner: RunnerId::new(),
-            status: Status::Running, cancel_requested: false, started_unix_ms: 0, finished_unix_ms: None,
-            script: "a".repeat(40), checkout_commit: Some("b".repeat(40)),
-            checkout_dirty: None, tag: None, attributes: Values::new() },
-        checkout: Checkout { project, branch: "main".into(), path: PROJECT_CHECKOUT.into() },
-        definition: Definition { script: "a".repeat(40), manifest_blob: None, manifest: Manifest::default() },
-        script_inputs: Default::default(),
-    };
-    let id = job.run.id;
-    slot.dispatch(job);
-    assert!(!slot.fresh(), "queued work must exclude another admission");
-    assert!(slot.take_pending(RegistrationId::new()).is_none(), "a replacement registration cannot claim old work");
-    let registration = slot.registration;
-    assert_eq!(slot.take_pending(registration).unwrap().run.id, id);
-    assert!(slot.take_pending(registration).is_none());
-    assert!(!slot.fresh(), "delivery waits for a new observation before admitting more work");
-    let (sender, mut receiver) = oneshot::channel();
-    slot.sender = Some(sender);
-    let job = Job {
-        run: Release { id, project, runner: RunnerId::new(), status: Status::Running,
-            cancel_requested: false, started_unix_ms: 0, finished_unix_ms: None, script: "a".repeat(40),
-            checkout_commit: Some("b".repeat(40)), checkout_dirty: None, tag: None, attributes: Values::new() },
-        checkout: Checkout { project, branch: "main".into(), path: PROJECT_CHECKOUT.into() },
-        definition: Definition { script: "a".repeat(40), manifest_blob: None, manifest: Manifest::default() },
-        script_inputs: Default::default(),
-    };
-    slot.dispatch(job);
-    assert_eq!(receiver.try_recv().unwrap().run.id, id);
-    assert!(slot.dispatched);
-    assert!(!slot.fresh());
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/releases/support/stateless_release_dispatch_bridges_closed_poll_exactly_once.rs"));
 
 // The picker describes online Runners, not release listener/checkout readiness.
 // Observations supply form metadata only; they never decide list membership.
@@ -117,50 +66,8 @@ fn online_runners(registry: &Registry, runners: &Runners, project: ProjectId) ->
         }).collect()
 }
 
-#[test]
-fn stateless_release_picker_uses_only_online_presence() {
-    let project = ProjectId::new();
-    let runner = RunnerId::new();
-    let registration = RegistrationId::new();
-    let mut registry = Registry::default();
-    registry.entries.insert(runner, Entry {
-        input: RegisterRunner { id: runner, instance_id: InstanceId::new(), name: "Online".into(),
-            location: RunnerLocation::Local, version: "test".into(),
-            opencode: OpenCodeStatus::NotConfigured, capabilities: vec![] },
-        registration, seen: Instant::now(), departed: false, unix_ms: 0, registered_unix_ms: 0,
-        issues: vec![], resources: None, claude_usage: None, ip: None, ping_ms: None,
-        sync_activity: Default::default(), checkout_verification: Default::default(),
-        sync_storage: Default::default(),
-    });
-    let mut listeners = Runners::new();
-    // No listener, capabilities, OpenCode or project observation is required.
-    let choices = online_runners(&registry, &listeners, project);
-    assert_eq!(choices.len(), 1);
-    assert_eq!(choices[0].id, runner);
-    registry.entries.get_mut(&runner).unwrap().input.capabilities.push(NO_INTENTS_CAPABILITY.into());
-    assert!(online_runners(&registry,&listeners,project).is_empty());
-    registry.entries.get_mut(&runner).unwrap().input.capabilities.clear();
-    listeners.insert(runner, Listening {
-        registration: RegistrationId::new(),
-        observed_at: Instant::now() - Duration::from_secs(31),
-        observations: vec![Observation {
-            checkout: Checkout { project, branch: "old".into(), path: "other".into() },
-            configuration: Configuration::Invalid, checks: Default::default(),
-        }],
-        sender: None, pending: None, dispatched: true,
-    });
-    // Stale observations, replaced listener registrations, execution and
-    // invalid/unsynchronized project metadata cannot hide an online Runner.
-    let choices = online_runners(&registry, &listeners, project);
-    assert_eq!(choices.len(), 1);
-    assert_eq!(choices[0].id, runner);
-    registry.entries.get_mut(&runner).unwrap().departed = true;
-    assert!(online_runners(&registry, &listeners, project).is_empty());
-    let entry = registry.entries.get_mut(&runner).unwrap();
-    entry.departed = false;
-    entry.seen = Instant::now() - UNREACHABLE_AFTER;
-    assert!(online_runners(&registry, &listeners, project).is_empty());
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/releases/support/stateless_release_picker_uses_only_online_presence.rs"));
 
 fn dispatchable(registry: &Registry, runners: &Runners, project: ProjectId) -> Vec<AvailableRunner> {
     runners
@@ -300,17 +207,8 @@ pub(super) async fn return_result(State(app): State<App>, Path((runner,id)): Pat
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn stateless_release_tag_receipt_accepts_empty_body_for_changed_commit_without_reuploading_objects() {
-        for _ in 0..2 {
-            assert!(project_sync_routes::empty_git_body(Body::empty()).await.is_ok());
-        }
-        assert!(project_sync_routes::empty_git_body(Body::from("unexpected")).await.is_err());
-    }
-}
+#[path = "../tests/unit/releases/tests.rs"]
+mod tests;
 
 pub(super) async fn return_failure(State(app): State<App>, Path((runner,id)): Path<(RunnerId,RequestId)>,
     headers: HeaderMap, Json(input): Json<ReturnFailure>) -> Response {
@@ -347,11 +245,13 @@ pub(super) async fn listen(
     State(app): State<App>,
     Path(runner): Path<RunnerId>,
     headers: HeaderMap,
+    axum::extract::Query(wait):axum::extract::Query<crate::runner_queue::Wait>,
     body: Result<Json<Vec<factory_protocol::releases::Observation>>, JsonRejection>,
 ) -> Response {
     let Ok(Json(observations)) = body else {
         return invalid();
     };
+    let mut sync_changes=app.store.sync_events();
     let mut listeners = app.releases.lock().await;
     let registry = match runner_access(&app, runner, &headers).await {
         Ok(g) => g,
@@ -381,7 +281,7 @@ pub(super) async fn listen(
     let registration = entry.registration;
     // Observations describe release availability; polling must not start agents.
     drop(registry);
-    let (sender, mut receiver) = oneshot::channel();
+    let (sender, receiver) = oneshot::channel();
     // Observations survive poll boundaries; queued admission is bound to the
     // registration and delivered exactly once by the next poll.
     if let Some(slot) = listeners.get_mut(&runner) {
@@ -404,15 +304,31 @@ pub(super) async fn listen(
     drop(listeners);
     // A release is handed only to a runner already waiting for it. Close
     // the receiver under the same lock as dispatch to exclude timeout races.
+    Json(receive_release(receiver,app.releases.lock(),Duration::from_secs(release_wait_seconds(wait.wait_seconds)),
+        async {let _=sync_changes.changed().await;}).await).into_response()
+}
+
+fn release_wait_seconds(requested:u8)->u64 {
+    // Older clients have a five-second HTTP deadline. New clients explicitly
+    // request the longer wait so rolling upgrades keep receiving real jobs.
+    if requested==0 {3} else {u64::from(requested).min(LISTEN_SECONDS)}
+}
+
+async fn receive_release<T,G>(mut receiver:oneshot::Receiver<T>,
+    before_close:impl std::future::Future<Output=G>,timeout:Duration,
+    changed:impl std::future::Future<Output=()>)->Option<T> {
     tokio::select! {
-        result = &mut receiver => Json(result.ok()).into_response(),
-        _ = tokio::time::sleep(Duration::from_secs(3)) => {
-            let _guard = app.releases.lock().await;
+        result=&mut receiver=>result.ok(),
+        _=async {tokio::select! {_=tokio::time::sleep(timeout)=>{},_=changed=>{}}}=>{
+            let _guard=before_close.await;
             receiver.close();
-            Json(receiver.try_recv().ok()).into_response()
+            receiver.try_recv().ok()
         }
     }
 }
+
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/releases/support/stateless_release_keepalive_does_not_delay_a_job_and_closes_under_the_dispatch_lock.rs"));
 
 #[derive(serde::Deserialize)]
 pub(super) struct ValidationRunQuery {
@@ -433,14 +349,15 @@ pub(super) async fn runner_validation_runs(State(app): State<App>,
     db_call(RequestId::new(),move ||store.runner_project_check_runs(runner,command)).await
 }
 
-pub(super) async fn next_validation(State(app): State<App>,Path(runner): Path<RunnerId>,headers: HeaderMap) -> Response {
+pub(super) async fn next_validation(State(app): State<App>,Path(runner): Path<RunnerId>,headers: HeaderMap,
+    axum::extract::Query(wait):axum::extract::Query<crate::runner_queue::Wait>) -> Response {
     let registry=match runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
     let entry=&registry.entries[&runner];
     if !entry.input.capabilities.iter().any(|c|c==factory_protocol::project_checks::CAPABILITY) {return invalid();}
     let registration=entry.registration;
     drop(registry);
-    let store=app.store.clone();
-    db_call(RequestId::new(),move ||store.claim_project_check(runner,registration)).await
+    crate::runner_queue::receive(&app,runner,&headers,wait,
+        move |store|store.project_check_queue(runner,registration),Option::is_some).await
 }
 
 pub(super) async fn validation_update(State(app): State<App>,Path((runner,id)): Path<(RunnerId,RequestId)>,

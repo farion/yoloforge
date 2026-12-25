@@ -537,54 +537,9 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn stateless_failed_implementation_recovery_never_waits_for_archive_delivery() {
-    let source=include_str!("workspace_recovery.rs");
-    let selection=source.split("pub(super) fn tick").nth(1).unwrap()
-        .split("let rows = stmt").next().unwrap();
-    assert!(selection.contains("c.state='failed'"));
-    assert!(selection.contains("cr.agent_phase='failed'"));
-    assert!(!selection.contains("archive_status") && !selection.contains("final_scan_complete"),
-        "A terminal failure already authorizes diagnosis; native history delivery is independent");
-    let mut command:RunnerCommand=serde_json::from_value(serde_json::json!({
-        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
-        "ownership_epoch":1,"kind":"run_agent","state":"failed","created_unix_ms":1,
-        "agent_spec":{"role":"implementer","manual_turn":true,"prompt":"continue","profile":ExecutionProfile::default()},
-        "result":{"agent":{"session_id":"ses_test","message_id":"msg_test","phase":"failed","summary":"Step interrupted"}}
-    })).unwrap();
-    assert!(diagnosable_agent_failure(&command),"A failed manual continuation is eligible before archive delivery");
-    for state in [CommandState::Pending,CommandState::Accepted,CommandState::Succeeded] {
-        command.state=state;
-        assert!(!diagnosable_agent_failure(&command));
-    }
-    command.state=CommandState::Failed;
-    command.agent_spec.as_mut().unwrap().read_only=true;
-    assert!(!diagnosable_agent_failure(&command));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/workspace_recovery/support/stateless_failed_implementation_recovery_never_waits_for_archive_delivery.rs"));
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stateless_time_alone_does_not_authorize_another_model_diagnosis() {
-        // Model work needs a changed causal input (agent_policy), unlike the
-        // idempotent infrastructure retry tested below. Polling/time is no cause.
-        for outcome in ["escalated: connection refused", "discarded: intent changed",
-            "pending", "repair", "awaiting clarification"] {
-            for now in [59_999,60_000,120_000] {
-                assert!(!reevaluate_recovery(TicketState::RecoveryQueued,outcome,now,0));
-            }
-        }
-        assert!(!reevaluate_recovery(TicketState::Cancelled, "escalated: connection refused", 120_000, 0));
-        assert!(!reevaluate_recovery(TicketState::RecoveryNeedsReply, "awaiting clarification", 120_000, 0));
-    }
-
-    #[test]
-    fn stateless_workspace_retry_waits_for_runner_health_and_backoff() {
-        assert!(!workspace_retry_due(60_001, 1, false));
-        assert!(!workspace_retry_due(60_000, 1, true));
-        assert!(workspace_retry_due(60_001, 1, true));
-        assert!(!workspace_retry_due(1, 60_001, true));
-    }
-}
+#[path = "../../tests/unit/store/workspace_recovery/tests.rs"]
+mod tests;

@@ -112,119 +112,27 @@ fn recover_exhausted(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn stateless_review_keeps_latest_yolo_648_direction_and_does_not_inherit_approval() {
-    let old = direction(Some("Factory-Menü mit Verlauf"), vec![], vec![]);
-    let latest = direction(None, vec!["Projekt pausieren/fortsetzen und Verbrauch, nicht Verlauf".into()], vec![
-        serde_json::json!({"question":"Menüpunkte?", "answer":"Verbrauch statt Verlauf"})
-    ]);
-    let evidence = serde_json::json!({"user_directions":[old,latest]});
-    let prompt = reviewer_prompt(&evidence);
-    let preserved: serde_json::Value = serde_json::from_str(prompt.split_once("\n\nEvidence:\n").unwrap().1).unwrap();
-    assert_eq!(preserved["user_directions"][1]["followup_prompts"][0],
-        "Projekt pausieren/fortsetzen und Verbrauch, nicht Verlauf");
-    assert_eq!(preserved, evidence);
-    assert!(prompt.contains("spätere ausdrückliche Korrekturen ersetzen"));
-    assert!(prompt.contains("Bereits erledigte externe Aktionen nicht wiederholen"));
-    let mut reviewer: RunnerCommand = serde_json::from_value(serde_json::json!({
-        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
-        "ownership_epoch":1,"kind":"run_agent","state":"succeeded","created_unix_ms":1,
-        "agent_spec":{"role":"reviewer","prompt":DEFECT_POLICY,"profile":ExecutionProfile::default()}
-    })).unwrap();
-    assert!(!current_review(&reviewer));
-    reviewer.agent_spec.as_mut().unwrap().prompt = prompt;
-    assert!(current_review(&reviewer));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/validation/support/stateless_review_keeps_latest_yolo_648_direction_and_does_not_inherit_approval.rs"));
 
-#[test]
-fn stateless_review_recovery_retires_only_old_reviews_and_keeps_source_and_approval_gates() {
-    let source = include_str!("validation.rs");
-    let recovery = source.split("fn recover_exhausted(").nth(1).unwrap().split("#[test]").next().unwrap();
-    assert!(recovery.contains("v.source_id=t.execution_command"));
-    assert!(recovery.contains("v.rework_id IS NULL"));
-    assert!(recovery.contains("m.held=1"));
-    assert!(recovery.contains("retry_review(tx"));
-    let retry = source.rsplit("fn retry_review(").next().unwrap()
-        .split("pub(super) fn resume_after_clarification").next().unwrap();
-    assert!(retry.contains("delivery::defer"));
-    assert!(retry.contains("SET retired=1"));
-    assert!(retry.contains("TicketState::Validating"));
-    for text in [recovery, retry] {
-        assert!(!text.contains("ValidationExhausted"));
-        assert!(!text.contains("require_intent_attention"));
-        assert!(!text.contains("enqueue_with"));
-        assert!(!text.contains("validation.approved"));
-        assert!(!text.contains("execution_command ="));
-    }
-    let start = source.rsplit("pub(super) fn start(").next().unwrap()
-        .split("fn configure_review").next().unwrap();
-    assert!(start.contains("m.stream_id=c.stream_id AND m.held=1"));
-    assert!(start.contains("q.state IN ('pending','answer_queued','rejected')"));
-    assert!(start.contains("v.source_id=c.id AND v.retired=0"));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/validation/support/stateless_review_recovery_retires_only_old_reviews_and_keeps_source_and_approval_gates.rs"));
 
-#[test]
-fn stateless_review_requires_completion_not_a_saved_snapshot_or_positive_interim_report() {
-    let mut source: RunnerCommand = serde_json::from_value(serde_json::json!({
-        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
-        "ownership_epoch":1,"kind":"run_agent","state":"succeeded","created_unix_ms":1,
-        "agent_spec":{"role":"implementer","prompt":"Finish the feature","profile":ExecutionProfile::default()}
-    })).unwrap();
-    for (phase, summary, reviewable) in [
-        (AgentPhase::Succeeded, "Implementation and regression tests complete".to_string(), true),
-        (AgentPhase::Failed, format!("{SESSION_STOPPED_PREFIX}\nPositive partial report"), false),
-        (AgentPhase::Succeeded, format!("{PUBLICATION_PREPARED_PREFIX}\n{SESSION_STOPPED_PREFIX}\nPositive partial report"), false),
-        (AgentPhase::Succeeded, format!("{PUBLICATION_PREPARED_PREFIX}\n{NO_GIT_CHANGES_MARKER}\n{SESSION_STOPPED_PREFIX}"), false),
-    ] {
-        source.result = Some(CommandOutput::Agent { agent: AgentProgress {
-            session_id:source.session_id(),message_id:agent_message_id(source.id),phase,summary,
-        }});
-        assert_eq!(response(&source).is_some(), reviewable);
-    }
-    assert!(REVIEW_INSTRUCTIONS.contains("Akzeptanzkriterien erfüllt"));
-    assert!(REVIEW_INSTRUCTIONS.contains("Zwischenbericht"));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/validation/support/stateless_review_requires_completion_not_a_saved_snapshot_or_positive_interim_report.rs"));
 
-#[test]
-fn stateless_reviewer_instructions_stay_within_300_words_and_keep_the_decision_contract() {
-    let instructions = reviewer_prompt(&serde_json::Value::Null);
-    let instructions = instructions.split_once("\n\nEvidence:\n").unwrap().0;
-    assert!(instructions.split_whitespace().count() <= 300,
-        "Reviewer instructions must stay within the approved 300-word limit");
-    assert!(instructions.contains(DEFECT_POLICY), "Keep strict defect validation enabled");
-    for example in REVIEW_INSTRUCTIONS.lines().filter(|line| line.starts_with('{')) {
-        assert!(parse_decision(example, true).is_some(), "Invalid decision example: {example}");
-    }
-    assert!(instructions.contains("runner_reports_unchanged_git_tree=true"));
-    assert!(instructions.contains("implementation_explicitly_started=true"));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/validation/support/stateless_reviewer_instructions_stay_within_300_words_and_keep_the_decision_contract.rs"));
 
-#[test]
-fn stateless_reviewer_prompt_preserves_evidence_separately_from_instructions() {
-    let evidence = serde_json::json!({
-        "original_request": "Implement the export",
-        "implementation_followup": "Use JSON",
-        "latest_implementer_answered_questions": [{"answer": "UTF-8"}],
-        "latest_implementer_report": "Completed.\nEvidence:\nReport details",
-        "manual_handoff": {"user": "Keep the existing import"},
-        "runner_reports_unchanged_git_tree": false,
-        "implementation_explicitly_started": true,
-    });
-    let prompt = reviewer_prompt(&evidence);
-    let (_, data) = prompt.split_once("\n\nEvidence:\n").unwrap();
-    assert_eq!(serde_json::from_str::<serde_json::Value>(data).unwrap(), evidence);
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/validation/support/stateless_reviewer_prompt_preserves_evidence_separately_from_instructions.rs"));
 
 fn enqueue_error_state(token_limit:bool)->TicketState {
     if token_limit {TicketState::ValidationTokenLimit} else {TicketState::ValidationBlocked}
 }
 
-#[test]
-fn stateless_non_model_enqueue_errors_are_never_reported_as_model_problems() {
-    assert_eq!(enqueue_error_state(false),TicketState::ValidationBlocked);
-    assert_eq!(enqueue_error_state(true),TicketState::ValidationTokenLimit);
-    for token_limit in [false,true] {assert_eq!(enqueue_error_state(token_limit).pill_status(),"error");}
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/validation/support/stateless_non_model_enqueue_errors_are_never_reported_as_model_problems.rs"));
 
 pub(super) fn legacy_dirty_checkout(command: &RunnerCommand) -> bool {
     command.kind == CommandKind::RunAgent
@@ -314,18 +222,8 @@ fn parse_decision(text: &str, require_finding: bool) -> Option<Decision> {
     }
 }
 
-#[test]
-fn new_reviews_require_an_evidenced_problem_not_only_a_request_to_check_or_test() {
-    let check = r#"{"action":"rework","followup":"Check the draft preview path and rerun the tests because the diff is truncated."}"#;
-    assert!(parse_decision(check, true).is_none());
-    assert!(matches!(parse_decision(check, false), Some(Decision::Rework { .. })),
-        "Legacy in-flight decisions remain readable");
-    assert!(parse_decision(r#"{"action":"rework","problem":"","evidence":"More proof needed","followup":"Test again"}"#, true).is_none());
-    assert!(parse_decision(r#"{"action":"uncertain","reason":"Cannot see the call site","next_step":"Inspect it"}"#, true).is_none());
-    assert!(parse_decision(r#"{"action":"clarify","question":"Did you test it?"}"#, true).is_none());
-    assert!(matches!(parse_decision(r#"{"action":"approve"}"#, true), Some(Decision::Approve { .. })));
-    assert!(matches!(parse_decision(r#"{"action":"rework","problem":"Closing the image preview discards the draft.","evidence":"The Implementer reports that the draft-preservation test fails because closing clears the draft.","followup":"Keep the draft mounted when closing the preview."}"#, true), Some(Decision::Rework { .. })));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/validation/support/new_reviews_require_an_evidenced_problem_not_only_a_request_to_check_or_test.rs"));
 
 pub(super) fn response(command: &RunnerCommand) -> Option<&str> {
     match &command.result {
@@ -502,30 +400,8 @@ fn recover_offline_pending_reviews(tx: &Transaction<'_>, project: ProjectId) -> 
     Ok(())
 }
 
-#[test]
-fn stateless_offline_review_failover_never_retires_started_or_writable_work() {
-    let mut command:RunnerCommand=serde_json::from_value(serde_json::json!({
-        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
-        "ownership_epoch":1,"kind":"run_agent","state":"pending","created_unix_ms":1,
-        "agent_spec":{"role":"reviewer","read_only":true,"prompt":"full review evidence",
-            "profile":ExecutionProfile::default(),"review_of":TicketId::new(),"review_source":CommandId::new()}
-    })).unwrap();
-    assert!(unstarted_review(&command));
-    for state in [CommandState::Accepted,CommandState::Succeeded,CommandState::Failed] {
-        command.state=state;
-        assert!(!unstarted_review(&command));
-    }
-    command.state=CommandState::Pending;
-    command.agent_spec.as_mut().unwrap().read_only=false;
-    assert!(!unstarted_review(&command));
-    command.agent_spec.as_mut().unwrap().read_only=true;
-    command.agent_spec.as_mut().unwrap().role=String::new();
-    assert!(!unstarted_review(&command));
-    for guard in ["t.execution_command=v.source_id","v.retired=0","live.seen_ms>=$2",
-        "runtime_bindings","k.state<>'released'","answer_queued","FOR UPDATE OF c"] {
-        assert!(OFFLINE_PENDING_REVIEWS.contains(guard),"{guard}");
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/validation/support/stateless_offline_review_failover_never_retires_started_or_writable_work.rs"));
 
 pub(super) fn resolve(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
     recover_offline_pending_reviews(tx,project)?;
@@ -803,43 +679,8 @@ fn configure_review(command: &mut RunnerCommand, ticket: TicketId, source: Comma
     Ok(())
 }
 
-#[test]
-fn stateless_reviews_use_fresh_sessions_after_approval_or_failed_continuation() {
-    let ticket = TicketId::new();
-    let mut previous: RunnerCommand = serde_json::from_value(serde_json::json!({
-        "id": CommandId::new(), "stream_id": StreamId::new(), "runner_id": RunnerId::new(),
-        "ownership_epoch": 1, "kind": "run_agent", "state": "succeeded", "created_unix_ms": 1,
-        "agent_spec": {"prompt": "Review", "profile": ExecutionProfile::default(),
-            "role": "reviewer", "read_only": true, "review_of": ticket, "review_source": CommandId::new()}
-    })).unwrap();
-    previous.result = Some(CommandOutput::Agent { agent: AgentProgress {
-        session_id: previous.session_id(), message_id: agent_message_id(previous.id),
-        phase: AgentPhase::Succeeded, summary: r#"{"action":"approve"}"#.into(),
-    }});
-    for failed in [false, true] {
-        if failed {
-            previous.state = CommandState::Failed;
-            let Some(CommandOutput::Agent { agent }) = &mut previous.result else { unreachable!() };
-            agent.phase = AgentPhase::Failed;
-            agent.summary = factory_protocol::releases::CONTINUATION_NOT_SENT.into();
-        }
-        let mut next = previous.clone();
-        next.id = CommandId::new();
-        next.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
-            root_command_id: previous.session_root(), previous_command_id: previous.id,
-        });
-        let source = CommandId::new();
-        configure_review(&mut next, ticket, source).unwrap();
-        assert_eq!(next.session_root(), next.id);
-        assert_ne!(next.session_id(), previous.session_id());
-        let spec = next.agent_spec.as_ref().unwrap();
-        assert_eq!(spec.review_of, Some(ticket));
-        assert_eq!(spec.review_source, Some(source));
-        assert_eq!(spec.prompt, previous.agent_spec.as_ref().unwrap().prompt);
-        assert_eq!(spec.profile, previous.agent_spec.as_ref().unwrap().profile);
-        assert!(spec.read_only);
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/validation/support/stateless_reviews_use_fresh_sessions_after_approval_or_failed_continuation.rs"));
 
 #[derive(Debug, PartialEq, Eq)]
 enum ReviewControllerAction { Reuse, Wait, Replace }
@@ -852,39 +693,11 @@ fn review_controller_action(prepared: bool, busy: bool, orchestrator: bool, cont
     else { ReviewControllerAction::Replace }
 }
 
-#[test]
-fn stateless_reviews_never_reserve_the_orchestrator_stream() {
-    for prepared in [false, true] {
-        for busy in [false, true] {
-            assert_eq!(review_controller_action(prepared, busy, true, None), ReviewControllerAction::Replace);
-        }
-    }
-    assert_eq!(review_controller_action(true, false, false, None), ReviewControllerAction::Reuse);
-    assert_eq!(review_controller_action(true, true, false, None), ReviewControllerAction::Wait);
-    assert_eq!(review_controller_action(false, true, false, None), ReviewControllerAction::Wait);
-    assert_eq!(review_controller_action(false, false, false, None), ReviewControllerAction::Replace);
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/validation/support/stateless_reviews_never_reserve_the_orchestrator_stream.rs"));
 
-#[test]
-fn stateless_reviews_replace_idle_stopped_controllers_without_releasing_the_stop() {
-    // A previous review completed during a stop. Its retained control must not
-    // reserve the project's shared reviewer for unrelated future Intents.
-    for state in [PauseState::Requested, PauseState::HeldBeforeExecution,
-        PauseState::InterruptUnverified, PauseState::SessionInterrupted,
-        PauseState::Frozen, PauseState::ResumeRequested] {
-        for prepared in [false, true] {
-            assert_eq!(review_controller_action(prepared, false, false, Some(state)),
-                ReviewControllerAction::Replace, "{state:?}");
-            // Never replace an active reviewer while its stop is still running.
-            assert_eq!(review_controller_action(prepared, true, false, Some(state)),
-                ReviewControllerAction::Wait, "{state:?}");
-        }
-    }
-    assert_eq!(review_controller_action(true, false, false, Some(PauseState::Released)),
-        ReviewControllerAction::Reuse);
-    assert_eq!(review_controller_action(true, true, false, Some(PauseState::Released)),
-        ReviewControllerAction::Wait);
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/validation/support/stateless_reviews_replace_idle_stopped_controllers_without_releasing_the_stop.rs"));
 
 fn controller(tx: &Transaction<'_>, policy: &SchedulerPolicy, source: &RunnerCommand, ticket: TicketId) -> Result<Option<Workstream>> {
     // Reviews must have their own stream, even on the Orchestrator's runner.

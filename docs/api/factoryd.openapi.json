@@ -15699,6 +15699,15 @@
               "format": "uuid"
             },
             "description": "Current registration ID from runner registration; invalidated by re-registration."
+          },
+          {
+            "name": "wait_seconds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
           }
         ],
         "responses": {
@@ -16222,6 +16231,15 @@
               "format": "uuid"
             },
             "description": "Current registration ID from runner registration; invalidated by re-registration."
+          },
+          {
+            "name": "wait_seconds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
           }
         ],
         "responses": {
@@ -31866,7 +31884,7 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/core.RunnerId"
             }
           },
           {
@@ -31890,6 +31908,23 @@
               "format": "uuid"
             },
             "description": "Current registration ID from runner registration; invalidated by re-registration."
+          },
+          {
+            "name": "wait_seconds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "known",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {

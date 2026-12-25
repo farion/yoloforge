@@ -471,31 +471,8 @@ fn cancel_pending_prompt(command: &mut RunnerCommand) -> bool {
     true
 }
 
-#[test]
-fn stateless_interrupt_fences_pending_prompts_and_accepts_all_preparation_phases() {
-    for state in [CommandState::Pending,CommandState::Accepted] {
-        for phase in [None,Some(AgentPhase::Starting),Some(AgentPhase::Unknown),Some(AgentPhase::Running),
-            Some(AgentPhase::WaitingInput),Some(AgentPhase::Finalizing)] {
-            let mut command: RunnerCommand = serde_json::from_value(serde_json::json!({
-                "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
-                "ownership_epoch":1,"kind":"run_agent","state":state,"created_unix_ms":1,
-                "agent_spec":{"role":factory_protocol::directs::ROLE,"prompt":"keep this input",
-                    "profile":ExecutionProfile::default()}
-            })).unwrap();
-            command.agent_progress=phase.map(|phase|AgentProgress {phase,session_id:command.session_id(),
-                message_id:agent_message_id(command.id),summary:"preparing".into()});
-            let input=serde_json::to_value(&command.agent_spec).unwrap();
-            assert!(session_interruptible(&command));
-            assert_eq!(cancel_pending_prompt(&mut command),state==CommandState::Pending);
-            assert_eq!(serde_json::to_value(&command.agent_spec).unwrap(),input);
-            if state==CommandState::Pending {
-                assert_eq!(command.state,CommandState::Failed);
-                assert!(!session_interruptible(&command));
-                assert!(!cancel_pending_prompt(&mut command));
-            }
-        }
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/session_prompt_queue/support/stateless_interrupt_fences_pending_prompts_and_accepts_all_preparation_phases.rs"));
 
 fn delivery_key(delivery: PromptDelivery) -> &'static str {
     match delivery {
@@ -512,33 +489,8 @@ fn observation_can_advance(current: &PromptDeliveryState, next: &PromptDeliveryS
         && (!matches!(next.actual.as_str(),"delivered"|"cancelled") || !next.pending)
 }
 
-#[test]
-fn stateless_prompt_delivery_actions_and_observations_preserve_custody() {
-    let mut state=PromptDeliveryState {
-        sequence:7,prompt:"same input".into(),attachments:vec![],command_id:CommandId::new(),
-        prompt_request_id:RequestId::new(),operation_id:RequestId::new(),requested:PromptDelivery::Queue,
-        actual:"queue".into(),pending:false,error:None,interrupt_dispatched:false,
-    };
-    assert!(state.can_change());
-    state.actual="preparing".into();state.pending=true;state.operation_id=state.prompt_request_id;
-    assert!(state.can_change(),"An admitted prompt can be withdrawn before native inbox admission");
-    state.operation_id=RequestId::new();assert!(!state.can_change(),"Do not overwrite an in-flight action");
-    state.actual="queue".into();state.pending=false;
-    state.pending=true;assert!(!state.can_change());state.pending=false;
-    for terminal in ["delivered","cancelled"] {
-        state.actual=terminal.into();assert!(!state.can_change());
-        let mut next=state.clone();next.actual="queue".into();
-        assert!(!observation_can_advance(&state,&next,7),"Delayed observations cannot resurrect terminal input");
-    }
-    state.actual="steer".into();assert!(state.can_change());
-    let mut next=state.clone();next.actual="delivered".into();
-    assert!(observation_can_advance(&state,&next,7));
-    assert!(!observation_can_advance(&state,&next,6),"Cannot act before native admission");
-    next.pending=true;assert!(!observation_can_advance(&state,&next,7));next.pending=false;
-    next.operation_id=RequestId::new();
-    assert!(!observation_can_advance(&state,&next,7),"A stale action acknowledgement cannot settle a newer action");
-    assert_eq!(queued_prompt_message_id(state.prompt_request_id),queued_prompt_message_id(state.clone().prompt_request_id));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/session_prompt_queue/support/stateless_prompt_delivery_actions_and_observations_preserve_custody.rs"));
 
 pub(super) fn delivery_states(db: &Connection, commands: Option<&[String]>) -> Result<Vec<PromptDeliveryState>> {
     delivery_projection(db, commands, true)
@@ -597,17 +549,8 @@ fn waiting_turn_can_settle(deferred: bool, native_pending: bool, question_open: 
     deferred && !native_pending && !question_open
 }
 
-#[test]
-fn stateless_waiting_turn_releases_only_an_accepted_continuation() {
-    for deferred in [false, true] {
-        for native_pending in [false, true] {
-            for question_open in [false, true] {
-                assert_eq!(waiting_turn_can_settle(deferred, native_pending, question_open),
-                    deferred && !native_pending && !question_open);
-            }
-        }
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/session_prompt_queue/support/stateless_waiting_turn_releases_only_an_accepted_continuation.rs"));
 
 fn check_poll(tx: &Transaction<'_>, runner: RunnerId, id: CommandId, epoch: u64, after: u64) -> Result<()> {
     let command = super::work::command(tx, id, runner, epoch)?;
@@ -688,21 +631,5 @@ fn queued_directions(tx: &Connection, id: &str) -> Result<Vec<String>> {
     Ok(prompts)
 }
 
-#[test]
-fn stateless_native_intent_input_never_takes_manual_ownership() {
-    let source = include_str!("session_prompt_queue.rs");
-    let admission = source.split("pub(crate) fn admit_session_prompt_with_delivery(").nth(1).unwrap()
-        .split("pub fn change_prompt_delivery(").next().unwrap();
-    assert!(!admission.contains("take_over("));
-    assert!(!admission.contains("hold_for_followup("));
-    assert!(!admission.contains("TicketState::ManualHeld"));
-    assert!(admission.contains("supersede_for_native_input(tx, root)?"));
-    // Keep ownership changes and insertion in the same mutation transaction.
-    assert!(admission.contains("insert_queued_prompt(tx, command.id"));
-    let directions = source.split("fn queued_directions(").nth(1).unwrap()
-        .split("#[test]").next().unwrap();
-    assert!(directions.contains("ORDER BY q.sequence"));
-    assert!(!directions.contains("LIMIT"));
-    assert!(!directions.contains(".take("),
-        "Review and rework must receive every accepted requirement, without truncation");
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/session_prompt_queue/support/stateless_native_intent_input_never_takes_manual_ownership.rs"));

@@ -67,10 +67,7 @@ impl Store {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn release_agent(&self, _project_id: ProjectId, _candidates: Vec<release_protocol::AvailableRunner>) -> Result<Direct> {
-        Err(StoreError::NotFound)
-    }
+    
 
     pub fn prompt_direct(&self, id: CommandId, body: PromptDirect) -> Result<Direct> {
         self.prompt_direct_with_runner_support(id, body, true)
@@ -211,6 +208,9 @@ impl Store {
     }
 }
 
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/directs/support/impl_Store.rs"));
+
 /// Shared by the Direct endpoint and native-inbox admission racing a turn's
 /// seal/result. The caller's transaction also owns the immutable request receipt.
 pub(super) fn queue_followup(tx: &Transaction<'_>, direct: &mut Direct, input: &PromptSession) -> Result<()> {
@@ -290,20 +290,8 @@ fn complete_follow_up(direct: &mut Direct) {
     direct.decision_pending = false;
 }
 
-#[test]
-fn stateless_follow_up_keeps_chat_writable_until_explicit_archive() {
-    let mut direct: Direct = serde_json::from_value(serde_json::json!({
-        "id":CommandId::new(), "project_id":ProjectId::new(), "state":"open",
-        "created_unix_ms":1, "decision_pending":true, "preparation_failed":false
-    })).unwrap();
-    for _ in 0..2 {
-        complete_follow_up(&mut direct);
-        assert_eq!(direct.state, DirectState::Open);
-        assert!(!direct.decision_pending);
-    }
-    direct.state = requested_archive_state(direct.state, true, false).unwrap();
-    assert_eq!(direct.state, DirectState::Archived);
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/directs/support/stateless_follow_up_keeps_chat_writable_until_explicit_archive.rs"));
 
 pub(super) fn conversion_seed(tx: &Transaction<'_>, ticket: TicketId) -> Result<Option<CheckpointImport>> {
     let row: Option<(String,String,String,u64)> = tx.query_row("SELECT d.snapshot_command_id,s.commit_oid,b.sha256,b.size
@@ -473,16 +461,8 @@ UNION ALL SELECT t.id,NULL::bytea,
             AND part.name_utf8=convert_to('factory_turn_signal','UTF8'))
 FROM turns t JOIN assistants h ON h.command_id=t.id";
 
-#[test]
-fn stateless_navigation_decisions_do_not_reconstruct_or_query_each_chat() {
-    assert!(DECISION_FACTS_SQL.contains("c.id=ANY($1::text[])"));
-    assert!(DECISION_FACTS_SQL.contains("m.child_session_id IS NULL"));
-    assert!(DECISION_FACTS_SQL.contains("msg_factory_signal_"));
-    assert!(DECISION_FACTS_SQL.contains("anchor.message_id=t.message_id"));
-    for detail in ["load_layout", "archive_messages_by_sequences", "output_utf8", "reasoning"] {
-        assert!(!DECISION_FACTS_SQL.contains(detail));
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/directs/support/stateless_navigation_decisions_do_not_reconstruct_or_query_each_chat.rs"));
 
 fn project(tx: &Transaction<'_>, id: ProjectId) -> Result<Project> {
     super::relational::load_project(tx,id)
@@ -629,12 +609,8 @@ const RECONCILE_SCOPE: &str = "EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=
     AND ((NOT d.deleted AND d.current_command_id=c.id) OR d.release_agent))
     OR EXISTS(SELECT 1 FROM command_agents agent WHERE agent.command_id=c.id AND agent.role='release-agent')";
 
-/// Retry admission on the scheduler as well as on completion. Pauses and
-/// temporarily unavailable integrations must not discard an accepted prompt.
 #[cfg(test)]
-pub(super) fn advance_queued(tx: &Transaction<'_>) -> Result<()> {
-    advance_queued_in(tx,None)
-}
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/directs/support/advance_queued.rs"));
 
 pub(super) fn advance_queued_in(tx:&Transaction<'_>,project:Option<ProjectId>)->Result<()> {
     let scope=crate::background::project_scope(project,"s.project_id");
@@ -678,42 +654,8 @@ pub(super) fn advance_queued_in(tx:&Transaction<'_>,project:Option<ProjectId>)->
     Ok(())
 }
 
-#[test]
-fn stateless_historical_engineer_receipts_release_project_busy_and_cleanup_fences() {
-    // Regression: the visible Direct has moved to another stream, while an old
-    // accepted Engineer still has its durable terminal result. Neither clearing
-    // nor follow-up admission may have to revisit that old Direct in the UI.
-    assert!(RECONCILE_SCOPE.contains("OR d.release_agent"));
-    assert!(RECONCILE_SCOPE.contains("agent.command_id=c.id AND agent.role='release-agent'"));
-    assert!(RECONCILE_SCOPE.contains("NOT d.deleted AND d.current_command_id=c.id"));
-    let mut command: RunnerCommand = serde_json::from_value(serde_json::json!({
-        "id":CommandId::new(), "stream_id":StreamId::new(), "runner_id":RunnerId::new(),
-        "ownership_epoch":1, "kind":"run_agent", "state":"accepted", "created_unix_ms":1
-    })).unwrap();
-    let owner: Workstream = serde_json::from_value(serde_json::json!({
-        "id":command.stream_id, "project_id":ProjectId::new(), "runner_id":command.runner_id,
-        "ownership_epoch":1, "revision":1, "goal":"Old Engineer", "branch":"engineer",
-        "status":"running", "created_unix_ms":1, "ticket_ids":[]
-    })).unwrap();
-    for (phase,state) in [(AgentPhase::Succeeded,CommandState::Succeeded),
-        (AgentPhase::Failed,CommandState::Failed)] {
-        command.state=CommandState::Accepted;
-        let receipt=AgentProgress {session_id:command.session_id(),message_id:agent_message_id(command.id),
-            phase,summary:"Old native turn completed".into()};
-        command.agent_progress=Some(receipt.clone());
-        command.result=None;
-        assert_eq!(terminal_command_state(&command,&owner,false),None);
-        command.result=Some(CommandOutput::Agent {agent:receipt});
-        assert_eq!(terminal_command_state(&command,&owner,true),None,
-            "Native questions, incomplete archives and active work remain protected");
-        command.state=terminal_command_state(&command,&owner,false).unwrap();
-        assert_eq!(command.state,state);
-        assert!(!matches!(command.state,CommandState::Pending|CommandState::Accepted),
-            "A reconciled historical turn no longer blocks project admission or clearing");
-        assert!(terminal_stream_state(&command,&owner,false).is_some());
-        assert_eq!(terminal_command_state(&command,&owner,false),None);
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/directs/support/stateless_historical_engineer_receipts_release_project_busy_and_cleanup_fences.rs"));
 
 /// Run under the same writer transaction as prompt admission. Both clients
 /// recover through this path; neither has to reset the chat or replay a prompt.
@@ -988,38 +930,8 @@ fn validate_intent(intent: &DirectIntent) -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn stateless_chat_runner_selection_uses_project_directory_without_changing_configuration() {
-    let source = RunnerId::new();
-    let server = RunnerId::new();
-    let checkout = std::env::temp_dir().join("laptop-project");
-    let mut project: Project = serde_json::from_value(serde_json::json!({
-        "id":ProjectId::new(),"revision":1,"name":"Project","repository":checkout,
-        "base_branch":"main","created_unix_ms":1,
-        "runner_bindings":{source.to_string():{"repository_path":checkout,"service_registration":""}}
-    })).unwrap();
-    let before = serde_json::to_value(&project).unwrap();
-    let local = logic::chat_workspace(&project);
-    assert!(local.setup.is_none());
-    assert_eq!(logic::chat_workspace(&project), local);
-    assert_eq!(serde_json::to_value(&project).unwrap(), before, "selection must not rewrite the source anchor");
-    project.runner_bindings.clear();
-    assert_eq!(logic::chat_workspace(&project), local);
-    project.mirrors.insert(server, ProjectMirror { path: "/server/personal-project".into() });
-    assert_eq!(logic::chat_workspace(&project), local,
-        "Personal checkout mappings never affect Chat admission or execution");
-    assert!(validate_chat_runner(true).is_ok());
-    assert!(validate_chat_runner(false).is_err());
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/directs/support/stateless_chat_runner_selection_uses_project_directory_without_changing_configuration.rs"));
 
-#[test]
-fn stateless_direct_archiving_closes_manual_sessions_and_is_idempotent() {
-    use DirectState::*;
-    for state in [Open, Archiving, Archived] {
-        assert_eq!(requested_archive_state(state, true, false).unwrap(), Archived);
-    }
-    assert!(requested_archive_state(Open, true, true).is_err());
-    assert_eq!(requested_archive_state(Archiving, false, false).unwrap(), Open);
-    assert_eq!(requested_archive_state(Open, false, false).unwrap(), Open);
-    assert!(requested_archive_state(Archived, false, false).is_err());
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/directs/support/stateless_direct_archiving_closes_manual_sessions_and_is_idempotent.rs"));

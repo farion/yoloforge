@@ -14,9 +14,5 @@ pub(crate) fn spawn(task: impl FnOnce() + Send + 'static) {
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn interaction_tests_never_execute_a_native_dialog() {
-        super::spawn(|| panic!("Tests must not open operating-system dialogs"));
-    }
-}
+#[path = "../tests/unit/native_dialog/tests.rs"]
+mod tests;

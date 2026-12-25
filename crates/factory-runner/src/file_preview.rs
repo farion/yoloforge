@@ -86,9 +86,7 @@ fn allowed_components(path: &Path) -> bool {
 }
 
 #[cfg(test)]
-fn read(workspace: &Path, target: &str) -> Preview {
-    read_request(workspace, &Request { target: target.into(), offset: None, version: None })
-}
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/file_preview/support/read.rs"));
 
 fn read_request(workspace: &Path, request: &Request) -> Preview {
     let target = &request.target;
@@ -192,96 +190,11 @@ fn read_request(workspace: &Path, request: &Request) -> Preview {
     }
 }
 
-#[test]
-fn large_images_are_resized_and_binary_files_remain_downloadable_without_previewing() {
-    use base64::Engine;
-    let work = tempfile::tempdir().unwrap();
-    let image = image::RgbImage::from_fn(1600, 1400, |x, y|
-        image::Rgb([(x.wrapping_mul(37) + y) as u8, (y.wrapping_mul(43) + x) as u8, (x ^ y) as u8]));
-    image.save(work.path().join("large.png")).unwrap();
-    assert!(std::fs::metadata(work.path().join("large.png")).unwrap().len() > 256 * 1024);
-    let Preview::Image { data, .. } = read(work.path(), "large.png") else { panic!("image preview"); };
-    let bytes = base64::engine::general_purpose::STANDARD.decode(data).unwrap();
-    let decoded = image::load_from_memory(&bytes).unwrap();
-    assert!(decoded.width() <= 1280 && decoded.height() <= 1280);
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/file_preview/support/large_images_are_resized_and_binary_files_remain_downloadable_without_previewing.rs"));
 
-    let original = vec![0u8; LIMIT + 123];
-    std::fs::write(work.path().join("model.glb"), &original).unwrap();
-    assert!(matches!(read(work.path(), "model.glb"), Preview::File { name, bytes }
-        if name == "model.glb" && bytes == original.len() as u64));
-    let mut downloaded = Vec::new();
-    let mut version = None;
-    while downloaded.len() < original.len() {
-        let reply = read_request(work.path(), &Request {
-            target: "model.glb".into(), offset: Some(downloaded.len() as u64), version: version.clone(),
-        });
-        let Preview::Download { data, bytes, version: received } = reply else { panic!("download chunk"); };
-        assert_eq!(bytes, original.len() as u64);
-        let chunk = base64::engine::general_purpose::STANDARD.decode(data).unwrap();
-        assert!(!chunk.is_empty() && chunk.len() <= CHUNK_SIZE);
-        downloaded.extend(chunk);
-        version = Some(received);
-    }
-    assert_eq!(downloaded, original);
-    std::fs::write(work.path().join("model.glb"), b"changed").unwrap();
-    assert!(matches!(read_request(work.path(), &Request {
-        target: "model.glb".into(), offset: Some(0), version,
-    }), Preview::FileUnavailable));
-    assert!(matches!(read_request(work.path(), &Request {
-        target: "../private".into(), offset: Some(0), version: None,
-    }), Preview::FileUnavailable));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/file_preview/support/transparent_previews_keep_alpha_and_downloads_keep_the_original_encoding.rs"));
 
-#[test]
-fn transparent_previews_keep_alpha_and_downloads_keep_the_original_encoding() {
-    use base64::Engine;
-    let work = tempfile::tempdir().unwrap();
-    image::RgbaImage::from_pixel(32, 24, image::Rgba([255, 0, 0, 64]))
-        .save(work.path().join("alpha.png")).unwrap();
-    let Preview::Image { mime, data, .. } = read(work.path(), "alpha.png") else { panic!("image preview"); };
-    assert_eq!(mime, "image/png");
-    let decoded = image::load_from_memory(&base64::engine::general_purpose::STANDARD.decode(data).unwrap()).unwrap().to_rgba8();
-    assert_eq!(decoded.get_pixel(0, 0).0[3], 64);
-    let Preview::Download { data, .. } = read_request(work.path(), &Request {
-        target: "alpha.png".into(), offset: Some(0), version: None,
-    }) else { panic!("original download"); };
-    assert_eq!(base64::engine::general_purpose::STANDARD.decode(data).unwrap(),
-        std::fs::read(work.path().join("alpha.png")).unwrap());
-}
-
-#[test]
-fn reads_uncommitted_worktree_text_and_rejects_escape_and_binary() {
-    let work = tempfile::tempdir().unwrap();
-    let other = tempfile::tempdir().unwrap();
-    let doc = work.path().join("new report.md");
-    std::fs::write(&doc, "new worktree text\n").unwrap();
-    std::fs::write(other.path().join("private"), "not for preview").unwrap();
-    crate::test_symlink_file(&other.path().join("private"), &work.path().join("escape")).unwrap();
-    for link in [
-        "new%20report.md#L1".into(),
-        reqwest::Url::from_file_path(&doc).unwrap().to_string(),
-    ] {
-        assert!(
-            matches!(read(work.path(), &link), Preview::Text { content } if content == "new worktree text\n")
-        );
-    }
-    for link in [
-        "escape",
-        "%2e%2e/private",
-        "file://remote/private",
-        ".git",
-        ".factory-inputs/capture",
-    ] {
-        assert!(matches!(read(work.path(), link), Preview::FileUnavailable));
-    }
-    std::fs::write(&doc, [0, 159]).unwrap();
-    assert!(matches!(
-        read(work.path(), "new%20report.md"),
-        Preview::File { .. }
-    ));
-    std::fs::write(&doc, vec![b'x'; LIMIT + 1]).unwrap();
-    assert!(matches!(
-        read(work.path(), "new%20report.md"),
-        Preview::Text { content } if content.ends_with("\n…")
-    ));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/file_preview/support/reads_uncommitted_worktree_text_and_rejects_escape_and_binary.rs"));

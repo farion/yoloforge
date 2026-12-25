@@ -31,6 +31,26 @@ def function(path, name):
 
 
 class ReadBoundaries(unittest.TestCase):
+    def test_rust_test_cases_and_modules_live_outside_src(self):
+        test_attribute = re.compile(
+            r"^\s*#\[\s*(?:\w+\s*::\s*)?test\s*(?:\(|\])", re.M)
+        inline_test_module = re.compile(
+            r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w*tests\w*\s*\{"
+            r"|#\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*"
+            r"(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{", re.M)
+        for base in ("crates", "spikes"):
+            for crate in (ROOT / base).iterdir():
+                if not (crate / "Cargo.toml").is_file():
+                    continue
+                for path in (crate / "src").rglob("*.rs"):
+                    with self.subTest(path=path.relative_to(ROOT)):
+                        self.assertNotRegex(path.read_text(), test_attribute)
+                        self.assertNotRegex(path.read_text(), inline_test_module)
+                        self.assertFalse(
+                            "tests" in path.relative_to(crate / "src").parts
+                            or path.stem == "tests" or path.stem.endswith("_tests"),
+                            "Rust test files belong in the crate's tests/ directory")
+
     def test_background_events_preserve_history_and_shared_metadata_invalidation(self):
         events = function("crates/factoryd/src/store/event_replay.rs", "event_schema")
         status_only = source("crates/factoryd/src/store/usage_totals.rs").split(
@@ -681,7 +701,10 @@ class ReadBoundaries(unittest.TestCase):
                      "crates/factoryd/src/store/desktop.rs"):
             self.assertNotIn("archive_order_repairs", source(path))
         self.assertNotIn("conversation_order::step", source("crates/factory-runner/src/main.rs"))
-        self.assertNotIn("pending_archive_order", source("crates/factory-protocol/src/client.rs"))
+        client = source("crates/factory-protocol/src/client.rs")
+        for path in (ROOT / "crates/factory-protocol/src/client").glob("requests_*.rs"):
+            client += path.read_text()
+        self.assertNotIn("pending_archive_order", client)
         self.assertNotIn("db_call", function("crates/factoryd/src/archive_routes.rs", "pending_order"))
         adapter = function("crates/factory-opencode/src/lib.rs", "archive_page_in_order")
         self.assertIn('("factory_archive", "1")', adapter)

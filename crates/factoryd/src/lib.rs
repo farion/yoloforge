@@ -6,7 +6,7 @@ mod sync_work;
 mod read_diagnostics;
 mod desktop_observations;
 #[cfg(test)]
-#[path = "../postgres/bundle_target.rs"]
+#[path = "../tests/unit/bundle_target.rs"]
 mod bundle_target_tests;
 use axum::{
     extract::{rejection::JsonRejection, Path, Query, Request, State},
@@ -43,6 +43,7 @@ mod project_knowledge_tool;
 mod runner_diagnostics;
 mod runner_background;
 #[cfg(test)]
+#[path = "../tests/unit/runner_registry_tests.rs"]
 mod runner_registry_tests;
 mod chat_tools;
 mod settings_values;
@@ -62,6 +63,7 @@ mod input_purge_routes;
 mod work_routes;
 mod json_encoding;
 #[cfg(test)]
+#[path = "../tests/unit/question_answer_encoding_tests.rs"]
 mod question_answer_encoding_tests;
 mod project_sync_routes;
 mod git_tag_routes;
@@ -135,13 +137,8 @@ fn runner_connection(departed: bool, age: std::time::Duration) -> ConnectionStat
     if departed { ConnectionState::Unreachable } else { ConnectionState::from_age(age) }
 }
 
-#[test]
-fn stateless_departed_runner_is_offline_even_with_a_fresh_heartbeat() {
-    for age in [std::time::Duration::ZERO, SUSPECT_AFTER, UNREACHABLE_AFTER] {
-        assert_eq!(runner_connection(true, age), ConnectionState::Unreachable);
-        assert_eq!(runner_connection(false, age), ConnectionState::from_age(age));
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/stateless_departed_runner_is_offline_even_with_a_fresh_heartbeat.rs"));
 
 #[derive(Default)]
 struct Registry {
@@ -774,20 +771,8 @@ fn uses_endpoint_authentication(path: &str) -> bool {
         || path.starts_with("/chat-runtime/")
 }
 
-#[test]
-fn stateless_runtime_routes_use_endpoint_authentication_not_device_credentials() {
-    for prefix in ["mcp-runtime", "project-knowledge-runtime", "values-runtime",
-        "runner-diagnostics-runtime", "chat-runtime"] {
-        assert!(uses_endpoint_authentication(&format!("/{prefix}/runner/command")),
-            "{prefix} must reach its scoped grant authentication");
-        assert!(!uses_endpoint_authentication(&format!("/{prefix}-other/runner/command")));
-    }
-    for path in ["/v1/projects", "/v1/runners", "/v1/projects/project/releases",
-        "/v1/projects/project/project-engineer", "/engineer-runtime"] {
-        assert!(!uses_endpoint_authentication(path),
-            "{path} must retain device authentication");
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/stateless_runtime_routes_use_endpoint_authentication_not_device_credentials.rs"));
 
 async fn authenticate(State(app): State<App>, mut request: Request, next: Next) -> Response {
     // Runtime endpoints authenticate scoped session grants themselves. Those
@@ -952,16 +937,7 @@ fn local_project_source(
 }
 
 #[cfg(test)]
-#[test]
-fn enrolled_desktop_can_supply_a_project_checkpoint_over_https() {
-    let runner = RunnerId::new();
-    let principal = Principal { role: DeviceRole::Runner, runner_id: Some(runner), device_id: None };
-    let remote = Some("192.0.2.10".parse().unwrap());
-    assert!(local_project_source(&principal, runner, RunnerLocation::Local, true, remote));
-    assert!(!local_project_source(&principal, RunnerId::new(), RunnerLocation::Local, true, remote));
-    assert!(!local_project_source(&principal, runner, RunnerLocation::Server, true, remote));
-    assert!(!local_project_source(&principal, runner, RunnerLocation::Local, false, remote));
-}
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/enrolled_desktop_can_supply_a_project_checkpoint_over_https.rs"));
 
 fn valid_runner_registration(body: &RegisterRunner) -> bool {
     valid_text(&body.name, 80)
@@ -970,29 +946,8 @@ fn valid_runner_registration(body: &RegisterRunner) -> bool {
         && body.capabilities.iter().all(|c| valid_text(c, 80))
 }
 
-#[test]
-fn stateless_runner_registration_accepts_full_feature_set_without_downgrade() {
-    let mut body = RegisterRunner {
-        id: RunnerId::new(),
-        instance_id: InstanceId::new(),
-        name: "Laptop".into(),
-        location: RunnerLocation::Local,
-        version: "0.2.72".into(),
-        opencode: OpenCodeStatus::NotConfigured,
-        capabilities: (0..38).map(|i| format!("feature-{i}")).collect(),
-    };
-    body.capabilities.push(REVIEWED_PUBLICATION_CAPABILITY.into());
-    assert!(valid_runner_registration(&body),
-        "Current runners must not fall back and lose reviewed publication");
-    body.capabilities.resize(MAX_RUNNER_CAPABILITIES, "feature".into());
-    assert!(valid_runner_registration(&body));
-    body.capabilities.push("overflow".into());
-    assert!(!valid_runner_registration(&body));
-    body.capabilities = vec!["x".repeat(81)];
-    assert!(!valid_runner_registration(&body));
-    body.capabilities = vec![String::new()];
-    assert!(!valid_runner_registration(&body));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/stateless_runner_registration_accepts_full_feature_set_without_downgrade.rs"));
 
 async fn register(
     State(app): State<App>,

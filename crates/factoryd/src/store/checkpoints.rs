@@ -9,23 +9,8 @@ fn snapshot_receipt(previous: Option<(String, u64, Option<String>)>, snapshot: O
 }
 
 #[cfg(test)]
-mod receipt_tests {
-    use super::*;
-
-    #[test]
-    fn stateless_snapshot_receipt_replays_only_the_immutable_snapshot_identity() {
-        assert!(snapshot_receipt(None, None).unwrap().is_none());
-        let saved=|| Some(("original digest".into(),29_764_311,None));
-        let receipt=snapshot_receipt(saved(),None).unwrap().unwrap();
-        assert_eq!(receipt.sha256,"original digest");
-        assert_eq!(receipt.bytes,29_764_311);
-        assert!(matches!(snapshot_receipt(saved(),Some("new snapshot")),Err(StoreError::WorkConflict)));
-        let direct=|| Some(("direct digest".into(),42,Some("commit".into())));
-        assert!(snapshot_receipt(direct(),Some("commit")).unwrap().is_some());
-        assert!(matches!(snapshot_receipt(direct(),None),Err(StoreError::WorkConflict)));
-        assert!(matches!(snapshot_receipt(direct(),Some("other")),Err(StoreError::WorkConflict)));
-    }
-}
+#[path = "../../tests/unit/store/checkpoints/receipt_tests.rs"]
+mod receipt_tests;
 
 pub(super) fn load(tx: &Transaction<'_>, id: CommandId) -> Result<Option<CheckpointSpec>> {
     super::checkpoint_storage::load(tx,id)
@@ -95,10 +80,8 @@ pub(super) fn prompt_metadata(raw: &str) -> Result<String> {
     Ok(value.to_string())
 }
 
-#[test]
-fn stateless_resume_does_not_inject_legacy_checkpoint_notes() {
-    assert_eq!(prompt_metadata(r#"{"branch":"main","knowledge":"private note"}"#).unwrap(), r#"{"branch":"main"}"#);
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/checkpoints/support/stateless_resume_does_not_inject_legacy_checkpoint_notes.rs"));
 pub(super) fn mark_committed_only(tx: &Transaction<'_>, id: CommandId) -> Result<()> {
     if tx.execute("UPDATE checkpoints SET committed_only=true WHERE command_id=$1",[id.to_string()])?!=1 {
         return Err(StoreError::Internal);
@@ -316,35 +299,8 @@ fn native_boot_replaced(original: Option<&NativeRunnerBoot>, current: Option<&Na
 }
 
 #[cfg(test)]
-mod restart_logic_tests {
-    use super::*;
-
-    #[test]
-    fn stateless_snapshot_bundles_reference_the_shared_command_owner() {
-        let migration = include_str!("../../postgres/117_command_snapshot_bundles.sql");
-        assert!(migration.contains("DROP CONSTRAINT checkpoint_bundles_command_id_fkey"));
-        assert!(migration.contains("REFERENCES commands(id)"));
-        assert!(!migration.contains("REFERENCES checkpoints(command_id)"));
-        assert!(!migration.contains("DELETE FROM"));
-    }
-
-    #[test]
-    fn stateless_only_a_new_boot_on_the_same_machine_fences_the_original_execution() {
-        let original = NativeRunnerBoot { machine: "a".repeat(64), boot: "1".repeat(64) };
-        let rebooted = NativeRunnerBoot { machine: original.machine.clone(), boot: "2".repeat(64) };
-        let other_host = NativeRunnerBoot { machine: "b".repeat(64), boot: rebooted.boot.clone() };
-        for (before, after, expected) in [
-            (None, None, false),
-            (Some(&original), None, false),
-            (None, Some(&rebooted), false),
-            (Some(&original), Some(&original), false),
-            (Some(&original), Some(&other_host), false),
-            (Some(&original), Some(&rebooted), true),
-        ] {
-            assert_eq!(native_boot_replaced(before, after), expected);
-        }
-    }
-}
+#[path = "../../tests/unit/store/checkpoints/restart_logic_tests.rs"]
+mod restart_logic_tests;
 
 impl Store {
     pub(crate) fn observe_native_runner_boot(&self, runner: RunnerId, boot: Option<NativeRunnerBoot>) -> Result<()> {
@@ -652,23 +608,5 @@ pub(super) fn validate(c: &GitCheckpoint) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn relational_checkpoints_need_a_bundle_but_no_duplicate_manifest() {
-        let mut checkpoint = GitCheckpoint {
-            commit: "a".repeat(40), parent: "b".repeat(40), tree: "c".repeat(40),
-            bundle_path: "/checkpoints/checkpoint.bundle".into(), bundle_sha256: "d".repeat(64),
-            bundle_bytes: 123, manifest_path: String::new(),
-        };
-        assert!(validate(&checkpoint).is_ok());
-        checkpoint.manifest_path = "/checkpoints/legacy-manifest.json".into();
-        assert!(validate(&checkpoint).is_ok());
-        checkpoint.manifest_path = "relative-manifest.json".into();
-        assert!(validate(&checkpoint).is_err());
-        checkpoint.manifest_path.clear();
-        checkpoint.bundle_path.clear();
-        assert!(validate(&checkpoint).is_err());
-    }
-}
+#[path = "../../tests/unit/store/checkpoints/tests.rs"]
+mod tests;

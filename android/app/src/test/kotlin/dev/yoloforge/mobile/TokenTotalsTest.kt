@@ -1,0 +1,73 @@
+package dev.yoloforge.mobile
+
+import java.io.IOException
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+
+class TokenTotalsTest {
+    @Test
+    fun intentTotalsIgnoreCurrentExecutionAndLifecycle() {
+        val snapshot =
+            JSONObject("{\"token_totals\":{\"by_intent\":{\"intent\":123456},\"by_execution\":{\"latest\":1}}}")
+        for (status in arrayOf<String>("implementing", "done", "cancelled", "draft")) {
+            val ticket = JSONObject().put("id", "intent").put("execution_command", "latest")
+                .put("status", status)
+            assertEquals("123.456 Tks", TokenTotals.intent(snapshot, ticket))
+            assertEquals(
+                status + "\n" + TokenTotals.intent(snapshot, ticket),
+                TokenTotals.intentTooltip(snapshot, ticket, status)
+            )
+            ticket.remove("execution_command")
+            assertEquals("123.456 Tks", TokenTotals.intent(snapshot, ticket))
+        }
+    }
+
+    @Test
+    fun chatTotalsKeepUnsignedPrecisionAndNeverInventMissingValues() {
+        val snapshot =
+            JSONObject("{\"token_totals\":{\"by_session\":{\"root\":18446744073709551615,\"zero\":0}}}")
+        assertEquals(
+            "18.446.744.073.709.551.615 Tks",
+            TokenTotals.label(snapshot, "by_session", "root")
+        )
+        assertEquals("", TokenTotals.label(snapshot, "by_session", "missing"))
+        assertEquals("0 Tks", TokenTotals.label(snapshot, "by_session", "zero"))
+        assertEquals("", TokenTotals.intent(snapshot, JSONObject().put("id", "missing")))
+    }
+
+    @Test
+    fun overviewPaginationMergesTotalsWithoutAddingThemAgain() {
+        val query = JSONObject().put("view", "overview")
+        val response = Api.readView(query, Api.ViewReader { request: JSONObject? ->
+            val next = requireNotNull(request).has("before_key")
+            try {
+                return@ViewReader JSONObject().put(
+                    "rows",
+                    JSONArray().put(JSONObject().put("id", if (next) "b" else "a"))
+                )
+                    .put(
+                        "snapshot", JSONObject().put("boot_id", "factory").put(
+                            "token_totals", JSONObject()
+                                .put("by_intent", JSONObject().put("a", 1234).put("b", 5678))
+                                .put("by_session", JSONObject().put("chat", 90))
+                        )
+                    )
+                    .put(
+                        "next",
+                        if (next) JSONObject.NULL else JSONObject().put("sort_key", 1)
+                            .put("id", "a")
+                    )
+            } catch (error: Exception) {
+                throw IOException(error)
+            }
+
+        })
+        val snapshot = response.getJSONObject("snapshot")
+        assertEquals("1.234 Tks", TokenTotals.intent(snapshot, JSONObject().put("id", "a")))
+        assertEquals("5.678 Tks", TokenTotals.intent(snapshot, JSONObject().put("id", "b")))
+        assertEquals("90 Tks", TokenTotals.label(snapshot, "by_session", "chat"))
+    }
+}

@@ -123,12 +123,5 @@ pub(super) fn headers(tx:&Transaction<'_>,sources:&[String],child:Option<&str>,a
     Ok((rows,latest))
 }
 
-#[test]
-fn stateless_order_query_separates_identity_update_cursor_and_native_position() {
-    let source=include_str!("conversation_order.rs");
-    let headers=source.split("pub(super) fn headers").nth(1).unwrap().split("impl Store").next().unwrap();
-    assert!(headers.contains("o.native_position"));
-    assert!(headers.contains("anchor.sequence=$3"));
-    assert!(headers.contains("event_sequence"));
-    assert!(!headers.contains("time_created"));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/conversation_order/support/stateless_order_query_separates_identity_update_cursor_and_native_position.rs"));

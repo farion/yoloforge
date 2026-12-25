@@ -3,7 +3,7 @@ use super::*;
 use factory_core::native_archive::{ArchiveColumn, ArchiveKind as K, ArchiveTable, NativeArchiveMessage, TABLES, LEGACY_TABLES};
 
 #[cfg(test)]
-#[path = "native_archive_tests.rs"]
+#[path = "../../tests/unit/store/native_archive_tests.rs"]
 mod tests;
 
 fn invalid(message: impl std::fmt::Display) -> StoreError {

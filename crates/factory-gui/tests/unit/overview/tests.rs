@@ -1,0 +1,5 @@
+include!("tests/preview_metadata_receipts_never_replace_native_text_with_a_permanent_loader.rs");
+include!("tests/unreachable_publication_runner_has_short_pill_and_full_blocker_not_git_activity.rs");
+include!("tests/overview_cards_are_in_place_on_reflow_and_on_return.rs");
+include!("tests/overview_scrolls_at_the_edges_with_compact_canvas_insets.rs");
+include!("tests/working_waiting_and_error_cards_paint_at_their_click_target_during_animation.rs");

@@ -443,9 +443,7 @@ fn write_v12_migration_record(db: &Transaction<'_>, record: &Record, target_git_
 }
 
 #[cfg(test)]
-pub(super) fn save_legacy_record(db: &Transaction<'_>, record: &Record) -> Result<()> {
-    write_v12_migration_record(db, record, true)
-}
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/journal/storage/support/save_legacy_record.rs"));
 
 pub(super) fn replace_record_nodes(db: &Transaction<'_>, key: &str, value: &serde_json::Value) -> Result<()> {
     // Migration-only sign bit: SQLite REAL normalizes -0.0 on disk. Genuine

@@ -417,21 +417,8 @@ fn known_commands(raw: &str) -> Option<std::collections::BTreeSet<CommandId>> {
         .collect::<Result<_, _>>().ok()
 }
 
-#[test]
-fn stateless_runner_can_return_its_complete_active_inbox_as_known_commands() {
-    for count in [0,16,17,64,256] {
-        let ids=(0..count).map(|_|CommandId::new().to_string()).collect::<Vec<_>>();
-        assert_eq!(known_commands(&ids.join(",")).unwrap().len(),count);
-    }
-    let id=CommandId::new();
-    assert_eq!(known_commands(&format!("{id},{id}")).unwrap().len(),1);
-    assert!(known_commands("invalid-command-id").is_none());
-    let source=include_str!("work_routes.rs");
-    let handler=source.split("\npub(super) async fn pending_commands(").nth(1).unwrap()
-        .split("let deadline").next().unwrap();
-    assert!(!handler.contains("known.len()"));
-    assert!(handler.contains("query.wait_seconds > 20"));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/work_routes/support/stateless_runner_can_return_its_complete_active_inbox_as_known_commands.rs"));
 
 pub(super) async fn pending_commands(
     State(app): State<App>,
@@ -673,24 +660,8 @@ fn runner_can_use_model(location: RunnerLocation, command: &RunnerCommand) -> bo
         spec.profile.provider_id != factory_protocol::models::CLAUDE_AGENT_ACCESS)
 }
 
-#[test]
-fn claude_agent_commands_are_not_delivered_to_server_runners() {
-    let mut command = RunnerCommand {
-        id: CommandId::new(), intent_key: None, stream_id: StreamId::new(), runner_id: RunnerId::new(),
-        ownership_epoch: 1, kind: CommandKind::RunAgent, state: CommandState::Pending,
-        result: None, workspace_spec: None, agent_progress: None, created_unix_ms: 1,
-        agent_spec: Some(serde_json::from_value(serde_json::json!({
-            "role":"reviewer", "prompt":"review", "profile": {
-                "toolchain":"", "start_command":"", "test_command":"",
-                "provider_id":factory_protocol::models::CLAUDE_AGENT_ACCESS, "model_id":"sonnet"
-            }
-        })).unwrap()),
-    };
-    assert!(runner_can_use_model(RunnerLocation::Local, &command));
-    assert!(!runner_can_use_model(RunnerLocation::Server, &command));
-    command.agent_spec.as_mut().unwrap().profile.provider_id = "factory-anthropic-example".into();
-    assert!(runner_can_use_model(RunnerLocation::Server, &command));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/work_routes/support/claude_agent_commands_are_not_delivered_to_server_runners.rs"));
 
 pub(super) async fn command_result(
     State(app): State<App>,

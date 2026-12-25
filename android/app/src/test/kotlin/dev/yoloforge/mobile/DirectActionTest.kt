@@ -1,0 +1,155 @@
+package dev.yoloforge.mobile
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+
+class DirectActionTest {
+    @Test
+    fun followUpArchiveQuestionTargetsOnlyTheConfirmedSourceChat() {
+        assertEquals(
+            "chat",
+            DirectAction.followUpChat("/v1/directs/chat/finish/intent/none/without-changes")
+        )
+        assertEquals(
+            "other",
+            DirectAction.followUpChat("/v1/directs/other/finish/intent/command/with-changes")
+        )
+        assertNull(DirectAction.followUpChat("/v1/tasks/submit"))
+        assertNull(DirectAction.followUpChat("/v1/directs/chat/archive"))
+        assertNull(DirectAction.followUpChat("/v1/directs/chat/finish/intent/none/without-changes/extra"))
+    }
+
+    @Test
+    fun followUpOpeningDoesNotConsumeTheLinkAndDeliveryKeepsItsOwnIdentity() {
+        val action = requireNotNull(DirectAction.parse("Auftrag\n\n" + DirectActionTest.Companion.INTENT))
+        assertFalse(action.consumeOnOpen())
+        val pending =
+            JSONObject().put("path", "/v1/directs/chat/finish/intent/none/without-changes")
+                .put("direct_action", "direct-action/server/chat/message")
+        val restored = JSONObject(pending.toString())
+        assertEquals("direct-action/server/chat/message", DirectAction.confirmedFollowUp(restored))
+        assertEquals("", DirectAction.confirmedFollowUp(JSONObject()))
+        assertEquals(
+            "",
+            DirectAction.confirmedFollowUp(
+                JSONObject(pending.toString()).put(
+                    "path",
+                    "/v1/tasks/submit"
+                )
+            )
+        )
+        assertEquals(
+            "",
+            DirectAction.confirmedFollowUp(JSONObject().put("path", pending.getString("path")))
+        )
+    }
+
+    @Test
+    fun unavailableActionsAreRemovedAndOnlyLatestReplyCanOfferOne() {
+        val text = "Weiter.\n\n" + DirectActionTest.Companion.INTENT
+        val answer = JSONObject().put("type", "assistant").put("finish", "stop").put("text", text)
+        val user = JSONObject().put("type", "user").put("text", "Weiter")
+        val idle = JSONObject().put("type", "idle")
+        assertEquals("Weiter.", DirectAction.visible(text, null))
+        assertEquals(
+            0,
+            DirectAction.latestMessage(mutableListOf<JSONObject>(answer, idle)).toLong()
+        )
+        assertEquals(
+            -1,
+            DirectAction.latestMessage(mutableListOf<JSONObject>(answer, user, idle)).toLong()
+        )
+        assertEquals(
+            -1, DirectAction.latestMessage(
+                mutableListOf<JSONObject>(
+                    answer, JSONObject()
+                        .put("type", "assistant").put("text", "Noch am Arbeiten")
+                )
+            ).toLong()
+        )
+        assertEquals(
+            2,
+            DirectAction.latestMessage(mutableListOf<JSONObject>(answer, user, answer, idle))
+                .toLong()
+        )
+    }
+
+    @Test
+    fun opensOnlyTheExactTerminalActionAndKeepsTheBrief() {
+        val brief = "Suche verbessern\n\nErgebnisliste nach Datum sortieren."
+        val intent = requireNotNull(DirectAction.parse(brief + "\n\n" + DirectActionTest.Companion.INTENT))
+        assertEquals(DirectAction.Kind.FOLLOW_UP, intent.kind())
+        assertEquals(brief, intent.brief())
+        assertEquals(brief, DirectAction.visible(intent.source(), intent))
+        assertEquals(
+            DirectAction.Kind.RELEASE,
+            requireNotNull(DirectAction.parse("Bereit.\r\n\r\n" + DirectActionTest.Companion.RELEASE)).kind()
+        )
+        assertNull(DirectAction.parse("```md\n" + brief + "\n\n" + DirectActionTest.Companion.INTENT))
+        assertNull(DirectAction.parse(brief + "\n" + DirectActionTest.Companion.INTENT))
+        assertNull(DirectAction.parse(brief + "\n\n" + DirectActionTest.Companion.INTENT + "\nWeiterer Text"))
+        assertNull(
+            DirectAction.parse(
+                brief + "\n\n" + DirectActionTest.Companion.INTENT.replace(
+                    "/follow-up",
+                    "/follow-up?project=other"
+                )
+            )
+        )
+    }
+
+    @Test
+    fun onlyCompletedAssistantRepliesOfferActions() {
+        val message = JSONObject().put("type", "assistant").put(
+            "content", JSONArray()
+                .put(
+                    JSONObject().put("type", "text")
+                        .put("text", "Bereit.\n\n" + DirectActionTest.Companion.RELEASE)
+                )
+        )
+        assertNull(DirectAction.fromMessage(message))
+        assertNull(DirectAction.fromMessage(message.put("finish", "tool-calls")))
+        assertEquals(
+            DirectAction.Kind.RELEASE,
+            requireNotNull(DirectAction.fromMessage(message.put("finish", "stop"))).kind()
+        )
+        assertNull(DirectAction.fromMessage(message.put("type", "user")))
+    }
+
+    @Test
+    fun labelPaddingFromAndroidScreenshotStillOffersTheAction() {
+        val brief =
+            "Blockierten Chat automatisch freigeben\n\nBeendete Läufe blockieren keine weiteren Prompts."
+        for (padding in arrayOf<String>(" ", "  ", "\t")) {
+            val text = (brief + "\n\n["
+                    + padding + "Folge-Intent erstellen" + padding + "](yoloforge://direct/follow-up)")
+            val message = JSONObject().put("type", "assistant").put("finish", "stop")
+                .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", text)))
+            val action = requireNotNull(DirectAction.fromMessage(message))
+            assertNotNull(action)
+            assertEquals(DirectAction.Kind.FOLLOW_UP, action.kind())
+            assertEquals(brief, action.brief())
+            assertEquals(brief, DirectAction.visible(text, action))
+            assertNull(DirectAction.fromMessage(message.put("finish", "tool-calls")))
+            assertNull(DirectAction.parse(text.replace("/follow-up", "/follow-up?project=other")))
+            assertNull(DirectAction.parse("```md\n" + text))
+            assertNull(DirectAction.parse("> " + text.replace("\n", "\n> ")))
+            assertNull(DirectAction.parse(text + "\nWeiterer Text"))
+        }
+        assertEquals(
+            DirectAction.Kind.RELEASE,
+            requireNotNull(DirectAction.parse("Bereit.\n\n[ Release anlegen ](yoloforge://direct/release)")).kind()
+        )
+        assertNull(DirectAction.parse(brief + "\n\n[ Release anlegen ](yoloforge://direct/follow-up)"))
+    }
+
+    companion object {
+        private const val INTENT: String = "[Folge-Intent erstellen](yoloforge://direct/follow-up)"
+        private const val RELEASE: String = "[Release anlegen](yoloforge://direct/release)"
+
+    }
+}
+

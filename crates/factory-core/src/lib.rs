@@ -525,6 +525,7 @@ pub fn resumable_interrupted_implementation(command: &RunnerCommand) -> bool {
 }
 
 #[cfg(test)]
+#[path = "../tests/unit/implementation_completion_tests.rs"]
 mod implementation_completion_tests;
 
 /// Repair only the obsolete snapshot-as-success representation, preserving the
@@ -560,16 +561,8 @@ pub fn factory_agent_name(role: &str) -> Option<&'static str> {
     }
 }
 
-#[test]
-fn factory_roles_are_not_user_prompt_targets() {
-    for role in [MERGER_ROLE, "approved-publication", "orchestrator", "orchestrator-question",
-        "orchestrator-memory", "memorizer", "supervisor", "reviewer"] {
-        assert!(factory_agent_name(role).is_some(), "{role}");
-    }
-    for role in ["", "implementer", "direct", "release-agent"] {
-        assert_eq!(factory_agent_name(role), None, "{role}");
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/factory_roles_are_not_user_prompt_targets.rs"));
 pub const MERGER_CAPABILITY: &str = "merger-v1";
 pub const MERGE_PARENT_PREFIX: &str = "factory_merge_parent=";
 pub const MERGER_RECOVERY_CAPABILITY: &str = "merger-recovery-v1";

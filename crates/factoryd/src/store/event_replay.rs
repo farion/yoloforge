@@ -12,7 +12,7 @@ mod schema;
 use schema::{SCHEMAS, TABLES};
 
 #[cfg(test)]
-#[path = "event_replay/tests.rs"]
+#[path = "../../tests/unit/store/event_replay/tests.rs"]
 mod tests;
 
 #[derive(Clone, Copy, Debug)]
@@ -688,12 +688,8 @@ pub(super) fn event_variant(kind: &str, value: &V) -> Result<&'static str> {
     Ok(event_schema(kind,value)?.name)
 }
 
-#[test]
-fn stateless_desktop_aggregate_publication_has_a_closed_revision_contract() {
-    let value=serde_json::to_value(factory_core::Revision(7)).unwrap();
-    assert_eq!(event_variant("desktop.aggregates",&value).unwrap(),"Revision");
-    validate_event_identity("desktop.aggregates","desktop",&value).unwrap();
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/event_replay/support/stateless_desktop_aggregate_publication_has_a_closed_revision_contract.rs"));
 
 fn identity_field(kind: &str) -> Option<&'static str> {
     Some(match kind {

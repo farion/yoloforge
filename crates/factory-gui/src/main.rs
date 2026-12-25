@@ -48,10 +48,13 @@ mod project_logo;
 mod skill_settings;
 mod factory_skills;
 #[cfg(test)]
+#[path = "../tests/unit/tests.rs"]
 mod tests;
 #[cfg(test)]
+#[path = "../tests/unit/language_tests.rs"]
 mod language_tests;
 #[cfg(test)]
+#[path = "../tests/unit/status_presentation_tests.rs"]
 mod status_presentation_tests;
 mod views;
 mod view_background;

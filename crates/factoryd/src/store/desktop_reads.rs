@@ -42,46 +42,8 @@ fn append_publication_sources(
     Ok(())
 }
 
-#[test]
-fn stateless_intent_context_restores_implementer_from_delivery_ancestry() {
-    let stream = StreamId::new();
-    let command = |role: &str, prompt: String| -> RunnerCommand {
-        serde_json::from_value(serde_json::json!({
-            "id": CommandId::new(), "stream_id": stream, "runner_id": RunnerId::new(),
-            "ownership_epoch": 1, "kind": "run_agent", "state": "succeeded",
-            "result": null, "created_unix_ms": 1,
-            "agent_spec": {"role": role, "prompt": prompt, "profile": ExecutionProfile::default()}
-        })).unwrap()
-    };
-    let source = command("implementer", "Implement".into());
-    let approved = command(APPROVED_PUBLICATION_ROLE, source.id.to_string());
-    let direct = command(MERGER_ROLE, format!("{DIRECT_MERGE_PREFIX}{}", source.id));
-    for approval in [approved, direct] {
-        let retry = command(MERGER_ROLE, format!("{MERGE_PARENT_PREFIX}{}\nRetry", approval.id));
-        let mut runs = vec![retry];
-        let all = [source.clone(), approval];
-        append_publication_sources(&mut runs, |id| Ok(all.iter().find(|c| c.id == id).cloned())).unwrap();
-        assert_eq!(runs.len(), 3);
-        assert!(runs.iter().any(|c| c.id == source.id));
-        // Loading another page must not duplicate the restored source.
-        append_publication_sources(&mut runs, |_| panic!("All ancestors are already present")).unwrap();
-        assert_eq!(runs.len(), 3);
-    }
-
-    let delivery = command(MERGER_ROLE, format!("{DIRECT_MERGE_PREFIX}{}", source.id));
-    let mut runs = vec![delivery.clone()];
-    append_publication_sources(&mut runs, |_| Ok(None)).unwrap();
-    assert_eq!(runs.len(), 1, "A removed source must not break the Intent view");
-    let mut foreign = source.clone();
-    foreign.stream_id = StreamId::new();
-    append_publication_sources(&mut runs, |_| Ok(Some(foreign.clone()))).unwrap();
-    assert_eq!(runs.len(), 1, "Never borrow another stream's Implementer");
-
-    let mut cyclic = delivery.clone();
-    cyclic.agent_spec.as_mut().unwrap().prompt = format!("{DIRECT_MERGE_PREFIX}{}", cyclic.id);
-    let mut runs = vec![cyclic];
-    append_publication_sources(&mut runs, |_| panic!("Self-reference must not be fetched")).unwrap();
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/desktop_reads/support/stateless_intent_context_restores_implementer_from_delivery_ancestry.rs"));
 
 // Reuse the existing archive membership rule; do not introduce a second
 // persisted classification or a synchronization mechanism.
@@ -140,14 +102,8 @@ fn intent_row(row: &pg::Row) -> pg::Result<IntentRow> {
     })
 }
 
-#[test]
-fn stateless_release_does_not_override_intent_status() {
-    // Both clients receive the actual lifecycle, including queue/recovery
-    // actions. A private release checkout cannot gate an Intent's workspace.
-    assert!(ROW_SQL.contains("t.status,"));
-    assert!(!ROW_SQL.contains("project_releases"));
-    assert!(!ROW_SQL.contains("release_active"));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/desktop_reads/support/stateless_release_does_not_override_intent_status.rs"));
 
 /// `selected` is an internally constructed, bounded ID query. Attachment
 /// counts are fetched set-wise for that page only, without loading file bytes.
@@ -191,24 +147,8 @@ fn intent_list_membership(project: Option<ProjectId>, query: &IntentQuery, overv
     (filter, values)
 }
 
-#[test]
-fn stateless_overview_continuation_keeps_head_membership_without_recounting() {
-    let project=ProjectId::new();
-    for selected in [None, Some(project)] {
-        for search in ["", "search terms"] {
-            let head=IntentQuery {bucket:Bucket::Active,q:search.into(),before_time:None,before_id:None};
-            let continuation=IntentQuery {before_time:Some(123),before_id:Some(TicketId::new()),..head.clone()};
-            let (head_sql,head_values)=intent_list_membership(selected,&head,true);
-            let (page_sql,page_values)=intent_list_membership(selected,&continuation,true);
-            assert_eq!(head_sql,page_sql);
-            assert_eq!(format!("{head_values:?}"),format!("{page_values:?}"));
-            assert!(page_sql.contains("AND t.status <> ALL("));
-            let (tasks_sql,_)=intent_list_membership(selected,&continuation,false);
-            assert!(!tasks_sql.contains("t.status <> ALL("),
-                "Historical entries remain reachable in the Intent list");
-        }
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/desktop_reads/support/stateless_overview_continuation_keeps_head_membership_without_recounting.rs"));
 const QUESTION_META_COLS: &str = "q.id,q.command_id,q.session_id,q.revision::text AS revision,
     q.state,q.answer_request,left(q.orchestration_note,161) AS orchestration_note,q.external_id,q.kind,
     (SELECT left(factory_native_text(header),161) FROM question_legacy_items WHERE question_id=q.id AND question_position=0) AS first_header,
@@ -233,10 +173,7 @@ pub struct DesktopRead {
 }
 
 impl Store {
-    #[cfg(test)]
-    fn desktop_view(&self, query: &ViewQuery) -> Result<DesktopRead> {
-        self.desktop_view_with_online(query, &[])
-    }
+    
 
     pub fn desktop_view_with_online(&self, query: &ViewQuery, _online: &[String]) -> Result<DesktopRead> {
         let mut timing = DbTiming::new("desktop_view");
@@ -763,6 +700,9 @@ impl Store {
     }
 }
 
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/desktop_reads/support/impl_Store.rs"));
+
 pub(super) fn aggregate_observations(db: &Connection, online: &[String],
     changed:&BTreeSet<ProjectId>,previous:Option<&super::desktop_observations::Aggregates>)
     -> Result<super::desktop_observations::Aggregates> {
@@ -962,79 +902,17 @@ impl DirectTurn {
     }
 }
 
-#[test]
-fn stateless_chat_count_includes_executor_finalization_until_the_command_settles() {
-    // Native terminal observations arrive before command_result. They do not
-    // erase the Chat while the executor saves/delivers its result.
-    for phase in ["running", "succeeded", "failed", "interrupted", "finalizing"] {
-        let mut turn = DirectTurn { state:Some("accepted".into()), phase:Some(phase.into()),
-            online:true, ..Default::default() };
-        assert_eq!(turn.attention(), DirectsAttention::Working, "{phase}");
-        turn.state = Some("succeeded".into());
-        assert_eq!(turn.attention(), DirectsAttention::Idle, "{phase}");
-        turn.state = Some("failed".into());
-        assert_eq!(turn.attention(), DirectsAttention::Idle, "{phase}");
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/desktop_reads/support/stateless_chat_count_includes_executor_finalization_until_the_command_settles.rs"));
 
-#[test]
-fn stateless_directs_navigation_attention() {
-    use DirectsAttention::*;
-    let running = DirectTurn { state: Some("accepted".into()), phase: Some("running".into()), online: true, ..Default::default() };
-    let question = DirectTurn { needs_input: true, ..Default::default() };
-    let empty = DirectTurn { no_turn: true, ..Default::default() };
-    let finished = DirectTurn { state: Some("succeeded".into()), ..Default::default() };
-    assert_eq!(DirectsAttention::summarize([]), Idle);
-    assert_eq!(DirectsAttention::summarize([running.attention()]), Working);
-    assert_eq!(empty.attention(), Idle);
-    assert_eq!(finished.attention(), Idle);
-    for turn in [question, DirectTurn { phase: Some("waiting_input".into()), ..running }] {
-        assert_eq!(DirectsAttention::summarize([Working, turn.attention()]), WorkingNeedsInput);
-    }
-    assert_eq!(DirectTurn { phase: Some("waiting_input".into()), ..Default::default() }.attention(), Idle);
-    assert_eq!(DirectsAttention::summarize([Working, Idle]), Working);
-    assert_eq!(DirectTurn { state: Some("accepted".into()), ..Default::default() }.attention(), Idle);
-    assert_eq!(DirectTurn { no_turn: true, blocked: true, ..Default::default() }.attention(), Idle);
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/desktop_reads/support/stateless_directs_navigation_attention.rs"));
 
-#[test]
-fn stateless_chat_attention_transitions_and_open_approvals() {
-    use DirectsAttention::*;
-    let mut turn = DirectTurn { state: Some("accepted".into()), phase: Some("running".into()),
-        online: true, ..Default::default() };
-    assert_eq!(turn.attention(), Working); // Also covers automatic protocol repair.
-    turn.phase = Some("waiting_input".into());
-    assert_eq!(turn.attention(), NeedsInput); // Explicit signal, no question tool needed.
-    turn.phase = Some("running".into());
-    assert_eq!(turn.attention(), Working);
-    turn.state = Some("succeeded".into());
-    turn.phase = Some("succeeded".into());
-    assert_eq!(turn.attention(), Idle);
-    turn.needs_input = true;
-    assert_eq!(turn.attention(), NeedsInput); // An open structured approval wins.
-    turn.phase = Some("finalizing".into());
-    assert_eq!(turn.attention(), NeedsInput); // Archiving cannot dismiss a decision.
-    turn.needs_input = false;
-    assert_eq!(turn.attention(), Idle);
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/desktop_reads/support/stateless_chat_attention_transitions_and_open_approvals.rs"));
 
-#[test]
-fn stateless_working_directs_are_selected_individually_even_when_others_need_input() {
-    let running = DirectTurn { state: Some("accepted".into()), phase: Some("running".into()), online: true, ..Default::default() };
-    let make = |turn: DirectTurn| (DirectAssignment {
-        id: CommandId::new(), root: None, reference: None, title: None,
-    }, turn.attention());
-    let turns = [
-        make(running),
-        make(DirectTurn { state: Some("pending".into()), preparing: true, online: true, ..Default::default() }),
-        make(DirectTurn { state: Some("succeeded".into()), ..Default::default() }),
-        make(DirectTurn { phase: Some("waiting_input".into()), needs_input: true, ..Default::default() }),
-        make(DirectTurn { state: Some("accepted".into()), blocked: true, online: true, ..Default::default() }),
-        make(DirectTurn { state: Some("accepted".into()), online: false, ..Default::default() }),
-    ];
-    assert_eq!(working_directs(&turns).map(|d| d.id).collect::<Vec<_>>(), [turns[0].0.id, turns[1].0.id]);
-    assert_eq!(DirectsAttention::summarize(turns.iter().map(|(_, attention)| *attention)), DirectsAttention::WorkingNeedsInput);
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/desktop_reads/support/stateless_working_directs_are_selected_individually_even_when_others_need_input.rs"));
 
 const OVERVIEW_ACCEPTANCE_RANK: i32 = 2;
 const OVERVIEW_WAITING_RANK: i32 = 3;
@@ -1097,75 +975,20 @@ fn overview_wait_deadline_sql() -> String {
         .collect::<Vec<_>>().join(" ")
 }
 
-#[test]
-fn stateless_overview_menu_deadlines_follow_the_shared_contract() {
-    let sql = overview_wait_deadline_sql();
-    for state in TicketState::ALL {
-        let included = state.visible_overview_column().is_some() && state.wait_yellow_after_ms().is_some();
-        assert_eq!(sql.contains(&format!("WHEN '{}' THEN", state.code())), included, "{state:?}");
-        if included {
-            assert!(sql.contains(&format!("WHEN '{}' THEN t.state_changed_ms + {}",
-                state.code(), state.wait_yellow_after_ms().unwrap())));
-        }
-    }
-    assert!(!sql.contains("updated_ms"));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/desktop_reads/support/stateless_overview_menu_deadlines_follow_the_shared_contract.rs"));
 
-#[test]
-fn stateless_background_project_picker_aggregates_visible_states_once() {
-    let sql=project_picker_sql();
-    assert!(sql.contains("selected_projects AS MATERIALIZED"));
-    assert!(!sql.contains("$1"),"The background catalogue is independent of request selections");
-    assert!(sql.contains("FROM selected_projects selected JOIN tickets t ON t.project_id=selected.id"));
-    assert_eq!(sql.matches("JOIN tickets").count(),1);
-    assert!(sql.contains("LEFT JOIN attention"));
-    assert!(sql.contains("deleted_intents"));
-    assert!(!sql.contains("SELECT *"));
-    let visible=overview_visible_states_sql();
-    for state in TicketState::ALL {
-        assert_eq!(visible.split(',').any(|value|value==format!("'{}'",state.code())),
-            state.visible_overview_column().is_some(),"{state:?}");
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/desktop_reads/support/stateless_background_project_picker_aggregates_visible_states_once.rs"));
 
-#[test]
-fn stateless_navigation_and_page_reuse_the_same_intent_counts() {
-    let source=include_str!("desktop_reads.rs").split("fn intent_counts(").next().unwrap();
-    assert!(source.contains("let counts=intent_counts(db,project)?"));
-    assert!(source.contains("navigation_counts(db,&counts,"));
-    assert!(source.contains("value.aggregates.counts.get(&project)"));
-    assert_eq!(source.matches("value.project_id==project").count(),2,
-        "Reuse counts only for their own project on both list and context paths");
-    let navigation=include_str!("desktop_reads.rs").split("fn navigation_counts(").nth(1).unwrap()
-        .split("pub(super) fn working_directs").next().unwrap();
-    assert!(!navigation.contains("BUCKET_SQL"));
-    assert!(navigation.contains("intents:counts.active,drafts:counts.draft"));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/desktop_reads/support/stateless_navigation_and_page_reuse_the_same_intent_counts.rs"));
 
-#[test]
-fn stateless_intent_counts_join_canonical_archive_membership_once() {
-    assert_eq!(INTENT_COUNTS_SQL.matches("JOIN archived_intents").count(),1);
-    assert!(!INTENT_COUNTS_SQL.contains("EXISTS(SELECT 1 FROM archived_intents"));
-    assert!(INTENT_COUNTS_SQL.contains("a.id IS NULL AND t.status<>'draft'"));
-    assert!(INTENT_COUNTS_SQL.contains("a.id IS NULL AND t.status='draft'"));
-    assert!(INTENT_COUNTS_SQL.contains("a.id IS NOT NULL"));
-    assert!(INTENT_COUNTS_SQL.contains("hashtextextended(t.id,t.revision)"));
-    assert!(INTENT_COUNTS_SQL.contains("JOIN active_projects"));
-    assert!(INTENT_COUNTS_SQL.contains("deleted_intents"));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/desktop_reads/support/stateless_intent_counts_join_canonical_archive_membership_once.rs"));
 
-#[test]
-fn stateless_shared_metadata_is_bounded_and_unknown_events_invalidate() {
-    assert!(SHARED_VALIDATION_SQL.contains("LIMIT 257"));
-    assert!(SHARED_VALIDATION_SQL.contains("count(*)>256"));
-    assert!(SHARED_VALIDATION_SQL.contains("kind<>ALL"));
-    for kind in ["ticket.updated","ticket.created","task.deleted","project.sync","project.updated",
-        "device.enrolled","device.created","desktop.aggregates","future.event"] {
-        assert!(!SHARED_STABLE_EVENTS.contains(&kind),"{kind} must invalidate shared metadata");
-    }
-    let route=include_str!("../lib.rs");
-    assert!(route.contains("if query.shared_boot!=Some(app.boot_id) {query.shared_since=None;}"));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/desktop_reads/support/stateless_shared_metadata_is_bounded_and_unknown_events_invalidate.rs"));
 
 fn intent_page(mut rows: Vec<IntentRow>,limit: usize,reverse: bool) -> IntentPage {
     // The outer metadata SELECT is always newest-first. With an ascending
@@ -1399,322 +1222,5 @@ fn integration_log_preview(bytes: &[u8]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn stateless_validation_log_preview_does_not_split_unicode() {
-        let text = "a".repeat(4095) + "ö remaining output";
-        assert_eq!(super::integration_log_preview(&text.as_bytes()[..4096]), "a".repeat(4095));
-        assert_eq!(super::integration_log_preview(text.as_bytes()), text);
-    }
-
-    #[test]
-    fn stateless_overview_pill_ranks_put_work_and_waiting_before_acceptance_but_after_questions() {
-        let sql=super::overview_pill_rank_sql();
-        for &state in factory_core::TicketState::ALL {
-            let prefix=format!("WHEN '{}' THEN ",state.code());
-            assert_eq!(sql.contains(&prefix),state.visible_overview_column().is_some(),"{}",state.code());
-        }
-        for (code,rank) in [("ready",1),("waiting_runner",3),("in_progress",4),
-            ("waiting_acceptance",2),("target_main_confirmed",2),("merger_exhausted",5),
-            ("recovery_queued",3),("integration_queued",3),("handoff_blocked",6)] {
-            assert!(sql.contains(&format!("WHEN '{code}' THEN {rank}")));
-        }
-        assert_eq!(overview_attention_from_rank(Some(2)), (Some(OverviewAttention::Questions), true));
-        assert_eq!(overview_attention_from_rank(Some(3)), (Some(OverviewAttention::Waiting), false));
-        assert_eq!(overview_attention_from_rank(Some(4)), (Some(OverviewAttention::Working), false));
-        assert_eq!(overview_attention_from_rank(Some(5)), (Some(OverviewAttention::Questions), false));
-    }
-
-    use super::*;
-
-    #[test]
-    fn project_activity_totals_follow_project_role_and_search_not_pagination() {
-        let store=Store::open_test(std::path::Path::new(":memory:")).unwrap();
-        let project=|name: &str|store.create_project(CreateProject {request_id:RequestId::new(),
-            name:name.into(),key:None,logo:None,repository:"factory:managed".into(),
-            base_branch:"main".into(),runner_mapping:None}).unwrap().id;
-        let selected=project("Selected activity");
-        let other=project("Foreign activity");
-        let mut db=store.0.get().unwrap();
-        let tx=db.transaction().unwrap();
-        let runner=RunnerId::new();
-        let add_stream=|project: ProjectId| {
-            let stream=StreamId::new();
-            tx.execute("INSERT INTO streams(id,project_id,revision,goal,runner_id,ownership_epoch,branch,status,created_ms)
-                VALUES($1,$2,1,'Activity',$3,1,'factory/activity','completed',1)",
-                params![stream.to_string(),project.to_string(),runner.to_string()]).unwrap();
-            stream
-        };
-        let stream=add_stream(selected);
-        let foreign=add_stream(other);
-        let add=|stream: StreamId, role: &str, state: &str, time: u64, root: Option<CommandId>, title: &str| {
-            let id=CommandId::new();
-            let command: RunnerCommand=serde_json::from_value(serde_json::json!({
-                "id":id,"stream_id":stream,"runner_id":runner,"ownership_epoch":1,
-                "kind":"run_agent","state":state,"created_unix_ms":time,"result":null,
-                "agent_spec":{"role":role,"read_only":true,"prompt":"",
-                    "continuation":root.map(|id|serde_json::json!({"root_command_id":id,"previous_command_id":id})),
-                    "profile":{"toolchain":"","start_command":"","test_command":"","provider_id":"p","model_id":"m"}}
-            })).unwrap();
-            super::super::command_storage::insert(&tx,&command).unwrap();
-            tx.execute("INSERT INTO excerpts(command_id,session_title,activity,session_id,revision,captured_ms,older_omitted)
-                VALUES($1,$2,'idle',$3,1,1,false)",params![id.to_string(),title,command.session_id()]).unwrap();
-            id
-        };
-        let root=add(stream,"supervisor","succeeded",1,None,"Matching old turn");
-        add(stream,"supervisor","pending",2,Some(root),"Matching continuation");
-        add(add_stream(selected),"orchestrator-memory","pending",3,None,"Other title");
-        add(add_stream(selected),"supervisor","failed",4,None,"Matching history");
-        add(add_stream(selected),"reviewer","pending",5,None,"Matching reviewer");
-        add(foreign,"supervisor","pending",6,None,"Matching foreign project");
-        tx.commit().unwrap();
-        drop(db);
-
-        let query=ViewQuery {view:"sessions".into(),project:Some(selected),role:"activity".into(),
-            page_size:Some(1),..Default::default()};
-        let first=store.desktop_view(&query).unwrap();
-        assert_eq!(first.snapshot.commands.len(),1);
-        assert_eq!(first.activity_counts,Some(ActivityCounts {active:2,archive:1}));
-        let cursor=first.next.unwrap();
-        let older=store.desktop_view(&ViewQuery {before_key:Some(cursor.sort_key),before_id:Some(cursor.id),
-            ..query.clone()}).unwrap();
-        assert_eq!(older.activity_counts,first.activity_counts);
-        let archive=store.desktop_view(&ViewQuery {closed:true,..query.clone()}).unwrap();
-        assert_eq!(archive.snapshot.commands.len(),1);
-        assert_eq!(archive.activity_counts,first.activity_counts);
-        let filtered=store.desktop_view(&ViewQuery {role:"supervisor".into(),q:"MATCHING".into(),
-            ..query.clone()}).unwrap();
-        assert_eq!(filtered.activity_counts,Some(ActivityCounts {active:1,archive:1}));
-        let empty=store.desktop_view(&ViewQuery {q:"no match".into(),..query}).unwrap();
-        assert!(empty.snapshot.commands.is_empty());
-        assert_eq!(empty.activity_counts,Some(ActivityCounts::default()));
-    }
-
-    #[test]
-    #[ignore = "Requires explicit permission to start a test database"]
-    fn direct_totals_cover_both_buckets_before_pagination() {
-        let store=Store::open_test(std::path::Path::new(":memory:")).unwrap();
-        let project=|name: &str|store.create_project(CreateProject {request_id:RequestId::new(),
-            name:name.into(),key:None,logo:None,repository:"factory:managed".into(),
-            base_branch:"main".into(),runner_mapping:None}).unwrap().id;
-        let selected=project("Selected Directs");
-        let other=project("Other Directs");
-        {
-            let db=store.0.get().unwrap();
-            for (project,state,time,release,deleted,reference) in [
-                (selected,"open",1,false,false,"DEMO-D1"),
-                (selected,"archiving",2,false,false,"DEMO-D2"),
-                (selected,"archived",3,false,false,"DEMO-D3"),
-                (selected,"archived",4,true,false,"DEMO-D4"),
-                (selected,"open",5,false,true,"DEMO-D5"),
-                (other,"archived",6,false,false,"OTHER-D1"),
-            ] {
-                db.execute("INSERT INTO directs(id,project_id,state,created_ms,release_agent,deleted,reference,preparation_failed)
-                    VALUES($1,$2,$3,$4,$5,$6,$7,false)",
-                    params![CommandId::new().to_string(),project.to_string(),state,time,release,deleted,reference]).unwrap();
-            }
-        }
-        let query=ViewQuery {view:"sessions".into(),project:Some(selected),role:"directs".into(),
-            page_size:Some(1),..Default::default()};
-        let first=store.desktop_view(&query).unwrap();
-        assert_eq!(first.direct_counts,Some(ActivityCounts {active:2,archive:1}));
-        assert!(first.activity_counts.is_none());
-        assert_eq!(first.snapshot.directs[0].reference.as_deref(),Some("DEMO-D2"));
-        let cursor=first.next.unwrap();
-        let older=store.desktop_view(&ViewQuery {before_key:Some(cursor.sort_key),before_id:Some(cursor.id),
-            ..query.clone()}).unwrap();
-        assert_eq!(older.direct_counts,first.direct_counts);
-        assert_eq!(older.snapshot.directs[0].reference.as_deref(),Some("DEMO-D1"));
-        let archive=store.desktop_view(&ViewQuery {closed:true,..query.clone()}).unwrap();
-        assert_eq!(archive.direct_counts,first.direct_counts);
-        assert_eq!(archive.snapshot.directs[0].reference.as_deref(),Some("DEMO-D3"));
-        let filtered=store.desktop_view(&ViewQuery {q:"demo-d3".into(),..query}).unwrap();
-        assert!(filtered.snapshot.directs.is_empty());
-        assert_eq!(filtered.direct_counts,Some(ActivityCounts {active:0,archive:1}));
-    }
-
-    #[test]
-    #[ignore = "Requires explicit permission to start a test database"]
-    fn overview_and_active_list_keep_old_results_until_durable_acceptance() {
-        let directory=tempfile::tempdir().unwrap();
-        let store=Store::open_test(&directory.path().join("overview.db")).unwrap();
-        let project=store.create_project(CreateProject {request_id:RequestId::new(),
-            name:"Completed flow".into(),key:None,logo:None,repository:"factory:managed".into(),
-            base_branch:"main".into(),runner_mapping:None}).unwrap();
-        let create=|title:&str|store.create_ticket(CreateTicket {request_id:RequestId::new(),
-            project_id:project.id,title:title.into(),description:String::new(),
-            acceptance_criteria:String::new(),priority:1}).unwrap();
-        let active=create("Active");
-        let historical=create("Historical completion");
-        let waiting=create("Waiting for acceptance");
-        let db=store.0.get().unwrap();
-        for (ticket,time) in [(&active,1),(&historical,2),(&waiting,3)] {
-            db.execute("UPDATE tickets SET created_ms=$1 WHERE id=$2",
-                params![time,ticket.id.to_string()]).unwrap();
-        }
-        db.execute("UPDATE tickets SET status='done' WHERE id=$1",[historical.id.to_string()]).unwrap();
-        db.execute("UPDATE tickets SET status='waiting_acceptance',state_changed_ms=1 WHERE id=$1",
-            [waiting.id.to_string()]).unwrap();
-        db.execute("UPDATE projects SET paused=true WHERE id=$1",[project.id.to_string()]).unwrap();
-        drop(db);
-        let query=ViewQuery {view:"overview".into(),project:Some(project.id),
-            page_size:Some(1),..Default::default()};
-        let first=store.desktop_view(&query).unwrap();
-        assert_eq!(first.rows.len(),1);
-        assert_eq!(first.rows[0].id,waiting.id);
-        assert_eq!(first.rows[0].status,TicketState::WaitingAcceptance);
-        assert_eq!(first.rows[0].state_changed_unix_ms,1);
-        assert_eq!(first.overview_counts,Some(OverviewCounts {
-            orchestrator:1,acceptance:1,..Default::default()
-        }));
-        let cursor=first.next.unwrap();
-        let next=store.desktop_view(&ViewQuery {before_key:Some(cursor.sort_key),before_id:Some(cursor.id),
-            ..query.clone()}).unwrap();
-        assert_eq!(next.rows.len(),1);
-        assert_eq!(next.rows[0].id,active.id);
-        assert_eq!(next.overview_counts,first.overview_counts);
-        assert!(next.next.is_none());
-        let tasks=store.desktop_view(&ViewQuery {view:"tasks".into(),..query.clone()}).unwrap();
-        assert_eq!(tasks.rows[0].id,waiting.id);
-        let before=store.desktop_snapshot_with_intent_archive().unwrap();
-        assert!(before.tickets.iter().any(|t|t.id==waiting.id));
-        assert!(!before.tickets.iter().any(|t|t.id==historical.id));
-        let action=RunIntentAction {request_id:RequestId::new(),expected_revision:waiting.revision,action:IntentAction::Accept};
-        assert!(store.run_intent_action(active.id, RunIntentAction {request_id:RequestId::new(),..action.clone()},None).is_err());
-        let accepted=store.run_intent_action(waiting.id,action.clone(),None).unwrap();
-        assert_eq!(accepted.status,TicketState::Accepted);
-        assert_eq!(store.run_intent_action(waiting.id,action.clone(),None).unwrap().revision,accepted.revision);
-        assert!(store.run_intent_action(waiting.id,RunIntentAction {request_id:RequestId::new(),..action},None).is_err());
-        let after=store.desktop_view(&query).unwrap();
-        assert_eq!(after.rows[0].id,active.id);
-        assert_eq!(after.overview_counts.unwrap().acceptance,0);
-        let archived=store.intent_list(project.id,IntentQuery {bucket:Bucket::Archive,..Default::default()}).unwrap();
-        assert_eq!(archived.rows[0].id,waiting.id);
-        assert_eq!(archived.rows[0].status,TicketState::Accepted);
-        assert!(!store.desktop_snapshot_with_intent_archive().unwrap().tickets.iter().any(|t|t.id==waiting.id));
-        assert_eq!(store.intent_context(waiting.id,None).unwrap().intent.status,TicketState::Accepted);
-    }
-
-    // Compile-only unless database tests are explicitly authorized.
-    #[test]
-    fn navigation_totals_are_project_scoped_and_independent_of_pages_filters_and_search() {
-        let store=Store::open_test(std::path::Path::new(":memory:")).unwrap();
-        let project=|name: &str|store.create_project(CreateProject {
-            request_id:RequestId::new(),name:name.into(),repository:"factory:managed".into(),
-            base_branch:"main".into(),key:None,logo:None,runner_mapping:None,
-        }).unwrap();
-        let selected=project("Selected navigation project");
-        let other=project("Other navigation project");
-        for id in [selected.id,other.id] {
-            for index in 0..31 {
-                store.create_ticket(CreateTicket {
-                    request_id:RequestId::new(),project_id:id,title:format!("Intent {index}"),
-                    description:String::new(),acceptance_criteria:String::new(),priority:1,
-                }).unwrap();
-            }
-        }
-        store.submit_task(SubmitTask {
-            runner_selection: None,
-            include_project_knowledge: Some(false),
-            grill_me: None,
-            edit_token:None,draft:true,files:vec![],task:SaveTask {
-                request_id:RequestId::new(),id:None,expected_revision:Revision(0),project_id:selected.id,
-                requested_session:None,prompt:"Unsent draft".into(),images:vec![],
-            },
-        }).unwrap();
-        let expected=NavigationCounts {project_id:selected.id,intents:31,drafts:1,working_agents:Some(0),directs_attention:Some(DirectsAttention::Idle),
-            overview_attention:Some(OverviewAttention::Waiting),directs_open:Some(0),..Default::default()};
-        for (view,filter,search,bucket) in [
-            ("overview",None,"",Bucket::Active),
-            ("tasks",Some(selected.id),"",Bucket::Draft),
-            ("tasks",Some(selected.id),"unmatched search",Bucket::Active),
-            ("metadata",Some(other.id),"",Bucket::Active),
-            ("sessions",Some(selected.id),"",Bucket::Active),
-        ] {
-            let result=store.desktop_view(&ViewQuery {
-                navigation_project:Some(selected.id),view:view.into(),project:filter,
-                q:search.into(),bucket,page_size:Some(2),..Default::default()
-            }).unwrap();
-            assert_eq!(result.navigation,Some(expected.clone()),"{view}/{search}");
-            assert!(result.rows.len()<=2);
-            if view=="overview" {
-                assert!(result.next.is_some());
-                assert_eq!(result.overview_counts,Some(OverviewCounts {
-                    orchestrator:62,..Default::default()
-                }));
-                let filtered=store.desktop_view(&ViewQuery {
-                    view:view.into(),project:Some(selected.id),page_size:Some(2),..Default::default()
-                }).unwrap();
-                assert_eq!(filtered.overview_counts.unwrap().orchestrator,31);
-            } else {
-                assert!(result.overview_counts.is_none());
-            }
-        }
-    }
-    #[test]
-    fn lazy_scroll_archive_returns_before_loading_execution_or_project_detail_context() {
-        let source=include_str!("desktop_reads.rs");
-        let start=source.find("// Archived list rows").unwrap();
-        let end=source[start..].find("return Ok(DesktopRead").unwrap()+start;
-        let branch=&source[start..end];
-        assert!(branch.contains("query.view==\"tasks\" && query.bucket==Bucket::Archive"));
-        for forbidden in ["list_select","list_questions","observed_token_totals","project_sync::"] {
-            assert!(!branch.contains(forbidden));
-        }
-        assert!(end<source.find("snapshot.commands=super::command_storage::list_select").unwrap());
-    }
-
-    #[test]
-    fn lazy_scroll_reverse_lookahead_keeps_the_nearest_page_and_equal_time_id_cursor() {
-        let rows=(1..=26).rev().map(|n|IntentRow {
-            id:format!("00000000-0000-0000-0000-{n:012x}").parse().unwrap(),
-            project_id:ProjectId::new(),revision:Revision(1),key:format!("TEST-{n}"),title:"Title".into(),
-            intent_title:None,has_prompt:false,preview:"Preview".into(),status:TicketState::Done,state_changed_unix_ms:1,draft:false,
-             execution_command:None,requested_session:None,requested_runner:None,routing_note:String::new(),priority:1,
-            created_unix_ms:42,updated_unix_ms:42,attachment_count:0,
-        }).collect::<Vec<_>>();
-        let newer=intent_page(rows.clone(),25,true);
-        assert_eq!(newer.rows,rows[1..]);
-        assert_eq!(newer.next.unwrap().id,rows[1].id);
-        let older=intent_page(rows.clone(),25,false);
-        assert_eq!(older.rows,rows[..25]);
-        assert_eq!(older.next.unwrap().id,rows[24].id);
-        assert!(intent_page(vec![],25,true).next.is_none());
-    }
-    #[test]
-    fn scoped_reads_bind_native_arrays_without_json_parameter_shredding() {
-        let runtime=include_str!("desktop_reads.rs").split("#[cfg(test)]").next().unwrap();
-        assert!(!runtime.contains("jsonb_array_elements_text($"));
-        assert!(!runtime.contains("serde_json::to_string("));
-        assert!(runtime.contains("sequence=ANY($1::bigint[])"));
-        assert!(runtime.contains("root_command_id=ANY($1::text[])"));
-    }
-
-    #[test]
-    fn intent_page_queries_select_typed_metadata_and_page_local_attachment_counts_only() {
-        let query=intent_rows_sql("SELECT t.id FROM tickets t WHERE t.project_id=$1
-            AND (t.created_ms,t.id)<($2::bigint,$3) ORDER BY t.created_ms DESC,t.id DESC LIMIT 26");
-        for forbidden in ["jsonb","archive_metadata","desktop_metadata","input_blobs",
-            "content_utf8","acceptance_criteria","SELECT *","OFFSET"] {
-            assert!(!query.contains(forbidden),"Intent list query must not load {forbidden}");
-        }
-        assert!(query.contains("JOIN selected page ON page.id=a.ticket_id"));
-        assert!(query.contains("GROUP BY a.ticket_id"));
-        assert!(query.contains("LIMIT 26)"));
-        assert!(query.contains("regexp_replace(COALESCE(t.prompt,t.description)"));
-        assert!(query.contains("left(text.preview,319)"));
-        assert!(query.contains("ORDER BY t.created_ms DESC,t.id DESC"));
-        assert!(!SEARCH_SQL.contains("jsonb"));
-        assert!(!SEARCH_SQL.contains("metadata"));
-    }
-    #[test]
-    fn list_cursor_requires_both_parts_and_rejects_out_of_range_values() {
-        assert!(validate_query(&IntentQuery::default()).is_ok());
-        let mut query = IntentQuery { before_time: Some(1), ..Default::default() };
-        assert!(validate_query(&query).is_err());
-        query.before_id = Some(TicketId::new());
-        assert!(validate_query(&query).is_ok());
-        query.before_time = Some(u64::MAX);
-        assert!(validate_query(&query).is_err());
-    }
-}
+#[path = "../../tests/unit/store/desktop_reads/tests.rs"]
+mod tests;

@@ -62,15 +62,8 @@ pub(super) async fn statistics_source(State(app):State<App>,Path((runner,id)):Pa
     response
 }
 
-#[tokio::test]
-async fn stateless_prepared_deletion_returns_a_distinct_import_fence() {
-    let response=db_error(StoreError::SessionPurging,RequestId::new());
-    assert_eq!(response.status(),StatusCode::CONFLICT);
-    let body=axum::body::to_bytes(response.into_body(),4096).await.unwrap();
-    let error:ApiError=serde_json::from_slice(&body).unwrap();
-    assert_eq!(error.code,ErrorCode::SessionPurging);
-    assert!(error.message.contains("stop historical imports"));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/archive_routes/support/stateless_prepared_deletion_returns_a_distinct_import_fence.rs"));
 #[derive(serde::Deserialize)]
 pub(super) struct StatisticsPaths { ownership_epoch:u64,#[serde(default)] after:String }
 pub(super) async fn statistics_paths(State(app):State<App>,Path((runner,id)):Path<(RunnerId,CommandId)>,

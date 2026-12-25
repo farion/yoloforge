@@ -27,40 +27,8 @@ fn retry_stored_form(question: &mut Question, request: RequestId) -> Result<()> 
     Ok(())
 }
 
-#[test]
-fn stateless_form_answer_retry_preserves_data_and_never_replays_permissions_or_delivered_answers() {
-    let original: Question = serde_json::from_value(serde_json::json!({
-        "id":QuestionId::new(),"command_id":CommandId::new(),"session_id":"ses_existing","revision":4,
-        "state":"unknown","answer_request":RequestId::new(),"answer":{"q0":"Bestätigte Quelldaten"},
-        "external":{"external_id":"frm_existing","kind":"form","payload":{
-            "metadata":{"tool":{"id":"call_existing","messageID":"msg_existing"}}}}
-    })).unwrap();
-    let mut retry = original.clone();
-    let request = RequestId::new();
-    retry_stored_form(&mut retry,request).unwrap();
-    assert_eq!(retry.state,QuestionState::AnswerQueued);
-    assert_eq!(retry.answer_request,Some(request));
-    assert_eq!(retry.answer,original.answer);
-    assert_eq!(retry.external,original.external);
-    assert_eq!(retry.command_id,original.command_id);
-    for state in [QuestionState::Pending,QuestionState::Answered,QuestionState::AnswerQueued] {
-        let mut wrong = original.clone();
-        wrong.state=state;
-        assert!(retry_stored_form(&mut wrong,request).is_err());
-    }
-    let mut permission = original.clone();
-    permission.external.kind=QuestionKind::Permission;
-    assert!(retry_stored_form(&mut permission,request).is_err());
-    let mut missing = original.clone();
-    missing.answer=None;
-    assert!(retry_stored_form(&mut missing,request).is_err());
-    missing=original.clone();
-    missing.answer_request=None;
-    assert!(retry_stored_form(&mut missing,request).is_err());
-    missing=original;
-    missing.external.payload=serde_json::json!({});
-    assert!(retry_stored_form(&mut missing,request).is_err());
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/questions/support/stateless_form_answer_retry_preserves_data_and_never_replays_permissions_or_delivered_answers.rs"));
 
 // Terminal maintenance only reconciles already persisted handoff decisions.
 // It must neither re-import an old snapshot nor create or grant new requests.
@@ -73,68 +41,8 @@ fn terminal_handoff_replies(state: CommandState, questions: Vec<Question>) -> Op
 }
 
 #[cfg(test)]
-mod encoding_tests {
-    use super::*;
-    use axum::{body::Body, extract::FromRequest, http::Request, Json};
-    use serde_json::{json, Value};
-
-    #[test]
-    fn stateless_terminal_maintenance_reads_only_saved_handoff_replies() {
-        let fixture: Value = serde_json::from_str(include_str!(
-            "../../../../shared/question-answer-utf8.json")).unwrap();
-        let form: Question = serde_json::from_value(fixture["question"].clone()).unwrap();
-        let mut handoff = form.clone();
-        handoff.external.kind = QuestionKind::Permission;
-        handoff.external.payload = json!({"action":FACTORY_HANDOFF_ACTION});
-        handoff.state = QuestionState::AnswerQueued;
-        handoff.answer = Some(json!({"decision":"once"}));
-        for state in [CommandState::Succeeded, CommandState::Failed] {
-            for delivery in [QuestionState::AnswerQueued, QuestionState::Unknown] {
-                handoff.state = delivery;
-                let result = terminal_handoff_replies(state, vec![form.clone(), handoff.clone()]).unwrap();
-                assert_eq!(result.len(), 1);
-                assert_eq!(result[0].question, handoff);
-                assert!(result[0].answer_images.is_empty());
-            }
-            for settled in [QuestionState::Pending, QuestionState::Answered, QuestionState::Rejected] {
-                handoff.state = settled;
-                assert!(terminal_handoff_replies(state, vec![handoff.clone()]).unwrap().is_empty());
-            }
-            handoff.state = QuestionState::AnswerQueued;
-            let mut unsaved = handoff.clone();
-            unsaved.answer_request = None;
-            assert!(terminal_handoff_replies(state, vec![unsaved]).unwrap().is_empty());
-        }
-        for state in [CommandState::Pending, CommandState::Accepted] {
-            assert!(terminal_handoff_replies(state, vec![handoff.clone()]).is_none());
-        }
-    }
-
-    #[tokio::test]
-    async fn stateless_yolo720_http_value_reaches_queued_storage_without_recoding() {
-        let fixture:Value=serde_json::from_str(include_str!(
-            "../../../../shared/question-answer-utf8.json")).unwrap();
-        let original:Question=serde_json::from_value(fixture["question"].clone()).unwrap();
-        let option=original.external.payload["fields"][0]["options"][0]["value"].clone();
-        for answer in [json!({"q0":option}),original.answer.clone().unwrap()] {
-            let body=json!({"request_id":original.answer_request.unwrap(),"answer":answer});
-            let request=Request::builder().header("content-type","application/json")
-                .body(Body::from(serde_json::to_vec(&body).unwrap())).unwrap();
-            let Json(received)=Json::<AnswerQuestionWithImages>::from_request(request,&()).await.unwrap();
-            let native=AnswerQuestion {request_id:received.request_id,
-                legacy_revision:received.legacy_revision,answer:received.answer};
-            let mut question=original.clone();
-            // Same mutation called by queue_answer immediately before save.
-            record_queued_answer(&mut question,&native);
-            assert_eq!(question.answer_request,original.answer_request);
-            assert_eq!(question.state,QuestionState::AnswerQueued);
-            assert_eq!(question.external,original.external);
-            let stored=super::super::question_answers::parse(question.answer.as_ref()).unwrap().unwrap();
-            assert_eq!(serde_json::to_value(stored).unwrap(),answer);
-        }
-        assert_eq!(original.answer.unwrap()["q0"],"Standardlizenz bestÃ¤tigen");
-    }
-}
+#[path = "../../tests/unit/store/questions/encoding_tests.rs"]
+mod encoding_tests;
 
 pub(super) fn request_clarification(
     tx: &Transaction<'_>, ticket: &Ticket, controller: &RunnerCommand, stage: &str, text: &str,

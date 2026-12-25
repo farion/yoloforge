@@ -2,7 +2,7 @@ use sha2::{Digest, Sha256};
 use std::{env, fs, path::PathBuf, time::Duration};
 #[path = "../windows-icon.rs"]
 mod windows_icon;
-#[path = "postgres/bundle_target.rs"]
+#[path = "tests/unit/bundle_target.rs"]
 mod bundle_target;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

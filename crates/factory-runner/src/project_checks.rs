@@ -4,26 +4,8 @@ use factory_protocol::{client::FactoryClient,project_checks as wire};
 use std::{path::Path,process::Stdio,sync::{Arc,atomic::{AtomicU64,Ordering}},time::Duration};
 use tokio::{io::{AsyncRead,AsyncReadExt},process::Command,sync::mpsc};
 
-#[tokio::test]
-async fn engineer_history_uses_the_runner_scoped_route_and_registration() {
-    use axum::{http::{HeaderMap,StatusCode},routing::get,Json,Router};
-    let runner=RunnerId::new();let command=CommandId::new();let registration=RegistrationId::new();
-    let expected=registration.to_string();
-    let app=Router::new().route(&format!("/v1/runners/{runner}/commands/{command}/validations"),
-        get(move |headers:HeaderMap| {
-            let expected=expected.clone();
-            async move {
-                assert_eq!(headers.get(factory_protocol::RUNNER_HEADER).unwrap(),expected.as_str());
-                assert!(headers.get("authorization").is_some());
-                Json(serde_json::json!([]))
-            }
-        })).fallback(||async {StatusCode::FORBIDDEN});
-    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let client=FactoryClient::new(&format!("http://{}",listener.local_addr().unwrap()),&"t".repeat(32)).unwrap();
-    let server=tokio::spawn(async move {axum::serve(listener,app).await.unwrap()});
-    assert!(client.runner_project_check_runs(runner,registration,command).await.unwrap().is_empty());
-    server.abort();
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/project_checks/support/engineer_history_uses_the_runner_scoped_route_and_registration.rs"));
 
 pub(crate) fn cache(root:&Path,project:ProjectId) -> Result<std::path::PathBuf> {
     let base=root.join("project-automation");
@@ -237,56 +219,5 @@ fn prepare(root:&Path,repository:&Path,oid:&str) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[tokio::test]
-    async fn validation_bash_uses_relative_script_and_preserves_failures() {
-        let directory=tempfile::tempdir().unwrap();
-        let root=directory.path().join("checkout with spaces");
-        std::fs::create_dir_all(root.join(".factory")).unwrap();
-        for code in [0,7] {
-            std::fs::write(root.join(wire::SCRIPT),
-                format!("printf 'validation fixture\\n'\nprintf 'diagnostic\\n' >&2\nexit {code}\n")).unwrap();
-            let mut command=validation_command(&root);
-            assert_eq!(command.as_std().get_args().collect::<Vec<_>>(),
-                vec![std::ffi::OsStr::new("--"),std::ffi::OsStr::new(wire::SCRIPT)]);
-            assert_eq!(command.as_std().get_current_dir(),Some(root.as_path()));
-            let output=command.output().await.unwrap();
-            assert_eq!(output.status.code(),Some(code), "Bash stderr: {}",
-                String::from_utf8_lossy(&output.stderr));
-            assert!(String::from_utf8_lossy(&output.stdout).contains("validation fixture"));
-            assert!(String::from_utf8_lossy(&output.stderr).contains("diagnostic"));
-        }
-    }
-
-    #[test]
-    fn lease_and_reporting_failures_request_an_automatic_retry_not_code_repair() {
-        let error=anyhow::Error::new(ValidationInterrupted("Factory unavailable".into()))
-            .context("Cannot publish validation output");
-        let update=execution_error(42,&error);
-        assert_eq!(update.offset,42);
-        assert_eq!(update.state(),Ok("interrupted"));
-        assert_eq!(update.exit_code,None);
-        assert!(!update.script_error);
-        assert!(update.log.contains("Factory unavailable"));
-        let setup=execution_error(0,&anyhow::anyhow!("Missing ordinary tracked .factory/validate.sh"));
-        assert_eq!(setup.state(),Ok("script_error"));
-        assert_eq!(setup.exit_code,Some(2));
-    }
-    #[test]
-    fn validation_workspace_is_an_exact_isolated_commit_and_preserves_checkout_edits() {
-        let directory=tempfile::tempdir().unwrap();
-        let repo=directory.path().join("repo");std::fs::create_dir(&repo).unwrap();
-        let git=|args:&[&str]|crate::workspace::git(&repo,args).unwrap();
-        git(&["init","--quiet"]);git(&["config","user.name","Test"]);git(&["config","user.email","test@example.com"]);
-        std::fs::write(repo.join("value"),"committed").unwrap();
-        git(&["add","."]);git(&["commit","-qm","fixture"]);
-        let oid=git(&["rev-parse","HEAD"]);
-        std::fs::write(repo.join("value"),"uncommitted").unwrap();
-        let source=directory.path().join("validation");
-        prepare(&source,&repo,&oid).unwrap();
-        assert!(!source.join(".git/hooks").exists(), "Validation must not copy Git templates");
-        assert_eq!(std::fs::read_to_string(source.join("value")).unwrap(),"committed");
-        assert_eq!(std::fs::read_to_string(repo.join("value")).unwrap(),"uncommitted");
-    }
-}
+#[path = "../tests/unit/project_checks/tests.rs"]
+mod tests;

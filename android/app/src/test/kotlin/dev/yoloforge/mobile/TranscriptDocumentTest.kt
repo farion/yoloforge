@@ -10,9 +10,10 @@ class TranscriptDocumentTest {
     fun nativeMarkupUnknownHtmlAndImagesRemainLiteralAndNeverBecomeRequests() {
         val source = "<script>alert(1)</script> ![remote](https://example.com/image.png) [unsafe](javascript:alert)"
         val document = TranscriptMarkdown.parse(source)
-        val runs = (document.blocks.single() as TranscriptDocument.Prose).lines
+        val runs = document.blocks.flatMap { (it as TranscriptDocument.Prose).lines }
         assertEquals(source, plain(runs))
         assertTrue(runs.all { it.target == null })
+        assertTrue(runs.all { it.style == TranscriptDocument.Style.PLAIN })
     }
 
     @Test

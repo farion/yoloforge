@@ -13,28 +13,8 @@ fn rename_model_access(settings: &mut FactoryModelSettings, alias: &str, name: &
     Ok(())
 }
 
-#[test]
-fn stateless_provider_rename_preserves_models_and_defaults_and_rejects_duplicate_names() {
-    let model = ModelSelection { access_id: "one".into(), model_id: "model".into() };
-    let mut settings = FactoryModelSettings {
-        revision: Revision(7), default_model: Some(model.clone()), roles: RoleModels::default(),
-        accesses: vec![
-            ModelAccess { id: "one".into(), name: "Arbeit".into(), models: vec!["model".into()], transports: Default::default() },
-            ModelAccess { id: "two".into(), name: "Privat".into(), models: vec!["other".into()], transports: Default::default() },
-        ],
-    };
-    let before = settings.clone();
-    rename_model_access(&mut settings, "one", "Arbeit").unwrap();
-    assert_eq!(settings, before);
-    rename_model_access(&mut settings, "one", "Neuer Name").unwrap();
-    let mut expected = before;
-    expected.accesses[0].name = "Neuer Name".into();
-    assert_eq!(settings, expected);
-    assert!(rename_model_access(&mut settings, "one", "pRiVaT").is_err());
-    assert!(rename_model_access(&mut settings, "missing", "Name").is_err());
-    assert!(rename_model_access(&mut settings, "one", "").is_err());
-    assert_eq!(settings, expected);
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/models/support/stateless_provider_rename_preserves_models_and_defaults_and_rejects_duplicate_names.rs"));
 
 pub(super) fn factory(db: &Connection) -> Result<Option<FactoryModelSettings>> {
     let mut settings = super::catalog_storage::load_factory_models(db)?;
@@ -69,18 +49,8 @@ fn bind_pending_claude_catalog(settings: &FactoryModelSettings, selected: Option
     selected.is_none() && eligible && settings.accesses.iter().any(|access| access.id == CLAUDE_AGENT_ACCESS)
 }
 
-#[test]
-fn stateless_claude_pending_provider_binds_only_its_first_eligible_catalog() {
-    let mut settings = FactoryModelSettings {
-        revision: Revision(0), accesses: vec![], roles: RoleModels::default(), default_model: None,
-    };
-    assert!(!bind_pending_claude_catalog(&settings, None, true));
-    settings.accesses.push(ModelAccess { id: CLAUDE_AGENT_ACCESS.into(), name: "Arbeit".into(),
-        models: vec![], transports: Default::default() });
-    assert!(!bind_pending_claude_catalog(&settings, None, false));
-    assert!(bind_pending_claude_catalog(&settings, None, true));
-    assert!(!bind_pending_claude_catalog(&settings, Some(RunnerId::new()), true));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/models/support/stateless_claude_pending_provider_binds_only_its_first_eligible_catalog.rs"));
 
 pub(super) fn fresh_after() -> u64 { super::super::unix_ms().saturating_sub(30_000) }
 
@@ -156,31 +126,8 @@ fn check_roles(catalog: &FactoryModelSettings, roles: &RoleModels, previous: Opt
     Ok(())
 }
 
-#[test]
-fn claude_agent_serves_every_role_and_the_default() {
-    let selected = ModelSelection { access_id: CLAUDE_AGENT_ACCESS.into(), model_id: "opus".into() };
-    let roles = RoleModels {
-        orchestrator: Some(selected.clone()), implementer: Some(selected.clone()),
-        reviewer: Some(selected.clone()), supervisor: Some(selected.clone()),
-        memorizer: Some(selected.clone()), merger: None,
-    };
-    let factory = FactoryModelSettings {
-        revision: Revision(0), default_model: None, roles: RoleModels::default(),
-        accesses: vec![ModelAccess { id: selected.access_id.clone(), name: "Claude Agent".into(),
-            models: vec![selected.model_id.clone()], transports: Default::default() }],
-    };
-    assert!(check_roles(&factory, &roles, None).is_ok());
-    for role in ["orchestrator", "orchestrator-question", "orchestrator-memory", "implementer", "reviewer", "supervisor", "memorizer"] {
-        assert_eq!(resolve(&factory, &roles, role), Some(selected.clone()));
-    }
-    assert!(check_roles(&factory, &RoleModels { merger: Some(selected.clone()), ..roles.clone() }, None).is_ok());
-    let default = FactoryModelSettings { default_model: Some(selected.clone()), ..factory.clone() };
-    assert_eq!(resolve(&default, &RoleModels::default(), MERGER_ROLE), Some(selected));
-    let mut changed_catalog = factory;
-    changed_catalog.accesses[0].models.clear();
-    assert!(check_roles(&changed_catalog, &roles, Some(&roles)).is_ok());
-    assert!(check_roles(&changed_catalog, &roles, None).is_err());
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/models/support/claude_agent_serves_every_role_and_the_default.rs"));
 
 pub(super) fn local_runner(db: &Connection, runner: RunnerId) -> Result<bool> {
     Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM live_automatic_runners WHERE runner_id=$1
@@ -207,16 +154,8 @@ fn check_factory_claude_agent(default: Option<&ModelSelection>, merger: Option<&
     Ok(())
 }
 
-#[test]
-fn factory_claude_agent_requires_the_local_login_flag() {
-    let claude = ModelSelection { access_id: CLAUDE_AGENT_ACCESS.into(), model_id: "haiku".into() };
-    let other = ModelSelection { access_id: "factory-x".into(), model_id: "m".into() };
-    assert!(check_factory_claude_agent(Some(&claude), None, (None, None), false).is_err());
-    assert!(check_factory_claude_agent(None, Some(&claude), (None, None), false).is_err());
-    assert!(check_factory_claude_agent(Some(&claude), Some(&claude), (Some(&claude), Some(&claude)), false).is_ok());
-    assert!(check_factory_claude_agent(Some(&other), None, (None, None), false).is_ok());
-    assert!(check_factory_claude_agent(Some(&claude), Some(&claude), (None, None), true).is_ok());
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/models/support/factory_claude_agent_requires_the_local_login_flag.rs"));
 
 pub(super) fn require_runner(db: &Connection, runner: RunnerId, provider: &str) -> Result<()> {
     // The Factory's own Merger uses its OpenCode, not a Runner's catalog.
@@ -238,13 +177,8 @@ fn claude_runner_available(access: bool, local: bool, catalog_ready: bool) -> bo
     access && local && catalog_ready
 }
 
-#[test]
-fn stateless_claude_all_configured_runners_can_execute_not_only_the_catalogue_source() {
-    assert!(claude_runner_available(true, true, true));
-    assert!(!claude_runner_available(false, true, true));
-    assert!(!claude_runner_available(true, false, true));
-    assert!(!claude_runner_available(true, true, false));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/models/support/stateless_claude_all_configured_runners_can_execute_not_only_the_catalogue_source.rs"));
 
 pub(super) fn claude_model_ready(db: &Connection, runner: RunnerId, model: &str) -> Result<bool> {
     Ok(claude_runner_ready(db, runner)? && db.query_row(
@@ -421,81 +355,8 @@ fn pin_legacy_tasks(tx: &Transaction<'_>, default: &ModelSelection) -> Result<()
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn model_removal_clears_project_roles_but_protects_open_intents() {
-        let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
-        store.enable_model_settings().unwrap();
-        let access = ModelAccess {
-            id: "factory-removal-test".into(), name: "Test".into(),
-            models: vec!["model".into()], transports: Default::default(),
-        };
-        let model = store.add_connected_model_access(access.clone(), "test-credential").unwrap().unwrap();
-        let project = store.create_project(CreateProject {
-            logo: None,
-            request_id: RequestId::new(), runner_mapping: None, key: None,
-            name: "Models".into(), repository: "factory:managed".into(), base_branch: "main".into(),
-        }).unwrap();
-        store.set_project_models(project.id, SetProjectModels {
-            request_id: RequestId::new(),
-            settings: ProjectModelSettings {
-                revision: Revision(0),
-                roles: RoleModels { implementer: Some(model), ..Default::default() },
-            },
-        }).unwrap();
-        let task = store.save_task(SaveTask {
-            request_id: RequestId::new(), id: None, expected_revision: Revision(0),
-            project_id: project.id, prompt: "Test access pin".into(),
-            requested_session: None, images: vec![],
-        }).unwrap();
-        assert!(matches!(store.remove_model_access(&access.id), Err(StoreError::Invalid(_))));
-        {
-            let db = store.0.get().unwrap();
-            db.execute("UPDATE tickets SET status='done' WHERE id=$1",
-                [task.id.to_string()]).unwrap();
-        }
-        let (settings, credential) = store.remove_model_access(&access.id).unwrap();
-        assert!(settings.accesses.is_empty() && settings.default_model.is_none());
-        assert!(store.project_models(project.id).unwrap().roles.implementer.is_none());
-        assert_eq!(credential.as_deref(), Some("test-credential"));
-        assert!(store.task_models(task.id).unwrap().unwrap().implementer.is_some());
-    }
-
-    #[test]
-    fn only_first_connected_access_sets_a_default_and_roles_inherit_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("factory.state");
-        let store = Store::open_test(&path).unwrap();
-        store.enable_model_settings().unwrap();
-        let access = |id: &str, model: &str| ModelAccess {
-            id: format!("factory-{id}"),
-            name: id.into(),
-            models: vec![model.into()],
-            transports: Default::default(),
-        };
-        let first = store
-            .add_connected_model_access(access("work", "first-model"), "credential-1")
-            .unwrap()
-            .expect("first access auto-selects a model");
-        assert_eq!(first.access_id, "factory-work");
-        assert_eq!(first.model_id, "first-model");
-        assert!(store
-            .add_connected_model_access(access("personal", "other-model"), "credential-2")
-            .unwrap()
-            .is_none());
-        drop(store);
-        let settings = Store::open_test(&path).unwrap().factory_models().unwrap();
-        assert_eq!(settings.default_model, Some(first.clone()));
-        for role in ["orchestrator", "implementer", "reviewer", "supervisor", "memorizer"] {
-            assert_eq!(
-                resolve(&settings, &RoleModels::default(), role),
-                Some(first.clone())
-            );
-        }
-    }
-}
+#[path = "../../tests/unit/store/models/tests.rs"]
+mod tests;
 
 fn save_oauth_outcome(db: &Connection, access: &str, attempt: &str, result: &serde_json::Value) -> Result<()> {
     super::catalog_storage::save_oauth_outcome(db, access, attempt, result)

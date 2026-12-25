@@ -33,10 +33,7 @@ pub(crate) struct View {
 }
 
 #[cfg(test)]
-pub(crate) fn set_test_data(app: &mut App, data: ProjectAgents) {
-    app.agents = View { project: app.settings.project, server: app.server.clone(), data: Some(data),
-        refresh: Some(Instant::now() + Duration::from_secs(60)), ..Default::default() };
-}
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/project_agents/support/set_test_data.rs"));
 
 pub(crate) struct Log {
     ticket: TicketId,
@@ -182,14 +179,8 @@ fn direct_title(direct: &DirectAssignment) -> String {
     direct.reference.as_ref().map_or_else(|| title.to_owned(), |reference| format!("{reference} · {title}"))
 }
 
-#[test]
-fn agents_dashboard_distinguishes_loading_from_a_failed_request() {
-    let mut view = View::default();
-    assert_eq!(loading_status(&view, true), crate::tr!("Wird geladen …"));
-    assert_eq!(loading_status(&view, false), crate::tr!("Offline"));
-    view.error = Some("HTTP 404".into());
-    assert_eq!(loading_status(&view, true), crate::tr!("Agenten konnten nicht geladen werden."));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/project_agents/support/agents_dashboard_distinguishes_loading_from_a_failed_request.rs"));
 
 fn show_card(ui: &mut egui::Ui, width: f32, role: Role, view: &View, online: bool) -> egui::Response {
     let (key, name, icon, description) = role;
@@ -262,228 +253,27 @@ fn show_card(ui: &mut egui::Ui, width: f32, role: Role, view: &View, online: boo
     response
 }
 
-#[test]
-fn cleanup_errors_are_deduplicated_error_toasts() {
-    let mut app = crate::tests::fixture();
-    set_test_data(&mut app, ProjectAgents::default());
-    let mut data = ProjectAgents::default();
-    data.cleanup.insert("merger".into(), factory_protocol::project_agents::CleanupStatus {
-        pending: 1, error: Some("HTTP 503: OpenCode nicht erreichbar".into()),
-    });
-    let before = app.notices.len();
-    for id in [21, 22] {
-        app.agents.pending = Some(id);
-        assert!(response(&mut app, id, &Ok(serde_json::to_value(&data).unwrap())));
-    }
-    assert_eq!(app.notices.len(), before + 1);
-    assert!(matches!(app.notices.last().unwrap().2, crate::app::ToastKind::Error));
-    assert_eq!(app.notices.last().unwrap().0, "HTTP 503: OpenCode nicht erreichbar");
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/project_agents/support/cleanup_errors_are_deduplicated_error_toasts.rs"));
 
-#[test]
-fn existing_cleanup_errors_are_visible_without_startup_or_reload_toasts() {
-    let mut app = crate::tests::fixture();
-    let mut data = ProjectAgents::default();
-    data.cleanup.insert("merger".into(), factory_protocol::project_agents::CleanupStatus {
-        pending: 1, error: Some("Session ses_old: OpenCode HTTP 503; Zugriff prüfen".into()),
-    });
-    let before = app.notices.len();
-    for restart in 0..2 {
-        app.agents.data = None;
-        for id in [31 + restart * 2, 32 + restart * 2] {
-            app.agents.pending = Some(id);
-            assert!(response(&mut app, id, &Ok(serde_json::to_value(&data).unwrap())));
-        }
-        assert_eq!(app.notices.len(), before);
-        assert_eq!(app.agents.data.as_ref().unwrap().cleanup["merger"].error,
-            data.cleanup["merger"].error);
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/project_agents/support/existing_cleanup_errors_are_visible_without_startup_or_reload_toasts.rs"));
 
-#[test]
-fn agent_card_wraps_description_and_keeps_cleanup_errors_visible() {
-    use factory_protocol::project_agents::CleanupStatus;
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/project_agents/support/agent_card_wraps_description_and_keeps_cleanup_errors_visible.rs"));
 
-    let ctx = egui::Context::default();
-    let role = ROLES[0];
-    let mut view = View { data: Some(ProjectAgents::default()), ..Default::default() };
-    let render = |view: &View, width| {
-        let mut card = egui::Rect::NOTHING;
-        let output = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                card = show_card(ui, width, role, view, true).rect;
-            });
-        });
-        let last_line = view.data.as_ref().and_then(|data| data.cleanup.get(role.0))
-            .and_then(|cleanup| cleanup.error.as_deref()).unwrap_or_else(|| (role.3)());
-        let text_bottom = output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.text() == last_line => {
-                Some(text.pos.y + text.galley.rect.bottom())
-            }
-            _ => None,
-        }).expect("last text block is visible");
-        assert!((card.bottom() - text_bottom - f32::from(design::FLOW_CARD_INSET)).abs() <= 1.0);
-        card.height()
-    };
-
-    let wide = render(&view, 420.0);
-    let narrow = render(&view, 210.0);
-    // Allow only the new pill row and the list card's 4 pt row spacing above it.
-    assert!(wide < 80.0 + design::FLOW_PILL_HEIGHT + 4.0 && narrow > wide);
-
-    view.data.as_mut().unwrap().cleanup.insert(role.0.into(), CleanupStatus {
-        pending: 2,
-        error: Some("HTTP 503".into()),
-    });
-    assert!(render(&view, 210.0) > narrow);
-}
-
-#[test]
-fn agent_card_pill_sits_below_the_title_and_icon_only_pulses_for_work() {
-    use factory_protocol::project_agents::Assignment;
-
-    let ctx = egui::Context::default();
-    let mut fonts = egui::FontDefinitions::default();
-    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
-    ctx.set_fonts(fonts);
-    let mut view = View { data: Some(ProjectAgents {
-        implementer: vec![Assignment { id: TicketId::new(), title: "Intent".into(), key: String::new(), working: true }],
-        ..Default::default()
-    }), ..Default::default() };
-    let render = |view: &View, width, time, expect_elision| {
-        let mut card = egui::Rect::NOTHING;
-        let frame = ctx.run(egui::RawInput { time: Some(time), ..Default::default() }, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                card = show_card(ui, width, ROLES[1], view, true).rect;
-            });
-        });
-        let text = |name| frame.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.text() == name => Some(text),
-            _ => None,
-        }).unwrap();
-        let icon = text(icons::PENCIL_SIMPLE);
-        let title = text("Implementer");
-        let keyboard = text(icons::KEYBOARD);
-        let pill = frame.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Rect(rect) if rect.fill == crate::design::pill_fill(BLUE) => Some(rect.rect),
-            _ => None,
-        }).unwrap();
-        let icon_center = icon.pos + icon.galley.mesh_bounds.center().to_vec2();
-        let inset = f32::from(design::FLOW_CARD_INSET);
-        assert!((pill.left() - (card.left() + inset)).abs() < 1.0);
-        assert!(pill.right() <= card.right() - inset + 1.0);
-        assert!((icon_center.y - (title.pos.y + title.galley.rect.center().y)).abs() < 1.0);
-        assert!(icon.visual_bounding_rect().right() <= title.pos.x);
-        assert!(title.pos.x + title.galley.rect.right() <= keyboard.visual_bounding_rect().left());
-        assert!(keyboard.visual_bounding_rect().right() <= card.right() - inset + 1.0);
-        assert_eq!(title.galley.rows.len(), 1);
-        assert_eq!(title.galley.elided, expect_elision, "card width: {width}");
-        if expect_elision {
-            assert_eq!(title.galley.rows[0].glyphs.last().unwrap().chr, '…');
-        }
-        assert!(pill.top() >= title.pos.y + title.galley.rect.bottom());
-        assert!(text(ROLES[1].3()).pos.y >= pill.bottom());
-        assert!(title.galley.job.sections[0].format.font_id.size > design::LIST_CARD_TITLE_SIZE);
-        assert!(!frame.shapes.iter().any(|shape| matches!(&shape.shape,
-            egui::Shape::Rect(rect) if rect.fill == design::SELECTED_FILL && rect.rect.contains(icon_center))));
-        icon.galley.job.sections[0].format.color
-    };
-
-    assert_eq!(render(&view, 390.0, 0.0, false), BLUE);
-    // On a narrow card the keyboard keeps its slot and the title is elided.
-    assert_eq!(render(&view, 148.0, 0.7, true), BLUE.gamma_multiply(0.44));
-    ctx.style_mut(|style| style.animation_time = 0.0);
-    assert_eq!(render(&view, 258.0, 0.9, false), BLUE);
-    ctx.style_mut(|style| style.animation_time = 0.1);
-    view.data.as_mut().unwrap().implementer[0].working = false;
-    let text_color = ctx.style().visuals.strong_text_color();
-    assert_eq!(render(&view, 390.0, 1.4, false), text_color);
-    assert_eq!(render(&view, 390.0, 2.1, false), text_color);
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/project_agents/support/agent_card_pill_sits_below_the_title_and_icon_only_pulses_for_work.rs"));
 
 pub(crate) fn columns(width: f32) -> usize {
     if width >= 700.0 { 3 } else if width >= 420.0 { 2 } else { 1 }
 }
 
-#[test]
-fn navigation_and_session_projects_keep_independent_reads_and_skeletons() {
-    let mut app = crate::tests::fixture();
-    let first = app.settings.project.unwrap();
-    let second = ProjectId::new();
-    let ctx = app.backend.context().clone();
-    let draw = |app: &mut App, project| {
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| refresh(app, ui, project));
-        });
-    };
-    let request = app.next_request;
-    for _ in 0..6 {
-        draw(&mut app, first);
-        draw(&mut app, second);
-    }
-    assert_eq!(app.next_request, request + 2, "one read per project, not per frame");
-    let data = serde_json::to_value(ProjectAgents::default()).unwrap();
-    assert!(response(&mut app, request, &Ok(data.clone())), "inactive response is retained");
-    assert!(response(&mut app, request + 1, &Ok(data)));
-    for _ in 0..6 {
-        for project in [first, second] {
-            draw(&mut app, project);
-            assert!(app.agents.data.is_some(), "returning to a loaded project needs no skeleton");
-            assert!(app.agents.pending.is_none());
-            assert_eq!(app.agents.project, Some(project));
-        }
-    }
-    assert_eq!(app.next_request, request + 2, "switching scopes must not restart polling");
-    draw(&mut app, first);
-    app.agents.refresh = Some(Instant::now());
-    draw(&mut app, first);
-    draw(&mut app, second);
-    assert!(response(&mut app, request + 2, &Err(Failure {
-        message: "HTTP 503".into(), uncertain: false,
-    })));
-    draw(&mut app, first);
-    assert!(app.agents.data.is_some(), "background failure preserves the loaded cards");
-    assert_eq!(app.agents.error.as_deref(), Some("HTTP 503"));
-    app.server.push_str("/other");
-    draw(&mut app, first);
-    assert!(app.agents.cached.is_empty(), "never reuse another server's project data");
-    assert!(app.agents.data.is_none());
-    assert!(!response(&mut app, request + 1, &Ok(serde_json::Value::Null)));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/project_agents/support/navigation_and_session_projects_keep_independent_reads_and_skeletons.rs"));
 
-#[test]
-fn agent_loading_is_initial_only_and_background_refresh_keeps_the_cards() {
-    let mut app = crate::tests::fixture();
-    let ctx = app.backend.context().clone();
-    let draw = |app: &mut App| {
-        ctx.run(egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 720.0))),
-            ..Default::default()
-        }, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| show(app, ui));
-        })
-    };
-    let request = app.next_request;
-    let output = draw(&mut app);
-    assert_eq!(app.next_request, request + 1);
-    assert_eq!(output.shapes.iter().filter(|s| matches!(&s.shape,
-        egui::Shape::Rect(r) if r.rect.height() == 96.0)).count(), 8);
-    draw(&mut app);
-    assert_eq!(app.next_request, request + 1, "initial read is not duplicated");
-    let data = serde_json::to_value(ProjectAgents::default()).unwrap();
-    assert!(response(&mut app, request, &Ok(data)));
-    for frame in 0..6 {
-        if frame == 3 { app.agents.refresh = Some(Instant::now()); }
-        let output = draw(&mut app);
-        assert!(output.shapes.iter().any(|s| matches!(&s.shape,
-            egui::Shape::Text(t) if t.galley.text() == "Orchestrator")));
-    }
-    assert_eq!(app.next_request, request + 2, "one background read, not one per frame");
-    response(&mut app, request + 1, &Err(Failure { message: "HTTP 503".into(), uncertain: false }));
-    let output = draw(&mut app);
-    assert!(output.shapes.iter().any(|s| matches!(&s.shape,
-        egui::Shape::Text(t) if t.galley.text() == "Orchestrator")));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/project_agents/support/agent_loading_is_initial_only_and_background_refresh_keeps_the_cards.rs"));
 
 pub(crate) fn show(app: &mut App, ui: &mut egui::Ui) {
     let Some(project) = app.settings.project else { return; };
@@ -708,9 +498,7 @@ pub(crate) fn refresh_intent_log(app: &mut App, ui: &egui::Ui, ticket: TicketId,
 }
 
 #[cfg(test)]
-pub(crate) fn integrator_log(app: &App, ticket: TicketId) -> Option<&Log> {
-    app.agents.log.as_ref().filter(|log| log.ticket == ticket && log.role == "integrator")
-}
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/project_agents/support/integrator_log.rs"));
 
 pub(crate) fn request_log(app: &mut App, ticket: TicketId, role: &str, before: Option<u64>) {
     let query = before.map(|id| format!("?before={id}")).unwrap_or_default();
@@ -758,96 +546,5 @@ fn show_log(ui: &mut egui::Ui, log: &Log, online: bool) -> Option<u64> {
     older
 }
 
-#[test]
-fn orchestrator_log_uses_collapsible_factory_rows_and_centers_only_initial_loading() {
-    use factory_protocol::{TaskHistoryEntry, TaskHistoryLevel};
-
-    for width in [360.0, 840.0] {
-        let ctx = egui::Context::default();
-        crate::app::configure_style(&ctx);
-        ctx.style_mut(|style| style.animation_time = 0.0);
-        let spinner = egui::Id::new("test-transcript-spinner");
-        let mut log = Log { ticket: TicketId::new(), role: "orchestrator", page: None, pending: None,
-            error: Some("Previous request timed out".into()), refresh: Instant::now() };
-        log.begin_request(1);
-        assert_eq!(log.pending, Some(1));
-        assert!(log.error.is_none(), "a retry must show loading instead of the previous failure");
-        let render = |log: &Log, events| {
-            let mut bounds = egui::Rect::NOTHING;
-            ctx.data_mut(|d| d.remove::<(egui::Rect, egui::Rect)>(spinner));
-            let output = ctx.run(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 420.0))),
-                events,
-                ..Default::default()
-            }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    ui.add_space(65.0); // header and phase tabs
-                    bounds = ui.available_rect_before_wrap();
-                    show_log(ui, log, true);
-                });
-            });
-            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
-                egui::Shape::Rect(rect) if rect.fill == egui::Color32::BLACK && rect.rect == bounds)));
-            (output, bounds)
-        };
-        let (_, bounds) = render(&log, vec![]);
-        let (visible, indicator) = ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(spinner)).unwrap();
-        assert_eq!(visible, bounds);
-        assert_eq!(indicator.center(), bounds.center());
-
-        let message = "Titel erzeugt: Build reparieren";
-        let details = "Titel: Build reparieren\nRunner: Büro-Runner";
-        log.page = Some(TaskHistoryPage { entries: vec![TaskHistoryEntry {
-            sequence: 1, created_unix_ms: 0, message: message.into(), level: TaskHistoryLevel::Info,
-            command_id: None, factory_order: None, log: Some(details.into()),
-        }], next_before: Some(1) });
-        // Retrying a failed refresh must keep the visible entries and clear
-        // the obsolete error, without replacing the log with a spinner.
-        log.error = Some("Refresh timed out".into());
-        log.begin_request(2);
-        assert!(log.error.is_none());
-        assert_eq!(log.page.as_ref().unwrap().entries.len(), 1);
-        let (output, bounds) = render(&log, vec![]);
-        assert!(ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(spinner)).is_none());
-        let title = message.to_owned();
-        let collapsed_title = format!("+ {title}");
-        let text = output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.text() == collapsed_title => Some(text),
-            _ => None,
-        }).expect("collapsed row shows the action without a date");
-        assert!(text.pos.x >= bounds.left() + f32::from(conversation::SURFACE_INSET.left));
-        assert!(text.galley.job.sections.iter().all(|section|
-            section.format.font_id == egui::FontId::monospace(conversation::CLI_FONT_SIZE)));
-        let block = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-factory-step-block"))).unwrap();
-        assert!(block.width() >= bounds.width() - 24.0);
-        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
-            egui::Shape::Rect(background) if background.fill == egui::Color32::from_rgb(33, 36, 42)
-                && background.rect == block)));
-        let shows_details = |output: &egui::FullOutput| output.shapes.iter().any(|shape|
-            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == details));
-        assert!(!shows_details(&output));
-        let pos = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-factory-step-header"))).unwrap().center();
-        for expected in [true, false] {
-            for pressed in [true, false] {
-                render(&log, vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton {
-                    pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
-                }]);
-            }
-            let output = render(&log, vec![]).0;
-            assert_eq!(shows_details(&output), expected);
-            let heading = format!("{} {title}", if expected { "-" } else { "+" });
-            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
-                egui::Shape::Text(text) if text.galley.text() == heading)));
-        }
-        // A log line without extra detail doesn't offer a disclosure control.
-        let header_id = egui::Id::new("test-factory-step-header");
-        for repeated_log in [None, Some(message.into())] {
-            log.page.as_mut().unwrap().entries[0].log = repeated_log;
-            ctx.data_mut(|d| d.remove::<egui::Rect>(header_id));
-            let (output, _) = render(&log, vec![]);
-            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
-                egui::Shape::Text(text) if text.galley.text() == title)));
-            assert!(ctx.data(|d| d.get_temp::<egui::Rect>(header_id)).is_none());
-        }
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/project_agents/support/orchestrator_log_uses_collapsible_factory_rows_and_centers_only_initial_loading.rs"));

@@ -230,53 +230,17 @@ impl Store {
     }
 }
 
-#[test]
-fn stateless_engineer_session_reset_preserves_history_and_has_no_publication_gate() {
-    let reset=include_str!("retired_engineer.rs").split("#[test]").next().unwrap();
-    assert!(reset.contains("phase: AgentPhase::Interrupted"));
-    assert!(reset.contains("work::save_command"));
-    for forbidden in ["archive_messages","project_releases","project_integrations","fs::remove","project_agent_session_deletions"] {
-        assert!(!reset.contains(forbidden),"{forbidden}");
-    }
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/project_agents/support/stateless_engineer_session_reset_preserves_history_and_has_no_publication_gate.rs"));
 
-#[test]
-fn stateless_agent_session_queries_project_unsigned_command_values_as_text() {
-    // Command timestamps and ownership epochs are NUMERIC(20,0), not BIGINT.
-    // Returning text lets the shared command decoder retain the full u64 range.
-    assert!(SESSIONS.contains("created_ms::text AS created_ms"));
-    assert!(NEXT_DELETION.contains("c.ownership_epoch::text AS ownership_epoch"));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/project_agents/support/stateless_agent_session_queries_project_unsigned_command_values_as_text.rs"));
 
-#[test]
-fn stateless_integrator_cleanup_retires_idle_current_sessions_and_protects_work() {
-    assert!(DELETE_SCOPE.contains("$3='merger'"));
-    for guard in ["current.state IN ('pending','accepted')", "i.status<>'integrated'",
-        "c.state NOT IN ('succeeded','failed')", "session_prompt_queue", "questions",
-        "ticket.requested_session=t.root", "a.direct_merge_prompt", "a.provider_id=$4"] {
-        assert!(DELETE_SCOPE.contains(guard), "missing protection: {guard}");
-    }
-    assert!(NEXT_DELETION.contains("NOT j.complete AND j.retry_after_ms<=$2"));
-    assert!(SESSION_HEADS.contains("d.complete"));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/project_agents/support/stateless_integrator_cleanup_retires_idle_current_sessions_and_protects_work.rs"));
 
-#[test]
-fn stateless_engineer_cleanup_uses_original_checkout_receipt_for_existing_jobs() {
-    assert!(NEXT_DELETION.contains("queued.id=j.execution_id"));
-    assert!(NEXT_DELETION.contains("root_agent.command_id=j.root_id"));
-    assert!(NEXT_DELETION.contains("c.id=CASE WHEN root_agent.role='release-agent' THEN j.root_id ELSE j.execution_id END"));
-    assert!(NEXT_DELETION.contains("c.runner_id=queued.runner_id"));
-    assert!(NEXT_DELETION.starts_with("SELECT j.root_id,c.id,c.ownership_epoch::text"));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/project_agents/support/stateless_engineer_cleanup_uses_original_checkout_receipt_for_existing_jobs.rs"));
 
-#[test]
-fn stateless_engineer_cleanup_does_not_depend_on_the_current_stream_or_hide_pending_jobs() {
-    assert!(!TURNS.contains("OR a.role='release-agent'"), "The retired Engineer is not an agent entry");
-    assert!(!TURNS.contains("d.stream_id=s.id"));
-    assert!(DELETE_SCOPE.contains("d.state='open'"));
-    assert!(DELETE_SCOPE.contains("direct_pending_turns p WHERE p.direct_id=d.id"));
-    assert!(!DELETE_SCOPE.contains("project_engineer_release_requests"));
-    assert!(DELETE_SCOPE.contains("$3='merger' OR EXISTS"));
-    assert!(DELETE_SCOPE.contains("session_prompt_queue q WHERE q.command_id=c.id"));
-    assert!(SESSION_HEADS.contains("d.root_id=turns.root AND d.complete"));
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/project_agents/support/stateless_engineer_cleanup_does_not_depend_on_the_current_stream_or_hide_pending_jobs.rs"));

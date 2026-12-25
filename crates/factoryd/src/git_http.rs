@@ -189,5 +189,5 @@ pub(super) async fn runner(State(app): State<App>, Path((runner,project,path)): 
 }
 
 #[cfg(test)]
-#[path = "git_http_tests.rs"]
+#[path = "../tests/unit/git_http_tests.rs"]
 mod tests;

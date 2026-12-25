@@ -121,6 +121,23 @@ cargo build --workspace --locked
 python3 -u scripts/smoke-foundation.py
 ```
 
+## Codezeilen-Histogramme
+
+[`scripts/loc-histogram.py`](scripts/loc-histogram.py) zeigt pro Sprache die
+Verteilung der Codezeilen je Datei. Kommentare und Leerzeilen zählen nicht mit;
+die Kategorien trennen Dateien bis 800 LOC von größeren Dateien.
+Voraussetzung ist `cloc` (Debian/Ubuntu: `sudo apt install cloc`).
+
+```sh
+python3 scripts/loc-histogram.py
+python3 scripts/loc-histogram.py --languages Rust Kotlin Python
+python3 scripts/loc-histogram.py --all-languages
+```
+
+Standardmäßig werden Rust, Kotlin, Python, Java und JavaScript ausgewertet.
+Build-/Cache-Verzeichnisse sind ausgeschlossen; Vendor-Code und identische
+Dateien sind enthalten. Alternativ lässt sich `--cloc /pfad/zu/cloc.pl` angeben.
+
 ## Architektur und Planung
 
 Die ausgelagerten Agent-Prompts liegen unter [`prompts/`](prompts/README.md) und
