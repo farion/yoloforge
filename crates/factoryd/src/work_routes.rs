@@ -34,21 +34,39 @@ pub(super) async fn settle_waiting_turn(
 
 pub(super) async fn pending_session_interrupts(
     State(app): State<App>, Path(runner): Path<RunnerId>, headers: HeaderMap,
+    axum::Extension(principal): axum::Extension<Principal>,
 ) -> Response {
+    let streaming=crate::runner_queue::streaming(&headers,20);
+    if streaming {
+        return crate::runner_queue::stream(receive_session_interrupts(app,runner,headers,principal,true));
+    }
+    match receive_session_interrupts(app,runner,headers,principal,false).await {
+        Ok(ids)=>Json(ids).into_response(),Err(response)=>response,
+    }
+}
+
+async fn receive_session_interrupts(app:App,runner:RunnerId,headers:HeaderMap,
+    principal:Principal,streaming:bool)->Result<Vec<CommandId>,Response> {
     let channel = app.store.session_interrupt_wakeup(runner);
-    let result = crate::work_wakeup::receive(&channel,
-        tokio::time::Instant::now()+std::time::Duration::from_secs(20), || async {
+    crate::work_wakeup::receive_with_events(&channel,streaming.then(||app.store.events_changed()),
+        tokio::time::Instant::now()+std::time::Duration::from_secs(if streaming {3600} else {20}), || async {
+            if app.stopping.load(std::sync::atomic::Ordering::Acquire) {
+                return Err(error(StatusCode::SERVICE_UNAVAILABLE,ErrorCode::Internal,"Server stopping"));
+            }
             let guard = match runner_access(&app,runner,&headers).await { Ok(g)=>g,Err(e)=>return Err(*e) };
             let store = app.store.clone();
+            let identity=principal.clone();
             drop(guard);
-            let result = tokio::task::spawn_blocking(move ||store.pending_session_interrupts(runner)).await;
+            let result = tokio::task::spawn_blocking(move || {
+                if !identity.active(&store) {return Err(StoreError::Forbidden("Runner credential revoked"));}
+                store.pending_session_interrupts(runner)
+            }).await;
             match result {
                 Ok(Ok(ids))=>Ok(ids),
                 Ok(Err(error))=>Err(db_error(error,RequestId::new())),
                 Err(_)=>Err(db_error(StoreError::Internal,RequestId::new())),
             }
-        }, |ids,_|!ids.is_empty()).await;
-    match result { Ok(ids)=>Json(ids).into_response(),Err(response)=>response }
+         }, |ids,_|!ids.is_empty()).await
 }
 
 pub(super) async fn poll_session_interrupt(

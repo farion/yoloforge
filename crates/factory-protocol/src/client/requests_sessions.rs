@@ -518,9 +518,8 @@ impl FactoryClient {
     }
 
     pub async fn pending_session_interrupts(&self, runner: RunnerId, registration: RegistrationId) -> Result<Vec<CommandId>, ClientError> {
-        match Self::decode(self.http.get(format!("{}/v1/runners/{runner}/session-interrupts", self.base))
-            .timeout(std::time::Duration::from_secs(25))
-            .header(RUNNER_HEADER, registration.to_string()).send().await).await {
+        match self.waiting_for_work(20).queue(format!("/v1/runners/{runner}/session-interrupts"),
+            registration,|ids:&Vec<CommandId>|!ids.is_empty()).await {
             Err(ClientError::Http { status: StatusCode::NOT_FOUND, .. }) => Ok(Vec::new()),
             other => other,
         }

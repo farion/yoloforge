@@ -96,6 +96,11 @@ command ID. The revision is captured before the durable read so a concurrent
 commit cannot be acknowledged by an older snapshot. SSE headers announce the
 initial revision immediately, including for an empty Runner.
 
+The session-interrupt inbox uses the same SSE negotiation, preserving its
+Runner-specific committed wakeup and the 20-second JSON receive for older
+clients. While an SSE receive is open, registration changes and credential
+revocation also wake validation; an empty inbox does not trigger a SQL timer.
+
 Runner presence reuses those registration-scoped revisions to refresh its
 candidate list only at startup or after changed inputs. Its local OpenCode
 health probe/instance lease remains independent and uses the existing interval;

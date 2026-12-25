@@ -2,6 +2,29 @@ use super::*;
 use crate::client::snapshot_upload::tests::{server,client};
 
 #[tokio::test]
+async fn interrupts_negotiate_sse_and_preserve_legacy_json_and_typed_failures() {
+    let id="00000000-0000-0000-0000-000000000001".parse::<CommandId>().unwrap();
+    let body="event: queue\ndata: [\"00000000-0000-0000-0000-000000000001\"]\n\n";
+    let error="event: error\ndata: {\"status\":409,\"error\":{\"code\":\"registration_expired\",\"message\":\"Register again\",\"request_id\":\"00000000-0000-0000-0000-000000000002\",\"current_revision\":null}}\n\n";
+    let (base,worker)=server(vec![
+        ("200 OK\r\nContent-Type: text/event-stream",body,Duration::ZERO),
+        ("200 OK\r\nContent-Type: application/json","[]",Duration::ZERO),
+        ("200 OK\r\nContent-Type: text/event-stream",error,Duration::ZERO),
+        ("404 Not Found\r\nContent-Type: application/json","{}",Duration::ZERO),
+    ]).await;
+    let factory=client(base);
+    let (runner,registration)=(RunnerId::new(),RegistrationId::new());
+    assert_eq!(factory.pending_session_interrupts(runner,registration).await.unwrap(),vec![id]);
+    assert!(factory.pending_session_interrupts(runner,registration).await.unwrap().is_empty());
+    assert!(matches!(factory.pending_session_interrupts(runner,registration).await,
+        Err(ClientError::Http {code:Some(ErrorCode::RegistrationExpired),..})));
+    assert!(factory.pending_session_interrupts(runner,registration).await.unwrap().is_empty());
+    let requests=worker.await.unwrap();
+    assert!(requests.iter().all(|request|request.to_ascii_lowercase().contains("accept: text/event-stream")));
+    assert!(requests.iter().all(|request|request.contains(&format!("/v1/runners/{runner}/session-interrupts"))));
+}
+
+#[tokio::test]
 async fn command_stream_preserves_revision_fencing_and_json_compatibility() {
     let (base,worker)=server(vec![
         ("200 OK\r\nContent-Type: text/event-stream\r\nx-factory-command-wakeup: 1\r\nx-factory-command-revision: 16",

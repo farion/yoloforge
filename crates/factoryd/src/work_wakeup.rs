@@ -4,20 +4,9 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 /// Subscribe before each read. A timeout does one final durable read; it is
-/// also the fallback for readiness changes that have no command transaction.
+/// also the fallback when the transport is rotated.
 /// Use a fixed future type instead of a lending AsyncFnMut future so callers
 /// borrowing request data retain their Send implementation for Axum handlers.
-pub(crate) async fn receive<T, E, F>(
-    channel: &Notify, deadline: Instant,
-    read: impl FnMut() -> F,
-    ready: impl Fn(&T, bool) -> bool,
-) -> Result<T, E>
-where
-    F: std::future::Future<Output = Result<T, E>>,
-{
-    receive_with_events(channel,None,deadline,read,ready).await
-}
-
 /// The primary channel owns work revisions. A secondary committed-event feed
 /// also wakes authentication/registration checks without inventing work.
 pub(crate) async fn receive_with_events<T,E,F>(

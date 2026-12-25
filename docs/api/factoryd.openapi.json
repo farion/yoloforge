@@ -31570,16 +31570,6 @@
               ],
               "default": "1"
             }
-          },
-          {
-            "name": "x-factory-runner-registration",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "description": "Current registration ID from runner registration; invalidated by re-registration."
           }
         ],
         "responses": {

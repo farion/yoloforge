@@ -11,7 +11,7 @@ async fn stateless_committed_work_wakes_only_its_runner_without_a_poll_tick() {
         let durable = std::cell::Cell::new(None);
         let (scanned, initial_scan) = tokio::sync::oneshot::channel();
         let scanned = std::cell::Cell::new(Some(scanned));
-        let inbox = receive(&channel, Instant::now() + Duration::from_secs(10), || async {
+        let inbox = receive_with_events(&channel, None, Instant::now() + Duration::from_secs(10), || async {
             let result = durable.get();
             if let Some(first) = scanned.take() { let _ = first.send(()); }
             Ok::<_, ()>(result)
@@ -30,7 +30,7 @@ async fn stateless_committed_work_wakes_only_its_runner_without_a_poll_tick() {
         assert!(at.elapsed() < Duration::from_millis(50));
         // A dropped request does not consume any work. A new request reconciles
         // immediately, even though no notification is sent on reconnect.
-        assert_eq!(receive(&channel, Instant::now() + Duration::from_secs(10),
+        assert_eq!(receive_with_events(&channel, None, Instant::now() + Duration::from_secs(10),
             || async { Ok::<_, ()>(durable.get()) }, |found, _| found.is_some()).await.unwrap().unwrap().0, kind);
     }
     assert!(tokio::time::timeout(Duration::from_millis(2), not_for_other).await.is_err());
