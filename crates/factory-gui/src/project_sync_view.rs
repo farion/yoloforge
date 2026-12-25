@@ -1,4 +1,6 @@
 //! Project-scoped synchronization and explicit, recoverable Factory-wins repair.
+mod targets;
+use targets::*;
 use crate::{app::{App, ToastKind, AMBER, BLUE, GREEN, MUTED, RED}, backend::Failure, design, model::{Page, server_supports}, persistence::PendingWrite};
 use egui::{Color32, RichText};
 use factory_core::*;
@@ -133,138 +135,6 @@ fn show_factory_head(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, stat
     });
 }
 
-fn target_label(phase: wire::TargetPhase, current: bool, connected: bool, has_commit: bool) -> &'static str {
-    if !connected {return crate::tr!("Warte auf Sync · GUI offline");}
-    match phase {
-        wire::TargetPhase::Syncing=>crate::tr!("Synchronisieren"),
-        wire::TargetPhase::LocalChanges=>crate::tr!("Lokale Änderungen vorhanden"),
-        wire::TargetPhase::Unavailable=>crate::tr!("Warte auf Sync · Kopie nicht verfügbar"),
-        wire::TargetPhase::Waiting if !current && has_commit=>crate::tr!("Warte auf Integration"),
-        _ if current=>crate::tr!("Synchron"),
-        _=>crate::tr!("Warte auf Sync"),
-    }
-}
-
-fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, state: &wire::State) {
-    let own=app.settings.local_copies.iter().find(|c|c.server==app.server && c.project==project).cloned();
-    let mut targets=app.sync_details.targets.as_ref().map(|p|p.entries.clone()).unwrap_or_default();
-    let comparison = app.sync_details.targets.as_ref().and_then(|page| page.comparison.clone());
-    if let (Some(copy),Some(desktop))=(&own,app.backend.desktop_id) {
-        let report=app.local_copy_status.get(&project).filter(|report| report.path == copy.path);
-        targets.retain(|t|t.desktop!=desktop);
-        targets.insert(0,wire::LocalTarget {auto_submit_at_ms:report.and_then(|r|r.auto_submit_at_ms),desktop,name:report.map_or_else(|| crate::tr!("Dieses Gerät").into(), |r| r.name.clone()),
-            path:copy.path.clone(),commit:report.and_then(|r|r.commit.clone()),
-            phase:report.map_or(wire::TargetPhase::Waiting,|r|r.phase),seen_ms:crate::overview::now_ms(),
-            operating_system:Some(factory_protocol::client_operating_system().into())});
-    }
-    if let Some(error) = &app.sync_details.targets_error {
-        show_read_error(ui, app.online, crate::tr!("Lokale Kopien konnten nicht geladen werden."), error);
-    } else if app.sync_details.targets.is_none() && app.online && targets.is_empty() {
-        crate::skeleton::show(ui, crate::skeleton::Kind::Rows);
-    } else if targets.is_empty() && app.sync_details.targets.is_none() {
-        ui.label(Status::Offline.label());
-    } else if targets.is_empty() && app.sync_details.targets.is_some() && app.sync_details.target_after.is_none() {
-        ui.label(crate::tr!("Im Projektmenü eine lokale Kopie einrichten."));
-    }
-    for target in targets {
-        ui.push_id(target.desktop,|ui| {
-            let current=target.commit.is_some() && target.commit==state.head;
-            let connected=app.online && crate::overview::now_ms().saturating_sub(target.seen_ms)<=wire::LOCAL_TARGET_FRESHNESS_MS;
-            let color=if !connected {MUTED} else {match target.phase {
-                wire::TargetPhase::Syncing | wire::TargetPhase::Waiting=>BLUE,wire::TargetPhase::LocalChanges=>AMBER,
-                wire::TargetPhase::Unavailable=>AMBER,_ if current=>GREEN,_=>AMBER,
-            }};
-            let working = connected && target.phase == wire::TargetPhase::Syncing;
-            let os = target.operating_system.as_deref().unwrap_or(crate::tr!("OS nicht gemeldet"));
-            let title = format!("{} ({os})", target.name);
-            let distance = distance_label(state, target.commit.as_deref(), comparison.as_ref());
-            let response = design::sync_status_tile(ui, design::SyncTile {
-                title: &title, subtitle: Some(&target.path), status: target_label(target.phase, current, connected, target.commit.is_some()),
-                icon: if !connected {Status::Offline.icon()}
-                    else if target.phase==wire::TargetPhase::Waiting {egui_phosphor::regular::CLOCK}
-                    else if target.phase == wire::TargetPhase::LocalChanges {Status::LocalChanges.icon()}
-                    else {design::status_icon(color)}, color, working,
-                clickable: true, commit: target.commit.as_deref(), distance: Some(&distance),
-            }, |ui| {
-            if connected && target.phase == wire::TargetPhase::LocalChanges {
-                if let Some(due) = target.auto_submit_at_ms {
-                    ui.colored_label(AMBER, local_countdown(due, crate::overview::now_ms()));
-                    ui.ctx().request_repaint_after(Duration::from_secs(1));
-                }
-            }
-            if matches!(target.phase,wire::TargetPhase::Syncing | wire::TargetPhase::Waiting) {
-                ui.label(RichText::new(target_label(target.phase,current,connected,target.commit.is_some()))
-                    .size(design::LIST_CARD_DETAIL_SIZE).color(color));
-            }
-            if app.backend.desktop_id==Some(target.desktop) {
-                #[cfg(test)]
-                ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("test-submit-local-copy"),(egui::Rect::NOTHING,false)));
-                if own.as_ref().filter(|_| !current || target.phase != wire::TargetPhase::Current).is_some() {
-                    if target.phase==wire::TargetPhase::Unavailable {
-                        ui.label(RichText::new(crate::tr!("Pfad, Dateirechte und laufende Git-Vorgänge prüfen; der Abgleich wird automatisch erneut versucht.")).size(design::LIST_CARD_DETAIL_SIZE));
-                        if design::action_link(ui, crate::tr!("Lokale Kopie"), None).is_some_and(|link| link.clicked()) {
-                            app.dialog = Some(crate::dialogs::Dialog::local_copy(project));
-                        }
-                    }
-                    if target.phase==wire::TargetPhase::LocalChanges {
-                        let blocker=design::offline(app.online).or(design::pending(app.sync_details.writing))
-                            .or((state.head.is_none() || !state.conflict.is_empty()).then_some(crate::tr!("Zuerst den Factory-Stand in Synchronisation klären.")));
-                        let label = if target.auto_submit_at_ms.is_some() { crate::tr!("Jetzt direkt übernehmen") }
-                            else { crate::tr!("Lokale Änderungen einreichen") };
-                        let submit=design::action_link(ui,label,blocker);
-                        #[cfg(test)]
-                        ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("test-submit-local-copy"),
-                            submit.as_ref().map_or((egui::Rect::NOTHING,false), |link| (link.rect,link.enabled()))));
-                        if submit.is_some_and(|link| link.clicked()) {
-                            app.backend.take_over_local(project);
-                        }
-                    }
-                }
-            } else if target.phase==wire::TargetPhase::LocalChanges {
-                ui.label(RichText::new(crate::tr!("Die zugehörige GUI reicht lokale Änderungen automatisch bei der Factory ein.")).size(design::LIST_CARD_DETAIL_SIZE));
-            }
-            });
-            if response.clicked() {
-                if app.backend.desktop_id == Some(target.desktop) && own.is_some() {
-                    app.dialog = Some(crate::dialogs::Dialog::local_copy(project));
-                } else {
-                    app.dialog = Some(crate::dialogs::Dialog::form(crate::tr!("Lokale Kopie"),
-                        &crate::tr!("{name} ({os})\n{path}\n\nEntfernt nur die Registrierung dieser lokalen Kopie aus diesem Projekt. Dateien bleiben erhalten. Eine aktive GUI kann die Kopie erneut registrieren.",
-                            name=target.name, os=os, path=target.path),
-                        "DELETE", format!("/v1/projects/{project}/local-targets/{}", target.desktop),
-                        serde_json::json!({"request_id": RequestId::new()})));
-                }
-            }
-        });
-    }
-    let next = app.sync_details.targets.as_ref().and_then(|p| p.next.clone());
-    if app.sync_details.target_after.is_none() && next.is_none() { return; }
-    let pagination_blocker = design::offline(app.online).or(design::pending(app.sync_details.pending()));
-    ui.horizontal_wrapped(|ui| {
-        if app.sync_details.target_after.is_some() && design::action_link(ui,
-            crate::tr!("Erste lokale Kopien"), pagination_blocker).is_some_and(|link| link.clicked()) {
-            app.sync_details.target_after = None;
-            app.sync_details.targets = None;
-            app.sync_details.refresh = true;
-            ui.ctx().request_repaint();
-        }
-        if let Some(next) = next {
-            if design::action_link(ui, crate::tr!("Weitere lokale Kopien"), pagination_blocker).is_some_and(|link| link.clicked()) {
-                app.sync_details.target_after = Some(next);
-                app.sync_details.targets = None;
-                app.sync_details.refresh = true;
-                ui.ctx().request_repaint();
-            }
-        }
-    });
-}
-
-fn local_countdown(due: u64, now: u64) -> String {
-    let seconds = due.saturating_sub(now).div_ceil(1000);
-    crate::tr!("Lokale Änderungen – automatische Übernahme in {}, sofern keine weiteren Änderungen erfolgen.",
-        format!("{}:{:02}", seconds / 60, seconds % 60))
-}
-
 pub(crate) fn local_target_removal(method: &str, path: &str) -> Option<(ProjectId, RequestId)> {
     if method != "DELETE" { return None; }
     let (project, desktop) = path.strip_prefix("/v1/projects/")?.split_once("/local-targets/")?;
@@ -282,26 +152,6 @@ pub(crate) fn target_removed(app: &mut App, project: ProjectId, desktop: Request
     details.targets_loading = false;
     details.loading = false;
     details.refresh = true;
-}
-
-fn distance_label(state: &wire::State, commit: Option<&str>, comparison: Option<&wire::CommitComparison>) -> String {
-    let Some(commit) = commit else { return crate::tr!("Kein Stand zum Vergleichen").into(); };
-    let Some(head) = state.head.as_deref().filter(|_| state.conflict.is_empty()) else {
-        return crate::tr!("Kein Factory-Referenzstand").into();
-    };
-    if commit == head { return crate::tr!("Aktuell").into(); }
-    match comparison.filter(|c| c.head == head).and_then(|c| c.distances.get(commit)) {
-        Some(wire::CommitDistance { ahead: 0, behind: 1 }) => crate::tr!("1 Commit zurück").into(),
-        Some(wire::CommitDistance { ahead: 0, behind }) => crate::tr!("{count} Commits zurück", count=behind),
-        Some(wire::CommitDistance { ahead, behind: 0 }) => crate::tr!("Voraus: {count}", count=ahead),
-        Some(wire::CommitDistance { ahead, behind }) => crate::tr!("Abgezweigt: +{ahead} / −{behind}", ahead=ahead, behind=behind),
-        None => match comparison.filter(|c|c.head==head).and_then(|c|c.observations.get(commit)) {
-            Some(wire::ObservationStatus::Failed) => comparison.and_then(|c|c.errors.get(commit)).cloned()
-                .unwrap_or_else(||crate::tr!("Git-Abstandsberechnung fehlgeschlagen").into()),
-            Some(wire::ObservationStatus::Running) => crate::tr!("Berechne Git-Abstand").into(),
-            _ => crate::tr!("Kein Git-Abstand vorhanden").into(),
-        },
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

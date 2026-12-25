@@ -25,6 +25,9 @@ def source(path):
     if path == "crates/factoryd/src/store/scheduler.rs":
         for module in ("capacity.rs", "tick.rs"):
             text += "\n" + (ROOT / "crates/factoryd/src/store/scheduler" / module).read_text()
+    if path == "crates/factory-gui/src/project_sync_view.rs":
+        for module in ("reads.rs", "targets.rs"):
+            text += "\n" + (ROOT / "crates/factory-gui/src/project_sync_view" / module).read_text()
     return text
 
 
