@@ -10,6 +10,45 @@ fn housekeeping_has_no_idle_timer_and_only_retries_concrete_failures() {
 }
 use clap::Parser;
 
+fn cleanup_decisions(input:&serde_json::Value,allowed:bool)->serde_json::Value {
+    if let Some(candidates)=input.as_array() {serde_json::json!(vec![allowed;candidates.len()])}
+    else {serde_json::json!(allowed)}
+}
+
+#[tokio::test]
+async fn historical_denied_worktrees_are_checked_in_one_batch_not_one_request_each() {
+    use axum::{routing::post,Router,Json};
+    use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
+    let f=fixture();
+    for _ in 0..12 {
+        let stream=StreamId::new();
+        let path=f.root.join(stream.to_string().replace('-',""));
+        git_bulk(&f.repository,&["worktree","add","-b",&format!("factory/{stream}"),
+            &git_path(&path).unwrap(),&f.head]).unwrap();
+    }
+    let calls=Arc::new(AtomicUsize::new(0));
+    let count=calls.clone();
+    let router=Router::new().route("/v1/runners/{runner}/worktree-cleanups/check",post(
+        move |Json(input):Json<Vec<Candidate>>| {
+            count.fetch_add(1,Ordering::SeqCst);
+            assert_eq!(input.len(),13);
+            async move {Json(vec![false;input.len()])}
+        }));
+    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url=format!("http://{}",listener.local_addr().unwrap());
+    let server=tokio::spawn(async move {axum::serve(listener,router).await.unwrap()});
+    let runner=RunnerId::new();
+    let args=Args::parse_from(["runner","--id",&runner.to_string(),"--name","test",
+        "--workspace-root",f.root.to_str().unwrap()]);
+    let client=FactoryClient::new(&url,&"t".repeat(32)).unwrap();
+    let result=step(&client,&f.journal,&args,RegistrationId::new(),&mut VecDeque::new(),
+        &crate::health::Health::default()).await.unwrap();
+    assert!(matches!(result,CleanupStep::Empty));
+    assert_eq!(calls.load(Ordering::SeqCst),1);
+    assert!(f.worktree.path.exists());
+    server.abort();
+}
+
 #[tokio::test]
 async fn claimed_worktrees_wait_for_their_claim_release_without_rechecking_the_factory() {
     use axum::{routing::post,Router,Json};
@@ -19,10 +58,10 @@ async fn claimed_worktrees_wait_for_their_claim_release_without_rechecking_the_f
     let entered=Arc::new(tokio::sync::Notify::new());
     let router=Router::new().route("/v1/runners/{runner}/worktree-cleanups/check",post({
         let (calls,entered)=(calls.clone(),entered.clone());
-        move || {
+        move |Json(input):Json<serde_json::Value>| {
             calls.fetch_add(1,Ordering::SeqCst);
             entered.notify_one();
-            async {Json(false)}
+            async move {Json(cleanup_decisions(&input,false))}
         }
     }));
     let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -64,10 +103,10 @@ async fn cleanup_waits_for_command_changes_and_ignores_unrelated_journal_writes(
     let entered=Arc::new(tokio::sync::Notify::new());
     let router=Router::new().route("/v1/runners/{runner}/worktree-cleanups/check",post({
         let (calls,entered)=(calls.clone(),entered.clone());
-        move || {
+        move |Json(input):Json<serde_json::Value>| {
             calls.fetch_add(1,Ordering::SeqCst);
             entered.notify_one();
-            async {Json(false)}
+            async move {Json(cleanup_decisions(&input,false))}
         }
     }));
     let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -370,10 +409,10 @@ async fn factory_denial_unavailability_and_local_stream_claims_never_delete_work
     let allowed=Arc::new(AtomicU8::new(0));
     let state=allowed.clone();
     let router=Router::new().route("/v1/runners/{runner}/worktree-cleanups/check",post(
-        move || {let state=state.clone();async move {
+        move |Json(input):Json<serde_json::Value>| {let state=state.clone();async move {
             match state.load(Ordering::SeqCst) {
                 2=>StatusCode::SERVICE_UNAVAILABLE.into_response(),
-                value=>Json(value==1).into_response(),
+                value=>Json(cleanup_decisions(&input,value==1)).into_response(),
             }
         }}));
     let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

@@ -101,3 +101,20 @@ fn stateless_checkout_progress_and_unchanged_receipts_do_not_readmit_commands() 
     assert!(sql.contains("(OLD.head,OLD.bootstrap_ms) IS NOT DISTINCT FROM (NEW.head,NEW.bootstrap_ms)"));
     assert!(sql.contains("factory_background_enqueue('desktop',NEW.project_id)"));
 }
+
+#[test]
+fn stateless_worktree_batches_share_one_snapshot_policy_and_keep_single_request_compatibility() {
+    let source=include_str!("../../../src/store/termination.rs");
+    let check=source.split("pub fn worktree_cleanups_allowed(").nth(1).unwrap()
+        .split("pub fn input_cleanup_allowed(").next().unwrap();
+    assert!(check.contains("unnest($1::text[],$2::text[],$3::text[]) WITH ORDINALITY"));
+    assert!(check.contains("ORDER BY candidate.position"));
+    assert!(check.contains("candidates.len()>256"));
+    assert!(check.contains("Lifecycle {wrong_project:"));
+    assert!(source.contains("self.worktree_cleanups_allowed(runner,std::slice::from_ref(candidate))"));
+    let runner=include_str!("../../../../factory-runner/src/worktree_cleanup.rs");
+    assert!(runner.contains("for batch in candidates.chunks(256)"));
+    assert!(runner.find("journal.claim(Some(worktree.candidate.stream)").unwrap()
+        <runner.find("client.worktree_cleanup_allowed(args.id").unwrap(),
+        "A batched discovery hint never replaces final authorization while owning the local stream claim");
+}

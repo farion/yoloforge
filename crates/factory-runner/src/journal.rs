@@ -102,6 +102,10 @@ impl Journal {
 
     pub(crate) fn changed(&self)->Arc<tokio::sync::Notify> {self.changed.clone()}
 
+    pub(crate) fn stream_is_claimed(&self,stream:StreamId)->bool {
+        self.work_claims.lock().unwrap().contains(&WorkKey::Stream(stream))
+    }
+
     pub(crate) async fn wait_for_stream_release(&self,streams:&std::collections::BTreeSet<StreamId>) {
         loop {
             let changed=self.claims_changed.notified();

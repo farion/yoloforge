@@ -262,6 +262,28 @@ async fn step(client: &FactoryClient, journal: &Journal, args: &Args,
     if queue.is_empty() {
         *queue=discover(journal,&root)?;
         health.retain_worktree_cleanups(&queue.iter().map(|worktree|worktree.key.clone()).collect::<Vec<_>>());
+        let candidates=queue.iter().filter(|worktree|!journal.stream_is_claimed(worktree.candidate.stream))
+            .map(|worktree|worktree.candidate.clone()).collect::<Vec<_>>();
+        let mut decisions=BTreeMap::new();
+        for batch in candidates.chunks(256) {
+            let result=client.worktree_cleanups_allowed(args.id,registration,batch).await.map_err(anyhow::Error::from);
+            health.deferred("Intent worktree discovery",result.as_ref().map(|_|())
+                .map_err(|error|anyhow::anyhow!("{error:#}")))?;
+            let allowed=result?;
+            ensure!(allowed.len()==batch.len(),"Factory worktree cleanup response has the wrong number of candidates");
+            for (candidate,allowed) in batch.iter().zip(allowed) {
+                decisions.insert((candidate.project,candidate.stream,candidate.epoch),allowed);
+            }
+        }
+        let mut eligible=VecDeque::new();
+        for worktree in queue.drain(..) {
+            if decisions.get(&(worktree.candidate.project,worktree.candidate.stream,worktree.candidate.epoch))!=Some(&false) {
+                eligible.push_back(worktree);
+            } else {
+                health.deferred(&format!("Intent worktree cleanup {}",worktree.key),Ok(()))?;
+            }
+        }
+        *queue=eligible;
     }
     if let Some(worktree)=queue.pop_front() {
         let Some(_claim)=journal.claim(Some(worktree.candidate.stream),CommandId::new()) else {

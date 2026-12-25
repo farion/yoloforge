@@ -28368,7 +28368,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/protocol.worktree_cleanup.Candidate"
+                "$ref": "#/components/schemas/protocol.worktree_cleanup.Check"
               }
             }
           }
@@ -51125,6 +51125,20 @@
           "project",
           "stream",
           "epoch"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/worktree_cleanup.rs"
+      },
+      "protocol.worktree_cleanup.Check": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/protocol.worktree_cleanup.Candidate"
+          },
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/protocol.worktree_cleanup.Candidate"
+            }
+          }
         ],
         "x-rust-source": "crates/factory-protocol/src/worktree_cleanup.rs"
       }

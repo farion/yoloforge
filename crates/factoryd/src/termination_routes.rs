@@ -1,8 +1,13 @@
 use super::*;
 pub(super) async fn worktree_cleanup(State(app): State<App>, Path(runner): Path<RunnerId>,
-    headers: HeaderMap, Json(candidate): Json<factory_protocol::worktree_cleanup::Candidate>) -> Response {
+    headers: HeaderMap, Json(check): Json<factory_protocol::worktree_cleanup::Check>) -> Response {
     if let Err(error)=work_routes::runner_access(&app,runner,&headers).await {return *error;}
-    db_call(RequestId::new(),move ||app.store.worktree_cleanup_allowed(runner,&candidate)).await
+    match check {
+        factory_protocol::worktree_cleanup::Check::One(candidate)=>
+            db_call(RequestId::new(),move ||app.store.worktree_cleanup_allowed(runner,&candidate)).await,
+        factory_protocol::worktree_cleanup::Check::Many(candidates)=>
+            db_call(RequestId::new(),move ||app.store.worktree_cleanups_allowed(runner,&candidates)).await,
+    }
 }
 
 pub(super) async fn input_cleanup(

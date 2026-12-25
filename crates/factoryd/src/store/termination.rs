@@ -38,38 +38,52 @@ impl Store {
     /// gone. Absence locally is never authority to remove a live Factory stream.
     pub fn worktree_cleanup_allowed(&self, runner: RunnerId,
         candidate: &factory_protocol::worktree_cleanup::Candidate) -> Result<bool> {
+        Ok(self.worktree_cleanups_allowed(runner,std::slice::from_ref(candidate))?[0])
+    }
+
+    pub fn worktree_cleanups_allowed(&self,runner:RunnerId,
+        candidates:&[factory_protocol::worktree_cleanup::Candidate])->Result<Vec<bool>> {
         use factory_protocol::worktree_cleanup::Lifecycle;
-        if candidate.epoch==0 {return Err(StoreError::Invalid("Invalid worktree ownership epoch"));}
+        if candidates.len()>256 || candidates.iter().any(|candidate|candidate.epoch==0) {
+            return Err(StoreError::Invalid("Invalid worktree cleanup candidates"));
+        }
+        if candidates.is_empty() {return Ok(Vec::new());}
         let mut db=self.0.read().map_err(|_|StoreError::Internal)?;
         let tx=db.read_transaction()?;
-        let facts=tx.query_row(
-            "SELECT
-             EXISTS(SELECT 1 FROM streams WHERE id=$1 AND project_id<>$2),
-             EXISTS(SELECT 1 FROM directs WHERE stream_id=$1)
-               OR EXISTS(SELECT 1 FROM commands c JOIN command_agents a ON a.command_id=c.id
-                   WHERE c.stream_id=$1 AND a.role='direct'),
-             EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted'))
-               OR EXISTS(SELECT 1 FROM commands c JOIN command_agents a ON a.command_id=c.id
-                   JOIN commands source ON source.id IN (a.review_source,a.merge_source,a.merge_parent,a.approved_publication_source)
-                   WHERE source.stream_id=$1 AND c.state IN ('pending','accepted')),
-             EXISTS(SELECT 1 FROM stream_memberships m JOIN tickets t ON t.id=m.ticket_id
-                 WHERE m.stream_id=$1 AND factory_intent_lifecycle(t.status) NOT IN ('done','cancelled'))
-               OR EXISTS(SELECT 1 FROM stream_tickets m JOIN tickets t ON t.id=m.ticket_id
-                 WHERE m.stream_id=$1 AND factory_intent_lifecycle(t.status) NOT IN ('done','cancelled')),
-             EXISTS(SELECT 1 FROM runtime_bindings b LEFT JOIN runtime_terminations t ON t.command_id=b.command_id
-                 WHERE b.stream_id=$1 AND b.runner_id=$3 AND b.ownership_epoch=$4 AND COALESCE(t.state,'')<>'stopped'),
-             EXISTS(SELECT 1 FROM project_integrations i JOIN commands c ON c.id=i.command_id
-                 WHERE c.stream_id=$1 AND i.status<>'integrated'),
-             EXISTS(SELECT 1 FROM streams WHERE id=$1),
-             EXISTS(SELECT 1 FROM streams s WHERE s.id=$1 AND s.ownership_epoch>=$4
-                 AND (s.status IN ('completed','failed')
-                     OR EXISTS(SELECT 1 FROM stream_memberships m WHERE m.stream_id=s.id)
-                     OR EXISTS(SELECT 1 FROM stream_tickets m WHERE m.stream_id=s.id)))",
-            params![candidate.stream.to_string(),candidate.project.to_string(),runner.to_string(),candidate.epoch],
-            |r|Ok(Lifecycle {wrong_project:r.get(0)?,chat:r.get(1)?,active_command:r.get(2)?,
-                unfinished_intent:r.get(3)?,unfinished_runtime:r.get(4)?,pending_publication:r.get(5)?,
-                stream_exists:r.get(6)?,terminal_stream:r.get(7)?}))?;
-        Ok(facts.can_retire())
+        let projects=candidates.iter().map(|candidate|candidate.project.to_string()).collect::<Vec<_>>();
+        let streams=candidates.iter().map(|candidate|candidate.stream.to_string()).collect::<Vec<_>>();
+        let epochs=candidates.iter().map(|candidate|candidate.epoch.to_string()).collect::<Vec<_>>();
+        let mut query=tx.prepare(
+            "WITH candidates AS (
+                SELECT * FROM unnest($1::text[],$2::text[],$3::text[]) WITH ORDINALITY AS input(project,stream,epoch,position)
+             ) SELECT
+              EXISTS(SELECT 1 FROM streams WHERE id=candidate.stream AND project_id<>candidate.project),
+              EXISTS(SELECT 1 FROM directs WHERE stream_id=candidate.stream)
+                OR EXISTS(SELECT 1 FROM commands c JOIN command_agents a ON a.command_id=c.id
+                    WHERE c.stream_id=candidate.stream AND a.role='direct'),
+              EXISTS(SELECT 1 FROM commands WHERE stream_id=candidate.stream AND state IN ('pending','accepted'))
+                OR EXISTS(SELECT 1 FROM commands c JOIN command_agents a ON a.command_id=c.id
+                    JOIN commands source ON source.id IN (a.review_source,a.merge_source,a.merge_parent,a.approved_publication_source)
+                    WHERE source.stream_id=candidate.stream AND c.state IN ('pending','accepted')),
+              EXISTS(SELECT 1 FROM stream_memberships m JOIN tickets t ON t.id=m.ticket_id
+                  WHERE m.stream_id=candidate.stream AND factory_intent_lifecycle(t.status) NOT IN ('done','cancelled'))
+                OR EXISTS(SELECT 1 FROM stream_tickets m JOIN tickets t ON t.id=m.ticket_id
+                  WHERE m.stream_id=candidate.stream AND factory_intent_lifecycle(t.status) NOT IN ('done','cancelled')),
+              EXISTS(SELECT 1 FROM runtime_bindings b LEFT JOIN runtime_terminations t ON t.command_id=b.command_id
+                  WHERE b.stream_id=candidate.stream AND b.runner_id=$4 AND b.ownership_epoch=candidate.epoch::numeric AND COALESCE(t.state,'')<>'stopped'),
+              EXISTS(SELECT 1 FROM project_integrations i JOIN commands c ON c.id=i.command_id
+                  WHERE c.stream_id=candidate.stream AND i.status<>'integrated'),
+              EXISTS(SELECT 1 FROM streams WHERE id=candidate.stream),
+              EXISTS(SELECT 1 FROM streams s WHERE s.id=candidate.stream AND s.ownership_epoch>=candidate.epoch::numeric
+                  AND (s.status IN ('completed','failed')
+                      OR EXISTS(SELECT 1 FROM stream_memberships m WHERE m.stream_id=s.id)
+                      OR EXISTS(SELECT 1 FROM stream_tickets m WHERE m.stream_id=s.id)))
+              FROM candidates candidate ORDER BY candidate.position")?;
+        Ok(query.query_map(params![projects,streams,epochs,runner.to_string()],
+             |r|Ok(Lifecycle {wrong_project:r.get(0)?,chat:r.get(1)?,active_command:r.get(2)?,
+                 unfinished_intent:r.get(3)?,unfinished_runtime:r.get(4)?,pending_publication:r.get(5)?,
+                 stream_exists:r.get(6)?,terminal_stream:r.get(7)?}.can_retire()))?
+            .collect::<pg::Result<Vec<_>>>()?)
     }
 
     /// Retain inputs through questions/review. Only terminal intents without an active

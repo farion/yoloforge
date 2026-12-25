@@ -38,6 +38,7 @@ pub(in crate::client) async fn server(replies: Vec<(&'static str, &'static str, 
 pub(in crate::client) fn client(base: String) -> FactoryClient {
     FactoryClient {
         queue_wait_seconds:0,
+        queue_observer:None,
         command_changes:Default::default(),
         http: Client::builder().no_proxy().timeout(Duration::from_millis(100)).build().unwrap(),
         bundles: Client::builder().no_proxy().build().unwrap(),

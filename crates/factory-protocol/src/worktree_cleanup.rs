@@ -9,6 +9,13 @@ pub struct Candidate {
     pub epoch: u64,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Check {
+    One(Candidate),
+    Many(Vec<Candidate>),
+}
+
 /// Kept independent of storage so lifecycle decisions are tested without a DB.
 #[derive(Default, Debug)]
 pub struct Lifecycle {

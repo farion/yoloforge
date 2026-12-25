@@ -233,6 +233,22 @@ impl FactoryClient {
             .header(RUNNER_HEADER, registration.to_string()).json(candidate).send().await).await
     }
 
+    pub async fn worktree_cleanups_allowed(&self,runner:RunnerId,registration:RegistrationId,
+        candidates:&[crate::worktree_cleanup::Candidate])->Result<Vec<bool>,ClientError> {
+        if candidates.is_empty() {return Ok(Vec::new());}
+        let response=self.http.post(format!("{}/v1/runners/{runner}/worktree-cleanups/check",self.base))
+            .header(RUNNER_HEADER,registration.to_string()).json(candidates).send().await;
+        if response.as_ref().is_ok_and(|response|matches!(response.status(),
+            StatusCode::BAD_REQUEST|StatusCode::UNPROCESSABLE_ENTITY)) {
+            let mut allowed=Vec::with_capacity(candidates.len());
+            for candidate in candidates {
+                allowed.push(self.worktree_cleanup_allowed(runner,registration,candidate).await?);
+            }
+            return Ok(allowed);
+        }
+        Self::decode(response).await
+    }
+
     pub async fn handoff(
         &self,
         id: StreamId,

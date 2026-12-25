@@ -2,6 +2,28 @@ use super::*;
 use crate::client::snapshot_upload::tests::{server,client};
 
 #[tokio::test]
+async fn worktree_batches_use_one_request_and_keep_old_factories_compatible() {
+    let candidates=vec![
+        crate::worktree_cleanup::Candidate {project:ProjectId::new(),stream:StreamId::new(),epoch:1},
+        crate::worktree_cleanup::Candidate {project:ProjectId::new(),stream:StreamId::new(),epoch:2},
+    ];
+    for legacy in [false,true] {
+        let responses=if legacy {vec![
+            ("422 Unprocessable Entity\r\nContent-Type: application/json","{}",Duration::ZERO),
+            ("200 OK\r\nContent-Type: application/json","true",Duration::ZERO),
+            ("200 OK\r\nContent-Type: application/json","false",Duration::ZERO),
+        ]} else {vec![("200 OK\r\nContent-Type: application/json","[true,false]",Duration::ZERO)]};
+        let (base,worker)=server(responses).await;
+        let factory=client(base);
+        assert_eq!(factory.worktree_cleanups_allowed(RunnerId::new(),RegistrationId::new(),&candidates)
+            .await.unwrap(),vec![true,false]);
+        let requests=worker.await.unwrap();
+        assert_eq!(requests.len(),if legacy {3} else {1});
+        assert!(requests[0].contains("\"epoch\":1") && requests[0].contains("\"epoch\":2"));
+    }
+}
+
+#[tokio::test]
 async fn catalogue_state_negotiates_sse_and_defaults_legacy_servers_to_no_native_probing() {
     let (base,worker)=server(vec![
         ("200 OK\r\nContent-Type: text/event-stream",
