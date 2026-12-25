@@ -14,17 +14,17 @@ class DesktopParityTest {
         val usage = JSONObject().put("process_memory_bytes", 358L * 1024 * 1024)
             .put("own_process_memory_bytes", 98L * 1024 * 1024)
         assertEquals(
-            mutableListOf<String>("CPU — · Host —", "RAM 358 MiB", "Host-RAM: — / —"),
+            mutableListOf<String>("CPU — · RAM 358 MiB", "Host: CPU — · RAM — / —"),
             Infrastructure.resourceFacts(mutableListOf<String>(), usage, true)
         )
         usage.remove("own_process_memory_bytes")
         assertEquals(
-            mutableListOf<String>("CPU — · Host —", "RAM 358 MiB", "Host-RAM: — / —"),
+            mutableListOf<String>("CPU — · RAM 358 MiB", "Host: CPU — · RAM — / —"),
             Infrastructure.resourceFacts(mutableListOf<String>(), usage, true)
         )
         usage.put("process_memory_bytes", 1536L * 1024 * 1024)
         assertEquals(
-            mutableListOf<String>("CPU — · Host —", "RAM 1536 MiB", "Host-RAM: — / —"),
+            mutableListOf<String>("CPU — · RAM 1536 MiB", "Host: CPU — · RAM — / —"),
             Infrastructure.resourceFacts(mutableListOf<String>(), usage, true)
         )
         assertEquals(
@@ -52,7 +52,8 @@ class DesktopParityTest {
             false,
             1000
         ).get(0)
-        assertTrue(server.facts().contains("RAM 358 MiB"))
+        assertTrue(server.facts().contains("CPU — · RAM 358 MiB"))
+        assertEquals("Host: CPU — · RAM — / —",server.facts().last())
         assertEquals(999, old.getJSONObject("server_resources").getLong("process_memory_bytes"))
         presence.remove("server_resources")
         assertFalse(Infrastructure.withPresence(old, presence).has("server_resources"))

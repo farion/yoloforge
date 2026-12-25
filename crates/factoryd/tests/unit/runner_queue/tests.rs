@@ -48,6 +48,11 @@ fn stateless_interrupt_stream_keeps_the_runner_wakeup_and_revalidates_access() {
     assert!(receive.contains("runner_access(&app,runner,&headers)"));
     assert!(receive.contains("!identity.active(&store)"));
     assert!(receive.contains("|ids,_|!ids.is_empty()"));
+    let access=receive.find("!identity.active(&store)").unwrap();
+    let cache=receive.find("filter(|(seen,_)|*seen==revision)").unwrap();
+    let read=receive.find("store.pending_session_interrupts(runner)").unwrap();
+    assert!(access<cache && cache<read,"Unrelated events revalidate access without re-reading the unchanged interrupt inbox");
+    assert!(receive.contains("store.command_work_revision(runner)"));
 }
 
 #[test]

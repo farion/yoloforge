@@ -4061,6 +4061,7 @@ impl App {
                 }
                 Event::Statistics(target,request,result) => crate::statistics::receive(self,target,request,result),
                 Event::StatisticsChanged(id) => crate::statistics::changed(self,&id),
+                Event::ModelSettingsChanged(kind,id) => crate::model_settings::changed(self,&kind,&id),
                 Event::ProviderUsage(request, rows) => crate::ai_providers::receive(self,request,rows),
                 Event::TabStatus(request, statuses) => {
                     crate::tab_activity::receive(self, request, statuses);

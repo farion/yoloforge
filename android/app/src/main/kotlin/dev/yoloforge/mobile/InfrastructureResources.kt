@@ -33,14 +33,10 @@ internal fun Infrastructure.projectResourceFacts(
         return result
     }
     result.add(
-        "CPU " + cpuText(usage, "process_cpu_percent") + " · Host " + cpuText(
-            usage,
-            "host_cpu_percent"
-        )
+        "CPU " + cpuText(usage, "process_cpu_percent") + String.format(Locale.ROOT, " · RAM %.0f MiB", total / (1024.0 * 1024))
     )
-    result.add(String.format(Locale.ROOT, "RAM %.0f MiB", total / (1024.0 * 1024)))
     result.add(
-        "Host-RAM: " + memoryValue(usage, "host_memory_used_bytes") + " / " +
+        "Host: CPU " + cpuText(usage,"host_cpu_percent") + " · RAM " + memoryValue(usage, "host_memory_used_bytes") + " / " +
                 memoryValue(usage, "host_memory_total_bytes")
     )
     return result

@@ -263,9 +263,10 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
                     d.insert_temp(egui::Id::new(("test-infrastructure-row",&node.id,row.key)),bounds);
                     if row.key=="address" {d.insert_temp(egui::Id::new(("test-infrastructure-ip",&node.id)),bounds);}
                     if row.key=="version" {d.insert_temp(egui::Id::new(("test-infrastructure-version",&node.id)),bounds);}
-                    if row.key=="resources" {
-                        for line in node.resources.iter().flat_map(|resources|&resources.lines).filter(|line|!line.is_empty()) {
-                            d.insert_temp(egui::Id::new(("test-infrastructure-resource",&node.id,line)),bounds);
+                    if let Some(resources)=&node.resources {
+                        let index=match row.key {"resources"=>Some(0),"host-resources"=>Some(1),_=>None};
+                        if let Some(index)=index {
+                            d.insert_temp(egui::Id::new(("test-infrastructure-resource",&node.id,&resources.lines[index])),bounds);
                         }
                     }
                 });

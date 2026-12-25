@@ -42,6 +42,10 @@ class RunnerCardTest {
             assertEquals(FactoryStyle.AMBER,card.problems[1].color)
             assertTrue(card.problems[0].message.contains("Snapshot cannot be read"))
             assertEquals(listOf(card.address,card.versions,card.type,card.sync),card.facts().take(4))
+            assertEquals(2,card.resources.size)
+            assertTrue(card.resources[0].startsWith("CPU ") && card.resources[0].contains(" · RAM "))
+            assertFalse(card.resources[0].contains("Host"))
+            assertTrue(card.resources[1].startsWith("Host: CPU ") && card.resources[1].contains(" · RAM "))
             assertEquals(card.resources,card.facts().takeLast(card.resources.size))
             val header=ConnectionHeader.items(snapshot,snapshot,ProjectSync(snapshot,"p",true),
                 "p",true,"Online",FactoryStyle.GREEN,now)[1]

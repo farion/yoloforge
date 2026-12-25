@@ -189,9 +189,8 @@ class ConnectionHeaderTest {
         assertEquals("", requireNotNull(info.component()).notes())
         assertEquals(
             mutableListOf<String>(
-                "CPU 12 % · Host 30 %",
-                "RAM 358 MiB",
-                "Host-RAM: 6.0 GiB / 16.0 GiB"
+                "CPU 12 % · RAM 358 MiB",
+                "Host: CPU 30 % · RAM 6.0 GiB / 16.0 GiB"
             ),
             requireNotNull(info.component()).resources()
         )

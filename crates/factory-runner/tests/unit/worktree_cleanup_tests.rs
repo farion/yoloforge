@@ -1,13 +1,56 @@
 use super::*;
 
 #[test]
-fn housekeeping_is_infrequent_but_completed_retirement_does_not_delay_the_next_job() {
-    assert_eq!(next_scan(false,false),Duration::from_secs(30));
-    assert_eq!(next_scan(true,false),Duration::from_secs(60));
-    assert_eq!(next_scan(false,true),Duration::ZERO);
-    assert_eq!(next_scan(true,true),Duration::ZERO);
+fn housekeeping_has_no_idle_timer_and_only_retries_concrete_failures_or_busy_work() {
+    use crate::maintenance_queues::Step;
+    assert_eq!(retry_delay(&Ok(Step::Empty)),None);
+    assert_eq!(retry_delay(&Ok(Step::Completed)),None);
+    assert_eq!(retry_delay(&Ok(Step::Busy)),Some(Duration::from_secs(30)));
+    assert_eq!(retry_delay(&Err(anyhow::anyhow!("Filesystem access denied"))),Some(Duration::from_secs(30)));
 }
 use clap::Parser;
+
+#[tokio::test]
+async fn cleanup_waits_for_command_changes_and_ignores_unrelated_journal_writes() {
+    use axum::{routing::post,Router,Json};
+    use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
+    let f=fixture();
+    let calls=Arc::new(AtomicUsize::new(0));
+    let entered=Arc::new(tokio::sync::Notify::new());
+    let router=Router::new().route("/v1/runners/{runner}/worktree-cleanups/check",post({
+        let (calls,entered)=(calls.clone(),entered.clone());
+        move || {
+            calls.fetch_add(1,Ordering::SeqCst);
+            entered.notify_one();
+            async {Json(false)}
+        }
+    }));
+    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url=format!("http://{}",listener.local_addr().unwrap());
+    let server=tokio::spawn(async move {axum::serve(listener,router).await.unwrap()});
+    let runner=RunnerId::new();
+    let args=Args::parse_from(["runner","--id",&runner.to_string(),"--name","test",
+        "--workspace-root",f.root.to_str().unwrap()]);
+    let client=FactoryClient::new(&url,&"t".repeat(32)).unwrap();
+    let (wake,changes)=tokio::sync::watch::channel(None);
+    let health=crate::health::Health::default();
+    let consumer=run(&client,&f.journal,&args,RegistrationId::new(),&health,changes);
+    tokio::pin!(consumer);
+    tokio::select! {
+        result=&mut consumer=>panic!("Cleanup consumer stopped: {result:?}"),
+        result=tokio::time::timeout(Duration::from_secs(3),async {
+            entered.notified().await;
+            f.journal.changed().notify_waiters();
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            assert_eq!(calls.load(Ordering::SeqCst),1);
+            wake.send(Some(1)).unwrap();
+            entered.notified().await;
+            assert_eq!(calls.load(Ordering::SeqCst),2);
+            assert!(f.worktree.path.exists());
+        })=>result.unwrap(),
+    }
+    server.abort();
+}
 
 struct Fixture {
     _directory: tempfile::TempDir,

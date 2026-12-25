@@ -30,12 +30,15 @@ class ModelCatalogTest {
     @Test
     fun everyViewReceivesCurrentProviderNames() {
         val client = ModelCatalog()
+        var reads = 0
         for (view in arrayOf<String>("metadata", "overview", "intent", "direct")) {
             val snapshot = JSONObject().put("_query", JSONObject().put("view", view))
-            client.attach(snapshot, ModelCatalog.Reader { settings("OpenAI Sub") })
+            client.attach(snapshot, ModelCatalog.Reader { reads++; settings("OpenAI Sub") })
             assertEquals("gpt-6.1-sol / OpenAI Sub", label(snapshot))
         }
         val renamed = JSONObject()
+        assertEquals(1, reads)
+        client.invalidate()
         client.attach(renamed, ModelCatalog.Reader { settings("Work account") })
         assertEquals("gpt-6.1-sol / Work account", label(renamed))
     }
@@ -45,13 +48,18 @@ class ModelCatalogTest {
         val client = ModelCatalog()
         client.attach(JSONObject(), ModelCatalog.Reader { settings("OpenAI Sub") })
         val failed = JSONObject()
+        client.invalidate()
         client.attach(failed, ModelCatalog.Reader { throw IOException("offline") })
         assertEquals("gpt-6.1-sol / OpenAI Sub", label(failed))
+        client.invalidate()
         client.attach(failed, ModelCatalog.Reader { JSONObject() })
         assertEquals("gpt-6.1-sol / OpenAI Sub", label(failed))
+        client.invalidate()
         client.attach(failed, ModelCatalog.Reader { JSONObject().put("accesses", JSONArray()) })
         assertEquals("gpt-6.1-sol", label(failed))
+        client.invalidate()
         client.attach(failed, ModelCatalog.Reader { settings("OpenAI Sub") })
+        client.invalidate()
         client.attach(failed, ModelCatalog.Reader { null })
         assertEquals("gpt-6.1-sol", label(failed))
     }
@@ -76,4 +84,3 @@ class ModelCatalogTest {
         })
     }
 }
-

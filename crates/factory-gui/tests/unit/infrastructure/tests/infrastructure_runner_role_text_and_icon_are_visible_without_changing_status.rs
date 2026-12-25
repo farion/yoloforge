@@ -82,7 +82,7 @@ fn infrastructure_rows_follow_content_height_without_overlap_on_the_first_frame(
                     ))));
                     assert!(badge.is_none(),"Compatibility stays on the connection, outside the ordered card rows");
                     let mut previous=card.top()+35.0;
-                    for row in ["address","availability","version","runner-type","sync","problems","resources"] {
+                    for row in ["address","availability","version","runner-type","sync","problems","resources","host-resources"] {
                         let bounds:Rect=ctx.data(|d|d.get_temp(egui::Id::new((
                             "test-infrastructure-row",&key,row)))).unwrap();
                         assert!(card.contains_rect(bounds),"scale {scale}, width {width}, frame {frame}: {row}");
@@ -111,9 +111,8 @@ fn resource_sample() -> factory_core::resources::ResourceUsage {
 fn resource_labels_distinguish_service_host_missing_and_offline_values() {
     let usage = resource_sample();
     let display = resource_display(Some(&usage), true);
-    assert_eq!(display.lines[0], "CPU 125 % · Host 79 %");
-    assert_eq!(display.lines[1], "RAM 358 MiB");
-    assert_eq!(display.lines[2], crate::tr!("Host-RAM: {} / {}", "6.0 GiB", "16.0 GiB"));
+    assert_eq!(display.lines[0], "CPU 125 % · RAM 358 MiB");
+    assert_eq!(display.lines[1], "Host: CPU 79 % · RAM 6.0 GiB / 16.0 GiB");
     let missing = resource_display(None, true);
     assert_eq!(missing.lines[0], crate::tr!("CPU / RAM: nicht verfügbar"));
     let offline = resource_display(Some(&usage), false);
@@ -122,11 +121,11 @@ fn resource_labels_distinguish_service_host_missing_and_offline_values() {
     let mut initial = usage;
     initial.process_cpu_percent = None;
     initial.host_cpu_percent = None;
-    assert_eq!(resource_display(Some(&initial), true).lines[0], "CPU — · Host —");
+    assert_eq!(resource_display(Some(&initial), true).lines[0], "CPU — · RAM 358 MiB");
     initial.own_process_memory_bytes=None;
-    assert_eq!(resource_display(Some(&initial), true).lines[1], "RAM 358 MiB");
+    assert_eq!(resource_display(Some(&initial), true).lines[0], "CPU — · RAM 358 MiB");
     initial.process_memory_bytes = 1536 * 1024 * 1024;
-    assert_eq!(resource_display(Some(&initial), true).lines[1], "RAM 1536 MiB");
+    assert_eq!(resource_display(Some(&initial), true).lines[0], "CPU — · RAM 1536 MiB");
 }
 
 #[test]
@@ -151,10 +150,12 @@ fn factory_and_runner_resource_lines_are_visible_inside_their_nodes() {
             let previous:Rect=ctx.data(|d|d.get_temp(egui::Id::new(("test-infrastructure-row",node,
                 if node=="server" {"version"} else {"problems"})))).unwrap();
             assert!(resources.top()>previous.bottom(),"Resources stay last, below availability and problems");
+            let mut bottom=previous.bottom();
             for line in &lines {
                 let rect: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-infrastructure-resource", node, line)))).unwrap();
                 assert!(card.contains_rect(rect), "{size:?}: {line}: {card:?} / {rect:?}");
-                assert_eq!(rect,resources,"CPU, host, RAM and host RAM share one measured, wrapping resource block");
+                assert!(rect.top()>bottom,"Service CPU/RAM must precede host CPU/RAM without overlap");
+                bottom=rect.bottom();
             }
         }
     }

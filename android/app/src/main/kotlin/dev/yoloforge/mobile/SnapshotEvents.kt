@@ -22,12 +22,14 @@ internal class SnapshotEvents(
     private val open: () -> HttpURLConnection,
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val statisticsChanged: java.util.function.Consumer<String> = java.util.function.Consumer {},
+    private val modelSettingsChanged: () -> Unit = {},
 ) : AutoCloseable {
     constructor(api: Api, cursor: Long, changed: Runnable) :
-        this(cursor, changed, { api.open("/v1/desktop/events/stream") })
+        this(cursor, changed, { api.open("/v1/desktop/events/stream") }, modelSettingsChanged = { api.invalidateModelCatalog() })
 
     constructor(api: Api, cursor: Long, changed: Runnable, statisticsChanged: java.util.function.Consumer<String>) :
-        this(cursor, changed, { api.open("/v1/desktop/events/stream") }, statisticsChanged = statisticsChanged)
+        this(cursor, changed, { api.open("/v1/desktop/events/stream") }, statisticsChanged = statisticsChanged,
+            modelSettingsChanged = { api.invalidateModelCatalog() })
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val closed = AtomicBoolean()
@@ -69,6 +71,7 @@ internal class SnapshotEvents(
             streaming = true
             retryDelay = 1_000L
             if (reconnect && !closed.get()) {
+                modelSettingsChanged()
                 changed.run()
                 statisticsChanged.accept("")
             }
@@ -80,6 +83,7 @@ internal class SnapshotEvents(
                     val next = decoder.line(line)
                     if (next != null && next > sequence && !closed.get()) {
                         sequence = next
+                        if (decoder.kind.startsWith("models.")) modelSettingsChanged()
                         if (decoder.kind == "statistics.updated") statisticsChanged.accept(decoder.aggregateId)
                         else changed.run()
                     }

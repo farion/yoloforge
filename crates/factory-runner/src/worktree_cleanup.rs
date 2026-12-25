@@ -9,11 +9,12 @@ use std::{collections::{BTreeMap, VecDeque}, fs, path::{Path, PathBuf}, time::Du
 use tokio::sync::oneshot;
 
 // Retirement is housekeeping, never command admission or prompt delivery.
-const INTERVAL: Duration=Duration::from_secs(30);
-const RESCAN: Duration=Duration::from_secs(60);
-
-fn next_scan(empty:bool,retired:bool)->Duration {
-    if retired {Duration::ZERO} else if empty {RESCAN} else {INTERVAL}
+fn retry_delay(result:&Result<crate::maintenance_queues::Step>)->Option<Duration> {
+    match result {
+        Err(_)=>Some(Duration::from_secs(30)),
+        Ok(crate::maintenance_queues::Step::Busy)=>Some(Duration::from_secs(30)),
+        _=>None,
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -254,28 +255,64 @@ fn retire(journal: &Journal, root: &Path, worktree: &Worktree) -> Result<()> {
 }
 
 async fn step(client: &FactoryClient, journal: &Journal, args: &Args,
-    registration: RegistrationId, queue: &mut VecDeque<Worktree>, health: &crate::health::Health) -> Result<bool> {
-    let Some(configured)=args.workspace_root.as_deref() else {return Ok(false)};
-    if !configured.try_exists()? {return Ok(false);}
+    registration: RegistrationId, queue: &mut VecDeque<Worktree>, health: &crate::health::Health) -> Result<crate::maintenance_queues::Step> {
+    use crate::maintenance_queues::Step;
+    let Some(configured)=args.workspace_root.as_deref() else {return Ok(Step::Empty)};
+    if !configured.try_exists()? {return Ok(Step::Empty);}
     let root=configured.canonicalize()?;
     if queue.is_empty() {
         *queue=discover(journal,&root)?;
         health.retain_worktree_cleanups(&queue.iter().map(|worktree|worktree.key.clone()).collect::<Vec<_>>());
     }
-    let mut retired=false;
     if let Some(worktree)=queue.pop_front() {
-        let Some(_claim)=journal.claim(Some(worktree.candidate.stream),CommandId::new()) else {return Ok(false)};
+        let Some(_claim)=journal.claim(Some(worktree.candidate.stream),CommandId::new()) else {return Ok(Step::Busy)};
         let result=async {
             if client.worktree_cleanup_allowed(args.id,registration,&worktree.candidate).await? {
                 retire(journal,&root,&worktree).with_context(||format!(
                     "Intent worktree cleanup {} (automatic retry follows)",worktree.path.display()))?;
-                retired=true;
             }
             Ok(())
         }.await;
+        let failed=result.is_err();
         health.deferred(&format!("Intent worktree cleanup {}",worktree.key),result)?;
+        return Ok(if failed {Step::Busy} else {Step::Completed});
     }
-    Ok(retired)
+    Ok(Step::Empty)
+}
+
+async fn run(client:&FactoryClient,journal:&Journal,args:&Args,registration:RegistrationId,
+    health:&crate::health::Health,mut changes:tokio::sync::watch::Receiver<Option<u64>>)->Result<()> {
+    let mut queue=VecDeque::new();
+    let mut reconcile=true;
+    let mut retry:Option<tokio::time::Instant>=None;
+    loop {
+        if reconcile || !queue.is_empty() {
+            reconcile=false;
+            let result=step(client,journal,args,registration,&mut queue,health).await;
+            if let Some(delay)=retry_delay(&result) {
+                let due=tokio::time::Instant::now()+delay;
+                retry=Some(retry.map_or(due,|old|old.min(due)));
+            }
+            health.deferred("Intent worktree discovery",result.map(|_|()))?;
+            if !queue.is_empty() {tokio::task::yield_now().await;continue;}
+        }
+        tokio::select! {
+            result=changes.changed()=>{
+                if result.is_err() {return Ok(());}
+                retry=None;
+                queue.clear();
+                reconcile=true;
+            },
+            _=async {
+                if let Some(due)=retry {tokio::time::sleep_until(due).await;}
+                else {std::future::pending::<()>().await;}
+            }=>{
+                retry=None;
+                queue.clear();
+                reconcile=true;
+            },
+        }
+    }
 }
 
 pub(crate) fn start(client: FactoryClient, journal: Journal, args: Args,
@@ -283,22 +320,13 @@ pub(crate) fn start(client: FactoryClient, journal: Journal, args: Args,
     let (stop,mut stopped)=oneshot::channel();
     crate::spawn_maintenance(move || {
         tokio::runtime::Handle::current().block_on(async {
-            let mut queue=VecDeque::new();
-            loop {
-                let result=tokio::select! {
-                    biased;
-                    _=&mut stopped=>return,
-                    result=step(&client,&journal,&args,registration,&mut queue,&health)=>result,
-                };
-                let retired=result.as_ref().is_ok_and(|retired|*retired);
-                if let Err(error)=health.deferred("Intent worktree discovery",result.map(|_|())) {
-                    eprintln!("Intent worktree cleanup deferred: {error:#}");
-                }
-                tokio::select! {
-                    biased;
-                    _=&mut stopped=>return,
-                    _=tokio::time::sleep(next_scan(queue.is_empty(),retired))=>{},
-                }
+            let changes=client.command_changes(args.id,registration);
+            tokio::select! {
+                biased;
+                _=&mut stopped=>{},
+                result=run(&client,&journal,&args,registration,&health,changes)=>{
+                    if let Err(error)=result {eprintln!("Intent worktree cleanup deferred: {error:#}");}
+                },
             }
         });
     });

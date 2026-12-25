@@ -32,6 +32,7 @@ internal class Api @JvmOverloads @Throws(Exception::class) constructor(
 
     @Throws(Exception::class)
     fun view(query: JSONObject): JSONObject = ApiViews.snapshot(this, query, modelCatalog, diagnostic)
+    fun invalidateModelCatalog() = modelCatalog.invalidate()
 
     fun readView(query: JSONObject): JSONObject = sharedDesktopMetadata.read(query) { request ->
         ApiViewPages.read(request) { page -> this.request("POST", VIEW_PATH, page) }

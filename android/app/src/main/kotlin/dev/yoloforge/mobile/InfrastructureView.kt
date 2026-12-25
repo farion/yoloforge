@@ -173,7 +173,7 @@ private fun RunnerInfrastructureFacts(card: RunnerCard) {
     Text(card.problemSummary,Modifier.padding(top=8.dp),
         color=Color(card.problemColor),fontSize=13.sp,lineHeight=17.sp)
     if (card.resources.isNotEmpty()) {
-        Text(card.resources.joinToString(" · "),Modifier.padding(top=8.dp),
+        for (line in card.resources) Text(line,Modifier.padding(top=8.dp),
             color=Color(FactoryStyle.MUTED),fontSize=13.sp,lineHeight=17.sp)
     }
 }

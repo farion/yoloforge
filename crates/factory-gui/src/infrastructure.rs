@@ -106,7 +106,7 @@ struct Node {
 
 #[derive(Clone, Debug)]
 pub(crate) struct ResourceDisplay {
-    pub(crate) lines: [String; 3],
+    pub(crate) lines: [String; 2],
     detail: String,
     color: Color32,
 }
@@ -119,14 +119,14 @@ fn memory_text(bytes: u64) -> String {
 pub(crate) fn resource_display(usage: Option<&factory_core::resources::ResourceUsage>, online: bool) -> ResourceDisplay {
     let Some(usage) = usage.filter(|usage| usage.valid()) else {
         return ResourceDisplay {
-            lines: [crate::tr!("CPU / RAM: nicht verfügbar").into(), String::new(), String::new()],
+            lines: [crate::tr!("CPU / RAM: nicht verfügbar").into(), String::new()],
             detail: crate::tr!("Noch keine Ressourcenmessung verfügbar. Factory und Runner benötigen eine Version mit Ressourcenmessung.").into(),
             color: MUTED,
         };
     };
     if !online {
         return ResourceDisplay {
-            lines: [crate::tr!("CPU / RAM: Stand veraltet").into(), String::new(), String::new()],
+            lines: [crate::tr!("CPU / RAM: Stand veraltet").into(), String::new()],
             detail: crate::tr!("Letzte Ressourcenmessung: {}", timestamp(usage.captured_unix_ms)),
             color: MUTED,
         };
@@ -134,9 +134,9 @@ pub(crate) fn resource_display(usage: Option<&factory_core::resources::ResourceU
     let cpu = |value: Option<f32>| value.map_or_else(|| "—".into(), |value| format!("{value:.0} %"));
     ResourceDisplay {
         lines: [
-            format!("CPU {} · Host {}", cpu(usage.process_cpu_percent), cpu(usage.host_cpu_percent)),
-            format!("RAM {:.0} MiB", usage.process_memory_bytes as f64 / (1024.0 * 1024.0)),
-            crate::tr!("Host-RAM: {} / {}", memory_text(usage.host_memory_used_bytes), memory_text(usage.host_memory_total_bytes)),
+            format!("CPU {} · RAM {:.0} MiB", cpu(usage.process_cpu_percent),usage.process_memory_bytes as f64 / (1024.0 * 1024.0)),
+            format!("Host: CPU {} · RAM {} / {}",cpu(usage.host_cpu_percent),
+                memory_text(usage.host_memory_used_bytes),memory_text(usage.host_memory_total_bytes)),
         ],
         detail: crate::tr!("RAM: Summe des residenten Speichers (RSS) des Dienstprozesses inklusive Kindprozessen (z. B. OpenCode), in MiB. Gemeinsam genutzte Seiten können in der Summe mehrfach enthalten sein. Dienst-CPU: 100 % entspricht einem CPU-Kern; Host-CPU: 100 % entspricht allen Kernen. Host-RAM ist der Arbeitsspeicher des gesamten Betriebssystems, kein Containerlimit. Messung alle 60 Sekunden.\nLetzte Messung: {}",
             timestamp(usage.captured_unix_ms)),

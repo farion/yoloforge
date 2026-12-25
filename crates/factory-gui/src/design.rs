@@ -3,7 +3,7 @@ use egui::{self, Color32, RichText, emath::GuiRounding as _};
 
 mod action_state;
 mod info_tooltip;
-pub(crate) use info_tooltip::{InfoTooltip, tooltip_section, tooltip_title};
+pub(crate) use info_tooltip::{InfoTooltip, tooltip_heading, tooltip_section, tooltip_title};
 pub use action_state::{
     action_scope, action_tooltip, action_widget, button, disabled_tooltip, incompatible, no_project,
     offline, pending, picking, saving,

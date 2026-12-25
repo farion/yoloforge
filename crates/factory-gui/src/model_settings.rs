@@ -105,10 +105,10 @@ impl Models {
             self.factory.load(app, "/v1/model-settings");
             if app.online
                 && self.factory.request.is_none()
-                && self.next_refresh.is_none_or(|at| at <= Instant::now())
+                && self.next_refresh.is_some_and(|at| at <= Instant::now())
             {
                 self.factory.fetch(app, "/v1/model-settings");
-                self.next_refresh = Some(Instant::now() + Duration::from_secs(15));
+                self.next_refresh = None;
             }
             let mut pane = std::mem::take(&mut self.pane);
             pane.advance_claude_save(app);
@@ -155,7 +155,7 @@ impl Models {
                 }
                 let refresh = app.online && self.next_status.is_none_or(|at| at <= Instant::now());
                 if refresh {
-                    self.next_status = Some(Instant::now() + Duration::from_secs(if checking {1} else {30}));
+                    self.next_status = Some(Instant::now() + Duration::from_secs(if checking {1} else {factory_protocol::provider_usage::REFRESH_SECONDS}));
                 }
                 for access in &settings.accesses {
                     let status = pane.status.entry(access.id.clone()).or_default();
@@ -212,6 +212,16 @@ pub fn tick(app: &mut App) {
     let mut state = std::mem::take(&mut app.models);
     state.tick(app);
     app.models = state;
+}
+
+pub(crate) fn changed(app:&mut App,kind:&str,id:&str) {
+    if kind=="models.project_changed" {
+        if let Ok(project)=id.parse::<ProjectId>() {app.models.projects.remove(&project);}
+    } else if kind.is_empty() || kind.starts_with("models.") {
+        if app.models.factory.value.is_some() {app.models.next_refresh=Some(Instant::now());}
+        app.models.projects.clear();
+        app.models.next_status=None;
+    }
 }
 
 #[cfg(test)]

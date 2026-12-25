@@ -102,6 +102,7 @@ mod shared_metadata;
 pub enum Event {
     Statistics(crate::statistics::Target, RequestId, Result<factory_core::statistics::Statistics,String>),
     StatisticsChanged(String),
+    ModelSettingsChanged(String,String),
     SessionQuestions(CommandId, Vec<QuestionId>, Result<Vec<Question>,String>),
     NotificationRead(u64, Box<Event>),
     UnreadNotifications(Result<NotificationPage, String>, bool),
@@ -343,6 +344,7 @@ impl CommonReads {
                         sync.notify_one();
                         each_reader(&subscribers, |reader| {
                             reader.sender.send(Event::StatisticsChanged(String::new()));
+                            reader.sender.send(Event::ModelSettingsChanged(String::new(),String::new()));
                             reader.dirty.send_modify(|v| *v = v.wrapping_add(1));
                         });
                         while let Ok(Some(event)) = stream.next().await {
@@ -350,6 +352,9 @@ impl CommonReads {
                             wake_local_sync(&sync, &event);
                             if event.kind == "command.updated" { presence_changed.notify_one(); }
                             each_reader(&subscribers, |reader| {
+                                if event.kind.starts_with("models.") {
+                                    reader.sender.send(Event::ModelSettingsChanged(event.kind.clone(),event.aggregate_id.clone()));
+                                }
                                 if event.kind == "statistics.updated" {
                                     reader.sender.send(Event::StatisticsChanged(event.aggregate_id.clone()));
                                 } else if desktop_event_relevant(&reader.scope.borrow(), &event) {

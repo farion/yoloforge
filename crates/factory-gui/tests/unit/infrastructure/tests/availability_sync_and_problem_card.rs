@@ -34,7 +34,7 @@ fn runner_card_separates_availability_sync_problems_and_measures_all_content() {
                 egui::CentralPanel::default().show(ctx,|ui| {
                     let layout=card_layout(ui,&node,width);
                     assert_eq!(layout.rows.iter().map(|row|row.key).collect::<Vec<_>>(),
-                        ["address","availability","version","runner-type","sync","problems","resources"]);
+                        ["address","availability","version","runner-type","sync","problems","resources","host-resources"]);
                     let mut bottom=35.0;
                     for row in &layout.rows {
                         assert!(row.y>bottom);
@@ -45,9 +45,10 @@ fn runner_card_separates_availability_sync_problems_and_measures_all_content() {
                     assert_eq!(layout.rows[5].galley.text(),&crate::tr!("{} Probleme",2));
                     assert_eq!(layout.rows[5].galley.rows.len(),1);
                     assert!(!layout.rows.iter().any(|row|row.galley.text().contains("snapshot cannot be read")));
-                    let resources=layout.rows.last().unwrap().galley.text();
-                    assert!(resources.find("CPU").unwrap()<resources.find("Host").unwrap());
-                    assert!(resources.find("Host").unwrap()<resources.find("RAM").unwrap());
+                    let resources=layout.rows[6].galley.text();
+                    assert!(resources.contains("CPU") && resources.contains("RAM") && !resources.contains("Host"));
+                    let host=layout.rows[7].galley.text();
+                    assert!(host.starts_with("Host: CPU") && host.contains("RAM"));
                 });
             });
         }
