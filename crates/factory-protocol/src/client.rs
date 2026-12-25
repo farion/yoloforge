@@ -5,6 +5,7 @@ use std::{env, fmt, time::Duration};
 mod live;
 mod snapshot_upload;
 mod native_git;
+mod command_changes;
 pub use live::EventFeed;
 
 async fn changed_sync_cursor<F, W>(after: RequestId, mut read: F) -> Result<RequestId, ClientError>
@@ -40,6 +41,7 @@ pub struct FactoryClient {
     ping_ms: std::sync::Arc<std::sync::atomic::AtomicU64>,
     snapshot_uploads: snapshot_upload::Uploads,
     git_headers: std::sync::Arc<Vec<String>>,
+    command_changes:command_changes::Changes,
 }
 
 #[derive(Debug)]
@@ -338,6 +340,7 @@ impl FactoryClient {
                 .redirect(reqwest::redirect::Policy::none());
         Ok(Self {
             queue_wait_seconds:0,
+            command_changes:Default::default(),
             http: builder().timeout(Duration::from_secs(5)).build()?,
             // No whole-request deadline: creating or uploading a full pack can take a while.
             bundles: builder().connect_timeout(Duration::from_secs(5)).build()?,

@@ -3,6 +3,7 @@ async fn management_timeout_is_not_reported_as_an_unreachable_factory() {
     // Keep an HTTP connection open without answering; no Factory service or DB.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let client = FactoryClient {
+        command_changes:Default::default(),
         queue_wait_seconds:0,
         http: Client::builder().no_proxy().timeout(Duration::from_millis(30)).build().unwrap(),
         bundles: Client::new(),

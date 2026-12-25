@@ -8,6 +8,11 @@ pub(crate) struct Wait {
     pub wait_seconds:u8,
 }
 
+pub(crate) fn streaming(headers:&HeaderMap,seconds:u8)->bool {
+    seconds>0 && headers.get(axum::http::header::ACCEPT)
+        .and_then(|value|value.to_str().ok()).is_some_and(|value|value.split(',').any(|v|v.trim()=="text/event-stream"))
+}
+
 pub(crate) async fn receive<T,F>(
     app:&App,runner:RunnerId,headers:&HeaderMap,principal:Principal,wait:Wait,
     read:F,ready:impl Fn(&T)->bool+Send+Sync+'static,
@@ -15,8 +20,7 @@ pub(crate) async fn receive<T,F>(
 where T:serde::Serialize+Send+'static,
     F:Fn(store::Store)->std::result::Result<(T,Option<u64>),store::StoreError>+Clone+Send+Sync+'static,
 {
-    let streaming=wait.wait_seconds>0 && headers.get(axum::http::header::ACCEPT)
-        .and_then(|value|value.to_str().ok()).is_some_and(|value|value.split(',').any(|v|v.trim()=="text/event-stream"));
+    let streaming=streaming(headers,wait.wait_seconds);
     let (app,headers)=(app.clone(),headers.clone());
     if streaming {
         return stream(async move {
@@ -65,7 +69,7 @@ where T:Send+'static,
          },|value,_|ready(value)).await
 }
 
-fn stream<T:serde::Serialize+Send+'static>(
+pub(crate) fn stream<T:serde::Serialize+Send+'static>(
     result:impl std::future::Future<Output=Result<T,Response>>+Send+'static,
 )->Response {
     use axum::response::sse::{Event,KeepAlive,Sse};

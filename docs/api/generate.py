@@ -330,7 +330,7 @@ def handler_source(handler, route_file):
         path = route_file
     choices = [path, path.with_suffix("") / "mod.rs", route_file.with_suffix("").joinpath(*parts[:-1]).with_suffix(".rs"),
                *(ROOT / "crates/factoryd/src" / name for name in
-                 ("lib.rs", "runner_registration.rs", "access.rs", "work_routes.rs", "live.rs"))]
+                  ("lib.rs", "runner_registration.rs", "access.rs", "work_routes.rs", "work_routes/receive.rs", "live.rs"))]
     for path in choices:
         text = SOURCES.get(path, "")
         m = re.search(r"\basync fn " + name + r"\s*\(", text)

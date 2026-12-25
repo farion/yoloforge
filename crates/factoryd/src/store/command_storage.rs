@@ -211,17 +211,22 @@ pub(super) fn progress(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()>
 /// Progress/acknowledgement never rewrite the immutable execution inputs.
 /// The explicit callers only change state/progress; other mutations use save.
 pub(super) fn save_observation(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
-    update_observation_row(tx,value)?;
+    if update_observation_row(tx,value)? {tx.wake_runner_on_commit(value.runner_id);}
     progress(tx,value)?;
     super::intent_state::observe(tx,value.id)
 }
 
-fn update_observation_row(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
-    let changed=tx.execute("UPDATE commands SET state=$6 WHERE id=$1 AND stream_id=$2 AND runner_id=$3
-        AND ownership_epoch=$4 AND kind=$5",params![value.id.to_string(),value.stream_id.to_string(),
-            value.runner_id.to_string(),value.ownership_epoch,kind_name(value.kind),state_name(value.state)])?;
-    if changed!=1 {return Err(StoreError::WorkConflict);}
-    Ok(())
+fn update_observation_row(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<bool> {
+    // ACK/state transitions change the inbox. Progress-only telemetry must not
+    // wake that inbox and feed its own observation back into execution.
+    tx.query_row("WITH previous AS MATERIALIZED (
+        SELECT id,state FROM commands WHERE id=$1 AND stream_id=$2 AND runner_id=$3
+            AND ownership_epoch=$4 AND kind=$5)
+        UPDATE commands c SET state=$6 FROM previous p WHERE c.id=p.id
+        RETURNING p.state IS DISTINCT FROM c.state",
+        params![value.id.to_string(),value.stream_id.to_string(),value.runner_id.to_string(),
+            value.ownership_epoch,kind_name(value.kind),state_name(value.state)],|r|r.get(0))
+        .optional()?.ok_or(StoreError::WorkConflict)
 }
 
 pub(super) fn save_result(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {

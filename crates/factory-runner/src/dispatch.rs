@@ -92,10 +92,11 @@ impl Lanes {
 
     pub fn receive(&mut self,client:&FactoryClient,runner:RunnerId,registration:RegistrationId,
         known:&[CommandId])->&mut Receive {
+        let revision=self.factory_revision;
         self.receive.get_or_insert_with(|| {
             let client=client.clone();
             let known=known.to_vec();
-            Box::pin(async move {client.pending_channel_update(runner,registration,20,&known).await})
+            Box::pin(async move {client.pending_channel_after(runner,registration,20,&known,revision).await})
         })
     }
 

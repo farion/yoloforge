@@ -32,11 +32,25 @@ pub(super) fn write_closure(
             request_id=EXCLUDED.request_id,last_command_id=EXCLUDED.last_command_id,
             session_id=EXCLUDED.session_id,reason=EXCLUDED.reason,closed_unix_ms=EXCLUDED.closed_unix_ms",
     };
-    Ok(tx.execute(
+    let changed=tx.execute(
         &format!("INSERT INTO session_closures({CLOSURE_COLUMNS}) VALUES($1,$2,$3,$4,$5,$6){suffix}"),
         params![closure.root_command_id.to_string(), closure.request_id.to_string(),
             closure.last_command_id.to_string(), closure.session_id, closure.reason, closure.closed_unix_ms],
-    )?)
+    )?;
+    if changed>0 {
+        wake_presence(tx,closure.root_command_id)?;
+    }
+    Ok(changed)
+}
+
+fn wake_presence(tx:&Transaction<'_>,root:CommandId)->Result<()> {
+    let mut statement=tx.prepare("SELECT runner_id FROM commands WHERE id=$1
+        UNION SELECT c.runner_id FROM command_agents a JOIN commands c ON c.id=a.command_id
+            WHERE a.continuation_root=$1")?;
+    for runner in statement.query_map([root.to_string()],|r|r.get::<_,String>(0))? {
+        tx.wake_runner_on_commit(runner?.parse().map_err(|_|StoreError::Internal)?);
+    }
+    Ok(())
 }
 
 pub(super) fn closed(tx: &Transaction<'_>, root: CommandId) -> Result<bool> {
@@ -54,6 +68,7 @@ pub(super) fn closed(tx: &Transaction<'_>, root: CommandId) -> Result<bool> {
     if tx.execute("DELETE FROM session_closures WHERE root_command_id=$1", [root.to_string()])? == 0 {
         return Ok(());
     }
+    wake_presence(tx,root)?;
     let stream: String = tx.query_row("SELECT stream_id FROM commands WHERE id=$1", [root.to_string()], |r| r.get(0))?;
     let mut owner = super::work::stream(tx, stream.parse().map_err(|_| StoreError::Internal)?)?;
     let status = owner.status;

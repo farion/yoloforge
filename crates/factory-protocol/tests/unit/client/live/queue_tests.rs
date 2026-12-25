@@ -2,6 +2,31 @@ use super::*;
 use crate::client::snapshot_upload::tests::{server,client};
 
 #[tokio::test]
+async fn command_stream_preserves_revision_fencing_and_json_compatibility() {
+    let (base,worker)=server(vec![
+        ("200 OK\r\nContent-Type: text/event-stream\r\nx-factory-command-wakeup: 1\r\nx-factory-command-revision: 16",
+            "event: queue\ndata: [[],17]\n\n",Duration::ZERO),
+        ("200 OK\r\nContent-Type: application/json\r\nx-factory-command-wakeup: 1\r\nx-factory-command-revision: 18",
+            "[]",Duration::ZERO),
+    ]).await;
+    let client=client(base);
+    let (runner,registration)=(RunnerId::new(),RegistrationId::new());
+    let revision=client.command_changes(runner,registration);
+    let (commands,after)=client.pending_channel_after(runner,registration,20,&[],Some(16)).await.unwrap();
+    assert!(commands.is_empty());
+    assert_eq!(after,Some(17));
+    assert_eq!(*revision.borrow(),Some(17));
+    let (commands,after)=client.pending_channel_after(runner,registration,20,&[],after).await.unwrap();
+    assert!(commands.is_empty());
+    assert_eq!(after,Some(18));
+    assert_eq!(*revision.borrow(),None,"JSON-only factories retain their older presence reconciliation");
+    let requests=worker.await.unwrap();
+    assert!(requests[0].contains("after_revision=16"));
+    assert!(requests[1].contains("after_revision=17"));
+    assert!(requests.iter().all(|request|request.to_ascii_lowercase().contains("accept: text/event-stream")));
+}
+
+#[tokio::test]
 async fn queues_negotiate_sse_without_breaking_json_factories_or_control_deadlines() {
     let (base,worker)=server(vec![
         ("200 OK\r\nContent-Type: text/event-stream\r\nx-factory-queue-wakeup: 1",

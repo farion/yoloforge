@@ -31984,9 +31984,9 @@
           "runners"
         ],
         "summary": "Pending commands",
-        "description": "Implemented by `pending_commands` in `crates/factoryd/src/work_routes.rs`.",
+        "description": "Implemented by `pending_commands` in `crates/factoryd/src/work_routes/receive.rs`.",
         "x-rust-handler": "pending_commands",
-        "x-rust-source": "crates/factoryd/src/work_routes.rs",
+        "x-rust-source": "crates/factoryd/src/work_routes/receive.rs",
         "parameters": [
           {
             "name": "id",
@@ -32009,16 +32009,6 @@
             }
           },
           {
-            "name": "x-factory-runner-registration",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "description": "Current registration ID from runner registration; invalidated by re-registration."
-          },
-          {
             "name": "wait_seconds",
             "in": "query",
             "required": false,
@@ -32033,6 +32023,15 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "after_revision",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
             }
           }
         ],

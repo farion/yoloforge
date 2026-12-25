@@ -549,6 +549,7 @@ impl Store {
         let ready_changed = was_ready != claude_catalog_ready(&tx, runner)?;
         if changed && selected==Some(runner) { notify_catalog_changed(&tx)?; }
         if changed || ready_changed {
+            tx.wake_all_on_commit();
             tx.execute("INSERT INTO background_work(kind,project_id)
                 SELECT kind,id FROM active_projects CROSS JOIN (VALUES('orchestration'),('desktop')) work(kind)
                 ON CONFLICT(kind,project_id) DO UPDATE SET revision=excluded.revision,ready_ms=0",[])?;

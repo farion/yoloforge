@@ -62,20 +62,40 @@ impl FactoryClient {
         &self, runner: RunnerId, registration: RegistrationId, seconds:u8,
         known:&[CommandId],
     )->Result<(Vec<RunnerCommand>,Option<u64>),ClientError> {
+        self.pending_channel_after(runner,registration,seconds,known,None).await
+    }
+
+    pub async fn pending_channel_after(
+        &self,runner:RunnerId,registration:RegistrationId,seconds:u8,
+        known:&[CommandId],after:Option<u64>,
+    )->Result<(Vec<RunnerCommand>,Option<u64>),ClientError> {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds.into());
         let ids = known.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
-        let response = self.http
+        let request = self.http
                 .get(format!("{}/v1/runners/{runner}/commands", self.base))
                 .header(RUNNER_HEADER, registration.to_string())
                 .query(&[("wait_seconds", seconds)])
                 .query(&[("known", ids)])
-                .timeout(Duration::from_secs(u64::from(seconds) + 5))
-                .send().await;
-        let legacy = response.as_ref().is_ok_and(|r| !r.headers().contains_key("x-factory-command-wakeup"));
+                .timeout(Duration::from_secs(if seconds>0 {3605} else {5}));
+        let request=if seconds>0 {request.header(reqwest::header::ACCEPT,"text/event-stream")} else {request};
+        let request=if let Some(after)=after {request.query(&[("after_revision",after)])} else {request};
+        let response=request.send().await;
         let revision=response.as_ref().ok().and_then(|response|
             response.headers().get("x-factory-command-revision")?.to_str().ok()?.parse().ok());
+        if response.as_ref().is_ok_and(|r|r.status().is_success()
+            && r.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v|v.to_str().ok())
+                .is_some_and(|v|v.split(';').next()==Some("text/event-stream"))) {
+            self.command_changes.publish(runner,registration,revision);
+            let (commands,revision):(Vec<RunnerCommand>,u64)=live::queue_value(response.map_err(|_|ClientError::Transport)?).await?;
+            self.command_changes.publish(runner,registration,Some(revision));
+            return Ok((commands,Some(revision)));
+        }
+        let legacy = response.as_ref().is_ok_and(|r| !r.headers().contains_key("x-factory-command-wakeup"));
         let commands: Vec<RunnerCommand> = Self::decode(response).await?;
-        if legacy && !known.is_empty() && commands.iter().all(|c| known.contains(&c.id)) {
+        // A JSON-only factory may expose command revisions but still rely on
+        // periodic reconciliation for older non-command inputs.
+        if seconds>0 {self.command_changes.publish(runner,registration,None);}
+        if legacy && commands.iter().all(|c| known.contains(&c.id)) {
             tokio::time::sleep_until(deadline).await;
         }
         Ok((commands,revision))

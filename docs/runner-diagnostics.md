@@ -88,6 +88,20 @@ normal client behavior. Credentials are checked again before reading work after
 a wakeup. Older factories may still return ordinary JSON/20-second long polls;
 new consumers accept both formats without adding another queue or job store.
 
+The command inbox also negotiates this transport. Its `queue` event contains
+`[commands, revision]`; JSON consumers retain the command array and
+`x-factory-command-revision` response header. `after_revision` lets a consumer
+wait for changed command/control inputs even when it already knows every
+command ID. The revision is captured before the durable read so a concurrent
+commit cannot be acknowledged by an older snapshot. SSE headers announce the
+initial revision immediately, including for an empty Runner.
+
+Runner presence reuses those registration-scoped revisions to refresh its
+candidate list only at startup or after changed inputs. Its local OpenCode
+health probe/instance lease remains independent and uses the existing interval;
+it does not reload Factory command history. JSON-only older factories keep
+their previous reconciliation behavior.
+
 ## Command conflicts and current-state reconciliation
 
 Runner HTTP errors retain the operation's URL **path** and the bounded Factory

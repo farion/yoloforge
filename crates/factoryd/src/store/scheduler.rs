@@ -567,6 +567,7 @@ impl Store {
             db.execute("DELETE FROM live_automatic_runners WHERE runner_id=$1", [id.to_string()])?;
         }
         if previously_ready != ready.then_some((local_source, checkpoint, server_runner, cpus, memory)) {
+            db.wake_all_on_commit();
             // Availability/configuration is a software event. Routine telemetry
             // and repeated heartbeats do not wake workflow or aggregate scans.
             db.execute("INSERT INTO background_work(kind,project_id)
