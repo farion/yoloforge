@@ -38,7 +38,7 @@ pub enum StoreError {
     ReadProjectionPending,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 179;
+pub const SCHEMA_VERSION: u32 = 180;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;

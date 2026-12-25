@@ -114,8 +114,8 @@ impl Store {
                                         AND factory_intent_lifecycle(t.status) IN ('backlog','ready')))
                         ) deadlines",params![item.project.to_string(),now,crate::QUESTION_AUTOMATION_PENDING],|r|r.get::<_,Option<u64>>(0))?,
                     "purges"=>tx.query_row("SELECT min(due) FROM (
-                        SELECT p.checked_ms+60000 AS due FROM input_purges p JOIN tickets t ON t.id=p.ticket_id
-                            WHERE t.project_id=$1 AND p.complete=0 AND p.prepared=0
+                        SELECT 0::bigint AS due FROM input_purges p JOIN tickets t ON t.id=p.ticket_id
+                            WHERE t.project_id=$1 AND p.complete=0 AND p.prepared=0 AND p.checked_ms=0
                         UNION ALL SELECT $2::bigint FROM input_purges p JOIN tickets t ON t.id=p.ticket_id
                             WHERE t.project_id=$1 AND p.complete=0 AND p.prepared=1
                             AND NOT EXISTS(SELECT 1 FROM input_purge_jobs j WHERE j.ticket_id=p.ticket_id AND j.complete=0)

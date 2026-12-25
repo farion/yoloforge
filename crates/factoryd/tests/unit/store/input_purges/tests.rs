@@ -1,6 +1,42 @@
 use super::*;
 
 #[test]
+fn stateless_preparation_waits_for_changed_inputs_not_the_age_of_a_blocker() {
+    assert!(NEXT_PURGE_SQL.contains("prepared=0 AND checked_ms=0"));
+    assert!(!NEXT_PURGE_SQL.contains("checked_ms<="));
+    let background=include_str!("../../../../src/background.rs");
+    let deadlines=background.split("\"purges\"=>tx.query_row(").nth(1).unwrap()
+        .split("\"statistics\"=>").next().unwrap();
+    assert!(deadlines.contains("p.prepared=0 AND p.checked_ms=0"));
+    assert!(!deadlines.contains("checked_ms+"));
+    let migration=include_str!("../../../../postgres/180_purge_input_events.sql");
+    assert!(migration.contains("AND p.complete=0 AND p.prepared=0"));
+    assert!(migration.contains("AND NOT (NEW.checked_ms=0 AND OLD.checked_ms<>0) THEN RETURN NEW"));
+    assert!(migration.contains("'statistics.updated','desktop.aggregates','attachments.purge_blocked'"));
+    for table in ["commands","command_agents","command_attachments","runtime_terminations","runtime_bindings",
+        "tickets","directs","streams","intent_input_commands","deleted_intents","ticket_attachments",
+        "input_purge_commands","supervisor_evaluations","events"] {
+        assert!(migration.contains(&format!(" ON {table}\n")),"Missing preparation input: {table}");
+    }
+    for forbidden in ["now()","interval","DELETE FROM input_purges","SET complete=1"] {
+        assert!(!migration.contains(forbidden),"Pending deletions must survive, not be skipped: {forbidden}");
+    }
+}
+
+#[test]
+fn stateless_preparation_rejects_an_input_change_during_its_snapshot() {
+    let source=include_str!("../../../../src/store/input_purges.rs");
+    let worker=source.split("fn advance_input_purges_in(").nth(1).unwrap()
+        .split("pub fn input_purge_status(").next().unwrap();
+    assert!(worker.find("let revision=input_revision(").unwrap()<worker.find("prepare(&tx,ticket)").unwrap());
+    assert!(worker.find("input_revision(&tx,ticket)?!=revision").unwrap()<worker.find("apply_preparation(").unwrap());
+    let migration=include_str!("../../../../postgres/180_purge_input_events.sql");
+    let dirty=migration.split("CREATE OR REPLACE FUNCTION").next().unwrap();
+    assert!(dirty.contains("PERFORM factory_background_enqueue('purges',project)"),
+        "Even changes to an already-dirty input must fence an in-flight plan");
+}
+
+#[test]
 fn stateless_purge_history_deduplicates_ownership_before_serialized_writes() {
     assert!(TICKET_HISTORY_SQL.contains("SELECT DISTINCT project_id,entity_key,command_id"));
     assert!(TICKET_HISTORY_SQL.contains("aggregate_id=$1"));
