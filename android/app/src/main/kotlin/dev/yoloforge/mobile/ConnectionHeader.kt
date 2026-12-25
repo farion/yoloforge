@@ -59,7 +59,7 @@ internal object ConnectionHeader {
                      node.activity(), runnerNotes(runner))).section("Runner", RunnerRole.label(runner))
             items.add(Item("runner:" + node.runnerId(), node.title(), runnerVersion,
                 RunnerRole.icon(runner),
-                if (node.working()) BLUE else node.color(), if (project == null) null else status, info))
+                 node.color(), if (project == null) null else status, info))
         }
         return Collections.unmodifiableList(items)
     }
@@ -70,8 +70,7 @@ internal object ConnectionHeader {
     private fun runnerNotes(runner: JSONObject?): String {
         if (runner == null) return ""
         val notes = ArrayList<String>()
-        val workspaceError = field(runner.optJSONObject("resources"), "workspace_error")
-        if (workspaceError.isNotEmpty()) notes.add(workspaceError)
+        notes.addAll(Infrastructure.runnerDiagnostics(runner))
         val runtime = when (field(runner.optJSONObject("opencode"), "status")) {
             "unavailable" -> "OpenCode: nicht erreichbar"
             "unsupported" -> "OpenCode: Version nicht unterstützt"
@@ -79,8 +78,6 @@ internal object ConnectionHeader {
             else -> ""
         }
         if (runtime.isNotEmpty()) notes.add(runtime)
-        for (issue in records(runner.optJSONArray("issues")))
-            notes.add(field(issue, "operation") + ": " + field(issue, "message"))
         return notes.joinToString("\n")
     }
 }

@@ -52,18 +52,6 @@ pub(crate) fn result_delivery_notice() -> &'static str {
     crate::tr!("Ergebnis lokal gespeichert. Die Übertragung an die Factory wird automatisch erneut versucht. Andere Aufträge können weiterlaufen.")
 }
 
-pub(crate) fn runner_issue_status(issues: &[RunnerIssue]) -> Option<(&'static str, Color32)> {
-    if issues.iter().any(|issue| !issue.automatically_retried()) {
-        Some((crate::tr!("Fehlerhaft"), RED))
-    } else if issues.iter().any(is_result_delivery_issue) {
-        Some((crate::tr!("Ergebnisübertragung ausstehend"), AMBER))
-    } else if !issues.is_empty() {
-        Some((crate::tr!("Automatischer Wiederholungsversuch folgt."), AMBER))
-    } else {
-        None
-    }
-}
-
 pub(crate) fn runner_issue_lines(issues: &[RunnerIssue]) -> impl Iterator<Item = String> + '_ {
     issues.iter().any(is_opencode_read_transport_issue).then(opencode_read_notice)
         .into_iter().map(str::to_owned)
@@ -73,8 +61,33 @@ pub(crate) fn runner_issue_lines(issues: &[RunnerIssue]) -> impl Iterator<Item =
             .map(|issue| format!("{}: {}", issue.operation, issue.message)))
 }
 
+pub(crate) fn runner_diagnostic_lines(runner:&factory_protocol::RunnerView)->impl Iterator<Item=String>+'_ {
+    runner.resources.as_ref().and_then(|usage|usage.workspace_error.clone()).into_iter()
+        .chain(runner_issue_lines(&runner.issues))
+}
+
+fn runner_problems(runner:&factory_protocol::RunnerView)->Vec<(String,Color32)> {
+    let mut problems=Vec::new();
+    if let Some(error)=runner.resources.as_ref().and_then(|usage|usage.workspace_error.as_ref()) {
+        problems.push((error.clone(),RED));
+    }
+    for issue in &runner.issues {
+        problems.push((format!("{}: {}",issue.operation,issue.message),
+            if issue.automatically_retried() {AMBER} else {RED}));
+    }
+    let runtime=match runner.opencode {
+        OpenCodeStatus::Ready {..}=>None,
+        OpenCodeStatus::Unavailable=>Some(crate::tr!("OpenCode: nicht erreichbar")),
+        OpenCodeStatus::Unsupported {..}=>Some(crate::tr!("OpenCode: Version nicht unterstützt")),
+        OpenCodeStatus::NotConfigured=>Some(crate::tr!("OpenCode: nicht eingerichtet")),
+    };
+    if let Some(runtime)=runtime {problems.push((runtime.into(),AMBER));}
+    problems
+}
+
 #[derive(Clone, Debug)]
 struct Node {
+    problems:Vec<(String,Color32)>,
     role: Option<String>,
     resources: Option<ResourceDisplay>,
     version: String,
@@ -125,7 +138,7 @@ pub(crate) fn resource_display(usage: Option<&factory_core::resources::ResourceU
             format!("RAM {:.0} MiB", usage.process_memory_bytes as f64 / (1024.0 * 1024.0)),
             crate::tr!("Host-RAM: {} / {}", memory_text(usage.host_memory_used_bytes), memory_text(usage.host_memory_total_bytes)),
         ],
-        detail: crate::tr!("RAM: Summe des residenten Speichers (RSS) des Dienstprozesses inklusive Kindprozessen (z. B. OpenCode), in MiB. Gemeinsam genutzte Seiten können in der Summe mehrfach enthalten sein. Dienst-CPU: 100 % entspricht einem CPU-Kern; Host-CPU: 100 % entspricht allen Kernen. Host-RAM ist der Arbeitsspeicher des gesamten Betriebssystems, kein Containerlimit. Messung alle 5 Sekunden.\nLetzte Messung: {}",
+        detail: crate::tr!("RAM: Summe des residenten Speichers (RSS) des Dienstprozesses inklusive Kindprozessen (z. B. OpenCode), in MiB. Gemeinsam genutzte Seiten können in der Summe mehrfach enthalten sein. Dienst-CPU: 100 % entspricht einem CPU-Kern; Host-CPU: 100 % entspricht allen Kernen. Host-RAM ist der Arbeitsspeicher des gesamten Betriebssystems, kein Containerlimit. Messung alle 60 Sekunden.\nLetzte Messung: {}",
             timestamp(usage.captured_unix_ms)),
         color: if usage.host_cpu_percent.is_some_and(|cpu| cpu >= 85.0) { AMBER } else { MUTED },
     }
@@ -318,7 +331,7 @@ fn infrastructure(app: &App, now: u64) -> Graph {
     };
     let clients=app.clients.iter().map(|client| {
         let fresh=app.online && now.saturating_sub(client.observed_unix_ms)<30_000;
-        Node {role:None,resources:None,version:version_text(client.version.as_deref(),client.protocol_version),
+        Node {problems:vec![],role:None,resources:None,version:version_text(client.version.as_deref(),client.protocol_version),
             compatibility:Some(compatibility::client(app.snapshot.as_deref(),client.protocol_version,fresh)),
             service:None,address:Some(address_with_ping(client.ip,client.ping_ms.filter(|_| fresh))),id:format!("client:{}",client.id),icon:match client.name.as_str() {
                 "Desktop"=>icons::DESKTOP,
@@ -335,7 +348,7 @@ fn infrastructure(app: &App, now: u64) -> Graph {
             color:if fresh {GREEN} else {MUTED}}
     }).collect::<Vec<_>>();
     let clients = if clients.is_empty() {
-        vec![Node {role:None,resources:None,version:version_text(Some(env!("CARGO_PKG_VERSION")),Some(factory_protocol::PROTOCOL_VERSION)),
+        vec![Node {problems:vec![],role:None,resources:None,version:version_text(Some(env!("CARGO_PKG_VERSION")),Some(factory_protocol::PROTOCOL_VERSION)),
             compatibility:Some(compatibility::server(app.snapshot.as_deref(),app.online)),
             service:None,address:Some(crate::tr!("IP unbekannt").into()),id:"this-desktop".into(),icon:icons::DESKTOP,title:format!("{} ({})",crate::tr!("Dieser Desktop"),factory_protocol::client_operating_system()),status:crate::tr!("Lokal geöffnet").into(),activity:crate::tr!("Weitere Clients unbekannt").into(),sync:None,detail:crate::tr!("Dieser Desktop ist lokal geöffnet. Es liegen noch keine bestätigten Client-Beobachtungen vor. Ältere Server/Clients benötigen ein Update für die Client-Präsenz.").into(),color:BLUE}]
     } else {
@@ -348,7 +361,7 @@ fn infrastructure(app: &App, now: u64) -> Graph {
     } else {
         app.snapshot.as_ref().map(|s| Activity::from_commands(s, s.commands.iter())).unwrap_or_default()
     };
-    let server=Node {role:None,version:version_text(app.snapshot.as_ref().map(|s|s.server_version.as_str()),app.snapshot.as_ref().map(|s|s.protocol_version)),
+    let server=Node {problems:vec![],role:None,version:version_text(app.snapshot.as_ref().map(|s|s.server_version.as_str()),app.snapshot.as_ref().map(|s|s.protocol_version)),
         resources:Some(resource_display(app.snapshot.as_ref().and_then(|s|s.server_resources.as_ref()), app.online)),
         compatibility:Some(compatibility::server(app.snapshot.as_deref(),app.online)),
         service:None,address:Some(app.server.clone()),id:"server".into(),icon:icons::HARD_DRIVES,title:crate::tr!("Factory-Server").into(),
@@ -453,9 +466,8 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
         {
             continue;
         }
-        let age = now.saturating_sub(r.last_seen_unix_ms);
         let healthy = app.online && runner_is_online(r, now);
-        let workspace_error = r.resources.as_ref().and_then(|usage| usage.workspace_error.as_deref());
+        let diagnostics=runner_diagnostic_lines(r).collect::<Vec<_>>().join("\n");
         let a = if let Some(observed) = Activity::observed(app).filter(|_| project.is_none() && !unassigned) {
             let mut activity = Activity::default();
             if let Some(count) = observed.get(&r.id) { activity.record_count(count); }
@@ -464,44 +476,38 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
             Activity::from_commands(s, commands.iter().copied())
         };
         let (status, color) = if !app.online {
-            (crate::tr!("Stand veraltet"), MUTED)
-        } else if healthy && workspace_error.is_some() {
-            (crate::tr!("Arbeitsbereich nicht verfügbar"), RED)
-        } else if let Some(status) = runner_issue_status(&r.issues).filter(|_| healthy) {
-            status
+            ("Offline", MUTED)
         } else if healthy {
             ("Online", GREEN)
-        } else if r.connection == ConnectionState::Unreachable || age >= 60_000 {
-            (crate::tr!("Nicht erreichbar"), MUTED)
         } else {
-            (crate::tr!("unbekannt"), AMBER)
+            ("Offline", MUTED)
         };
-        let count = instances.iter().filter(|i| i.runner_id == r.id && healthy && now.saturating_sub(i.observed_unix_ms) < 30_000)
+        let count = instances.iter().filter(|i| i.runner_id == r.id && healthy
+            && now.saturating_sub(i.observed_unix_ms) < RUNNER_LEASE_MS)
             .map(|i| &i.id).collect::<std::collections::BTreeSet<_>>().len();
-        let service = if healthy && workspace_error.is_some() {
-                workspace_error.unwrap().to_owned()
-            } else if healthy && !r.issues.is_empty() {
-                runner_issue_lines(&r.issues).collect::<Vec<_>>().join("\n")
-            } else if !healthy { crate::tr!("OpenCode: Stand veraltet").into() }
-            else if count > 1 { crate::tr!("OpenCode: {count} Server bestätigt", count = count) }
-            else if count == 1 || matches!(r.opencode, OpenCodeStatus::Ready { .. }) { crate::tr!("OpenCode: bereit").into() }
-            else {
+        let service = if !healthy { crate::tr!("OpenCode: Stand veraltet").into() }
+             else if matches!(r.opencode,OpenCodeStatus::Ready {..}) && count>1 {
+                 crate::tr!("OpenCode: {count} Server bestätigt",count=count)
+             }
+             else {
                 match r.opencode {
                     OpenCodeStatus::NotConfigured => crate::tr!("OpenCode: nicht eingerichtet"),
                     OpenCodeStatus::Unavailable => crate::tr!("OpenCode: nicht erreichbar"),
                     OpenCodeStatus::Unsupported { .. } => crate::tr!("OpenCode: Version nicht unterstützt"),
-                    OpenCodeStatus::Ready { .. } => unreachable!(),
+                    OpenCodeStatus::Ready { .. } => crate::tr!("OpenCode: bereit"),
                 }.into()
             };
         let version = version_text(Some(&r.version),None);
         let version = opencode_version(&r.opencode).map_or(version.clone(), |runtime|
-            crate::tr!("{version} · OpenCode {runtime}", version = version, runtime = runtime));
-        runners.push(Node {role:Some(crate::design::runner_role_label(r.no_intents()).into()),
+             crate::tr!("{version} · OpenCode {runtime}", version = version, runtime = runtime));
+        let mut detail=crate::tr!("Runner: {}\nOrt: {:?}\nVersion: {}\nLetzter Kontakt: {}\nOpenCode-Fähigkeit: {:?}\n{}{}", r.id,r.location,r.version,timestamp(r.last_seen_unix_ms),r.opencode,a.text(),activity_details(s,&commands));
+        if !diagnostics.is_empty() {detail.push('\n');detail.push_str(&diagnostics);}
+        runners.push(Node {problems:runner_problems(r),role:Some(crate::design::runner_role_label(r.no_intents()).into()),
             version,compatibility:Some(compatibility::runner(s,r,healthy)),
             resources:Some(resource_display(r.resources.as_ref(), healthy)),
             service:Some(service),address:Some(address_with_ping(r.ip,r.ping_ms.filter(|_| healthy))),id:runner_key(r.id),icon:crate::design::runner_icon(r.no_intents()),title:r.name.clone(),status:status.into(),activity:a.text(),
             sync:Some(runner_sync(r.project_sync, healthy)),
-            detail:crate::tr!("Runner: {}\nOrt: {:?}\nVersion: {}\nLetzter Kontakt: {}\nOpenCode-Fähigkeit: {:?}\n{}{}", r.id,r.location,r.version,timestamp(r.last_seen_unix_ms),r.opencode,a.text(),activity_details(s,&commands)),color});
+             detail,color});
         for instance in instances.iter().filter(|i| i.runner_id == r.id) {
             let commands = instance
                 .commands
@@ -510,17 +516,17 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
                 .filter(|c| scoped(c))
                 .collect::<Vec<_>>();
             let a = Activity::from_commands(s, commands.iter().copied());
-            let fresh = healthy && now.saturating_sub(instance.observed_unix_ms) < 30_000;
+            let fresh = healthy && now.saturating_sub(instance.observed_unix_ms) < RUNNER_LEASE_MS;
             let color = if fresh { a.color() } else { MUTED };
             let key = instance_key(r.id, &instance.id);
-            nodes.push(Node {role:None,resources:None,version:version_text(opencode_version(&r.opencode),None),compatibility:None,sync:None,
+             nodes.push(Node {problems:vec![],role:None,resources:None,version:version_text(opencode_version(&r.opencode),None),compatibility:None,sync:None,
                 service:None,address:None,id:key.clone(),icon:icons::TERMINAL_WINDOW,title:format!("OpenCode · {}",crate::design::elide(&instance.id,6)),status:if fresh {crate::tr!("Präsenz bestätigt")} else {crate::tr!("Präsenz veraltet")}.into(),activity:a.text(),
                 detail:crate::tr!("Instanz: {}\nRunner: {}\nBeobachtet: {}\n{}{}", instance.id,r.name,timestamp(instance.observed_unix_ms),a.text(),activity_details(s,&commands)),color});
             edges.push((runner_key(r.id), key, color));
         }
         if !has_instances {
             let key = format!("unknown:{}", r.id);
-            nodes.push(Node {role:None,resources:None,version:version_text(opencode_version(&r.opencode),None),compatibility:None,sync:None,
+            nodes.push(Node {problems:vec![],role:None,resources:None,version:version_text(opencode_version(&r.opencode),None),compatibility:None,sync:None,
                 service:None,address:None,id:key.clone(),icon:icons::TERMINAL_WINDOW,title:"OpenCode".into(),status:crate::tr!("Keine Instanzmeldung").into(),activity:String::new(),detail:crate::tr!("Runner: {}", r.name),color:MUTED});
             edges.push((runner_key(r.id), key, MUTED));
         }
@@ -532,6 +538,7 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
     {
         let key = instance_key(instance.runner_id, &instance.id);
         nodes.push(Node {
+            problems:vec![],
             role:None,
             resources:None,
             version:version_text(None,None), compatibility:None,
@@ -601,6 +608,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 let key = runner_key(runner.id);
                 if !runners.iter().any(|node| node.id == key) {
                     runners.push(Node {
+                        problems:vec![],
                         role:Some(crate::design::runner_role_label(false).into()),
                         resources:Some(resource_display(None, false)),
                         version:version_text(None,None),
@@ -702,410 +710,7 @@ pub(crate) fn runner_management_incompatible(app: &App) -> bool {
 #[derive(Clone, Copy)]
 enum RunnerNodeAction { Details(RunnerId), Remove(RunnerId), Restart(RunnerId) }
 
-const ROW_HEIGHT: f32 = 308.0;
-const NODE_HEIGHT: f32 = 284.0;
-const NODE_FILL: Color32 = Color32::from_rgb(29, 34, 43);
-const MIN_NODE_WIDTH: f32 = 200.0;
-const STANDARD_COLUMN_GAP: f32 = 40.0;
-const LOCAL_RETURN_COLUMN_GAP: f32 = 72.0;
-const RUNNER_ROLE_ROW_HEIGHT: f32 = 24.0;
-
-fn runner_role_row_height(node: &Node) -> f32 {
-    // Runner roles occupy y=123, between version and compatibility.
-    // Reserve the slot independently of the role text or connectivity state.
-    if node.id.starts_with("runner:") { RUNNER_ROLE_ROW_HEIGHT } else { 0.0 }
-}
-
-fn node_height(node: &Node) -> f32 {
-    let height = if node.resources.is_some() { NODE_HEIGHT } else { NODE_HEIGHT - 72.0 };
-    height + runner_role_row_height(node)
-}
-
-fn edge_route(a: Rect, b: Rect, server_on_left: bool, row: usize, rows: usize) -> [Pos2; 4] {
-    let mut start = a.right_center();
-    let mut end = b.left_center();
-    // Keep the first server/runner lane horizontal even when the runner's
-    // extra role row makes its card taller than the server card.
-    if server_on_left && row == 0 && (b.top()..=b.bottom()).contains(&start.y) {
-        end.y = start.y;
-    }
-    let mut fraction = 0.5;
-    if row > 0 {
-        // Separate ports at the server. Put the elbow of each lower branch
-        // closer to the server so it cannot cross an earlier branch.
-        let port_step = (72.0 / (rows - 1) as f32).min(24.0);
-        let depth = row as f32 / (rows - 1) as f32;
-        if server_on_left {
-            start.y += row as f32 * port_step;
-            fraction = 0.75 - 0.25 * depth;
-        } else {
-            end.y += row as f32 * port_step;
-            fraction = 0.25 + 0.25 * depth;
-        }
-    }
-    let elbow = egui::lerp(start.x..=end.x, fraction);
-    [start, Pos2::new(elbow, start.y), Pos2::new(elbow, end.y), end]
-}
-
-fn local_runner_route(server: Rect, runner: Rect, row: usize, rows: usize) -> [Pos2; 4] {
-    let depth = row as f32 / rows.saturating_sub(1).max(1) as f32;
-    let end = runner.right_center();
-    let gap = server.left() - end.x;
-    // Clear the server card, then return directly into the runner's right port.
-    let start = server.right_bottom() - Vec2::new(0.0, 10.0 + 10.0 * depth);
-    let right = start.x + gap * (0.34 + 0.10 * depth);
-    [start, Pos2::new(right, start.y), Pos2::new(right, end.y), end]
-}
-
-fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, RunnerId)], loading: &[(String, &str)]) -> Option<RunnerNodeAction> {
-    let mut remove = None;
-    if graph.columns.iter().all(|(_, nodes)| nodes.is_empty()) {
-        ui.colored_label(
-            MUTED,
-            crate::tr!("Keine Runner oder Instanzen in diesem Bereich gemeldet."),
-        );
-        return None;
-    }
-    let n = graph.columns.len();
-    let client_rows = graph.edges.iter().filter(|(_, to, _)| to == "server").count();
-    let column_gap = if n == 3 && graph.columns[0].1.len() > client_rows {
-        LOCAL_RETURN_COLUMN_GAP
-    } else {
-        STANDARD_COLUMN_GAP
-    };
-    let width = ui.available_width().max(n as f32 * (MIN_NODE_WIDTH + column_gap));
-    let height = 40.0 + graph
-        .columns
-        .iter()
-        .map(|(_, nodes)| nodes.iter().map(|node| node_height(node) + ROW_HEIGHT - NODE_HEIGHT).sum::<f32>())
-        .fold(0.0, f32::max);
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
-    let col = width / n as f32;
-    let node_width = (col - column_gap).min(280.0);
-    let mut placements = vec![];
-    for (column, (title, nodes)) in graph.columns.iter().enumerate() {
-        let x = rect.left() + col * (column as f32 + 0.5);
-        ui.painter().text(
-            Pos2::new(x, rect.top() + 14.0),
-            egui::Align2::CENTER_CENTER,
-            title,
-            FontId::proportional(14.0),
-            MUTED,
-        );
-        let mut top = rect.top() + 42.0;
-        for (row, node) in nodes.iter().enumerate() {
-            let height = node_height(node);
-            let center = Pos2::new(x, top + height * 0.5);
-            placements.push((
-                node,
-                Rect::from_center_size(center, Vec2::new(node_width, height)),
-                column,
-                row,
-            ));
-            top += height + ROW_HEIGHT - NODE_HEIGHT;
-        }
-    }
-    let mut internet_badges = Vec::new();
-    for (from, to, color) in &graph.edges {
-        let restarting_edge = loading.iter().any(|(key, _)| key == from || key == to);
-        let color = if restarting_edge { BLUE } else { *color };
-        let a = placements.iter().find(|(node, ..)| node.id == *from);
-        let b = placements.iter().find(|(node, ..)| node.id == *to);
-        if let (Some((source, a, _, source_row)), Some((destination, b, dest_col, dest_row))) = (a, b) {
-            let from_server = from == "server";
-            let (route, center) = if from_server && *dest_col == 0 {
-                let route = local_runner_route(*a, *b, *dest_row - client_rows,
-                    graph.columns[0].1.len() - client_rows);
-                (route.to_vec(), route[2].lerp(route[3], 0.5))
-            } else {
-                let (row, rows) = if from_server {
-                    (*dest_row, graph.columns[*dest_col].1.len())
-                } else if to == "server" {
-                    (*source_row, client_rows)
-                } else {
-                    (0, 1)
-                };
-                let route = edge_route(*a, *b, from_server, row, rows);
-                (route.to_vec(), route[1].lerp(route[2], 0.5))
-            };
-            let target = if from_server { route[0] } else { route[route.len() - 1] };
-            #[cfg(test)]
-            ui.ctx().data_mut(|d| {
-                d.insert_temp(egui::Id::new(("test-infrastructure-edge-target", from, to)), target);
-                d.insert_temp(egui::Id::new(("test-infrastructure-edge-route", from, to)), route.clone());
-            });
-            ui.painter().add(egui::epaint::PathShape::line(
-                route,
-                Stroke::new(2.0_f32, color.gamma_multiply(0.55)),
-            ));
-            ui.painter().circle_filled(target, 5.0, color);
-            let internet = (to == "server" && (graph.internet_client.as_ref() == Some(from) || graph.internet_clients.contains(from)))
-                || (from_server && graph.internet_runners.contains(to));
-            if internet {
-                internet_badges.push((center, ui.id().with(("internet-link", from, to))));
-                #[cfg(test)]
-                ui.ctx().data_mut(|d| d.insert_temp(
-                    egui::Id::new(("test-infrastructure-internet-edge", from, to)), center,
-                ));
-            }
-            let compatibility = if from_server { destination.compatibility.as_ref() } else { source.compatibility.as_ref() };
-            if let Some(compatibility) = compatibility.filter(|c| !internet && !restarting_edge && c.state != CompatibilityState::Unknown) {
-                ui.painter().circle_filled(center, 13.0, Color32::from_rgb(21, 25, 32));
-                ui.painter().text(center, egui::Align2::CENTER_CENTER, compatibility.icon(),
-                    FontId::proportional(19.0), compatibility.color());
-                let badge = crate::design::InfoTooltip::new(format!("{} / {}", source.title, destination.title), "")
-                    .section(crate::tr!("Kompatibilität"), format!("{}\n{}", compatibility.label, compatibility.detail))
-                    .show(ui.interact(Rect::from_center_size(center, Vec2::splat(26.0)),
-                        ui.id().with(("compatibility-edge", from, to)), Sense::hover()));
-                badge.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true,
-                    format!("{} / {}: {}",source.title,destination.title,compatibility.label)));
-                #[cfg(test)]
-                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-infrastructure-compatibility-edge",from,to)),badge.rect));
-            }
-        }
-    }
-    for (center, id) in internet_badges {
-        crate::connection_info::internet_link_badge(ui, ui.painter(), center, id);
-    }
-    for (node, rect, column, ..) in placements {
-        let detail_offset = runner_role_row_height(node);
-        let loading_label = loading.iter().find(|(key, _)| key == &node.id).map(|(_, label)| *label);
-        let is_restarting = loading_label.is_some();
-        let cloud = column == 2 || node.id == "server" && graph.internet;
-        let runner_id = node.id.strip_prefix("runner:").and_then(|id| id.parse::<RunnerId>().ok());
-        let managed_runner = removable.iter().find(|(key, _)| key == &node.id);
-        let restart_rect = Rect::from_center_size(rect.right_top() - Vec2::new(34.0, 0.0), Vec2::splat(26.0));
-        let response = ui.interact(rect, ui.id().with((id, &node.id)), if runner_id.is_some() && !is_restarting { Sense::click() } else { Sense::hover() });
-        let response = if let Some(runner) = runner_id.filter(|_| !is_restarting) {
-            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true,
-                node.role.as_ref().map_or_else(||node.title.clone(),|role|format!("{} · {role}",node.title))));
-            if response.clicked() && !(managed_runner.is_some() && response.interact_pointer_pos().is_some_and(|pos| restart_rect.contains(pos))) {
-                remove = Some(RunnerNodeAction::Details(runner));
-            }
-            response
-        } else { response };
-        let hovered = response.hovered() && !is_restarting;
-        let border = if is_restarting { BLUE } else { node.color };
-        ui.painter().rect_filled(
-            rect,
-            10,
-            if hovered {
-                Color32::from_rgb(45, 55, 70)
-            } else {
-                crate::design::tile_fill(NODE_FILL)
-            },
-        );
-        ui.painter().rect_stroke(
-            rect,
-            10,
-            Stroke::new(
-                if hovered { 1.5_f32 } else { 1.0_f32 },
-                border.gamma_multiply(if hovered { 1.0 } else { 0.5 }),
-            ),
-            egui::StrokeKind::Inside,
-        );
-        #[cfg(test)]
-        ui.ctx()
-            .data_mut(|d| d.insert_temp(egui::Id::new(("test-overview-node", id, &node.id)), rect));
-        if let Some(label) = loading_label {
-            response.widget_info(|| egui::WidgetInfo::labeled(
-                egui::WidgetType::Label, true, format!("{}: {label}", node.title),
-            ));
-            if ui.is_rect_visible(rect) {
-                let center = rect.center();
-                let title = ui.painter().layout_job(crate::design::elided_text_job(
-                    node.title.clone(), FontId::proportional(16.0), ui.visuals().text_color(), rect.width() - 28.0, 1,
-                ));
-                ui.painter().galley(rect.left_top() + Vec2::new(14.0, 12.0), title, ui.visuals().text_color());
-                egui::Spinner::new().color(BLUE).paint_at(ui, Rect::from_center_size(
-                    center - Vec2::new(0.0, 12.0), Vec2::splat(32.0),
-                ));
-                ui.painter().text(center + Vec2::new(0.0, 20.0), egui::Align2::CENTER_CENTER,
-                    label, FontId::proportional(14.0), ui.visuals().text_color());
-            }
-            continue;
-        }
-        ui.painter().text(
-            rect.left_top() + Vec2::new(14.0, 23.0),
-            egui::Align2::LEFT_CENTER,
-            node.icon,
-            FontId::proportional(25.0),
-            node.color,
-        );
-        let title_job = crate::design::elided_text_job(
-            node.title.clone(),
-            FontId::proportional(16.0),
-            ui.visuals().text_color(),
-            rect.width() - 60.0
-                - if removable.iter().any(|(key, _)| key == &node.id) { 34.0 } else { 0.0 }
-                - if cloud { 30.0 } else { 0.0 },
-            1,
-        );
-        let title = ui.painter().layout_job(title_job);
-        #[cfg(test)]
-        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-infrastructure-title", &node.id)),
-            Rect::from_min_size(rect.left_top() + Vec2::new(48.0, 12.0), title.size())));
-        ui.painter()
-            .with_clip_rect(rect.shrink(8.0).intersect(ui.clip_rect()))
-            .galley(
-                rect.left_top() + Vec2::new(48.0, 12.0),
-                title,
-                ui.visuals().text_color(),
-            );
-        if cloud {
-            let center = rect.right_top() + Vec2::new(-16.0, 18.0);
-            ui.painter().text(
-                center,
-                egui::Align2::CENTER_CENTER,
-                egui_phosphor::regular::CLOUD,
-                FontId::proportional(20.0),
-                MUTED,
-            );
-            #[cfg(test)]
-            ui.ctx().data_mut(|d| d.insert_temp(
-                egui::Id::new(("test-infrastructure-cloud", &node.id)),
-                Rect::from_center_size(center, Vec2::splat(24.0)),
-            ));
-        }
-        for (text, size, color, y) in node
-            .address
-            .as_ref()
-            .map(|address| (address, 12.0, MUTED, 49.0))
-            .into_iter()
-            .chain(node.role.as_ref().map(|role| (role, 12.0, MUTED, 123.0)))
-            .chain(node.service.as_ref().map(|service| (service, 12.0, MUTED, 146.0 + detail_offset)))
-            .chain(node.sync.as_ref().map(|(sync, color)| (sync, 12.0, *color, 194.0 + detail_offset)))
-            .chain(node.resources.iter().flat_map(|resources| resources.lines.iter().enumerate()
-                .map(|(index, line)| (line, 12.0, resources.color, 218.0 + detail_offset + index as f32 * 23.0))))
-            .chain([
-                (&node.status, 14.0, node.color, 73.0),
-                (&node.version, 12.0, MUTED, 99.0),
-                (&node.activity, 12.0, MUTED, 171.0 + detail_offset),
-            ])
-        {
-            let galley = ui.painter().layout_job(crate::design::elided_text_job(
-                text.clone(),
-                FontId::proportional(size),
-                color,
-                rect.width() - 28.0,
-                1,
-            ));
-            let position = rect.left_top() + Vec2::new(14.0, y - galley.size().y / 2.0);
-            #[cfg(test)]
-            if !text.is_empty() && node.resources.as_ref().is_some_and(|resources| resources.lines.contains(text)) {
-                ui.ctx().data_mut(|d| d.insert_temp(
-                    egui::Id::new(("test-infrastructure-resource", &node.id, text)),
-                    Rect::from_min_size(position, galley.size())));
-            }
-            #[cfg(test)]
-            if node.address.as_ref() == Some(text) {
-                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-infrastructure-ip", &node.id)),
-                    Rect::from_min_size(position, galley.size())));
-            }
-            #[cfg(test)]
-            if text == &node.version {
-                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-infrastructure-version",&node.id)),
-                    Rect::from_min_size(position,galley.size())));
-            }
-            ui.painter().galley(position, galley, color);
-        }
-        if let Some(compatibility) = node.compatibility.as_ref().filter(|c| c.state != CompatibilityState::Unknown) {
-            let compatibility_y = 123.0 + detail_offset;
-            let center = rect.left_top() + Vec2::new(22.0, compatibility_y);
-            ui.painter().text(center, egui::Align2::CENTER_CENTER, compatibility.icon(),
-                FontId::proportional(17.0), compatibility.color());
-            let label = ui.painter().layout_job(crate::design::elided_text_job(
-                compatibility.label.into(), FontId::proportional(13.0), compatibility.color(), rect.width()-52.0, 1));
-            ui.painter().galley(rect.left_top() + Vec2::new(36.0,compatibility_y-label.size().y*0.5),label,compatibility.color());
-            let badge = crate::design::InfoTooltip::new(compatibility.label, &compatibility.detail)
-                .show(ui.interact(Rect::from_min_size(rect.left_top()+Vec2::new(12.0,compatibility_y-12.0),
-                    Vec2::new(rect.width()-24.0,24.0)),ui.id().with(("compatibility",&node.id)),Sense::hover()));
-            badge.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label,true,
-                format!("{}: {}",compatibility.label,compatibility.detail)));
-            #[cfg(test)]
-            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-infrastructure-compatibility",&node.id)),badge.rect));
-        }
-        // A disabled action still needs its own explanation, not the card's overview.
-        let action_hovered = managed_runner.is_some() && ui.input(|input|
-            input.pointer.hover_pos().is_some_and(|position|
-                restart_rect.contains(position)
-                    || Rect::from_center_size(rect.right_top(), Vec2::splat(26.0)).contains(position)));
-        if !action_hovered { response.clone().on_hover_ui(|ui| {
-            crate::design::tooltip_title(ui, &node.title);
-            ui.monospace(&node.version);
-            crate::design::tooltip_section(ui, crate::tr!("Status"));
-            ui.colored_label(node.color, &node.status);
-            if let Some((sync, color)) = &node.sync {
-                crate::design::tooltip_section(ui, crate::tr!("Sync"));
-                ui.colored_label(*color, sync);
-                ui.label(crate::tr!("Vergleicht die bestätigten Git-Projektstände des Runners mit der Factory."));
-            }
-            if let Some(compatibility) = node.compatibility.as_ref().filter(|c| !c.detail.is_empty()) {
-                crate::design::tooltip_section(ui, crate::tr!("Kompatibilität"));
-                if compatibility.state != CompatibilityState::Unknown {
-                    ui.colored_label(compatibility.color(),compatibility.label);
-                }
-                ui.add(egui::Label::new(&compatibility.detail).wrap());
-            }
-            crate::design::tooltip_section(ui, crate::tr!("Details"));
-            ui.add(egui::Label::new(&node.detail).wrap());
-            if let Some(resources) = &node.resources {
-                crate::design::tooltip_section(ui, crate::tr!("Ressourcen"));
-                for line in &resources.lines { if !line.is_empty() { ui.label(line); } }
-                ui.add(egui::Label::new(&resources.detail).wrap());
-            }
-        }); }
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(
-                egui::WidgetType::Label,
-                true,
-                format!(
-                    "{} · {}{} · {} · {}{}{}",
-                    node.title,
-                    node.address
-                        .as_ref()
-                        .map_or_else(String::new, |address| format!("{address} · ")),
-                    node.status,
-                    node.activity,
-                    node.version,
-                    node.sync.as_ref().map_or_else(String::new, |(sync, _)| format!(" · {sync}")),
-                    node.resources.as_ref().map_or_else(String::new, |resources| format!(" · {}", resources.lines.join(" · "))),
-                ),
-            )
-        });
-        if let Some((_, runner)) = managed_runner {
-            let button_rect = Rect::from_center_size(rect.right_top(), Vec2::splat(26.0));
-            let button = ui.interact(button_rect, ui.id().with(("remove-local-runner", runner)), Sense::click())
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(crate::tr!("Lokalen Runner entfernen"));
-            ui.painter().circle_filled(button_rect.center(), 13.0,
-                if button.hovered() { crate::design::HOVER_FILL } else { Color32::from_rgb(29, 34, 43) });
-            ui.painter().circle_stroke(button_rect.center(), 13.0,
-                Stroke::new(1.0_f32, crate::design::SEPARATOR_COLOR));
-            ui.painter().text(button_rect.center(), egui::Align2::CENTER_CENTER,
-                egui_phosphor::regular::X, FontId::proportional(14.0), ui.visuals().text_color());
-            button.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, crate::tr!("Lokalen Runner entfernen")));
-            #[cfg(test)]
-            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-local-runner-remove", *runner)), button.rect));
-            if button.clicked() { remove = Some(RunnerNodeAction::Remove(*runner)); }
-             let restart_id = ui.id().with(("restart-local-runner", runner));
-             let restart = ui.interact(restart_rect, restart_id, Sense::click())
-                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                 .on_hover_text(crate::tr!("Lokalen Runner neu starten"));
-            ui.painter().circle_filled(restart_rect.center(), 13.0,
-                if restart.hovered() { crate::design::HOVER_FILL } else { Color32::from_rgb(29, 34, 43) });
-            ui.painter().text(restart_rect.center(), egui::Align2::CENTER_CENTER,
-                 egui_phosphor::regular::ARROWS_CLOCKWISE, FontId::proportional(14.0),
-                 ui.visuals().text_color());
-             restart.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, restart.enabled(), crate::tr!("Lokalen Runner neu starten")));
-            #[cfg(test)]
-            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-local-runner-restart", *runner)), restart.rect));
-            if restart.clicked() { remove = Some(RunnerNodeAction::Restart(*runner)); }
-        }
-    }
-    remove
-}
+include!("infrastructure/graph.rs");
 
 #[cfg(test)]
 #[path = "../tests/unit/infrastructure/tests.rs"]

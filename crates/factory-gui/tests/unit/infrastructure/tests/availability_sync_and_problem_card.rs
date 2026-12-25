@@ -1,0 +1,64 @@
+#[test]
+fn runner_card_separates_availability_sync_problems_and_measures_all_content() {
+    for language in [crate::i18n::Language::German,crate::i18n::Language::English] {
+        crate::i18n::set_language(language);
+        let mut app=live_fixture();
+        let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.runners[0].opencode=OpenCodeStatus::Ready {version:"2.4.1".into()};
+        snapshot.runners[0].resources=Some(resource_sample());
+        snapshot.runners[0].issues=vec![
+            RunnerIssue {operation:"Historical statistics source".into(),message:"snapshot cannot be read ".repeat(20),retrying:Some(false)},
+            RunnerIssue {operation:"Intent worktree cleanup".into(),message:"Factory request failed".into(),retrying:Some(true)},
+        ];
+        snapshot.runners[0].project_sync=Some(factory_protocol::project_sync::RunnerStatus {
+            projects:1,behind:0,blocked:0,syncing:false,
+        });
+        let node=workers(&app,None,false,now_ms()).columns[0].1.remove(0);
+        assert_eq!(node.status,"Online");
+        assert_eq!(node.color,GREEN);
+        assert_eq!(node.sync.as_ref().unwrap().1,GREEN);
+        assert_eq!(node.problems.len(),2);
+        assert_eq!(node.problems[0].1,RED);
+        assert_eq!(node.problems[1].1,AMBER);
+        let ctx=app.backend.context().clone();
+        for width in [200.0,280.0] {
+            let _=ctx.run(Default::default(),|ctx| {
+                egui::CentralPanel::default().show(ctx,|ui| {
+                    let layout=card_layout(ui,&node,width);
+                    assert_eq!(layout.rows.iter().map(|row|row.key).collect::<Vec<_>>(),
+                        ["address","availability","version","runner-type","sync","problems","problem","problem","resources"]);
+                    let mut bottom=35.0;
+                    for row in &layout.rows {
+                        assert!(row.y>bottom);
+                        assert!(row.galley.size().x<=width-28.0+0.1);
+                        bottom=row.y+row.galley.size().y;
+                    }
+                    assert!(layout.height>bottom);
+                    assert_eq!(layout.rows[6].galley.text(),&node.problems[0].0,"Full problem text must remain readable");
+                    assert!(layout.rows[6].galley.rows.len()>2,"Long diagnostics wrap instead of escaping their card");
+                    let resources=layout.rows.last().unwrap().galley.text();
+                    assert!(resources.find("CPU").unwrap()<resources.find("Host").unwrap());
+                    assert!(resources.find("Host").unwrap()<resources.find("RAM").unwrap());
+                });
+            });
+        }
+    }
+    crate::i18n::set_language(crate::i18n::Language::German);
+}
+
+#[test]
+fn diagnostics_remain_visible_when_the_runner_disconnects_but_do_not_define_either_status() {
+    let mut app=live_fixture();
+    let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.runners[0].issues=vec![RunnerIssue {
+        operation:"Historical statistics source".into(),message:"snapshot cannot be read".into(),retrying:Some(false),
+    }];
+    snapshot.runners[0].project_sync=Some(factory_protocol::project_sync::RunnerStatus {projects:1,behind:0,blocked:0,syncing:false});
+    for online in [true,false] {
+        app.online=online;
+        let node=workers(&app,None,false,now_ms()).columns[0].1.remove(0);
+        assert_eq!(node.color,if online {GREEN} else {MUTED});
+        assert_eq!(node.sync.as_ref().unwrap().1,if online {GREEN} else {MUTED});
+        assert!(node.problems.iter().any(|(problem,_)|problem=="Historical statistics source: snapshot cannot be read"));
+    }
+}

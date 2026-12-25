@@ -197,23 +197,14 @@ impl RunnerDetails<'_> {
         self.connection == ConnectionState::Online
     }
 
-    fn working(&self) -> bool {
-        self.online() && (self.runner.release_running || self.runner.syncing() || self.activity.running > 0)
-    }
-
     fn icon(&self) -> &'static str {
         design::runner_icon(self.runner.no_intents())
     }
 
     fn connection_label(&self) -> &'static str {
         match self.connection {
-            ConnectionState::Online if self.runner.resources.as_ref().is_some_and(|r| r.workspace_error.is_some()) =>
-                crate::tr!("Arbeitsbereich nicht verfügbar"),
-            ConnectionState::Online if !self.runner.issues.is_empty() =>
-                crate::infrastructure::runner_issue_status(&self.runner.issues).unwrap().0,
             ConnectionState::Online => "Online",
-            ConnectionState::Suspect => crate::tr!("Wartet auf Runner-Rückmeldung"),
-            ConnectionState::Unreachable => crate::tr!("Offline"),
+            ConnectionState::Suspect | ConnectionState::Unreachable => crate::tr!("Offline"),
         }
     }
 
@@ -253,23 +244,14 @@ impl RunnerDetails<'_> {
         let activity = if self.online() || activity.is_empty() { activity } else {
             crate::tr!("{activity} (letzter Stand)", activity = activity)
         };
-        let mut issues: Vec<_> = crate::infrastructure::runner_issue_lines(&self.runner.issues).collect();
+        let mut issues: Vec<_> = crate::infrastructure::runner_diagnostic_lines(self.runner).collect();
         if let Some(issue) = self.opencode_issue() {
             issues.push(issue.to_owned());
-        }
-        if let Some(error) = self.runner.resources.as_ref().and_then(|r| r.workspace_error.as_ref()) {
-            issues.push(error.clone());
         }
         ComponentTooltip {
             name: self.runner.name.clone(),
             status: self.connection_label().into(),
-            status_color: match self.connection {
-                ConnectionState::Online if self.runner.resources.as_ref().is_some_and(|r| r.workspace_error.is_some())
-                    || !self.runner.issues.is_empty() => self.icon_color(),
-                ConnectionState::Online => GREEN,
-                ConnectionState::Suspect => AMBER,
-                ConnectionState::Unreachable => MUTED,
-            },
+            status_color: self.icon_color(),
             version: format!("{} · {}", version_text(Some(&self.runner.version), None),
                 design::runner_role_label(self.runner.no_intents())),
             sync: if self.show_sync { sync.into() } else { String::new() },
@@ -280,28 +262,11 @@ impl RunnerDetails<'_> {
     }
 
     fn icon_color(&self) -> Color32 {
-        // Runner health is global. Project checkout state belongs only to the
-        // separate sync bar and must not recolor the same runner per window.
+        // Availability, Git synchronization and operational diagnostics are
+        // independent signals. Only the server's transport state colors the icon.
         match self.connection {
-            ConnectionState::Unreachable => return MUTED,
-            ConnectionState::Suspect => return AMBER,
-            ConnectionState::Online => {}
-        }
-        if self.runner.resources.as_ref().is_some_and(|r| r.workspace_error.is_some()) {
-            RED
-        } else if let Some((_, color)) = crate::infrastructure::runner_issue_status(&self.runner.issues) {
-            color
-        } else if self.working() {
-            BLUE
-        } else if matches!(self.runner.opencode, OpenCodeStatus::Unsupported { .. }) {
-            RED
-        } else if self.runner.opencode == OpenCodeStatus::Unavailable {
-            // Health probes repeat automatically; this is not stopped recovery.
-            AMBER
-        } else if self.runner.opencode == OpenCodeStatus::NotConfigured {
-            AMBER
-        } else {
-            GREEN
+            ConnectionState::Online => GREEN,
+            ConnectionState::Suspect | ConnectionState::Unreachable => MUTED,
         }
     }
 }
@@ -412,7 +377,7 @@ pub(crate) fn header_runners(ui: &egui::Ui, app: &App, project: Option<ProjectId
             _ => SyncBar::Unknown,
         };
         (details.runner.id, HeaderItem { icon: details.icon(), icon_color: details.icon_color(), detail_color: MUTED,
-             pulse_icon: details.working(),
+             pulse_icon: false,
             sync: project.map(|_| sync), name, detail, tooltip: details.tooltip() })
     }).collect()
 }

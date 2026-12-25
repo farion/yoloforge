@@ -38,7 +38,7 @@ class RunnerWorkTest {
             100100
         )
         assertTrue(nodes.get(0).facts().contains("1 aktiv · 1 wartet auf Antwort"))
-        assertTrue(nodes.get(2).facts().contains("1 aktiv · 1 wartet auf Antwort"))
+        assertEquals("1 aktiv · 1 wartet auf Antwort",nodes.get(2).activity())
     }
 
     @Test
@@ -66,7 +66,7 @@ class RunnerWorkTest {
             100100
         )
         assertTrue(nodes.get(2).working())
-        assertTrue(nodes.get(2).facts().contains("1 aktiv · 1 wartet auf Antwort · 1 eingereiht"))
+        assertEquals("1 aktiv · 1 wartet auf Antwort · 1 eingereiht",nodes.get(2).activity())
         snapshot.getJSONArray("commands").getJSONObject(0).put("state", "succeeded")
         assertFalse(
             Infrastructure.nodes(
@@ -89,7 +89,7 @@ class RunnerWorkTest {
     }
 
     @Test
-    fun operationalFailureIsRedAndItsReasonClearsAfterRecovery() {
+    fun operationalFailurePreservesAvailabilityAndItsDiagnosticClearsAfterRecovery() {
         val runner = JSONObject(
             """
             {"id":"laptop","connection":"online","last_seen_unix_ms":100000,
@@ -101,8 +101,9 @@ class RunnerWorkTest {
         val snapshot = JSONObject().put("runners", JSONArray().put(runner))
             .put("runner_work", JSONObject())
         val node = Infrastructure.runner(runner, true, 100100)
-        assertEquals("Fehlerhaft", node.status())
-        assertEquals(FactoryStyle.RED.toLong(), node.color().toLong())
+        assertEquals("Online", node.status())
+        assertEquals(FactoryStyle.GREEN.toLong(), node.color().toLong())
+        assertTrue(node.facts().any { it.contains("Snapshot upload: HTTP 500: bundle rejected") })
         assertEquals(
             mutableListOf<String>("Fehlerhaft · Snapshot upload: HTTP 500: bundle rejected"),
             Infrastructure.runnerWork(snapshot, "laptop", true, 100100).lines()
@@ -142,7 +143,7 @@ class RunnerWorkTest {
     }
 
     @Test
-    fun deliveryWaitIsYellowAndClearsWithFreshPresenceWithoutHidingOtherFailures() {
+    fun deliveryWaitKeepsItsDiagnosticsWithoutChangingAvailability() {
         val runner = JSONObject(
             """
             {"id":"laptop","connection":"online","last_seen_unix_ms":100000,
@@ -156,9 +157,9 @@ class RunnerWorkTest {
         val observations = Infrastructure.Observations()
         observations.open("factory", snapshot)
         val node = Infrastructure.runner(runner, true, 100100)
-        assertEquals(Infrastructure.RESULT_DELIVERY_PENDING, node.status())
-        assertEquals(FactoryStyle.AMBER.toLong(), node.color().toLong())
-        assertEquals(FactoryStyle.AMBER.toLong(), node.linkColor().toLong())
+        assertEquals("Online", node.status())
+        assertEquals(FactoryStyle.GREEN.toLong(), node.color().toLong())
+        assertEquals(FactoryStyle.GREEN.toLong(), node.linkColor().toLong())
         val work = observations.runnerWork("laptop", true, 100100)
         assertEquals(
             mutableListOf<String>(Infrastructure.RESULT_DELIVERY_PENDING + "\n" + Infrastructure.RESULT_DELIVERY_NOTICE),
@@ -169,7 +170,7 @@ class RunnerWorkTest {
             work.deliveryFailures()
         )
         assertEquals(
-            FactoryStyle.AMBER.toLong(),
+            FactoryStyle.GREEN.toLong(),
             requireNotNull(observations.runnerNode("laptop", true, 100100)).color().toLong()
         )
         runner.getJSONArray("issues").put(
@@ -177,12 +178,12 @@ class RunnerWorkTest {
                 .put("retrying", false)
         )
         assertEquals(
-            FactoryStyle.RED.toLong(),
+            FactoryStyle.GREEN.toLong(),
             Infrastructure.runner(runner, true, 100100).color().toLong()
         )
         runner.getJSONArray("issues").remove(0)
         assertEquals(
-            FactoryStyle.RED.toLong(),
+            FactoryStyle.GREEN.toLong(),
             Infrastructure.runner(runner, true, 100100).color().toLong()
         )
         runner.put("issues", JSONArray())
@@ -201,7 +202,7 @@ class RunnerWorkTest {
     }
 
     @Test
-    fun legacyDeliveryAndAutomaticRetriesAreYellowButStoppedRecoveryStaysRed() {
+    fun legacyDeliveryAndRetriesPreserveAvailabilityAndRetainStoppedErrors() {
         val runner = JSONObject(
             """
             {"id":"windows","connection":"online","last_seen_unix_ms":100000,"issues":[
@@ -213,7 +214,7 @@ class RunnerWorkTest {
         val snapshot = JSONObject().put("runners", JSONArray().put(runner))
             .put("runner_work", JSONObject())
         assertEquals(
-            FactoryStyle.AMBER.toLong(),
+            FactoryStyle.GREEN.toLong(),
             Infrastructure.runner(runner, true, 100100).color().toLong()
         )
         val work = Infrastructure.runnerWork(snapshot, "windows", true, 100100)
@@ -225,7 +226,7 @@ class RunnerWorkTest {
         // The first attempt alone, from an older runner, is also retryable.
         runner.getJSONArray("issues").remove(0)
         assertEquals(
-            FactoryStyle.AMBER.toLong(),
+            FactoryStyle.GREEN.toLong(),
             Infrastructure.runner(runner, true, 100100).color().toLong()
         )
         for (operation in mutableListOf<String>(
@@ -240,7 +241,7 @@ class RunnerWorkTest {
             )
             assertEquals(
                 operation,
-                FactoryStyle.AMBER.toLong(),
+                FactoryStyle.GREEN.toLong(),
                 Infrastructure.runner(runner, true, 100100).color().toLong()
             )
             assertFalse(
@@ -253,13 +254,13 @@ class RunnerWorkTest {
                 .put("retrying", false)
         )
         assertEquals(
-            FactoryStyle.RED.toLong(),
+            FactoryStyle.GREEN.toLong(),
             Infrastructure.runner(runner, true, 100100).color().toLong()
         )
     }
 
     @Test
-    fun retryRecoveryCyclesNeverFlashRedAndExplicitStoppedRecoveryIsRed() {
+    fun retryAndStoppedRecoveryDiagnosticsNeverRecolorAnAvailableRunner() {
         val runner = JSONObject(
             """
             {"id":"laptop","connection":"online","last_seen_unix_ms":100000,"opencode":{"status":"ready"}}
@@ -276,11 +277,11 @@ class RunnerWorkTest {
             for (attempt in 0..99) {
                 runner.put("issues", JSONArray().put(issue))
                 assertEquals(
-                    FactoryStyle.AMBER.toLong(),
+                    FactoryStyle.GREEN.toLong(),
                     Infrastructure.runner(runner, true, 100100).color().toLong()
                 )
                 assertEquals(
-                    FactoryStyle.AMBER.toLong(),
+                    FactoryStyle.GREEN.toLong(),
                     Infrastructure.runner(runner, true, 100100).linkColor().toLong()
                 )
                 runner.put("issues", JSONArray())
@@ -292,7 +293,7 @@ class RunnerWorkTest {
             issue.put("retrying", false)
             runner.put("issues", JSONArray().put(issue))
             assertEquals(
-                FactoryStyle.RED.toLong(),
+                FactoryStyle.GREEN.toLong(),
                 Infrastructure.runner(runner, true, 100100).color().toLong()
             )
             assertFalse(Infrastructure.isResultDeliveryIssue(issue))

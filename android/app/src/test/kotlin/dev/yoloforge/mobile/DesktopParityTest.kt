@@ -90,7 +90,7 @@ class DesktopParityTest {
         )
         assertTrue(nodes.get(2).working())
         assertFalse(nodes.get(3).working())
-        assertTrue(nodes.get(3).facts().contains("1 wartet auf Antwort"))
+        assertEquals("1 wartet auf Antwort",nodes.get(3).activity())
         assertFalse(
             Infrastructure.nodes(
                 observed,
@@ -159,4 +159,3 @@ class DesktopParityTest {
         assertTrue(ProjectRelease.busyReason(overview).contains("Projekt fortsetzen"))
     }
 }
-

@@ -137,7 +137,7 @@ class ConnectionHeaderTest {
             val node = nodes.stream()
                 .filter { n: Infrastructure.Node -> n.kind() == Infrastructure.Kind.RUNNER }
                 .findFirst().orElseThrow()
-            assertEquals("Nicht erreichbar", node.status())
+            assertEquals("Offline", node.status())
             assertEquals(FactoryStyle.MUTED.toLong(), node.color().toLong())
             assertEquals(FactoryStyle.MUTED.toLong(), node.linkColor().toLong())
             assertFalse(node.working())
@@ -277,7 +277,7 @@ class ConnectionHeaderTest {
         assertEquals(ProjectSync.Status.CURRENT, items.get(1).sync())
         assertEquals(R.drawable.ic_cpu.toLong(), items.get(1).icon().toLong())
         assertEquals(R.drawable.ic_cpu.toLong(), items.get(2).icon().toLong())
-        assertEquals(FactoryStyle.BLUE.toLong(), items.get(2).color().toLong())
+        assertEquals(FactoryStyle.GREEN.toLong(), items.get(2).color().toLong())
         assertEquals(ProjectSync.Status.OFFLINE, items.get(12).sync())
         assertTrue(
             items.stream()
@@ -358,4 +358,3 @@ class ConnectionHeaderTest {
         assertEquals(ProjectSync.Status.QUEUED, sync.copyStatus(copy, true))
     }
 }
-

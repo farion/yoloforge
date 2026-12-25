@@ -44,7 +44,7 @@ fn infrastructure_runner_role_text_and_icon_are_visible_without_changing_status(
 }
 
 #[test]
-fn runner_role_does_not_overlap_compatibility_or_other_card_rows() {
+fn infrastructure_rows_follow_content_height_without_overlap_on_the_first_frame() {
     for scale in [1.0, 1.25, 2.0] {
         for width in [820.0, 1360.0] {
             for state in [CompatibilityState::Compatible, CompatibilityState::Limited,
@@ -60,11 +60,6 @@ fn runner_role_does_not_overlap_compatibility_or_other_card_rows() {
                     state, label: "Server kompatibel", detail: "Server-Funktionen unterstützt".into(),
                 });
                 node.resources = Some(resource_display(Some(&resource_sample()), true));
-                let rows: Vec<_> = [&node.version, &node.status, &node.activity]
-                    .into_iter().chain(node.service.iter())
-                    .chain(node.sync.iter().map(|(text, _)| text))
-                    .chain(node.resources.iter().flat_map(|resources| resources.lines.iter()))
-                    .cloned().chain(["Server kompatibel".into()]).collect();
                 let key = node.id.clone();
                 let ctx = app.backend.context().clone();
                 for frame in 0..2 {
@@ -74,21 +69,9 @@ fn runner_role_does_not_overlap_compatibility_or_other_card_rows() {
                     };
                     input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap()
                         .native_pixels_per_point = Some(scale);
-                    let mut role_bounds = Vec::new();
-                    let output = ctx.run(input, |ctx| {
+                    let _output = ctx.run(input, |ctx| {
                         egui::CentralPanel::default().show(ctx, |ui| {
                             graph(ui, "role-layout", &topology, &[], &[]);
-                            let card: Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new((
-                                "test-overview-node", "role-layout", &key,
-                            )))).unwrap();
-                            // The role slot is at y=123 in 12 pt. Measure both
-                            // roles/locales against the actual painted details.
-                            for role in ["Nur Chats", "Chats & Intents", "Chats only"] {
-                                let galley = ui.painter().layout_no_wrap(
-                                    role.into(), FontId::proportional(12.0), MUTED);
-                                let position = card.left_top() + Vec2::new(14.0, 123.0 - galley.size().y / 2.0);
-                                role_bounds.push(galley.mesh_bounds.translate(position.to_vec2()));
-                            }
                         });
                     });
                     let card: Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new((
@@ -97,32 +80,15 @@ fn runner_role_does_not_overlap_compatibility_or_other_card_rows() {
                     let badge: Option<Rect> = ctx.data_mut(|d| d.get_temp(egui::Id::new((
                         "test-infrastructure-compatibility", &key,
                     ))));
-                    if state != CompatibilityState::Unknown {
-                        let badge = badge.expect("Compatibility retains its tooltip hit target");
-                        assert!(card.contains_rect(badge));
-                        assert!(role_bounds.iter().all(|role| !badge.intersects(*role)),
-                            "Role and compatibility tooltip must have separate hit areas");
-                    } else {
-                        assert!(badge.is_none());
+                    assert!(badge.is_none(),"Compatibility stays on the connection, outside the ordered card rows");
+                    let mut previous=card.top()+35.0;
+                    for row in ["address","availability","version","runner-type","sync","problems","resources"] {
+                        let bounds:Rect=ctx.data(|d|d.get_temp(egui::Id::new((
+                            "test-infrastructure-row",&key,row)))).unwrap();
+                        assert!(card.contains_rect(bounds),"scale {scale}, width {width}, frame {frame}: {row}");
+                        assert!(bounds.top()>previous,"Rows must keep the requested order without overlap: {row}");
+                        previous=bounds.bottom();
                     }
-                    let mut checked = 0;
-                    let mut row_bounds = Vec::new();
-                    for shape in &output.shapes {
-                        if let egui::Shape::Text(text) = &shape.shape {
-                            if rows.iter().any(|row| row == text.galley.text()) {
-                                let bounds = text.galley.mesh_bounds.translate(text.pos.to_vec2());
-                                assert!(card.contains_rect(bounds), "Card must contain {:?}", text.galley.text());
-                                assert!(role_bounds.iter().all(|role| !bounds.intersects(*role)),
-                                    "scale {scale}, width {width}, frame {frame}, state {state:?}: {:?} overlaps runner role",
-                                    text.galley.text());
-                                assert!(row_bounds.iter().all(|other| !bounds.intersects(*other)),
-                                    "Following rows must not overlap: {:?}", text.galley.text());
-                                row_bounds.push(bounds);
-                                checked += 1;
-                            }
-                        }
-                    }
-                    assert!(checked >= 7, "Check actual version, service, activity, sync and resource text");
                 }
             }
         }
@@ -181,12 +147,14 @@ fn factory_and_runner_resource_lines_are_visible_inside_their_nodes() {
         }
         for node in ["server", runner.as_str()] {
             let card: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-overview-node", "all", node)))).unwrap();
-            let mut previous_bottom = card.top() + 200.0;
+            let resources:Rect=ctx.data(|d|d.get_temp(egui::Id::new(("test-infrastructure-row",node,"resources")))).unwrap();
+            let previous:Rect=ctx.data(|d|d.get_temp(egui::Id::new(("test-infrastructure-row",node,
+                if node=="server" {"version"} else {"problems"})))).unwrap();
+            assert!(resources.top()>previous.bottom(),"Resources stay last, below availability and problems");
             for line in &lines {
                 let rect: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-infrastructure-resource", node, line)))).unwrap();
                 assert!(card.contains_rect(rect), "{size:?}: {line}: {card:?} / {rect:?}");
-                assert!(rect.top() > previous_bottom, "Resource rows must not overlap");
-                previous_bottom = rect.bottom();
+                assert_eq!(rect,resources,"CPU, host, RAM and host RAM share one measured, wrapping resource block");
             }
         }
     }
@@ -273,7 +241,7 @@ fn runner_details_summarize_duplicate_opencode_read_failures_and_keep_other_erro
 }
 
 #[test]
-fn runner_operational_failure_is_red_and_preserves_the_reason() {
+fn runner_operational_failure_preserves_the_reason_without_changing_availability() {
     let mut app = live_fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let id = snapshot.runners[0].id;
@@ -284,9 +252,10 @@ fn runner_operational_failure_is_red_and_preserves_the_reason() {
     let graph = workers(&app, app.settings.project, false, now_ms());
     let node = graph.columns.iter().flat_map(|(_, nodes)| nodes)
         .find(|node| node.id == runner_key(id)).unwrap();
-    assert_eq!(node.color, RED);
-    assert_eq!(node.status, crate::tr!("Fehlerhaft"));
-    assert!(node.service.as_ref().unwrap().contains("Workspace storage full"));
+    assert_eq!(node.color, GREEN);
+    assert_eq!(node.status, "Online");
+    assert!(node.problems.iter().any(|(problem,_)|problem.contains("Workspace storage full")));
+    assert!(node.detail.contains("Command 123: Workspace storage full"));
     Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].issues.clear();
     let graph = workers(&app, app.settings.project, false, now_ms());
     let node = graph.columns.iter().flat_map(|(_, nodes)| nodes)
@@ -295,7 +264,7 @@ fn runner_operational_failure_is_red_and_preserves_the_reason() {
 }
 
 #[test]
-fn pending_delivery_is_yellow_and_clears_after_recovery_without_hiding_other_errors() {
+fn pending_delivery_preserves_availability_and_clears_only_its_diagnostics() {
     let mut app = live_fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let id = snapshot.runners[0].id;
@@ -313,36 +282,38 @@ fn pending_delivery_is_yellow_and_clears_after_recovery_without_hiding_other_err
             .find(|node| node.id == runner_key(id)).unwrap().clone()
     };
     let node = read(&app);
-    assert_eq!(node.color, AMBER);
-    assert_eq!(node.status, crate::tr!("Ergebnisübertragung ausstehend"));
-    assert!(node.service.as_ref().unwrap().contains(result_delivery_notice()));
+    assert_eq!(node.color, GREEN);
+    assert_eq!(node.status, "Online");
+    assert!(node.problems.iter().any(|(problem,_)|problem.contains("Result delivery 123: Factory nicht erreichbar")));
     Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].issues.push(RunnerIssue {
         retrying: Some(false),
         operation: "Command 456".into(), message: "Workspace storage full".into(),
     });
-    assert_eq!(read(&app).color, RED);
+    assert_eq!(read(&app).color, GREEN);
+    assert!(read(&app).detail.contains("Workspace storage full"));
     Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].issues.remove(0);
-    assert_eq!(read(&app).color, RED);
+    assert_eq!(read(&app).color, GREEN);
+    assert!(read(&app).detail.contains("Workspace storage full"));
     Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].issues.clear();
     assert_eq!(read(&app).color, GREEN);
     assert_eq!(read(&app).status, "Online");
 }
 
 #[test]
-fn automatic_runner_retries_are_yellow_but_stopped_recovery_stays_red() {
+fn automatic_runner_retries_and_stopped_errors_keep_their_diagnostics() {
     let mut issues = vec![RunnerIssue { retrying: None, operation: "Direct cleanup".into(), message: "HTTP 503".into() },
         RunnerIssue { retrying: None, operation: "Command 123".into(), message: "OpenCode read transport unavailable".into() }];
-    assert_eq!(runner_issue_status(&issues).unwrap().1, AMBER);
+    assert!(runner_issue_lines(&issues).any(|line|line.contains("Direct cleanup: HTTP 503")));
     issues.push(RunnerIssue { retrying: Some(false), operation: "Command 456".into(), message: "Workspace storage full".into() });
-    assert_eq!(runner_issue_status(&issues).unwrap().1, RED);
+    assert!(runner_issue_lines(&issues).any(|line|line.contains("Command 456: Workspace storage full")));
     issues.clear();
-    assert!(runner_issue_status(&issues).is_none());
+    assert_eq!(runner_issue_lines(&issues).count(),0);
     for (operation, message) in [("Result delivery 123", "Factory nicht erreichbar"),
         ("Command 123", "OpenCode read transport unavailable")] {
         let issue = RunnerIssue { operation: operation.into(), message: message.into(), retrying: Some(false) };
         assert!(!is_result_delivery_issue(&issue));
         assert!(!is_opencode_read_transport_issue(&issue));
-        assert_eq!(runner_issue_status(&[issue]).unwrap().1, RED);
+        assert_eq!(runner_issue_lines(&[issue]).collect::<Vec<_>>(),[format!("{operation}: {message}")]);
     }
 }
 
@@ -361,7 +332,7 @@ fn retry_recovery_cycles_never_show_a_red_runner() {
             Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].issues = vec![RunnerIssue {
                 operation: operation.into(), message: "Factory nicht erreichbar".into(), retrying,
             }];
-            assert_eq!(read(&app), AMBER);
+            assert_eq!(read(&app), GREEN);
             Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].issues.clear();
             assert_eq!(read(&app), GREEN);
         }
@@ -369,7 +340,7 @@ fn retry_recovery_cycles_never_show_a_red_runner() {
 }
 
 #[test]
-fn runner_storage_failure_is_red_and_preserves_the_concrete_error() {
+fn runner_storage_failure_is_a_diagnostic_not_a_connection_state() {
     let mut app = live_fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let id = snapshot.runners[0].id;
@@ -380,13 +351,14 @@ fn runner_storage_failure_is_red_and_preserves_the_concrete_error() {
     let graph = workers(&app, project, false, now_ms());
     let node = graph.columns.iter().flat_map(|(_, nodes)| nodes)
         .find(|node| node.id == runner_key(id)).unwrap();
-    assert_eq!(node.color, RED);
-    assert_eq!(node.status, crate::tr!("Arbeitsbereich nicht verfügbar"));
-    assert!(node.service.as_ref().unwrap().contains("No space left on device"));
+    assert_eq!(node.color, GREEN);
+    assert_eq!(node.status, "Online");
+    assert!(node.problems.iter().any(|(problem,_)|problem.contains("No space left on device")));
+    assert!(node.detail.contains("No space left on device"));
 }
 
 #[test]
-fn runner_sync_labels_and_header_color_follow_confirmed_project_state() {
+fn runner_sync_labels_follow_git_state_while_header_color_shows_availability() {
     use factory_protocol::project_sync::{ProjectStatus, RunnerStatus};
     let mut app = live_fixture();
     app.settings.page = crate::model::Page::Infrastructure;
@@ -423,7 +395,10 @@ fn runner_sync_labels_and_header_color_follow_confirmed_project_state() {
                 Some(text.galley.job.sections[0].format.color),
             _ => None,
         });
-        assert_eq!(painted, Some(color), "{label}");
+        assert_eq!(painted, Some(GREEN), "{label}");
+        let graph=workers(&app,None,false,now_ms());
+        let node=graph.columns[0].1.iter().find(|node|node.id==runner_key(id)).unwrap();
+        assert_eq!(node.sync.as_ref().unwrap(),&(label.to_owned(),color));
         assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text)
             if text.galley.job.text == label)), "{label}");
     }
@@ -659,7 +634,7 @@ fn registered_local_runner_stays_left_when_factory_is_opened_at_another_url() {
 #[test]
 fn lower_branches_never_cross_the_earlier_branches() {
     let card = |x, row| Rect::from_center_size(
-        Pos2::new(x, 136.0 + row as f32 * ROW_HEIGHT), Vec2::new(200.0, NODE_HEIGHT),
+        Pos2::new(x, 136.0 + row as f32 * 308.0), Vec2::new(200.0, 284.0),
     );
     for row in 1..5 {
         let a = edge_route(card(0.0, 0), card(240.0, row), true, row, 6);
@@ -729,4 +704,3 @@ fn runner_and_desktop_show_ips_without_desktop_id_and_leave_name_clearance() {
     let target: Pos2 = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-infrastructure-edge-target", "server", &runner)))).unwrap();
     assert_eq!(target, server.right_center());
 }
-

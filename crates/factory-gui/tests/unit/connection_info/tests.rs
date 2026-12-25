@@ -228,17 +228,17 @@ fn runner_header_work_survives_synchronization_without_using_scoped_commands() {
         app.backend.emit_for_test(Event::Snapshot(Ok(snapshot)));
         app.receive();
         let details = runners(&app, app.settings.project).next().unwrap();
-        assert!(details.working());
+        assert_eq!(details.icon_color(), GREEN);
         assert_eq!(details.activity.running, 1);
         assert_eq!(runner_work_lines(&app, runner, None), ["Reviewer · Other project · OTHER-42 · Read me"]);
     }
 
-    // An authoritative empty map stops the pulse even if the Overview is still stale.
+    // An authoritative empty map clears activity even if the Overview is stale.
     presence.runner_activity.as_mut().unwrap().clear();
     presence.runner_work.as_mut().unwrap().clear();
     app.backend.emit_for_test(Event::Presence(presence));
     app.receive();
-    assert!(!runners(&app, app.settings.project).next().unwrap().working());
+    assert_eq!(runners(&app, app.settings.project).next().unwrap().activity.running, 0);
     assert_eq!(runner_work_lines(&app, runner, None), [crate::tr!("Keine laufenden Tätigkeiten.")]);
 }
 
@@ -277,7 +277,7 @@ fn counts_only_presence_shows_the_selected_runners_running_agents_from_infrastru
 }
 
 #[test]
-fn runner_header_icon_pulses_only_during_online_work() {
+fn runner_header_icon_shows_only_availability_without_work_animation() {
     let mut app = crate::tests::fixture();
     let ctx = app.backend.context().clone();
     let icon_at = |app: &App, time| {
@@ -301,15 +301,15 @@ fn runner_header_icon_pulses_only_during_online_work() {
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.questions.clear();
     snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
-    assert_eq!(icon_at(&app, 1.4), (bounds, BLUE));
-    assert_eq!(icon_at(&app, 2.1), (bounds, BLUE.gamma_multiply(0.44)));
+    assert_eq!(icon_at(&app, 1.4), (bounds, GREEN));
+    assert_eq!(icon_at(&app, 2.1), (bounds, GREEN));
 
     app.online = false;
     assert_eq!(icon_at(&app, 3.5).1, MUTED);
     app.online = true;
     let animation_time = ctx.style().animation_time;
     ctx.style_mut(|style| style.animation_time = 0.0);
-    assert_eq!(icon_at(&app, 4.9), (bounds, BLUE));
+    assert_eq!(icon_at(&app, 4.9), (bounds, GREEN));
 
     ctx.style_mut(|style| style.animation_time = animation_time);
     Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
@@ -317,7 +317,7 @@ fn runner_header_icon_pulses_only_during_online_work() {
 }
 
 #[test]
-fn runner_header_pulses_for_a_release_independent_of_intent_commands() {
+fn runner_header_keeps_release_activity_separate_from_availability() {
     let mut app = crate::tests::fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.commands.clear();
@@ -341,10 +341,10 @@ fn runner_header_pulses_for_a_release_independent_of_intent_commands() {
                 let header = header_runners(ui, app, Some(ProjectId::new()));
                 let assigned = &header.iter().find(|(id, _)| *id == assigned).unwrap().1;
                 let idle = &header.iter().find(|(id, _)| *id == idle).unwrap().1;
-                assert_eq!(assigned.pulse_icon, active);
+                assert!(!assigned.pulse_icon);
                 assert!(!idle.pulse_icon);
+                assert_eq!(assigned.icon_color, if app.online { GREEN } else { MUTED });
                 if active {
-                    assert_eq!(assigned.icon_color, BLUE);
                     assert!(assigned.tooltip.plain_text().contains(crate::tr!("Release läuft")));
                 }
             });
@@ -380,7 +380,7 @@ fn unreachable_runner_header_is_gray_even_with_cached_work_and_errors() {
     assert_eq!(details.icon_color(), MUTED);
     assert_eq!(details.tooltip().status_color, MUTED);
     assert_eq!(details.connection_label(), crate::tr!("Offline"));
-    assert!(!details.working());
+    assert!(!details.online());
 }
 
 #[test]
@@ -397,17 +397,17 @@ fn runner_header_never_flashes_red_during_automatic_recovery() {
                     factory_protocol::RunnerIssue { operation: operation.into(),
                         message: "Factory nicht erreichbar".into(), retrying }
                 ];
-                assert_eq!(read(&app), AMBER);
+                assert_eq!(read(&app), GREEN);
                 Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].issues.clear();
                 assert_ne!(read(&app), RED);
             }
         }
     }
     Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].opencode = OpenCodeStatus::Unavailable;
-    assert_eq!(read(&app), AMBER);
+    assert_eq!(read(&app), GREEN);
     Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].opencode =
         OpenCodeStatus::Unsupported { version: "0.0".into() };
-    assert_eq!(read(&app), RED);
+    assert_eq!(read(&app), GREEN);
 }
 
 #[test]
@@ -441,12 +441,12 @@ fn runner_header_health_is_global_while_sync_bars_remain_project_scoped() {
     let ctx = app.backend.context().clone();
     for (connection, runtime, issue, expected) in [
         (ConnectionState::Online, OpenCodeStatus::Ready { version: "1.0".into() }, None, GREEN),
-        (ConnectionState::Online, OpenCodeStatus::Unavailable, None, AMBER),
-        (ConnectionState::Online, OpenCodeStatus::NotConfigured, None, AMBER),
-        (ConnectionState::Online, OpenCodeStatus::Unsupported { version: "0.0".into() }, None, RED),
-        (ConnectionState::Online, OpenCodeStatus::Ready { version: "1.0".into() }, Some(false), RED),
-        (ConnectionState::Online, OpenCodeStatus::Ready { version: "1.0".into() }, Some(true), AMBER),
-        (ConnectionState::Suspect, OpenCodeStatus::Ready { version: "1.0".into() }, None, AMBER),
+        (ConnectionState::Online, OpenCodeStatus::Unavailable, None, GREEN),
+        (ConnectionState::Online, OpenCodeStatus::NotConfigured, None, GREEN),
+        (ConnectionState::Online, OpenCodeStatus::Unsupported { version: "0.0".into() }, None, GREEN),
+        (ConnectionState::Online, OpenCodeStatus::Ready { version: "1.0".into() }, Some(false), GREEN),
+        (ConnectionState::Online, OpenCodeStatus::Ready { version: "1.0".into() }, Some(true), GREEN),
+        (ConnectionState::Suspect, OpenCodeStatus::Ready { version: "1.0".into() }, None, MUTED),
         (ConnectionState::Unreachable, OpenCodeStatus::Ready { version: "1.0".into() }, None, MUTED),
     ] {
         presence.runners[0].connection = connection;
@@ -493,7 +493,7 @@ fn runner_header_delivery_wait_clears_on_fresh_presence_and_preserves_real_failu
         let details = runners(app, app.settings.project).next().unwrap();
         (details.icon_color(), details.tooltip().plain_text())
     };
-    assert_eq!(read(&app).0, AMBER);
+    assert_eq!(read(&app).0, GREEN);
     assert!(read(&app).1.contains(crate::tr!("Ergebnisübertragung ausstehend")));
     presence.runners[0].issues.push(factory_protocol::RunnerIssue {
         retrying: Some(false),
@@ -501,7 +501,8 @@ fn runner_header_delivery_wait_clears_on_fresh_presence_and_preserves_real_failu
     });
     app.backend.emit_for_test(Event::Presence(presence.clone()));
     app.receive();
-    assert_eq!(read(&app).0, RED);
+    assert_eq!(read(&app).0, GREEN);
+    assert!(read(&app).1.contains("Workspace storage full"));
     presence.runners[0].issues.clear();
     app.backend.emit_for_test(Event::Presence(presence));
     app.receive();
@@ -523,27 +524,24 @@ fn runner_header_marks_a_checkpoint_and_sync_in_another_project() {
 
     let read = |app: &App| {
         let details = runners(app, app.settings.project).next().unwrap();
-        (details.working(), details.icon_color(), details.tooltip().plain_text())
+        (details.icon_color(), details.tooltip().plain_text())
     };
-    let (working, color, _) = read(&app);
-    assert!(working);
-    assert_eq!(color, BLUE);
+    assert_eq!(read(&app).0, GREEN);
 
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.commands[0].state = CommandState::Succeeded;
-    assert!(!read(&app).0);
+    assert_eq!(read(&app).0, GREEN);
 
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.runners[0].project_sync_status.insert(ProjectId::new(), project_sync::ProjectStatus {
         syncing: true, ..Default::default()
     });
-    let (working, color, tooltip) = read(&app);
-    assert!(working);
-    assert_eq!(color, BLUE);
+    let (color, tooltip) = read(&app);
+    assert_eq!(color, GREEN);
     assert!(tooltip.contains(crate::tr!("Sync läuft")));
     assert!(runner_work_lines(&app, id, None).iter().any(|line| line == crate::tr!("Sync läuft")));
     app.online = false;
-    assert!(!read(&app).0);
+    assert_eq!(read(&app).0, MUTED);
 }
 
 #[test]

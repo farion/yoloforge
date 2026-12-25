@@ -119,9 +119,7 @@ internal fun MainActivity.openInfrastructureNode(
         runnerDetailsStatus = collectionContent(labels = listOf(node.status())) { IntentLiteralScreen(node.status(), node.color()) }
     } else text(node.status())
     val facts = node.facts()
-    val factCount =
-        if (node.kind() == Infrastructure.Kind.RUNNER) facts.size - 1 else facts.size // Activity is shown live below.
-    for (i in 0..<factCount) text(facts.get(i))
+    for (fact in facts) text(fact)
     if (node.observed() > 0) text("Letzter Kontakt: " + date(node.observed()))
     if (node.kind() == Infrastructure.Kind.RUNNER) {
         runnerDetailsId = node.runnerId()

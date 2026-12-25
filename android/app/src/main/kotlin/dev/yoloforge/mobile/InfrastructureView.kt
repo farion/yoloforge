@@ -1,12 +1,6 @@
 package dev.yoloforge.mobile
 
-import android.animation.ValueAnimator
 import android.content.Context
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -24,7 +18,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -44,6 +37,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
@@ -148,28 +142,42 @@ internal fun InfrastructureScreen(nodes: List<Infrastructure.Node>, open: (Int) 
 
 @Composable
 private fun InfrastructureCard(node: Infrastructure.Node, index: Int, open: () -> Unit) {
-    val motion = remember { ValueAnimator.areAnimatorsEnabled() }
-    val alpha = if (node.working && motion) {
-        val pulse by rememberInfiniteTransition(label = "Infrastructure activity").animateFloat(1f, .44f,
-            infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "Work icon opacity")
-        pulse
-    } else 1f
     Column(Modifier.padding(bottom = 12.dp).testTag("infrastructure-card-$index")
         .clip(RoundedCornerShape(8.dp)).background(Color(FactoryStyle.tileFill(FactoryStyle.CELL)))
         .semantics { contentDescription = node.title; stateDescription = node.status }
         .clickable(role = Role.Button, onClick = open).padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(painterResource(node.icon), null, Modifier.padding(end = 8.dp).size(20.dp).alpha(alpha),
-                tint = Color(if (node.working && node.color != FactoryStyle.RED) FactoryStyle.BLUE else node.color))
+            Icon(painterResource(node.icon), null, Modifier.padding(end = 8.dp).size(20.dp),
+                tint = Color(node.color))
             Text(node.title, color = Color(FactoryStyle.TEXT), fontSize = 16.sp, lineHeight = 20.sp,
-                fontWeight = FontWeight.Bold)
+                fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Text(node.status, Modifier.padding(top = 4.dp), color = Color(node.color), fontSize = 14.sp, lineHeight = 17.sp)
-        for (fact in node.facts) if (!TextPolicy.blank(fact)) {
+        val address=node.card?.address ?: node.facts.firstOrNull().orEmpty()
+        if (address.isNotEmpty()) Text(address,Modifier.padding(top=6.dp),color=Color(FactoryStyle.MUTED),fontSize=13.sp,lineHeight=16.sp)
+        Text(node.status, Modifier.padding(top = 6.dp), color = Color(node.color), fontSize = 14.sp, lineHeight = 17.sp)
+        val card=node.card
+        if (card!=null) {
+            RunnerInfrastructureFacts(card)
+        } else for (fact in node.facts.drop(1)) if (!TextPolicy.blank(fact)) {
             if (fact.startsWith("RAM ")) ActionHelp(stringResource(R.string.infrastructure_ram_tooltip), null) {
                 Text(fact, color = Color(FactoryStyle.MUTED), fontSize = 13.sp, lineHeight = 16.sp)
             } else Text(fact, color = Color(FactoryStyle.MUTED), fontSize = 13.sp, lineHeight = 16.sp)
         }
+    }
+}
+
+@Composable
+private fun RunnerInfrastructureFacts(card: RunnerCard) {
+    Text(card.versions,Modifier.padding(top=6.dp),color=Color(FactoryStyle.MUTED),fontSize=13.sp,lineHeight=17.sp)
+    Text(card.type,Modifier.padding(top=6.dp),color=Color(FactoryStyle.MUTED),fontSize=13.sp,lineHeight=17.sp)
+    Text(card.sync,Modifier.padding(top=6.dp),color=Color(card.syncColor),fontSize=13.sp,lineHeight=17.sp)
+    Text(if (card.problems.isEmpty()) "Probleme: keine" else "Probleme",Modifier.padding(top=8.dp),
+        color=Color(FactoryStyle.MUTED),fontSize=13.sp,lineHeight=17.sp)
+    for (problem in card.problems) Text(problem.message,Modifier.padding(top=4.dp),
+        color=Color(problem.color),fontSize=13.sp,lineHeight=17.sp)
+    if (card.resources.isNotEmpty()) ActionHelp(stringResource(R.string.infrastructure_ram_tooltip),null) {
+        Text(card.resources.joinToString(" · "),Modifier.padding(top=8.dp),
+            color=Color(FactoryStyle.MUTED),fontSize=13.sp,lineHeight=17.sp)
     }
 }
 

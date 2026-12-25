@@ -90,6 +90,8 @@ impl Health {
             let message = if truncated { format!("{}…", &message[..end]) } else { message };
             let value=(message,retrying);
             if issues.get(operation)!=Some(&value) {
+                eprintln!("{operation}: {}{}",value.0,
+                    if retrying {"; automatic retry follows, other commands continue"} else {""});
                 issues.insert(operation.to_owned(),value);
                 changed=true;
             }
@@ -111,7 +113,6 @@ impl Health {
             if error.downcast_ref().is_some_and(super::heartbeat::registration_lost) {
                 return Err(error);
             }
-            eprintln!("{operation}; automatic retry follows, other commands continue: {error:#}");
         }
         Ok(())
     }

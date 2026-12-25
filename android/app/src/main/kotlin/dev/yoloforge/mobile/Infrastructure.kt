@@ -201,17 +201,11 @@ internal object Infrastructure {
                 .filter { r: JSONObject? -> id == IntentFlow.Companion.field(r, "id") }.findFirst()
                 .orElse(null)
         if (runner == null) return RunnerWork(mutableListOf<String>("Der Runner ist noch nicht verbunden."))
-        val age = age(now, runner.optLong("last_seen_unix_ms"))
-        if ("unreachable" == IntentFlow.Companion.field(
-                runner,
-                "connection"
-            ) || age >= 60
-        ) return RunnerWork(mutableListOf<String>("Runner nicht erreichbar"))
         if ("online" != IntentFlow.Companion.field(
                 runner,
                 "connection"
-            ) || age >= 30
-        ) return RunnerWork(mutableListOf<String>("Wartet auf Runner-Rückmeldung"))
+            )
+        ) return RunnerWork(mutableListOf<String>("Runner nicht erreichbar"))
         val lines: MutableList<String> = ArrayList<String>()
         val readFailures: MutableList<String> = ArrayList<String>()
         val deliveryFailures: MutableList<String> = ArrayList<String>()
@@ -565,82 +559,8 @@ internal object Infrastructure {
         ).contains(IntentFlow.Companion.field(issue, "operation"))
     }
 
-    internal fun runner(runner: JSONObject, activity: Activity?, online: Boolean, now: Long): Node {
-        val observed = runner.optLong("last_seen_unix_ms")
-        val age = age(now, observed)
-        val connection: String = IntentFlow.Companion.field(runner, "connection")
-        val fresh = online && "online" == connection && age < 30
-        val unreachable = "unreachable" == connection || observed > 0 && age >= 60
-        val workspaceError: String =
-            IntentFlow.Companion.field(runner.optJSONObject("resources"), "workspace_error")
-        val storageBlocked = fresh && !workspaceError.isEmpty()
-        val issues: List<JSONObject> =
-            IntentFlow.Companion.records(runner.optJSONArray("issues"))
-        val faulty =
-            fresh && issues.stream().anyMatch { issue: JSONObject -> !automaticallyRetried(issue) }
-        val deliveryPending = fresh && issues.stream()
-            .anyMatch { obj -> Infrastructure.isResultDeliveryIssue(obj) }
-        val retryPending = fresh && issues.stream()
-            .anyMatch { obj -> Infrastructure.automaticallyRetried(obj) }
-        val color =
-            if (!online) FactoryStyle.MUTED else if (storageBlocked || faulty) FactoryStyle.RED else if (retryPending) FactoryStyle.AMBER else if (fresh) FactoryStyle.GREEN else if (unreachable) FactoryStyle.MUTED else FactoryStyle.AMBER
-        val status =
-            if (!online) "Stand veraltet" else if (storageBlocked) "Arbeitsbereich nicht verfügbar" else if (faulty) "Fehlerhaft" else if (deliveryPending) RESULT_DELIVERY_PENDING else if (retryPending) "Automatischer Wiederholungsversuch folgt." else if (fresh) "Online" else if (unreachable) "Nicht erreichbar" else "Wartet auf Runner-Rückmeldung"
-        val opencode = runner.optJSONObject("opencode")
-        val runtimeVersion: String = IntentFlow.Companion.field(opencode, "version")
-        val runtime = when (IntentFlow.Companion.field(opencode, "status")) {
-            "ready" -> "bereit"
-            "unavailable" -> "nicht erreichbar"
-            "unsupported" -> "Version nicht unterstützt"
-            "not_configured" -> "nicht eingerichtet"
-            else -> "Status unbekannt"
-        }
-        val location = when (IntentFlow.Companion.field(runner, "location")) {
-            "server" -> "Auf dem Factory-Server"
-            "local" -> "Externer Runner"
-            else -> ""
-        }
-        val releasing = runner.optBoolean("release_running")
-        val syncing = syncing(runner)
-        val work: MutableList<String> = ArrayList<String>()
-        if (releasing) work.add("Release läuft")
-        if (activity != null && activity.hasCommands()) work.add(activity.text())
-        var headerActivity = java.lang.String.join(" · ", work)
-        if (!headerActivity.isEmpty() && !fresh) headerActivity += " (letzter Stand)"
-        val infrastructureWork: MutableList<String> = ArrayList<String>(work)
-        if (syncing) infrastructureWork.add("Sync läuft")
-        if (infrastructureWork.isEmpty()) infrastructureWork.add("Leerlauf")
-        val workText = java.lang.String.join(
-            " · ",
-            infrastructureWork
-        ) + (if (fresh) "" else " (letzter Stand)")
-        return Node(
-            Kind.RUNNER,
-            runner.optString("name", "Runner"),
-            RunnerRole.icon(runner),
-            status,
-            color,
-            if (fresh && !faulty && !storageBlocked && !deliveryPending && "unsupported" == IntentFlow.Companion.field(
-                    opencode,
-                    "status"
-                )
-            ) FactoryStyle.AMBER else color,
-            resourceFacts(
-                java.util.List.of<String>(
-                    address(runner, fresh),
-                    location,
-                    RunnerRole.label(runner),
-                    version(IntentFlow.Companion.field(runner, "version"), -1),
-                    if (storageBlocked) workspaceError else "OpenCode: " + (if (fresh) runtime else "Stand veraltet") + (if (runtimeVersion.isEmpty()) "" else " · " + runtimeVersion),
-                    workText
-                ), runner.optJSONObject("resources"), fresh
-            ),
-            observed,
-            fresh && (releasing || syncing || activity != null && activity.active > 0),
-            IntentFlow.Companion.field(runner, "id"),
-            headerActivity
-        )
-    }
+    internal fun runner(runner: JSONObject, activity: Activity?, online: Boolean, now: Long): Node =
+        projectRunner(runner,activity,online)
 
     @JvmStatic
     fun resourceFacts(
@@ -706,7 +626,8 @@ internal object Infrastructure {
         val observed: Long,
         val working: Boolean,
         val runnerId: String,
-        val activity: String
+        val activity: String,
+        val card: RunnerCard? = null
     ) {
         fun kind() = kind
         fun title() = title
@@ -740,7 +661,7 @@ internal object Infrastructure {
 
         fun sameDisplay(other: Node): Boolean {
             return kind == other.kind && title == other.title && icon == other.icon && status == other.status
-                    && color == other.color && linkColor == other.linkColor && facts == other.facts && working == other.working && runnerId == other.runnerId && activity == other.activity
+                    && color == other.color && linkColor == other.linkColor && facts == other.facts && working == other.working && runnerId == other.runnerId && activity == other.activity && card == other.card
         }
     }
 

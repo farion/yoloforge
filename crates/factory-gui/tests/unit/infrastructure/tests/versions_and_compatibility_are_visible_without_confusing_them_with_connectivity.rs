@@ -32,11 +32,11 @@ fn versions_and_compatibility_are_visible_without_confusing_them_with_connectivi
         for id in ["client:client-test","server",runner.as_str()] {
             let card:Rect = ctx.data_mut(|d|d.get_temp(egui::Id::new(("test-overview-node","all",id)))).unwrap();
             let version:Rect = ctx.data_mut(|d|d.get_temp(egui::Id::new(("test-infrastructure-version",id)))).unwrap();
-            let status:Rect = ctx.data_mut(|d|d.get_temp(egui::Id::new(("test-infrastructure-compatibility",id)))).unwrap();
+            let status:Rect = ctx.data_mut(|d|d.get_temp(egui::Id::new(("test-infrastructure-row",id,"availability")))).unwrap();
             assert!(card.contains_rect(version) && card.contains_rect(status));
-            assert!(version.bottom()<status.top(),"Version and compatibility rows must not overlap");
-            assert_eq!(status.center().y - card.top(), if id == runner { 147.0 } else { 123.0 },
-                "Only runner cards reserve a role row; client/server layout stays unchanged");
+            assert!(status.bottom()<version.top(),"Availability must precede the combined versions");
+            assert!(ctx.data(|d|d.get_temp::<Rect>(egui::Id::new(("test-infrastructure-compatibility",id)))).is_none(),
+                "Compatibility is retained on the edge and in its tooltip, not inserted into the card rows");
         }
         assert!(ctx.data_mut(|d|d.get_temp::<Rect>(egui::Id::new((
             "test-infrastructure-compatibility-edge","server",&runner)))).is_some());
@@ -435,7 +435,7 @@ fn shared_instances_are_scoped_per_project_without_hiding_unassigned_services() 
 fn runner_status_follows_factory_while_presence_ages_locally() {
     let mut app = live_fixture();
     let observed = app.instances[0].observed_unix_ms;
-    let later = observed + 61_000;
+    let later = observed + RUNNER_LEASE_MS + 1;
     let graph = workers(&app, None, false, later);
     // Runner liveness is server-authoritative; a cached timestamp must not
     // manufacture an outage when the desktop clock advances.
@@ -450,14 +450,14 @@ fn runner_status_follows_factory_while_presence_ages_locally() {
 
     app.online = false;
     let graph = workers(&app, None, false, observed);
-    assert_eq!(graph.columns[0].1[0].status, crate::tr!("Stand veraltet"));
+    assert_eq!(graph.columns[0].1[0].status, "Offline");
     assert_eq!(graph.columns[0].1[0].color, MUTED);
     assert_eq!(graph.columns[1].1[0].color, MUTED);
 
     app.online = true;
     Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection = ConnectionState::Unreachable;
     let graph = workers(&app, None, false, observed);
-    assert_eq!(graph.columns[0].1[0].status, crate::tr!("Nicht erreichbar"));
+    assert_eq!(graph.columns[0].1[0].status, "Offline");
     assert_eq!(graph.columns[0].1[0].color, MUTED);
     assert_eq!(graph.columns[1].1[0].color, MUTED);
 

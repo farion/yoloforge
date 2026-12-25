@@ -1,5 +1,29 @@
 use super::*;
 use anyhow::Context;
+
+#[test]
+fn runner_problems_are_logged_once_per_change_and_remain_in_diagnostics() {
+    const CHILD:&str="YOLOFORGE_TEST_HEALTH_LOG_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let health=Health::default();
+        for _ in 0..3 {
+            health.record("Historical statistics source",&Err::<(),_>(anyhow::anyhow!("snapshot-missing-for-log-test")));
+            health.deferred("Intent worktree cleanup log-test",Err(anyhow::anyhow!("cleanup-retry-for-log-test"))).unwrap();
+        }
+        health.record("Unrelated operation",&Ok::<_,anyhow::Error>(()));
+        assert_eq!(health.issues().len(),2);
+        assert!(health.issues().iter().any(|issue|issue.operation=="Historical statistics source"));
+        return;
+    }
+    let output=std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact","health::tests::runner_problems_are_logged_once_per_change_and_remain_in_diagnostics","--nocapture"])
+        .env(CHILD,"1").output().unwrap();
+    assert!(output.status.success());
+    let log=String::from_utf8_lossy(&output.stderr);
+    assert_eq!(log.matches("Historical statistics source: snapshot-missing-for-log-test").count(),1,"{log}");
+    assert_eq!(log.matches("Intent worktree cleanup log-test: cleanup-retry-for-log-test").count(),1,"{log}");
+}
+
 #[test]
 fn worktree_cleanup_failures_survive_other_success_and_clear_only_when_retired_or_gone() {
     let health=Health::default();
