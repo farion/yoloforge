@@ -73,6 +73,7 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/work_wakeup/support/st
 /// A hint, not a second queue: commands and ownership live in the Store.
 #[derive(Default)]
 pub(crate) struct Wakeups {
+    pub(crate) auth:crate::device_auth_cache::Cache,
     channels: Mutex<BTreeMap<RunnerId, RunnerWakeup>>,
     pub(crate) events: Notify,
     pub(crate) sync: crate::sync_work::SyncWork,

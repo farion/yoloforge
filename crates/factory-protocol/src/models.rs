@@ -53,6 +53,12 @@ pub enum ClaudeCatalog {
     Unavailable,
 }
 
+#[derive(Clone,Debug,Serialize,Deserialize)]
+pub struct CatalogState {
+    pub revision:factory_core::RequestId,
+    pub claude_enabled:bool,
+}
+
 pub fn valid_claude_model_id(id: &str) -> bool {
     !id.trim().is_empty() && id.len() <= 200 && !id.chars().any(char::is_control)
 }

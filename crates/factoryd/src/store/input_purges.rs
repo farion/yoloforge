@@ -556,6 +556,13 @@ fn input_revision(tx:&Connection,ticket:TicketId)->Result<Option<u64>> {
 mod tests;
 
 impl Store {
+    pub(crate) fn input_purge_deadline(&self,runner:RunnerId,before:u64)->Result<Option<u64>> {
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        db.query_row("SELECT min(checked_ms+CASE WHEN blocker IS NULL THEN 15000 ELSE 300000 END)
+            FROM input_purge_jobs WHERE runner_id=$1 AND complete=0 AND retryable
+            AND checked_ms+CASE WHEN blocker IS NULL THEN 15000 ELSE 300000 END>$2",
+            params![runner.to_string(),before],|row|row.get(0)).map_err(Into::into)
+    }
     pub fn confirm_input_purge_scope(&self, ticket: TicketId, body: ConfirmInputPurgeScope) -> Result<bool> {
         if body.commands.is_empty() || body.commands.len() > 100 {
             return Err(StoreError::Invalid("Confirm between one and 100 explicitly inspected command IDs"));

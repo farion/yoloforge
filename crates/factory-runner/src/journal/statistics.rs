@@ -80,6 +80,8 @@ pub(crate) struct Session {
     pub import_registration:String,
 }
 
+pub(crate) const PARKED:u64=u64::MAX-1;
+
 // Match the journal's existing exact, sortable representation of u64 values.
 // Rebuild transactionally so already queued statistics keep their cursors.
 pub(super) fn migrate_unsigned(tx:&rusqlite::Transaction<'_>)->Result<()> {
@@ -120,6 +122,32 @@ pub(super) fn enqueue(tx:&rusqlite::Transaction<'_>,record:&Record)->Result<()> 
 }
 
 impl Journal {
+    pub(crate) fn resume_statistics_registration(&self,registration:RegistrationId)->Result<()> {
+        self.write(|tx| {
+            tx.execute("UPDATE statistics_sessions SET next_read_ms='00000000000000000000',
+                import_error='',import_registration='' WHERE import_error<>'' AND import_registration<>?1",
+                [registration.to_string()])?;
+            Ok(())
+        })
+    }
+    pub(crate) fn wake_statistics_sources(&self)->Result<()> {
+        self.write(|tx| {
+            tx.execute("UPDATE statistics_sessions SET next_read_ms='00000000000000000000'
+                WHERE next_read_ms=?1",[unsigned(PARKED)])?;
+            Ok(())
+        })
+    }
+    pub(crate) fn statistics_deadline(&self)->Result<Option<u64>> {
+        let discovering:bool=self.db.query_row("SELECT EXISTS(SELECT 1 FROM commands
+            WHERE rowid>(SELECT after_rowid FROM statistics_discovery WHERE singleton=1))",[],|row|row.get(0))?;
+        if discovering {return Ok(Some(0));}
+        let next:Option<String>=self.db.query_row("SELECT min(next_read_ms) FROM statistics_sessions
+            WHERE next_read_ms<?1 AND import_error=''",[unsigned(PARKED)],|row|row.get(0))?;
+        next.map(|next|next.parse().map_err(Into::into)).transpose()
+    }
+    pub(crate) fn statistics_source_version(&self)->Result<i64> {
+        Ok(self.db.query_row("SELECT COALESCE(max(rowid),0) FROM statistics_sessions",[],|row|row.get(0))?)
+    }
     pub(crate) fn statistics_discover(&self)->Result<()> {
         self.write(|tx| {
             let after:i64=tx.query_row("SELECT after_rowid FROM statistics_discovery WHERE singleton=1",[],|row|row.get(0))?;
@@ -187,7 +215,7 @@ impl Journal {
     }
     pub(crate) fn statistics_session(&self,now:u64)->Result<Option<Session>> {
         Ok(self.db.query_row("SELECT session_id,command_id,parent_session_id,after_sequence,children_cursor,final_after_path,final_page,final_done,import_error,import_registration,caught_up_ms
-            FROM statistics_sessions WHERE next_read_ms<=?1 OR import_error<>'' ORDER BY next_read_ms,session_id LIMIT 1",[unsigned(now)],|r|{
+            FROM statistics_sessions WHERE next_read_ms<=?1 AND import_error='' ORDER BY next_read_ms,session_id LIMIT 1",[unsigned(now)],|r|{
                 let id:String=r.get(1)?;
                 Ok(Session {id:r.get(0)?,command:id.parse().map_err(|_|rusqlite::Error::InvalidQuery)?,
                     parent:r.get(2)?,after:read_unsigned(r,3)?,children_cursor:r.get(4)?,final_after:r.get(5)?,

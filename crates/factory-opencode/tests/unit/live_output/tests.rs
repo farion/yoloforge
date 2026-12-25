@@ -3,6 +3,38 @@ use axum::{body::Body, response::Response, routing::get, Json, Router};
 use serde_json::json;
 
 #[test]
+fn service_activity_ignores_views_keepalives_and_unrelated_provider_status() {
+    for kind in ["server.heartbeat","server.connected","session.viewed","mcp.status.changed","provider.updated"] {
+        assert!(!activity_event(&json!({"type":kind})),"{kind}");
+    }
+    for kind in ["session.created","session.step.started","session.text.delta","session.deleted",
+        "message.updated","statistics.updated"] {
+        assert!(activity_event(&json!({"type":kind})),"{kind}");
+    }
+    assert!(!urgent_event("session.text.delta"));
+    assert!(urgent_event("session.step.ended"));
+}
+
+#[tokio::test]
+async fn service_activity_reads_only_the_existing_feed_without_discovering_session_history() {
+    let frames="data: {\"type\":\"server.connected\"}\n\ndata: {\"type\":\"server.heartbeat\"}\n\ndata: {\"type\":\"session.viewed\"}\n\ndata: {\"type\":\"session.updated\",\"data\":{\"sessionID\":\"some-session\"}}\n\n";
+    let router=Router::new().route("/api/event",get(move ||async move {
+        Response::builder().header("Content-Type","text/event-stream").body(Body::from(frames)).unwrap()
+    }));
+    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint=format!("http://{}",listener.local_addr().unwrap());
+    let server=tokio::spawn(async move {axum::serve(listener,router).await.unwrap()});
+    let state=Mutex::new(Fragments::default());
+    state.lock().unwrap().family.insert("some-session".into());
+    let mut ready=None;
+    let request=reqwest::Client::new().get(format!("{endpoint}/api/event"));
+    let native=OpenCodeClient::from_credentials(endpoint,"test-password".into()).unwrap();
+    read_feed(request,"",&state,&mut ready,Some(&native)).await.unwrap();
+    assert_eq!(state.lock().unwrap().changes.published.load(Ordering::Acquire),2);
+    server.abort();
+}
+
+#[test]
 fn text_updates_share_one_deadline_and_execution_boundaries_publish_immediately() {
     let changes=Changes::default();
     changes.changed(false);

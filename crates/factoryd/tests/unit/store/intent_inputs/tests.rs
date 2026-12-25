@@ -15,7 +15,7 @@ fn stateless_intent_inputs_share_the_writer_and_never_rewrite_a_dispatched_promp
 
 #[test]
 fn stateless_initial_and_deferred_inputs_bind_after_command_insert_before_publication() {
-    let work=include_str!("../../../../src/store/work.rs");
+    let work=include_str!("../../../../src/store/work/enqueue.rs");
     let start=work.split("pub(super) fn queue_command(").nth(1).unwrap().split("pub fn pending(").next().unwrap();
     let insert=start.find("command_storage::insert").unwrap();
     let bind=start.find("intent_inputs::bind_initial").unwrap();

@@ -1,7 +1,7 @@
 use factory_core::{RunnerId, HEARTBEAT_INTERVAL};
 use factory_protocol::{
     client::{ClientError, FactoryClient},
-    models::{ClaudeCatalog, valid_claude_model_id},
+    models::ClaudeCatalog,
     ErrorCode, Heartbeat, Registration,
 };
 use std::{path::PathBuf, time::Duration};
@@ -22,9 +22,11 @@ pub(crate) struct Lease {
     diagnostics: Option<crate::lifecycle::Task<()>>,
     usage_task: Option<crate::lifecycle::Task<()>>,
     usage: watch::Sender<Option<factory_protocol::provider_usage::ProviderUsage>>,
+    catalog:watch::Sender<Option<ClaudeCatalog>>,
 }
 
 impl Lease {
+    pub(crate) fn catalog(&self)->watch::Sender<Option<ClaudeCatalog>> {self.catalog.clone()}
     pub(crate) fn connection(&self) -> watch::Receiver<Option<Registration>> {
         self.ready.clone()
     }
@@ -61,31 +63,18 @@ impl Lease {
     ) -> Self {
         let (status, ready) = watch::channel(Some(registration.clone()));
         let (usage, quota) = watch::channel(None);
+        let (catalog,mut observed_catalog)=watch::channel(None::<ClaudeCatalog>);
         let mut next = Instant::now() + interval;
         let task = crate::lifecycle::spawn(async move {
             let mut retrying = false;
+            let mut pending_catalog=None;
             loop {
                 sleep_until(next).await;
                 let started = Instant::now();
-                let (opencode, claude_catalog) = tokio::join!(
-                    super::opencode_status(&opencode_path),
-                    async {
-                        if !local || !registration.claude_catalog { return None; }
-                        let models = match opencode_path.as_ref().and_then(|path|
-                            factory_opencode::OpenCodeClient::from_registration(path).ok()) {
-                            Some(client) => client.claude_agent_models(None).await.ok(),
-                            None => None,
-                        };
-                        Some(match models {
-                            Some(mut models) => {
-                                models.retain(|id| valid_claude_model_id(id));
-                                models.truncate(256);
-                                ClaudeCatalog::Models(models)
-                            }
-                            None => ClaudeCatalog::Unavailable,
-                        })
-                    },
-                );
+                let opencode=super::opencode_status(&opencode_path).await;
+                if observed_catalog.has_changed().unwrap_or(false) {
+                    pending_catalog=observed_catalog.borrow_and_update().clone();
+                }
                 match client
                     .heartbeat(
                         runner,
@@ -98,7 +87,7 @@ impl Lease {
                                 }
                                 issues
                             }),
-                            claude_catalog,
+                            claude_catalog:if local && registration.claude_catalog {pending_catalog.clone()} else {None},
                             resources: registration.resource_telemetry.then(factory_platform::resources::latest).flatten(),
                             registration_id: registration.registration_id,
                             opencode,
@@ -107,6 +96,7 @@ impl Lease {
                     .await
                 {
                     Ok(current) => {
+                        pending_catalog=None;
                         registration = current;
                         if retrying {
                             println!(
@@ -135,7 +125,7 @@ impl Lease {
                 }
             }
         });
-        Self { ready, task, task_joined: false, file_previews: None, diagnostics: None, usage_task: None, usage }
+        Self { ready, task, task_joined: false, file_previews: None, diagnostics: None, usage_task: None, usage, catalog }
     }
 
     pub(crate) fn start_claude_usage(&mut self, settings: Option<PathBuf>) {

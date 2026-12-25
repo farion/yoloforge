@@ -63,8 +63,10 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/models/support/s
 pub(super) fn fresh_after() -> u64 { super::super::unix_ms().saturating_sub(30_000) }
 
 fn claude_catalog_ready(db: &Connection, runner: RunnerId) -> Result<bool> {
-    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM claude_runner_catalogs WHERE runner_id=$1 AND verified_ms >= $2)",
-        params![runner.to_string(), fresh_after()], |r| r.get(0))?)
+    // Catalogue observations are facts, not heartbeat leases. Runner readiness
+    // remains independently bounded by live_automatic_runners.seen_ms.
+    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM claude_runner_catalogs WHERE runner_id=$1 AND verified_ms > 0)",
+        [runner.to_string()], |r| r.get(0))?)
 }
 
 fn project(db: &Connection, id: ProjectId) -> Result<ProjectModelSettings> {
@@ -371,6 +373,11 @@ fn save_oauth_outcome(db: &Connection, access: &str, attempt: &str, result: &ser
 }
 
 impl Store {
+    pub(crate) fn claude_catalog_enabled(&self)->Result<bool> {
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        db.query_row("SELECT EXISTS(SELECT 1 FROM factory_model_accesses WHERE access_id=$1)",
+            [CLAUDE_AGENT_ACCESS],|row|row.get(0)).map_err(Into::into)
+    }
     pub(crate) fn update_model_access(&self, alias: &str, name: &str, credential: Option<&str>) -> Result<()> {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -482,7 +489,7 @@ impl Store {
         let selected = claude_runner(&db)?;
         let selected_id = selected.map(|id| id.to_string());
         let mut stmt = db.prepare("SELECT i.id,i.name,COALESCE(a.seen_ms >= $1 AND NOT i.removed,false),
-                COALESCE(l.seen_ms >= $1 AND l.server_runner=0 AND c.verified_ms >= $1,false)
+                COALESCE(l.seen_ms >= $1 AND l.server_runner=0 AND c.verified_ms > 0,false)
             FROM runner_identities i LEFT JOIN live_automatic_runners l ON l.runner_id=i.id
             LEFT JOIN automatic_runner_contacts a ON a.runner_id=i.id
             LEFT JOIN claude_runner_catalogs c ON c.runner_id=i.id

@@ -12,7 +12,7 @@ mod recovery;
 pub(crate) enum Step { Empty, Completed, Busy }
 
 #[derive(Clone,Copy)]
-enum Queue { Runtime, Session, Direct, Draft, Publication, ReviewSnapshot, Validation }
+enum Queue { Runtime, Session, Direct, Draft, Publication, ReviewSnapshot, Validation, InputPurge }
 
 impl Queue {
     fn label(self)->&'static str {
@@ -20,12 +20,14 @@ impl Queue {
             Self::Runtime=>"Runtime cleanup",Self::Session=>"Agent session deletion",
             Self::Direct=>"Direct cleanup",Self::Draft=>"Draft reset",
             Self::Publication=>"Publication recovery",Self::ReviewSnapshot=>"Review snapshot recovery",
-            Self::Validation=>"Project validation",
+             Self::Validation=>"Project validation",
+             Self::InputPurge=>"Original input cleanup",
         }
     }
 
     async fn step(self,client:&FactoryClient,journal:&Journal,args:&Args,registration:RegistrationId,position:usize)->Result<Step> {
         match self {
+            Self::InputPurge=>crate::input_purges::step(client,journal,args,registration).await,
             Self::Validation=>if args.no_intents || args.containment.is_some() {std::future::pending().await}
                 else if let Some(job)=client.next_project_check(args.id,registration).await? {
                     let root=args.workspace_root.as_deref().ok_or_else(||anyhow::anyhow!("Workspace root missing"))?;
@@ -63,7 +65,7 @@ pub(crate) async fn run(client:&FactoryClient,journal:&Journal,args:&Args,
     registration:RegistrationId,health:&Health)->Result<()> {
     let mut tasks=FuturesUnordered::new();
     let mut stops=Vec::new();
-    for queue in [Queue::Runtime,Queue::Session,Queue::Direct,Queue::Draft,Queue::Publication,Queue::ReviewSnapshot,Queue::Validation] {
+    for queue in [Queue::Runtime,Queue::Session,Queue::Direct,Queue::Draft,Queue::Publication,Queue::ReviewSnapshot,Queue::Validation,Queue::InputPurge] {
         let client=client.waiting_for_work(20);
         let journal=journal.maintenance_lane()?;
         let (args,health)=(args.clone(),health.clone());

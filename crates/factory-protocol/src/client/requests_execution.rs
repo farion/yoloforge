@@ -190,8 +190,7 @@ impl FactoryClient {
     pub async fn pending_input_purges(
         &self, runner: RunnerId, registration: RegistrationId,
     ) -> Result<Vec<input_purges::InputPurgeJob>, ClientError> {
-        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/input-purges", self.base))
-            .header(RUNNER_HEADER, registration.to_string()).send().await).await
+        self.queue(format!("/v1/runners/{runner}/input-purges"),registration,|jobs:&Vec<input_purges::InputPurgeJob>|!jobs.is_empty()).await
     }
 
     pub async fn agent_session_deletion(&self, runner: RunnerId, registration: RegistrationId)

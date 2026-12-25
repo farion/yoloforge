@@ -40,14 +40,15 @@ pub(super) async fn scope(
     db_call(body.request_id, move || app.store.confirm_input_purge_scope(ticket, body)).await
 }
 
-pub(super) async fn pending(State(app): State<App>, Path(runner): Path<RunnerId>, headers: HeaderMap) -> Response {
-    let _guard = match work_routes::runner_access(&app, runner, &headers).await {
-        Ok(guard) => guard, Err(error) => return *error,
-    };
-    let store = app.store.clone();
-    // Polls are read-only: do not make a runner wait for unrelated deletion work.
-    drop(_guard);
-    db_call(RequestId::new(), move || store.pending_input_purges(runner)).await
+pub(super) async fn pending(State(app): State<App>, Path(runner): Path<RunnerId>, headers: HeaderMap,
+    axum::Extension(principal):axum::Extension<Principal>,Query(wait):Query<crate::runner_queue::Wait>) -> Response {
+    let waiting=wait.wait_seconds>0;
+    crate::runner_queue::receive(&app,runner,&headers,principal,wait,move |store| {
+        let before=crate::unix_ms();
+        let jobs=store.pending_input_purges(runner)?;
+        let due=if waiting && jobs.is_empty() {store.input_purge_deadline(runner,before)?} else {None};
+        Ok((jobs,due))
+    },|jobs|!jobs.is_empty()).await
 }
 
 pub(super) async fn report(

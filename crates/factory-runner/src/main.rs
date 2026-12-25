@@ -604,6 +604,7 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                     let (stop, cancelled) = tokio::sync::oneshot::channel::<()>();
                     let registration_id = current.registration_id;
                     let connection = registration.as_ref().expect("active lease").connection();
+                    let catalog=registration.as_ref().expect("active lease").catalog();
                     let (interrupt_stop, interrupt_cancelled) = tokio::sync::oneshot::channel::<()>();
                     let interrupts = {
                         let (client, args) = (client.clone(), args.clone());
@@ -628,7 +629,7 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                                 let result = tokio::select! {
                                     biased;
                                     _ = cancelled => Ok(()),
-                                    result = maintain(&client, &journal, &args, &health, registration_id, connection) => result,
+                                     result = maintain(&client, &journal, &args, &health, registration_id, connection, catalog) => result,
                                 };
                                 lifecycle::observe(&result);
                                 result

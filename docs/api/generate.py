@@ -389,7 +389,10 @@ def document(gateway=False):
             parameters.append({"name": name, "in": "path", "required": True, "schema": value})
         if not gateway and not public and not relay and not knowledge_runtime and not values_runtime:
             parameters.append({"name": "x-factory-protocol", "in": "header", "required": True, "schema": {"type": "string", "enum": ["1"], "default": "1"}})
-        if "runner_access(" in body or "runner_queue::receive(" in body:
+        if any(marker in body for marker in (
+            "runner_access(", "runner_queue::receive(", "receive_commands(",
+            "receive_catalog(", "receive_session_interrupts(",
+        )):
             parameters.append({"name": "x-factory-runner-registration", "in": "header", "required": True, "schema": {"type": "string", "format": "uuid"}, "description": "Current registration ID from runner registration; invalidated by re-registration."})
         for query in re.findall(r"Query<([^>]+)>", signature):
             key = resolve(query, file)

@@ -2,6 +2,25 @@
 use super::*;
 
 impl FactoryClient {
+    pub async fn model_catalog_state(&self,runner:RunnerId,registration:RegistrationId,after:Option<RequestId>)
+        ->Result<models::CatalogState,ClientError> {
+        let mut request=self.http.get(format!("{}/v1/runners/{runner}/model-catalog/events",self.base))
+            .header(RUNNER_HEADER,registration.to_string()).header(reqwest::header::ACCEPT,"text/event-stream")
+            .query(&[("state",true)]).timeout(Duration::from_secs(3605));
+        if let Some(after)=after {request=request.query(&[("after",after)]);}
+        let response=request.send().await;
+        if response.as_ref().is_ok_and(|response|response.status().is_success()
+            && response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v|v.to_str().ok())
+                .is_some_and(|v|v.split(';').next()==Some("text/event-stream"))) {
+            return live::queue_value(response.map_err(|_|ClientError::Transport)?).await;
+        }
+        let value:serde_json::Value=Self::decode(response).await?;
+        if let Ok(state)=serde_json::from_value(value.clone()) {return Ok(state);}
+        // An older factory has no enabled-state contract. Do not probe a
+        // native provider merely because its transport advertises support.
+        let revision=serde_json::from_value(value).map_err(|_|ClientError::Transport)?;
+        Ok(models::CatalogState {revision,claude_enabled:false})
+    }
     pub async fn model_catalog_event(&self,runner:RunnerId,registration:RegistrationId,after:Option<RequestId>)
         ->Result<RequestId,ClientError> {
         let mut request=self.http.get(format!("{}/v1/runners/{runner}/model-catalog/events",self.base))

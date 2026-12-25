@@ -35,6 +35,7 @@ pub mod push;
 pub mod store;
 use store::{Store, StoreError};
 mod access;
+mod device_auth_cache;
 mod archive_routes;
 mod statistics_routes;
 mod file_preview;

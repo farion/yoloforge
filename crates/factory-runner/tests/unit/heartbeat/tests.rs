@@ -22,6 +22,27 @@ use tokio::{
 };
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[tokio::test]
+async fn catalog_observations_are_delivered_once_and_retried_without_requerying_native_models() {
+    let mut server=Server::start().await;
+    let mut registration=registration();
+    registration.claude_catalog=true;
+    let lease=server.lease(&registration);
+    let (body,reply)=timeout(TEST_TIMEOUT,server.requests.recv()).await.unwrap().unwrap();
+    assert!(body.claude_catalog.is_none(),"Advertising support must never initiate a native catalogue read");
+    reply.send(Ok(registration.clone())).unwrap();
+    lease.catalog().send_replace(Some(ClaudeCatalog::Models(vec!["native-model".into()])));
+    let (body,reply)=timeout(TEST_TIMEOUT,server.requests.recv()).await.unwrap().unwrap();
+    assert!(matches!(body.claude_catalog,Some(ClaudeCatalog::Models(_))));
+    reply.send(Err(StatusCode::SERVICE_UNAVAILABLE)).unwrap();
+    let (body,reply)=timeout(TEST_TIMEOUT,server.requests.recv()).await.unwrap().unwrap();
+    assert!(matches!(body.claude_catalog,Some(ClaudeCatalog::Models(_))),"Failed delivery retains the same sample");
+    reply.send(Ok(registration.clone())).unwrap();
+    let (body,reply)=timeout(TEST_TIMEOUT,server.requests.recv()).await.unwrap().unwrap();
+    assert!(body.claude_catalog.is_none(),"Unchanged heartbeats must not repeat catalogue persistence");
+    reply.send(Ok(registration)).unwrap();
+}
 const TEST_INTERVAL: Duration = Duration::from_millis(20);
 type Reply = Result<Registration, StatusCode>;
 type Request = (Heartbeat, oneshot::Sender<Reply>);

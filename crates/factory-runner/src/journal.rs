@@ -22,6 +22,7 @@ mod outcomes;
 mod review_evidence;
 mod predicates;
 mod records;
+mod historical;
 mod command_inputs;
 mod question_receipts;
 mod archive_outbox;

@@ -22,9 +22,7 @@ impl Principal {
     }
     pub fn active(&self, store: &Store) -> bool {
         self.device_id.is_none_or(|id| {
-            store
-                .devices()
-                .is_ok_and(|devices| devices.iter().any(|d| d.id == id && !d.revoked))
+            store.device_active(id).unwrap_or(false)
         })
     }
 }

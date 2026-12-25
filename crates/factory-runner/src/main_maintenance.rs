@@ -11,9 +11,10 @@ pub(super) fn spawn_maintenance<T: Send + 'static>(job: impl FnOnce() -> T + Sen
 pub(super) async fn maintain(client: &FactoryClient, journal: &Journal, args: &Args, health: &health::Health,
     registration: RegistrationId,
     connection: tokio::sync::watch::Receiver<Option<Registration>>,
+    catalog:tokio::sync::watch::Sender<Option<factory_protocol::models::ClaudeCatalog>>,
 ) -> Result<()> {
     tokio::select! {
-        result=model_catalog::run(client,args,registration,health)=>result,
+        result=model_catalog::run(client,args,registration,health,catalog)=>result,
         result=maintenance_queues::run(client,journal,args,registration,health)=>result,
         result=maintain_local(client,journal,args,health,registration,connection)=>result,
     }

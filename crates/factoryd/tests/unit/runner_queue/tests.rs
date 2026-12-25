@@ -49,3 +49,36 @@ fn stateless_interrupt_stream_keeps_the_runner_wakeup_and_revalidates_access() {
     assert!(receive.contains("!identity.active(&store)"));
     assert!(receive.contains("|ids,_|!ids.is_empty()"));
 }
+
+#[test]
+fn stateless_input_purges_wait_on_committed_events_and_only_retry_durable_eligible_jobs() {
+    let route=include_str!("../../../src/input_purge_routes.rs");
+    let pending=route.split("pub(super) async fn pending(").nth(1).unwrap()
+        .split("pub(super) async fn report(").next().unwrap();
+    assert!(pending.contains("runner_queue::receive("));
+    assert!(pending.contains("store.input_purge_deadline(runner,before)"));
+    let store=include_str!("../../../src/store/input_purges.rs");
+    let deadline=store.split("fn input_purge_deadline(").nth(1).unwrap().split("pub").next().unwrap();
+    assert!(deadline.contains("complete=0 AND retryable"));
+    assert!(deadline.contains("15000 ELSE 300000"));
+    let schema=include_str!("../../../postgres/182_input_purge_notifications.sql");
+    assert!(schema.contains("ON input_purge_jobs"));
+    assert!(schema.contains("factory_maintenance_notify()"));
+}
+
+#[test]
+fn stateless_claude_catalogue_observations_do_not_extend_the_independent_runner_lease() {
+    let models=include_str!("../../../src/store/models.rs");
+    let catalogue=models.split("fn claude_catalog_ready(").nth(1).unwrap().split("fn project(").next().unwrap();
+    assert!(catalogue.contains("verified_ms > 0"));
+    assert!(!catalogue.contains("fresh_after()"));
+    let inbox=include_str!("../../../src/store/work.rs");
+    let pending=inbox.split("fn pending_with_direct_support(").nth(1).unwrap()
+        .split("pub fn acknowledge(").next().unwrap();
+    assert!(pending.contains("l.seen_ms >= $4"));
+    assert!(pending.contains("k.verified_ms > 0"));
+    let state=include_str!("../../../src/model_routes.rs");
+    assert!(state.contains("store.claude_catalog_enabled()"));
+    assert!(state.contains("changes.changed()"));
+    assert!(state.contains("principal.active(&store)"));
+}

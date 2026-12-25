@@ -107,6 +107,29 @@ health probe/instance lease remains independent and uses the existing interval;
 it does not reload Factory command history. JSON-only older factories keep
 their previous reconciliation behavior.
 
+Native Claude catalogue reads are independent of heartbeats. The model
+configuration event feed reports whether the Claude access was explicitly
+added; without that access no native Claude catalogue is queried. An enabled
+local Runner reads it at startup/enablement and then hourly. Each observation
+is delivered once through the heartbeat, retaining the same observation on a
+failed delivery. Catalogue observations are not 30-second presence leases;
+the live Runner lease continues to fence model admission independently.
+
+Historical statistics and archives drain their saved cursors and then wait
+for journal changes or the existing native event feed. Service subscriptions
+are scoped to the retained sessions and their children, not unrelated chats
+or UI views. A caught-up statistics cursor is parked rather than retired;
+native changes resume it without replaying acknowledged measurements. Stored
+transfer/error deadlines remain automatic. Input purges have their own SSE
+consumer and cannot force a periodic historical import pass.
+
+Device authentication uses a bounded positive Moka cache of token hashes.
+Committed events invalidate its generation; local revocation is serialized
+against credential reads and invalidates after commit. Losing the PostgreSQL
+notification connection disables cache reuse until LISTEN reconnects. Neither
+negative credentials nor plaintext tokens are cached. This eliminates repeated
+idle authentication SQL without removing authentication from actual requests.
+
 ## Command conflicts and current-state reconciliation
 
 Runner HTTP errors retain the operation's URL **path** and the bounded Factory

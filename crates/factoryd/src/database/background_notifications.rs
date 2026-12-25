@@ -27,6 +27,7 @@ pub(super) fn start(url:String,schema:String,setup:String,
             };
             match listen() {
                 Ok(mut client)=>{
+                    wakeups.auth.connected();
                     bootstrap=false;
                     wakeups.background_all();
                     wakeups.events.notify_waiters();
@@ -40,6 +41,7 @@ pub(super) fn start(url:String,schema:String,setup:String,
                                     continue;
                                 }
                                 if notification.channel()=="factory_events" && notification.payload()==schema {
+                                    wakeups.auth.invalidate();
                                     wakeups.events.notify_waiters();
                                     continue;
                                 }
@@ -48,11 +50,12 @@ pub(super) fn start(url:String,schema:String,setup:String,
                                 }
                             },
                             Ok(None)=>{},
-                            Err(error)=>{eprintln!("Database notification connection interrupted: {error}; reconnecting");break;}
+                            Err(error)=>{wakeups.auth.disconnected();eprintln!("Database notification connection interrupted: {error}; reconnecting");break;}
                         }
                     }
                 },
                 Err(error)=>{
+                    wakeups.auth.disconnected();
                     eprintln!("Database notifications unavailable: {error}; reconnecting");
                     // This is transport-error recovery, not an idle work poll.
                     std::thread::sleep(Duration::from_secs(1));

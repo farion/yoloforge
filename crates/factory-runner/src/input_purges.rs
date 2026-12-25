@@ -52,19 +52,20 @@ fn save(journal: &Journal, receipt: &Receipt) -> Result<()> {
 
 /// Every destructive step is scoped to an authenticated, durable server manifest.
 /// A lost confirmation repeats the receipt, never recreates attachments or a session.
-pub(crate) async fn step(factory: &FactoryClient, journal: &Journal, args: &Args, registration: RegistrationId) -> Result<()> {
-    let Some(job) = factory.pending_input_purges(args.id, registration).await?.into_iter().next() else { return Ok(()); };
+pub(crate) async fn step(factory: &FactoryClient, journal: &Journal, args: &Args, registration: RegistrationId) -> Result<crate::maintenance_queues::Step> {
+    use crate::maintenance_queues::Step;
+    let Some(job) = factory.pending_input_purges(args.id, registration).await?.into_iter().next() else { return Ok(Step::Empty); };
     let roots: BTreeSet<_> = job.commands.iter().map(|item| item.root).collect();
     let Some(_claims) = roots.into_iter().map(|root| journal.claim(None, root)).collect::<Option<Vec<_>>>()
-        else { return Ok(()); };
+        else { return Ok(Step::Busy); };
     let Some(_archive_claims) = job.commands.iter().map(|item| journal.claim_archive(item.id)).collect::<Option<Vec<_>>>()
-        else { return Ok(()); };
+        else { return Ok(Step::Busy); };
     let request = job.request_id;
     let result = discard(journal, args, job).await;
     if let Err(error) = &result { eprintln!("Input purge {request} failed: {error:#}"); }
     let report = deletion_report(result);
     factory.report_input_purge(args.id, registration, request, &report).await?;
-    Ok(())
+    Ok(Step::Completed)
 }
 
 async fn discard(journal: &Journal, args: &Args, job: InputPurgeJob) -> Result<()> {

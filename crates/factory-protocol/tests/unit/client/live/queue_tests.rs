@@ -2,6 +2,26 @@ use super::*;
 use crate::client::snapshot_upload::tests::{server,client};
 
 #[tokio::test]
+async fn catalogue_state_negotiates_sse_and_defaults_legacy_servers_to_no_native_probing() {
+    let (base,worker)=server(vec![
+        ("200 OK\r\nContent-Type: text/event-stream",
+         "event: queue\ndata: {\"revision\":\"00000000-0000-0000-0000-000000000001\",\"claude_enabled\":true}\n\n",Duration::ZERO),
+        ("200 OK\r\nContent-Type: application/json",
+         "\"00000000-0000-0000-0000-000000000002\"",Duration::ZERO),
+    ]).await;
+    let factory=client(base);
+    let (runner,registration)=(RunnerId::new(),RegistrationId::new());
+    let first=factory.model_catalog_state(runner,registration,None).await.unwrap();
+    assert!(first.claude_enabled);
+    let second=factory.model_catalog_state(runner,registration,Some(first.revision)).await.unwrap();
+    assert!(!second.claude_enabled);
+    let requests=worker.await.unwrap();
+    assert!(requests.iter().all(|request|request.to_ascii_lowercase().contains("accept: text/event-stream")));
+    assert!(requests.iter().all(|request|request.contains("state=true")));
+    assert!(requests[1].contains(&format!("after={}",first.revision)));
+}
+
+#[tokio::test]
 async fn interrupts_negotiate_sse_and_preserve_legacy_json_and_typed_failures() {
     let id="00000000-0000-0000-0000-000000000001".parse::<CommandId>().unwrap();
     let body="event: queue\ndata: [\"00000000-0000-0000-0000-000000000001\"]\n\n";

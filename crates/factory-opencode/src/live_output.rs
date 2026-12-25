@@ -52,6 +52,13 @@ impl Drop for LiveOutput {
 }
 
 impl OpenCodeClient {
+    /// Observe the existing native feed without fetching any session history.
+    /// The empty scope is service-wide activity, not a synthetic session.
+    pub fn observe_activity(&self,sessions:&std::collections::BTreeSet<String>)->LiveOutput {
+        let output=self.start_observing("").0;
+        output.watch_activity_sessions(sessions);
+        output
+    }
     fn start_observing(&self, session: &str) -> (LiveOutput, oneshot::Receiver<()>) {
         let state = Arc::new(Mutex::new(Fragments::default()));
         let (ready, wait) = oneshot::channel();
@@ -83,6 +90,9 @@ impl OpenCodeClient {
 }
 
 impl LiveOutput {
+    pub fn watch_activity_sessions(&self,sessions:&std::collections::BTreeSet<String>) {
+        self.state.lock().unwrap().family=sessions.clone();
+    }
     pub fn revision(&self)->u64 {
         self.state.lock().unwrap().changes.published.load(Ordering::Acquire)
     }
@@ -135,10 +145,10 @@ async fn observe(
             state.connected = false;
             state.text.ordinal = None;
             state.reasoning.ordinal = None;
-            state.changes.changed(true);
+            if !session.is_empty() {state.changes.changed(true);}
         }
         drop(ready.take());
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        tokio::time::sleep(Duration::from_secs(if session.is_empty() {30} else {1})).await;
     }
 }
 
@@ -195,7 +205,7 @@ async fn read_feed(
                 let event: Value =
                     serde_json::from_slice(&data).context("Invalid OpenCode event")?;
                 if event["type"] == "server.connected" {
-                    if let Some(native)=native {
+                    if let Some(native)=native.filter(|_|!session.is_empty()) {
                         // Subscribe first, then recover the existing family.
                         // Events arriving during recovery remain in this feed.
                         let family=session_family(native,session).await?;
@@ -204,6 +214,10 @@ async fn read_feed(
                     state.lock().unwrap().changes.changed(true);
                     if let Some(ready) = ready.take() {
                         let _ = ready.send(());
+                    }
+                } else if session.is_empty() {
+                    if activity_event(&event) {
+                        state.lock().unwrap().apply("",&event);
                     }
                 } else {
                     state.lock().unwrap().apply(session, &event);
@@ -221,6 +235,16 @@ async fn read_feed(
     Ok(())
 }
 
+fn activity_event(event:&Value)->bool {
+    event["type"].as_str().is_some_and(|kind|kind!="session.viewed" &&
+        ["session.","message.","form.","permission.","inbox.","statistics."].iter()
+            .any(|prefix|kind.starts_with(prefix)))
+}
+
+fn urgent_event(kind:&str)->bool {
+    !matches!(kind,"session.text.delta"|"session.reasoning.delta"|"session.tool.input.delta"|
+        "session.tool.progress"|"session.compaction.delta"|"message.part.delta")
+}
 async fn session_family(client:&OpenCodeClient,root:&str)->Result<std::collections::BTreeSet<String>> {
     let mut family=std::collections::BTreeSet::from([root.to_owned()]);
     let mut pending=std::collections::VecDeque::from([root.to_owned()]);
@@ -275,8 +299,7 @@ impl Fragments {
         let global=matches!(kind,"location.shutdown"|"config.updated"|"model.updated"|"provider.updated"|
             "credential.updated"|"credential.switched"|"integration.updated"|"mcp.status.changed");
         if global || (kind!="session.viewed" && target.is_some_and(|id|id==session || self.family.contains(id))) {
-            self.changes.changed(!matches!(kind,"session.text.delta"|"session.reasoning.delta"|
-                "session.tool.input.delta"|"session.tool.progress"|"session.compaction.delta"));
+            self.changes.changed(urgent_event(kind));
         }
         if data["sessionID"] != session {
             return;

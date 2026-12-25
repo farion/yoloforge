@@ -1,45 +1,85 @@
 use super::*;
 
-#[test]
-fn historical_control_passes_are_not_foreground_polling() {
-    assert_eq!(IDLE,Duration::from_secs(10));
-    assert!(RETRY>=Duration::from_secs(30));
-}
-
 #[tokio::test]
-async fn a_blocked_historical_import_does_not_gate_foreground_work_and_stops_cleanly() {
-    let (stop,stopped)=oneshot::channel();
-    let (entered,started)=oneshot::channel();
-    let mut entered=Some(entered);
-    let imports=tokio::spawn(run(stopped,move || {
-        if let Some(entered)=entered.take() {entered.send(()).unwrap();}
-        std::future::pending::<bool>()
-    }));
-    started.await.unwrap();
-    // Foreground delivery is independent of the still-blocked import.
-    let foreground=tokio::spawn(async {42});
-    assert_eq!(tokio::time::timeout(Duration::from_secs(1),foreground).await.unwrap().unwrap(),42);
-    drop(stop);
-    tokio::time::timeout(Duration::from_secs(1),imports).await.unwrap().unwrap();
-}
-
-#[tokio::test]
-async fn failed_imports_do_not_spin_or_block_shutdown_during_backoff() {
-    use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
-    let calls=Arc::new(AtomicUsize::new(0));
-    let count=calls.clone();
-    let (stop,stopped)=oneshot::channel();
-    let (entered,started)=oneshot::channel();
-    let mut entered=Some(entered);
-    let imports=tokio::spawn(run(stopped,move || {
-        count.fetch_add(1,Ordering::SeqCst);
-        if let Some(entered)=entered.take() {entered.send(()).unwrap();}
-        std::future::ready(false)
-    }));
-    started.await.unwrap();
+async fn an_idle_import_lane_has_no_sampling_deadline_and_can_be_cancelled() {
+    let (stop,stopped)=oneshot::channel::<()>();
+    let task=tokio::spawn(async move {
+        tokio::select! {_=stopped=>42,_=wait_until(None)=>panic!("Idle imports must never wake on a clock")}
+    });
     tokio::task::yield_now().await;
-    assert_eq!(calls.load(Ordering::SeqCst),1);
-    assert!(RETRY > IDLE);
+    assert!(!task.is_finished());
     drop(stop);
-    tokio::time::timeout(Duration::from_secs(1),imports).await.unwrap().unwrap();
+    assert_eq!(task.await.unwrap(),42);
+}
+
+#[tokio::test]
+async fn only_a_durable_due_time_or_concrete_failure_creates_a_timer() {
+    assert!(deadline(None).is_none());
+    let now=crate::startup::unix_ms();
+    let due=deadline(Some(now+60_000)).unwrap();
+    assert!(due>Instant::now()+Duration::from_secs(59));
+    wait_until(deadline(Some(now.saturating_sub(1)))).await;
+    assert_eq!(RETRY,Duration::from_secs(30));
+}
+
+#[test]
+fn import_notifications_ignore_own_sqlite_commits_but_see_other_lanes() {
+    let directory=tempfile::tempdir().unwrap();
+    let journal=Journal::open(&directory.path().join("runner.sqlite3"),"http://factory",factory_core::RunnerId::new()).unwrap();
+    let lane=journal.maintenance_lane().unwrap();
+    let before=journal.import_version().unwrap();
+    assert_eq!(journal.archive_backfill_deadline().unwrap(),None);
+    assert_eq!(journal.statistics_deadline().unwrap(),None);
+    journal.db.execute("UPDATE statistics_discovery SET after_rowid=after_rowid+1",[]).unwrap();
+    assert_eq!(journal.import_version().unwrap(),before,"Own cursor writes cannot trigger a feedback loop");
+    lane.db.execute("UPDATE statistics_discovery SET after_rowid=after_rowid+1",[]).unwrap();
+    assert_ne!(journal.import_version().unwrap(),before);
+}
+
+#[test]
+fn caught_up_statistics_park_until_an_input_changes_without_retiring_their_cursor() {
+    use factory_core::*;
+    let directory=tempfile::tempdir().unwrap();
+    let runner=RunnerId::new();
+    let journal=Journal::open(&directory.path().join("runner.sqlite3"),"http://factory",runner).unwrap();
+    let command=RunnerCommand {id:CommandId::new(),stream_id:StreamId::new(),runner_id:runner,
+        ownership_epoch:1,kind:CommandKind::CheckOpenCode,state:CommandState::Pending,
+        created_unix_ms:1,intent_key:None,result:None,workspace_spec:None,agent_spec:None,agent_progress:None};
+    let record=journal.receive(command.clone()).unwrap();
+    journal.statistics_discover().unwrap();
+    journal.statistics_enqueue_source(&command,"session",None).unwrap();
+    let session=journal.statistics_session(1).unwrap().unwrap();
+    journal.statistics_progress(&session,&record,7,crate::journal::statistics::PARKED,&[],None,1).unwrap();
+    assert!(journal.statistics_session(1000).unwrap().is_none());
+    assert_eq!(journal.statistics_deadline().unwrap(),None);
+    journal.wake_statistics_sources().unwrap();
+    let session=journal.statistics_session(1000).unwrap().unwrap();
+    assert_eq!(session.after,7);
+    journal.statistics_retired("session").unwrap();
+    journal.wake_statistics_sources().unwrap();
+    assert!(journal.statistics_session(u64::MAX-2).unwrap().is_none(),"Retired sources stay retired");
+}
+
+#[test]
+fn historical_discovery_drains_existing_commands_without_an_idle_timer_or_native_history_reads() {
+    use clap::Parser;
+    let directory=tempfile::tempdir().unwrap();
+    let runner=factory_core::RunnerId::new();
+    let journal=Journal::open(&directory.path().join("runner.sqlite3"),"http://factory",runner).unwrap();
+    let args=Args::parse_from(["runner","--id",&runner.to_string(),"--name","test","--server","http://factory"]);
+    assert!(journal.import_registrations(&args).unwrap().is_empty());
+    assert!(journal.archive_backfill_deadline().unwrap().is_none());
+    for _ in 0..17 {
+        let command=serde_json::from_value(serde_json::json!({
+            "id":factory_core::CommandId::new(),"stream_id":factory_core::StreamId::new(),
+            "runner_id":runner,"ownership_epoch":1,"kind":"check_open_code","state":"pending","created_unix_ms":1
+        })).unwrap();
+        journal.receive(command).unwrap();
+    }
+    assert_eq!(journal.statistics_deadline().unwrap(),Some(0));
+    journal.statistics_discover().unwrap();
+    assert_eq!(journal.statistics_deadline().unwrap(),Some(0),"Existing commands beyond the first page must not be stranded");
+    journal.statistics_discover().unwrap();
+    assert_eq!(journal.statistics_deadline().unwrap(),None);
+    assert!(journal.import_registrations(&args).unwrap().is_empty(),"Control commands do not create native history subscriptions");
 }

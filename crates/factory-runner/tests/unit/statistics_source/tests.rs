@@ -103,7 +103,9 @@ async fn statistics_irreducible_413_keeps_cursor_and_durable_error_until_registr
     assert_eq!(attempts.load(Ordering::SeqCst),1);
     drop(journal);
     let journal=Journal::open(&path,&endpoint,runner).unwrap();
-    assert!(step(&factory,&journal,&args,lease).await.unwrap_err().to_string().contains("registration renewal"));
+    step(&factory,&journal,&args,lease).await.unwrap();
+    assert!(journal.statistics_session(u64::MAX-2).unwrap().is_none(),
+        "A known irreducible failure waits for changed inputs instead of being selected on every pass");
     assert_eq!(attempts.load(Ordering::SeqCst),1);
     assert_eq!(journal.statistics_cursor(&command.session_id()).unwrap(),0);
     denied.store(false,Ordering::SeqCst);

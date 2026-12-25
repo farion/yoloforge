@@ -14,22 +14,60 @@ pub(super) async fn factory(State(app): State<App>) -> Response {
 }
 
 #[derive(Default,serde::Deserialize)]
-pub(super) struct CatalogCursor { after:Option<RequestId> }
+pub(super) struct CatalogCursor {
+    after:Option<RequestId>,
+    #[serde(default)]
+    state:bool,
+}
 
 pub(super) async fn catalog_changes(
     State(app):State<App>,Path(runner):Path<RunnerId>,headers:HeaderMap,
     axum::extract::Query(cursor):axum::extract::Query<CatalogCursor>,
+    axum::Extension(principal):axum::Extension<Principal>,
 ) -> Response {
-    let guard=match runner_access(&app,runner,&headers).await {
-        Ok(guard)=>guard,Err(error)=>return *error,
-    };
-    drop(guard);
-    let mut changes=app.store.0.work_wakeups.models.subscribe();
-    if Some(*changes.borrow_and_update())==cursor.after {
-        let _=tokio::time::timeout(std::time::Duration::from_secs(55),changes.changed()).await;
+    if crate::runner_queue::streaming(&headers,20) {
+        return crate::runner_queue::stream(receive_catalog(app,runner,headers,principal,cursor,true));
     }
+    match receive_catalog(app,runner,headers,principal,cursor,false).await {
+        Ok(value)=>Json(value).into_response(),Err(response)=>response,
+    }
+}
+
+async fn receive_catalog(app:App,runner:RunnerId,headers:HeaderMap,principal:Principal,
+    cursor:CatalogCursor,streaming:bool)->Result<serde_json::Value,Response> {
+    let mut changes=app.store.0.work_wakeups.models.subscribe();
+    let deadline=tokio::time::Instant::now()+std::time::Duration::from_secs(if streaming {3600} else {55});
+    loop {
+        let committed=app.store.events_changed().notified();
+        tokio::pin!(committed);
+        committed.as_mut().enable();
+        let guard=runner_access(&app,runner,&headers).await.map_err(|error|*error)?;
+        drop(guard);
+        let store=app.store.clone();
+        let identity=principal.clone();
+        let active=tokio::task::spawn_blocking(move ||identity.active(&store)).await.unwrap_or(false);
+        if !active {return Err(error(StatusCode::UNAUTHORIZED,ErrorCode::Unauthorized,"Runner credential revoked"));}
+        if app.stopping.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(error(StatusCode::SERVICE_UNAVAILABLE,ErrorCode::Internal,"Server stopping"));
+        }
+        if Some(*changes.borrow_and_update())!=cursor.after || tokio::time::Instant::now()>=deadline {break;}
+        tokio::select! {
+            _=changes.changed()=>{},
+            _=committed=>{},
+            _=tokio::time::sleep_until(deadline)=>{},
+        }
+    }
+    let guard=runner_access(&app,runner,&headers).await.map_err(|error|*error)?;
+    drop(guard);
     let revision=*changes.borrow_and_update();
-    Json(revision).into_response()
+    let store=app.store.clone();
+    let enabled=tokio::task::spawn_blocking(move || {
+        if !principal.active(&store) {return Err(StoreError::Forbidden("Runner credential revoked"));}
+        store.claude_catalog_enabled()
+    }).await.map_err(|_|db_error(StoreError::Internal,RequestId::new()))?
+        .map_err(|error|db_error(error,RequestId::new()))?;
+    Ok(if cursor.state {serde_json::json!(CatalogState {revision,claude_enabled:enabled})}
+        else {serde_json::json!(revision)})
 }
 
 pub(super) async fn setup(

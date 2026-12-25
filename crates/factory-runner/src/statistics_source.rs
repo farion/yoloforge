@@ -14,6 +14,7 @@ fn requires_report(caught_up:u64,active:u64,has_events:bool)->bool {
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/statistics_source/support/flush.rs"));
 
 pub(crate) async fn step(factory:&FactoryClient,journal:&Journal,args:&Args,registration:RegistrationId)->Result<()> {
+    journal.resume_statistics_registration(registration)?;
     journal.statistics_discover()?;
     let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
     let Some(session)=journal.statistics_session(now)? else {return Ok(());};
@@ -29,15 +30,19 @@ pub(crate) async fn step(factory:&FactoryClient,journal:&Journal,args:&Args,regi
         return Ok(());
     }
     let attempt=async {
+        let mut final_progress=false;
         if session.parent.is_none() && !session.final_done && record.archive.finished && record.result.is_some()
             && factory_protocol::statistics::intent_snapshot_allowed(&record.command) {
             if let Some(notice)=&record.publication_notice {
                 if journal.statistics_can_finalize(record.command.id,notice.unix_ms)? {
+                    let before=journal.db.total_changes();
                     finalize(factory,journal,&record,registration,&session).await?;
+                    final_progress=journal.db.total_changes()!=before;
                 }
             }
         }
-        let client=OpenCodeClient::from_registration(args.opencode_registration.as_ref().context("Statistics registration missing")?)?;
+        let effective=crate::setup::effective(args,&record.command)?;
+        let client=OpenCodeClient::from_registration(effective.opencode_registration.as_ref().context("Statistics registration missing")?)?;
         let page=client.statistics_page(&session.id,session.after).await?;
         let (after,more)=(page.after,page.more);
         // caught_up is advanced only after the Factory receipt and the durable
@@ -61,7 +66,12 @@ pub(crate) async fn step(factory:&FactoryClient,journal:&Journal,args:&Args,regi
             journal.statistics_retired(&session.id)?;
             return Ok(());
         }
-        journal.statistics_progress(&session,&record,after,now+if more {1}else {1_000},
+        let final_pass=!session.final_done && record.archive.finished
+            && factory_protocol::statistics::intent_snapshot_allowed(&record.command)
+            && record.publication_notice.as_ref().is_some_and(|notice|
+                session.caught_up<notice.unix_ms || final_progress);
+        journal.statistics_progress(&session,&record,after,if more || cursor.is_some() || final_pass {now+1}
+            else {crate::journal::statistics::PARKED},
             &children,cursor.as_deref(),if more {0}else {now})?;
         Ok::<_,anyhow::Error>(())
     }.await;
