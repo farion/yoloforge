@@ -102,7 +102,8 @@ impl Overview {
 
 const READY_SQL: &str = "SELECT r.runner_id FROM project_sync_ready r
         JOIN (SELECT runner_id,seen_ms FROM live_automatic_runners
-            UNION ALL SELECT runner_id,seen_ms FROM factory_merger_workers WHERE runner_id=$4) a ON a.runner_id=r.runner_id
+            UNION ALL SELECT w.runner_id,c.seen_ms FROM factory_merger_workers w
+                JOIN automatic_runner_contacts c ON c.runner_id=w.runner_id WHERE w.runner_id=$4) a ON a.runner_id=r.runner_id
          WHERE r.project_id=$1 AND r.oid=$2 AND r.seen_ms>0 AND a.seen_ms>=$3
          AND NOT EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=r.project_id)
          AND NOT EXISTS(SELECT 1 FROM project_sync_runner_state s
@@ -112,7 +113,7 @@ const READY_SQL: &str = "SELECT r.runner_id FROM project_sync_ready r
 
 pub(super) fn ready(db: &Connection, id: ProjectId, runner: Option<RunnerId>, oid: &str) -> Result<Vec<RunnerId>> {
     let mut stmt = db.prepare(READY_SQL)?;
-    let rows = stmt.query_map(params![id.to_string(), oid, super::super::unix_ms().saturating_sub(30_000), runner.map(|r|r.to_string())], |r| r.get::<_, String>(0))?;
+    let rows = stmt.query_map(params![id.to_string(), oid, super::super::unix_ms().saturating_sub(RUNNER_LEASE_MS), runner.map(|r|r.to_string())], |r| r.get::<_, String>(0))?;
     let runners: Vec<RunnerId> = rows.map(|r| r?.parse().map_err(|_| StoreError::Internal)).collect::<Result<_>>()?;
     Ok(runners)
 }
@@ -685,7 +686,7 @@ impl Store {
         let was_ready: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM project_sync_ready
              WHERE project_id=$1 AND runner_id=$2 AND oid=$3 AND seen_ms>=$4)",
-            params![id.to_string(), runner.to_string(), oid, now.saturating_sub(30_000)],
+            params![id.to_string(), runner.to_string(), oid, now.saturating_sub(RUNNER_LEASE_MS)],
             |r| r.get(0),
         )?;
         db.execute("INSERT INTO project_sync_ready VALUES($1,$2,$3,$4) ON CONFLICT(project_id,runner_id) DO UPDATE SET oid=excluded.oid,seen_ms=excluded.seen_ms",

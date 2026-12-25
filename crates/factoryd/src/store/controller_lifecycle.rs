@@ -71,7 +71,7 @@ pub(super) fn retire_offline(tx: &Transaction<'_>, since: u64,project:Option<Pro
 pub(super) fn runner_online(tx: &Transaction<'_>, runner: RunnerId) -> Result<bool> {
     Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM live_automatic_runners
         WHERE runner_id=$1 AND seen_ms>=$2)", params![runner.to_string(),
-            super::super::unix_ms().saturating_sub(30_000)], |r|r.get(0))?)
+            super::super::unix_ms().saturating_sub(RUNNER_LEASE_MS)], |r|r.get(0))?)
 }
 
 impl Store {

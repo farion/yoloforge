@@ -2284,14 +2284,6 @@
               "type": "integer",
               "minimum": 0
             }
-          },
-          {
-            "name": "Last-Event-ID",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -3782,9 +3774,9 @@
           "model_gateway"
         ],
         "summary": "Remove access",
-        "description": "Implemented by `model_gateway::remove_access` in `crates/factoryd/src/model_gateway.rs`.",
+        "description": "Implemented by `model_gateway::remove_access` in `crates/factoryd/src/model_gateway/authentication.rs`.",
         "x-rust-handler": "model_gateway::remove_access",
-        "x-rust-source": "crates/factoryd/src/model_gateway.rs",
+        "x-rust-source": "crates/factoryd/src/model_gateway/authentication.rs",
         "parameters": [
           {
             "name": "access",
@@ -3968,9 +3960,9 @@
           "model_gateway"
         ],
         "summary": "Status",
-        "description": "Implemented by `model_gateway::status` in `crates/factoryd/src/model_gateway.rs`.",
+        "description": "Implemented by `model_gateway::status` in `crates/factoryd/src/model_gateway/authentication.rs`.",
         "x-rust-handler": "model_gateway::status",
-        "x-rust-source": "crates/factoryd/src/model_gateway.rs",
+        "x-rust-source": "crates/factoryd/src/model_gateway/authentication.rs",
         "parameters": [
           {
             "name": "access",
@@ -4603,9 +4595,9 @@
           "model_gateway"
         ],
         "summary": "Begin",
-        "description": "Implemented by `model_gateway::begin` in `crates/factoryd/src/model_gateway.rs`.",
+        "description": "Implemented by `model_gateway::begin` in `crates/factoryd/src/model_gateway/authentication.rs`.",
         "x-rust-handler": "model_gateway::begin",
-        "x-rust-source": "crates/factoryd/src/model_gateway.rs",
+        "x-rust-source": "crates/factoryd/src/model_gateway/authentication.rs",
         "parameters": [
           {
             "name": "access",
@@ -4698,9 +4690,9 @@
           "model_gateway"
         ],
         "summary": "Active attempt",
-        "description": "Implemented by `model_gateway::active_attempt` in `crates/factoryd/src/model_gateway.rs`.",
+        "description": "Implemented by `model_gateway::active_attempt` in `crates/factoryd/src/model_gateway/authentication.rs`.",
         "x-rust-handler": "model_gateway::active_attempt",
-        "x-rust-source": "crates/factoryd/src/model_gateway.rs",
+        "x-rust-source": "crates/factoryd/src/model_gateway/authentication.rs",
         "parameters": [
           {
             "name": "access",
@@ -4795,9 +4787,9 @@
           "model_gateway"
         ],
         "summary": "Begin named",
-        "description": "Implemented by `model_gateway::begin_named` in `crates/factoryd/src/model_gateway.rs`.",
+        "description": "Implemented by `model_gateway::begin_named` in `crates/factoryd/src/model_gateway/authentication.rs`.",
         "x-rust-handler": "model_gateway::begin_named",
-        "x-rust-source": "crates/factoryd/src/model_gateway.rs",
+        "x-rust-source": "crates/factoryd/src/model_gateway/authentication.rs",
         "parameters": [
           {
             "name": "access",
@@ -4902,9 +4894,9 @@
           "model_gateway"
         ],
         "summary": "Finish",
-        "description": "Implemented by `model_gateway::finish` in `crates/factoryd/src/model_gateway.rs`.",
+        "description": "Implemented by `model_gateway::finish` in `crates/factoryd/src/model_gateway/authentication.rs`.",
         "x-rust-handler": "model_gateway::finish",
-        "x-rust-source": "crates/factoryd/src/model_gateway.rs",
+        "x-rust-source": "crates/factoryd/src/model_gateway/authentication.rs",
         "parameters": [
           {
             "name": "access",
@@ -5009,9 +5001,9 @@
           "model_gateway"
         ],
         "summary": "Completion status",
-        "description": "Implemented by `model_gateway::completion_status` in `crates/factoryd/src/model_gateway.rs`.",
+        "description": "Implemented by `model_gateway::completion_status` in `crates/factoryd/src/model_gateway/authentication.rs`.",
         "x-rust-handler": "model_gateway::completion_status",
-        "x-rust-source": "crates/factoryd/src/model_gateway.rs",
+        "x-rust-source": "crates/factoryd/src/model_gateway/authentication.rs",
         "parameters": [
           {
             "name": "access",
@@ -5114,9 +5106,9 @@
           "model_gateway"
         ],
         "summary": "Cancel",
-        "description": "Implemented by `model_gateway::cancel` in `crates/factoryd/src/model_gateway.rs`.",
+        "description": "Implemented by `model_gateway::cancel` in `crates/factoryd/src/model_gateway/authentication.rs`.",
         "x-rust-handler": "model_gateway::cancel",
-        "x-rust-source": "crates/factoryd/src/model_gateway.rs",
+        "x-rust-source": "crates/factoryd/src/model_gateway/authentication.rs",
         "parameters": [
           {
             "name": "access",
@@ -12016,14 +12008,13 @@
             }
           },
           {
-            "name": "x-factory-runner-registration",
-            "in": "header",
-            "required": true,
+            "name": "wait_seconds",
+            "in": "query",
+            "required": false,
             "schema": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "description": "Current registration ID from runner registration; invalidated by re-registration."
+              "type": "integer",
+              "minimum": 0
+            }
           }
         ],
         "responses": {
@@ -33526,14 +33517,6 @@
               "type": "integer",
               "minimum": 0
             }
-          },
-          {
-            "name": "Last-Event-ID",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -33783,6 +33766,115 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/protocol.Heartbeat"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runners/{id}/presence": {
+      "get": {
+        "operationId": "get_v1_runners_id_presence",
+        "tags": [
+          "runner_presence"
+        ],
+        "summary": "Connect",
+        "description": "Implemented by `runner_presence::connect` in `crates/factoryd/src/runner_presence.rs`.",
+        "x-rust-handler": "runner_presence::connect",
+        "x-rust-source": "crates/factoryd/src/runner_presence.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "x-factory-runner-registration",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current registration ID from runner registration; invalidated by re-registration."
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Continuous Runner presence SSE. Disconnect means offline immediately; replacement connections fence stale disconnects. Queue delivery does not close this transport.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
               }
             }
           }
@@ -35286,7 +35378,7 @@
           "failed",
           "interrupted"
         ],
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.AgentProgress": {
         "type": "object",
@@ -35310,7 +35402,7 @@
           "phase",
           "summary"
         ],
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.AgentSpec": {
         "type": "object",
@@ -35427,7 +35519,7 @@
           "prompt",
           "profile"
         ],
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.ArchiveBatch": {
         "type": "object",
@@ -35530,7 +35622,7 @@
           "sha256",
           "bytes"
         ],
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.CheckoutPhase": {
         "type": "string",
@@ -35567,7 +35659,7 @@
           "bundle_bytes"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.CheckpointSpec": {
         "type": "object",
@@ -35611,7 +35703,7 @@
           "context"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.CommandId": {
         "type": "string",
@@ -35628,7 +35720,7 @@
           "integrate_review",
           "target_git"
         ],
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.CommandOutput": {
         "oneOf": [
@@ -35739,7 +35831,7 @@
             ]
           }
         ],
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.CommandState": {
         "type": "string",
@@ -35749,7 +35841,7 @@
           "succeeded",
           "failed"
         ],
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.Compaction": {
         "type": "object",
@@ -35856,7 +35948,7 @@
           "knowledge_tokens"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.ContextTokenizer": {
         "type": "string",
@@ -35865,7 +35957,7 @@
           "o200k_base",
           "p50k_base"
         ],
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.ControlAction": {
         "type": "string",
@@ -36005,7 +36097,7 @@
           "model_id"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.ExternalQuestion": {
         "type": "object",
@@ -36041,7 +36133,7 @@
           "version"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.GitCheckpoint": {
         "type": "object",
@@ -36079,7 +36171,7 @@
           "manifest_path"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.HostedReview": {
         "type": "object",
@@ -36112,7 +36204,7 @@
           "url"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.InstanceId": {
         "type": "string",
@@ -36140,7 +36232,7 @@
           "previous_commit",
           "commit"
         ],
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.KnowledgeId": {
         "type": "string",
@@ -36280,7 +36372,7 @@
           "runners"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.OpenCodeStatus": {
         "oneOf": [
@@ -36375,7 +36467,7 @@
           "base_branch"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.ProjectId": {
         "type": "string",
@@ -36541,7 +36633,7 @@
           "name",
           "revision"
         ],
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.RemovalProof": {
         "type": "object",
@@ -36607,7 +36699,7 @@
           "removal",
           "log_path"
         ],
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.Revision": {
         "type": "integer",
@@ -36699,7 +36791,7 @@
           "state",
           "created_unix_ms"
         ],
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.RunnerId": {
         "type": "string",
@@ -36926,7 +37018,7 @@
           "reason",
           "closed_unix_ms"
         ],
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.SessionContinuation": {
         "type": "object",
@@ -36942,7 +37034,7 @@
           "root_command_id",
           "previous_command_id"
         ],
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.SessionExcerpt": {
         "type": "object",
@@ -37115,7 +37207,7 @@
           "interval_seconds",
           "next_unix_ms"
         ],
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.TargetGitPlan": {
         "type": "object",
@@ -37161,7 +37253,7 @@
           }
         },
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.TargetTag": {
         "oneOf": [
@@ -37214,7 +37306,7 @@
             ]
           }
         ],
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.TerminationState": {
         "type": "string",
@@ -38872,7 +38964,7 @@
           "branch",
           "base_commit"
         ],
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.WorkspaceSpec": {
         "type": "object",
@@ -38922,7 +39014,7 @@
           "branch",
           "base_branch"
         ],
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.Workstream": {
         "type": "object",
@@ -38985,7 +39077,7 @@
           "status",
           "created_unix_ms"
         ],
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-rust-source": "crates/factory-core/src/command_domain.rs"
       },
       "core.archive_files.ArchiveBlob": {
         "type": "object",
@@ -39981,7 +40073,7 @@
           "attempt_id"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factoryd/src/model_gateway.rs"
+        "x-rust-source": "crates/factoryd/src/model_gateway/authentication.rs"
       },
       "http.model_gateway.FinishAuth": {
         "type": "object",
@@ -40016,7 +40108,7 @@
           "name"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factoryd/src/model_gateway.rs"
+        "x-rust-source": "crates/factoryd/src/model_gateway/authentication.rs"
       },
       "http.model_gateway.claude_agent.Save": {
         "type": "object",
@@ -40238,7 +40330,7 @@
           "ownership_epoch"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.AgentRecoveryAction": {
         "type": "string",
@@ -40264,7 +40356,7 @@
           "WaitForTurn",
           "ControlFailure"
         ],
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.AnswerDelivery": {
         "type": "object",
@@ -40290,7 +40382,7 @@
           "state"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.AnswerQuestionWithImages": {
         "type": "object",
@@ -40321,7 +40413,7 @@
           "answer"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.ApiError": {
         "type": "object",
@@ -40351,7 +40443,7 @@
           "message",
           "request_id"
         ],
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.BeginTaskEdit": {
         "type": "object",
@@ -40381,7 +40473,7 @@
           "expected_revision"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.ChangePromptDelivery": {
         "type": "object",
@@ -40406,7 +40498,7 @@
           "delivery"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.CloseSession": {
         "type": "object",
@@ -40461,7 +40553,7 @@
           "project_has_active_commands",
           "is_latest_stream_agent"
         ],
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.CommandResult": {
         "type": "object",
@@ -40483,7 +40575,7 @@
           "result"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.ContinueAgent": {
         "type": "object",
@@ -40664,7 +40756,7 @@
           "base_branch"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.CreateStream": {
         "type": "object",
@@ -40696,7 +40788,7 @@
           "ticket_ids"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.CreateTicket": {
         "type": "object",
@@ -40730,7 +40822,7 @@
           "priority"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.DeleteFailedTask": {
         "type": "object",
@@ -40751,7 +40843,7 @@
           "failed_command"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.DeleteInactiveTask": {
         "type": "object",
@@ -40778,7 +40870,7 @@
           "expected_revision"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.DeleteProject": {
         "type": "object",
@@ -40799,7 +40891,7 @@
           "confirm_name"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.DeleteTask": {
         "type": "object",
@@ -40918,7 +41010,7 @@
           "resume",
           "implement"
         ],
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.DraftReset": {
         "type": "object",
@@ -40988,7 +41080,7 @@
           "kind"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.ErrorCode": {
         "type": "string",
@@ -41008,7 +41100,7 @@
           "work_transition_rejected",
           "session_purging"
         ],
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.FactoryEvent": {
         "type": "object",
@@ -41036,7 +41128,7 @@
           "created_unix_ms",
           "payload"
         ],
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.HandoffStream": {
         "type": "object",
@@ -41065,7 +41157,7 @@
           "reason"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.Heartbeat": {
         "type": "object",
@@ -41136,7 +41228,7 @@
           "merge",
           "accept"
         ],
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.IntentArchiveCursor": {
         "type": "object",
@@ -41317,7 +41409,7 @@
             ]
           }
         },
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.IntentSettings": {
         "type": "object",
@@ -41354,7 +41446,7 @@
           "grill_me",
           "local_mcps"
         ],
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.IntentSolution": {
         "type": "string",
@@ -41381,7 +41473,7 @@
           "command_id"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.ManualPromptReceipt": {
         "allOf": [
@@ -41397,7 +41489,7 @@
             "$ref": "#/components/schemas/core.RunnerCommand"
           }
         ],
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.McpBlocker": {
         "type": "object",
@@ -41441,7 +41533,7 @@
           "progress"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.ObservedTokenTotals": {
         "type": "object",
@@ -41472,7 +41564,7 @@
           "by_session",
           "by_execution"
         ],
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.PauseProject": {
         "type": "object",
@@ -41493,7 +41585,7 @@
           "paused"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.ProjectCapacity": {
         "type": "object",
@@ -41533,7 +41625,7 @@
           }
         },
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.ProjectSetupResult": {
         "type": "object",
@@ -41553,7 +41645,7 @@
           "stream",
           "command"
         ],
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.ProjectSkills": {
         "type": "object",
@@ -41588,7 +41680,7 @@
           "interrupt",
           "cancel"
         ],
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.PromptDeliveryPoll": {
         "type": "object",
@@ -41612,7 +41704,7 @@
           "ownership_epoch",
           "after"
         ],
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.PromptDeliveryState": {
         "type": "object",
@@ -41674,7 +41766,7 @@
           "pending",
           "interrupt_dispatched"
         ],
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.PromptSession": {
         "type": "object",
@@ -41703,7 +41795,7 @@
           "prompt"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.PublicationRecoveryClaim": {
         "type": "object",
@@ -41760,7 +41852,7 @@
           "questions"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.QueueSessionPrompt": {
         "type": "object",
@@ -41795,7 +41887,7 @@
           "prompt"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.QueuedPromptReceipt": {
         "type": "object",
@@ -41818,7 +41910,7 @@
           "command_id",
           "root"
         ],
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.QueuedSessionPrompt": {
         "type": "object",
@@ -41835,7 +41927,7 @@
           "sequence",
           "input"
         ],
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.ReconcilePublication": {
         "type": "object",
@@ -41868,7 +41960,7 @@
           "target_commit"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.RegisterRunner": {
         "type": "object",
@@ -41912,6 +42004,9 @@
       "protocol.Registration": {
         "type": "object",
         "properties": {
+          "runner_presence": {
+            "type": "boolean"
+          },
           "runner_health_retrying": {
             "type": "boolean"
           },
@@ -42051,7 +42146,7 @@
           "summary"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.ReportExcerpt": {
         "type": "object",
@@ -42069,7 +42164,7 @@
           "excerpt"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.ReportHostedReview": {
         "type": "object",
@@ -42091,7 +42186,7 @@
           "result"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.ReportRecoveredPublication": {
         "type": "object",
@@ -42187,7 +42282,7 @@
           "state"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.RequestCompaction": {
         "type": "object",
@@ -42243,7 +42338,7 @@
           "reason"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.RetireKnowledge": {
         "type": "object",
@@ -42289,7 +42384,7 @@
           "reason"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.RetryFormAnswer": {
         "type": "object",
@@ -42306,7 +42401,7 @@
           "expected_revision"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.RetryTask": {
         "type": "object",
@@ -42327,7 +42422,7 @@
           "previous_command"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.ReturnIntentToDraft": {
         "type": "object",
@@ -42368,7 +42463,7 @@
           "expected_revision",
           "action"
         ],
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.RunnerActivity": {
         "type": "object",
@@ -42478,7 +42573,7 @@
             "$ref": "#/components/schemas/core.Question"
           }
         ],
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.RunnerView": {
         "type": "object",
@@ -42675,7 +42770,7 @@
           "images"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.SessionInterruptPoll": {
         "type": "object",
@@ -42708,7 +42803,7 @@
         "required": [
           "ownership_epoch"
         ],
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.SessionPromptQueuePoll": {
         "type": "object",
@@ -42730,7 +42825,7 @@
           "after",
           "seal"
         ],
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.SessionPromptSteeringPoll": {
         "type": "object",
@@ -42758,7 +42853,7 @@
           "ownership_epoch",
           "after"
         ],
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.SetControl": {
         "type": "object",
@@ -42779,7 +42874,7 @@
           "action"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.SetDependencies": {
         "type": "object",
@@ -42803,7 +42898,7 @@
           "depends_on"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.SetDiscussion": {
         "type": "object",
@@ -42819,7 +42914,7 @@
           "request_id",
           "action"
         ],
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.SetProjectMirror": {
         "type": "object",
@@ -42844,7 +42939,7 @@
           "path"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.SetProjectSkills": {
         "type": "object",
@@ -42907,7 +43002,7 @@
           "max_parallel"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.SetSessionLimit": {
         "type": "object",
@@ -42929,7 +43024,7 @@
           "max_sessions"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.SetSessionManual": {
         "type": "object",
@@ -42946,7 +43041,7 @@
           "manual"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.SetSupervisor": {
         "type": "object",
@@ -43002,7 +43097,7 @@
           "limits"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.SetupProject": {
         "type": "object",
@@ -43059,7 +43154,7 @@
           "setup"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.SkipBlockedMcp": {
         "type": "object",
@@ -43357,7 +43452,7 @@
           "prompt_request_id"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.SubmitTask": {
         "type": "object",
@@ -43420,7 +43515,7 @@
           "draft"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.SupersedeKnowledge": {
         "type": "object",
@@ -43465,7 +43560,7 @@
           "ticket",
           "edit_token"
         ],
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.UpdateProfile": {
         "type": "object",
@@ -43486,7 +43581,7 @@
           "profile"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.UpdateProject": {
         "type": "object",
@@ -43563,7 +43658,7 @@
           "expected_revision"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.UpdateTicket": {
         "type": "object",
@@ -43631,7 +43726,7 @@
           "expected_revision"
         ],
         "additionalProperties": false,
-        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+        "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
       "protocol.chat_admin.Capability": {
         "type": "string",

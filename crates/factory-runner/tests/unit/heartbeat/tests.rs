@@ -23,6 +23,38 @@ use tokio::{
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(5);
 
+#[test]
+fn heartbeat_uses_the_negotiated_server_interval_including_changes_after_recovery() {
+    let mut settings=registration();
+    for (seconds,expected) in [(0,60),(10,10),(60,60),(300,300),(9999,3600)] {
+        settings.heartbeat_seconds=seconds;
+        assert_eq!(Cadence::Negotiated.interval(&settings),Duration::from_secs(expected));
+    }
+}
+
+#[tokio::test]
+async fn long_idle_lease_reports_health_changes_immediately_but_not_identical_health() {
+    let mut server=Server::start().await;
+    let mut registration=registration();
+    registration.runner_health=true;
+    registration.runner_health_retrying=true;
+    let health=super::super::health::Health::default();
+    let _lease=Lease::spawn(server.client.clone(),RunnerId::new(),None,true,
+        registration.clone(),health.clone(),Cadence::Negotiated,TEST_INTERVAL);
+    server.next(&registration).await.send(Ok(registration.clone())).unwrap();
+    assert!(timeout(Duration::from_millis(100),server.requests.recv()).await.is_err());
+    health.record("Upload",&Err::<(),_>(anyhow::anyhow!("storage unavailable")));
+    let (body,reply)=timeout(TEST_TIMEOUT,server.requests.recv()).await.unwrap().unwrap();
+    assert_eq!(body.issues.unwrap(),health.issues());
+    reply.send(Ok(registration.clone())).unwrap();
+    health.record("Upload",&Err::<(),_>(anyhow::anyhow!("storage unavailable")));
+    assert!(timeout(Duration::from_millis(100),server.requests.recv()).await.is_err());
+    health.record("Upload",&Ok::<_,anyhow::Error>(()));
+    let (body,reply)=timeout(TEST_TIMEOUT,server.requests.recv()).await.unwrap().unwrap();
+    assert_eq!(body.issues,Some(vec![]));
+    reply.send(Ok(registration)).unwrap();
+}
+
 #[tokio::test]
 async fn catalog_observations_are_delivered_once_and_retried_without_requerying_native_models() {
     let mut server=Server::start().await;
@@ -92,7 +124,7 @@ impl Server {
             true,
             registration.clone(),
             super::super::health::Health::default(),
-            TEST_INTERVAL,
+            Cadence::Fixed(TEST_INTERVAL),
             TEST_INTERVAL,
         )
     }
@@ -116,6 +148,7 @@ impl Drop for Server {
 
 fn registration() -> Registration {
     Registration {
+        runner_presence:false,
         runner_health_retrying: false,
         runner_health: false,
         claude_catalog: false,
@@ -136,7 +169,7 @@ async fn operational_failure_is_reported_until_the_same_operation_recovers() {
     let health = super::super::health::Health::default();
     health.record("Snapshot upload", &Err::<(), _>(anyhow::anyhow!("HTTP 500: bundle rejected")));
     let _lease = Lease::spawn(server.client.clone(), RunnerId::new(), None, true,
-        registration.clone(), health.clone(), TEST_INTERVAL, TEST_INTERVAL);
+        registration.clone(), health.clone(), Cadence::Fixed(TEST_INTERVAL), TEST_INTERVAL);
     let (body, reply) = timeout(TEST_TIMEOUT, server.requests.recv()).await.unwrap().unwrap();
     assert_eq!(body.issues.unwrap(), health.issues());
     reply.send(Ok(registration.clone())).unwrap();
@@ -154,7 +187,7 @@ async fn retry_state_is_omitted_until_server_supports_it() {
     let health = super::super::health::Health::default();
     health.command("Command receive", &Err::<(), _>(anyhow::anyhow!("Factory nicht erreichbar")));
     let _lease = Lease::spawn(server.client.clone(), RunnerId::new(), None, true,
-        registration.clone(), health, TEST_INTERVAL, TEST_INTERVAL);
+        registration.clone(), health, Cadence::Fixed(TEST_INTERVAL), TEST_INTERVAL);
     let (body, reply) = timeout(TEST_TIMEOUT, server.requests.recv()).await.unwrap().unwrap();
     let issue = body.issues.unwrap().pop().unwrap();
     assert_eq!(issue.retrying, None);

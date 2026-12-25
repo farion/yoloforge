@@ -209,9 +209,9 @@ impl FactoryClient {
     }
 
     pub async fn listen_for_release(&self, runner: RunnerId, registration: RegistrationId, observations: &[releases::Observation]) -> Result<Option<releases::Job>, ClientError> {
-        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/releases/listen", self.base))
-            .query(&[("wait_seconds",releases::LISTEN_SECONDS)])
-            .header(RUNNER_HEADER, registration.to_string()).timeout(Duration::from_secs(releases::LISTEN_SECONDS+5)).json(observations).send().await).await
+        self.waiting_for_work(20).queue_request(
+            self.http.post(format!("{}/v1/runners/{runner}/releases/listen",self.base)).json(observations),
+            registration,Option::is_some).await
     }
 
     pub async fn update_release(&self, runner: RunnerId, registration: RegistrationId, id: RequestId, update: &releases::Update) -> Result<releases::Directive, ClientError> {
@@ -348,8 +348,7 @@ impl FactoryClient {
     pub async fn take_local_mcp_probe(
         &self, runner: RunnerId, registration: RegistrationId,
     ) -> Result<Option<mcp::LocalMcpProbe>, ClientError> {
-        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/mcp-tests/take", self.base))
-            .header(RUNNER_HEADER, registration.to_string()).send().await).await
+        self.queue_post(format!("/v1/runners/{runner}/mcp-tests/take"),registration,Option::is_some).await
     }
 
     pub async fn finish_local_mcp_probe(

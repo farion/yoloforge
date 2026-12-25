@@ -60,7 +60,7 @@ fn bind_pending_claude_catalog(settings: &FactoryModelSettings, selected: Option
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/models/support/stateless_claude_pending_provider_binds_only_its_first_eligible_catalog.rs"));
 
-pub(super) fn fresh_after() -> u64 { super::super::unix_ms().saturating_sub(30_000) }
+pub(super) fn fresh_after() -> u64 { super::super::unix_ms().saturating_sub(RUNNER_LEASE_MS) }
 
 fn claude_catalog_ready(db: &Connection, runner: RunnerId) -> Result<bool> {
     // Catalogue observations are facts, not heartbeat leases. Runner readiness
@@ -142,7 +142,7 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/models/support/c
 pub(super) fn local_runner(db: &Connection, runner: RunnerId) -> Result<bool> {
     Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM live_automatic_runners WHERE runner_id=$1
         AND server_runner=0 AND seen_ms >= $2)",
-        params![runner.to_string(), super::super::unix_ms().saturating_sub(30_000)], |r| r.get(0))?)
+        params![runner.to_string(), super::super::unix_ms().saturating_sub(RUNNER_LEASE_MS)], |r| r.get(0))?)
 }
 
 static FACTORY_CLAUDE_AGENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

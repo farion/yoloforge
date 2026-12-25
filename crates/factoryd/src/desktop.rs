@@ -239,7 +239,7 @@ pub(super) async fn presence(State(app): State<App>) -> Response {
         runner_activity,
         runner_work,
         instances: registry.instances.values().flatten().filter(|instance|
-            now.saturating_sub(instance.observed_unix_ms) < 30_000
+            now.saturating_sub(instance.observed_unix_ms) < RUNNER_LEASE_MS
                 && registry.entries.get(&instance.runner_id)
                     .is_some_and(|entry| entry.connection() == ConnectionState::Online))
             .cloned().collect(),
@@ -364,7 +364,7 @@ pub(super) async fn instances(State(app): State<App>) -> Response {
             .values()
             .flatten()
             .filter(|i| {
-                now.saturating_sub(i.observed_unix_ms) < 30_000
+                now.saturating_sub(i.observed_unix_ms) < RUNNER_LEASE_MS
                     && registry
                         .entries
                         .get(&i.runner_id)

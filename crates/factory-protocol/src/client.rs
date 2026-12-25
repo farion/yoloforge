@@ -1,7 +1,7 @@
 use crate::*;
 use anyhow::{ensure, Context, Result};
 use reqwest::{header, Client, StatusCode, Url};
-use std::{env, fmt, time::Duration};
+use std::{fmt, time::Duration};
 mod live;
 mod snapshot_upload;
 mod native_git;
@@ -149,6 +149,8 @@ mod requests_desktop;
 mod requests_execution;
 mod requests_sessions;
 mod requests_commands;
+mod runner_presence;
+pub use runner_presence::RunnerPresence;
 
 impl FactoryClient {
     /// Dedicated background queue consumers may wait; interactive reads stay immediate.
@@ -257,7 +259,7 @@ impl FactoryClient {
     }
 
     pub fn from_env(url: &str) -> Result<Self> {
-        let token = match (env::var("FACTORY_TOKEN"), env::var_os("FACTORY_TOKEN_FILE")) {
+        let token = match (std::env::var("FACTORY_TOKEN"), std::env::var_os("FACTORY_TOKEN_FILE")) {
             (Ok(_), Some(_)) => anyhow::bail!("Set only FACTORY_TOKEN or FACTORY_TOKEN_FILE"),
             (Ok(token), None) => token,
             (Err(_), Some(path)) => std::fs::read_to_string(path)

@@ -63,9 +63,9 @@ fn stateless_runner_cpu_supplements_but_cannot_reverse_intent_occupancy() {
 
 #[test]
 fn stateless_runner_cpu_sample_freshness_and_invalid_values_are_neutral() {
-    let now = 100_000;
-    for (age, expected) in [(0, 80_000), (10_000, 80_000), (20_000, 40_000),
-        (29_999, 4), (30_000, 0), (90_000, 0)] {
+    let now = 1_000_000;
+    for (age, expected) in [(0, 80_000), (60_000, 80_000), (120_000, 40_000),
+        (179_999, 0), (180_000, 0), (300_000, 0)] {
         assert_eq!(cpu_pressure(Some(80.0), Some(now-age), now), expected);
     }
     for value in [None, Some(f64::NAN), Some(f64::INFINITY), Some(-1.0), Some(100.1)] {

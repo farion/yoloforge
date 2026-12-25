@@ -99,6 +99,7 @@ fn relational_sync_readiness_preserves_exact_oid_registration_and_live_runner_co
             CASE WHEN n&1=0 THEN 'tip' ELSE 'other' END AS oid,
              CASE WHEN n&2=0 THEN 1000 ELSE 0 END AS seen_ms FROM cases),
         factory_merger_workers AS (SELECT ''::text AS runner_id,0 AS seen_ms WHERE false),
+        automatic_runner_contacts AS (SELECT ''::text AS runner_id,0 AS seen_ms WHERE false),
         live_automatic_runners AS (SELECT n::text AS runner_id,
             CASE WHEN n&4=0 THEN 1000 ELSE 1 END AS seen_ms FROM cases),
         project_sync_conflicts AS (SELECT 'p'::text AS project_id WHERE $5::boolean

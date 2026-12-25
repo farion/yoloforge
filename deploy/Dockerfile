@@ -32,6 +32,6 @@ COPY --chmod=0755 scripts/migrate-factory-store.py /usr/local/bin/migrate-factor
 USER 10001:10001
 WORKDIR /data
 EXPOSE 7432
-HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 CMD curl --fail --silent http://127.0.0.1:7432/healthz >/dev/null || exit 1
+HEALTHCHECK --interval=60s --timeout=3s --start-period=10s --retries=3 CMD curl --fail --silent http://127.0.0.1:7432/healthz >/dev/null || exit 1
 ENTRYPOINT ["/usr/local/bin/factoryd"]
 CMD ["--listen","0.0.0.0:7432","--allow-container-network","--database","/data/factory.sqlite3"]

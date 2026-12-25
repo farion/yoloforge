@@ -33,15 +33,11 @@ fn stateless_chat_registry_guard_is_released_before_async_work() {
 #[test]
 fn stateless_presence_and_check_leases_do_not_wait_for_workflow_writers() {
     let hardware=include_str!("../../src/store/scheduler.rs").split("pub(crate) fn observe_runner_hardware(").nth(1).unwrap()
-        .split("pub fn recover_local_projects(").next().unwrap();
-    let mcp=include_str!("../../src/store/mcp.rs").split("pub(crate) fn observe_mcp_runner(").nth(1).unwrap()
         .split("\n    }\n").next().unwrap();
-    let merger=include_str!("../../src/store/sync_targets.rs").split("pub(crate) fn observe_merger_worker(").nth(1).unwrap()
-        .split("pub(crate) fn local_sync_state(").next().unwrap();
     let checks=include_str!("../../src/store/project_checks.rs");
     let renewal=checks.split("fn renew_project_check(").nth(1).unwrap()
         .split("pub(super) fn integrator_maintenance_tick_in(").next().unwrap();
-    for source in [hardware,mcp,merger,renewal] {
+    for source in [hardware,renewal] {
         assert!(source.contains(".0.observation()"));
         assert!(source.contains(".observation_transaction()"));
         assert!(!source.contains(".0.get()"));
@@ -64,12 +60,22 @@ fn stateless_presence_and_check_leases_do_not_wait_for_workflow_writers() {
     for recovery in ["autostart_runner_at","recover_local_projects","observe_claude_catalog"] {
         assert!(!foreground.contains(recovery));
     }
-    assert!(heartbeat.contains("app.runner_background.submit"));
+    assert!(!heartbeat.contains("app.runner_background.submit"));
     assert!(heartbeat.contains("app.runner_catalog_background.submit"));
-    let recovery=heartbeat.split("app.runner_background.submit").nth(1).unwrap()
-        .split("if !matches!(").next().unwrap();
-    assert!(!recovery.contains("observe_claude_catalog"),
-        "A heartbeat without a catalog must not replace a pending catalog update");
+    for scan in ["recover_local_projects","autostart_runner_at","observe_mcp_runner"] {
+        assert!(!heartbeat.contains(scan),"Idle heartbeats must not run {scan}");
+    }
+    let scheduler=include_str!("../../src/background.rs");
+    assert!(scheduler.contains("self.reconcile_project_runner(item.project)"));
+    let migration=include_str!("../../postgres/183_runner_observations.sql");
+    for input in ["local_project_recovery","scheduler_policy_runners"] {
+        assert!(migration.contains(input),"Missing committed input wakeup: {input}");
+    }
+    let merger=include_str!("../../src/store/sync_targets.rs").split("fn observe_merger_worker(").nth(1).unwrap()
+        .split("pub(super) fn changed(").next().unwrap();
+    assert!(!merger.contains("seen_ms"));
+    assert!(merger.contains("DO NOTHING"));
+    assert!(!include_str!("../../src/store/mcp.rs").contains("live_mcp_runners"));
     let pool=include_str!("../../src/database/pool.rs").split("pub(crate) fn observation(").nth(1).unwrap()
         .split("\n}").next().unwrap();
     assert!(!pool.contains("advisory"));

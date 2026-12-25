@@ -2,6 +2,16 @@
 use super::*;
 use factory_protocol::project_sync as wire;
 
+pub(super) fn observe_merger_worker(db:&Transaction<'_>,runner:RunnerId,ready:bool)->Result<()> {
+    if ready {
+        db.execute("INSERT INTO factory_merger_workers(runner_id) VALUES($1)
+            ON CONFLICT(runner_id) DO NOTHING",[runner.to_string()])?;
+    } else {
+        db.execute("DELETE FROM factory_merger_workers WHERE runner_id=$1",[runner.to_string()])?;
+    }
+    Ok(())
+}
+
 pub(super) fn changed(db: &Transaction<'_>, project: ProjectId) -> Result<()> {
     let revision:u64=db.query_row("UPDATE project_sync SET revision=revision+1 WHERE project_id=$1 RETURNING revision::text",
         [project.to_string()],decode_revision)?;
@@ -105,19 +115,6 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn observe_merger_worker(&self, runner: RunnerId, ready: bool) -> Result<()> {
-        let mut connection=self.0.observation().map_err(|_|StoreError::Internal)?;
-        let db=connection.observation_transaction()?;
-        if ready {
-            db.execute("INSERT INTO factory_merger_workers(runner_id,seen_ms) VALUES($1,$2)
-                ON CONFLICT(runner_id) DO UPDATE SET seen_ms=excluded.seen_ms",
-                params![runner.to_string(),super::super::unix_ms()])?;
-        } else {
-            db.execute("DELETE FROM factory_merger_workers WHERE runner_id=$1",[runner.to_string()])?;
-        }
-        db.commit()?;
-        Ok(())
-    }
     pub(crate) fn local_sync_state(&self, project: ProjectId) -> Result<wire::CheckoutState> {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
         db.query_row("SELECT s.head,p.base_branch,EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=p.id)

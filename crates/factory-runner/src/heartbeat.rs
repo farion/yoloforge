@@ -12,9 +12,27 @@ use tokio::{
 
 const RETRY_DELAY: Duration = Duration::from_secs(3);
 
+enum Cadence {
+    Negotiated,
+    #[cfg(test)]
+    Fixed(Duration),
+}
+impl Cadence {
+    fn interval(&self,registration:&Registration)->Duration {
+        match self {
+            Self::Negotiated=>Duration::from_secs(if registration.heartbeat_seconds==0 {
+                HEARTBEAT_INTERVAL.as_secs()
+            } else {registration.heartbeat_seconds.clamp(1,3600)}),
+            #[cfg(test)]
+            Self::Fixed(interval)=>*interval,
+        }
+    }
+}
+
 /// Keeps one server registration alive independently of command processing.
 /// The work loop owns the lease: dropping it stops heartbeats for that registration.
 pub(crate) struct Lease {
+    presence:Option<crate::lifecycle::Task<()>>,
     ready: watch::Receiver<Option<Registration>>,
     task: crate::lifecycle::Task<ClientError>,
     task_joined: bool,
@@ -46,7 +64,7 @@ impl Lease {
             local,
             registration,
             health,
-            HEARTBEAT_INTERVAL,
+            Cadence::Negotiated,
             RETRY_DELAY,
         )
     }
@@ -58,21 +76,63 @@ impl Lease {
         local: bool,
         mut registration: Registration,
         health: super::health::Health,
-        interval: Duration,
+        cadence: Cadence,
         retry_delay: Duration,
     ) -> Self {
         let (status, ready) = watch::channel(Some(registration.clone()));
         let (usage, quota) = watch::channel(None);
         let (catalog,mut observed_catalog)=watch::channel(None::<ClaudeCatalog>);
-        let mut next = Instant::now() + interval;
+        let (presence_state,mut presence_changed)=watch::channel(!registration.runner_presence);
+        let presence=registration.runner_presence.then(|| {
+            let client=client.clone();
+            let presence_state=presence_state.clone();
+            let registration=registration.registration_id;
+            let health=health.clone();
+            crate::lifecycle::spawn(async move {
+                loop {
+                    let result=match client.runner_presence(runner,registration).await {
+                        Ok(mut stream)=>{
+                            health.record("Runner presence",&Ok::<_,anyhow::Error>(()));
+                            presence_state.send_replace(true);
+                            stream.wait().await
+                        },
+                        Err(error)=>Err(error),
+                    };
+                    presence_state.send_if_modified(|online| {
+                        if !*online {return false;}
+                        *online=false;
+                        true
+                    });
+                    health.record("Runner presence",&result.map_err(anyhow::Error::from));
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            })
+        });
+        // A legacy registration has no presence task; keep its channel open.
+        let legacy_presence=(!registration.runner_presence).then_some(presence_state);
+        let mut health_changed=health.changed();
+        let mut resources_changed=factory_platform::resources::changes();
+        let mut next=Instant::now();
         let task = crate::lifecycle::spawn(async move {
+            let _legacy_presence=legacy_presence;
             let mut retrying = false;
             let mut pending_catalog=None;
             loop {
-                sleep_until(next).await;
+                let catalog_woken=tokio::select! {
+                    _=sleep_until(next)=>false,
+                    _=health_changed.changed()=>false,
+                    _=resources_changed.changed()=>false,
+                    _=presence_changed.changed()=>{
+                        if registration.runner_presence && !*presence_changed.borrow() {
+                            status.send_replace(None);
+                        }
+                        false
+                    },
+                    _=observed_catalog.changed()=>true,
+                };
                 let started = Instant::now();
                 let opencode=super::opencode_status(&opencode_path).await;
-                if observed_catalog.has_changed().unwrap_or(false) {
+                if catalog_woken || observed_catalog.has_changed().unwrap_or(false) {
                     pending_catalog=observed_catalog.borrow_and_update().clone();
                 }
                 match client
@@ -105,8 +165,9 @@ impl Lease {
                             );
                             retrying = false;
                         }
-                        status.send_replace(Some(registration.clone()));
-                        next = started + interval;
+                        status.send_replace((!registration.runner_presence || *presence_changed.borrow())
+                            .then(||registration.clone()));
+                        next = started + cadence.interval(&registration);
                     }
                     Err(error) if retryable(&error) => {
                         if !retrying {
@@ -125,7 +186,7 @@ impl Lease {
                 }
             }
         });
-        Self { ready, task, task_joined: false, file_previews: None, diagnostics: None, usage_task: None, usage, catalog }
+        Self { presence, ready, task, task_joined: false, file_previews: None, diagnostics: None, usage_task: None, usage, catalog }
     }
 
     pub(crate) fn start_claude_usage(&mut self, settings: Option<PathBuf>) {
@@ -163,7 +224,7 @@ impl Lease {
 
     pub(crate) async fn shutdown(&mut self) -> anyhow::Result<()> {
         self.task.abort();
-        let tasks: Vec<_> = [&mut self.file_previews, &mut self.diagnostics, &mut self.usage_task]
+        let tasks: Vec<_> = [&mut self.presence,&mut self.file_previews, &mut self.diagnostics, &mut self.usage_task]
             .into_iter().filter_map(Option::take).collect();
         for task in &tasks { task.abort(); }
         let mut errors = Vec::new();
@@ -188,6 +249,7 @@ impl Lease {
 
 impl Drop for Lease {
     fn drop(&mut self) {
+        if let Some(task)=&self.presence {task.abort();}
         if let Some(task) = &self.file_previews { task.abort(); }
         if let Some(task) = &self.diagnostics { task.abort(); }
         if let Some(task) = &self.usage_task { task.abort(); }

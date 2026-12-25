@@ -535,6 +535,7 @@ pub fn router_with_shutdown(
         .route("/v1/events/stream", get(event_stream))
         .route("/v1/runners/register", post(register))
         .route("/v1/runners/{id}/heartbeat", post(heartbeat))
+        .route("/v1/runners/{id}/presence", get(runner_presence::connect))
         .route("/v1/runners/{id}/registrations/{registration}", axum::routing::delete(depart))
         .route("/v1/runners/{id}/snapshot", get(runner_snapshot))
         .route("/v1/runners/{id}/presence-candidates", get(runner_presence_candidates))

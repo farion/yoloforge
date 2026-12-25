@@ -5,6 +5,11 @@ use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 static LATEST: OnceLock<Mutex<Option<ResourceUsage>>> = OnceLock::new();
 static WORKSPACE_ROOT: OnceLock<std::path::PathBuf> = OnceLock::new();
+static CHANGED:OnceLock<tokio::sync::watch::Sender<u64>>=OnceLock::new();
+
+pub fn changes()->tokio::sync::watch::Receiver<u64> {
+    CHANGED.get_or_init(||tokio::sync::watch::channel(0).0).subscribe()
+}
 
 pub fn set_workspace_root(path: std::path::PathBuf) {
     let _ = WORKSPACE_ROOT.set(path);
@@ -30,7 +35,7 @@ pub fn latest() -> Option<ResourceUsage> {
     });
     cache.lock().ok()?.clone().filter(|usage| {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
-        now.saturating_sub(usage.captured_unix_ms) < 30_000
+        now.saturating_sub(usage.captured_unix_ms) < factory_core::RUNNER_LEASE_MS
     })
 }
 
@@ -88,11 +93,17 @@ fn sample() {
         };
         if usage.valid() {
             if let Some(cache) = LATEST.get() {
-                if let Ok(mut cache) = cache.lock() { *cache = Some(usage); }
+                if let Ok(mut cache) = cache.lock() {
+                    let changed=cache.as_ref().is_none_or(|old|
+                        (&old.workspace_error,old.logical_cpus,old.host_memory_total_bytes)
+                            !=(&usage.workspace_error,usage.logical_cpus,usage.host_memory_total_bytes));
+                    *cache=Some(usage);
+                    if changed {CHANGED.get_or_init(||tokio::sync::watch::channel(0).0).send_modify(|revision|*revision+=1);}
+                }
             }
         }
         primed = true;
-        std::thread::sleep(Duration::from_secs(5));
+        std::thread::sleep(Duration::from_secs(60));
     }
 }
 

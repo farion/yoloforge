@@ -13,6 +13,7 @@ fs2 = "0.4"
 tempfile = "3"
 notify = "8.2"
 sysinfo = { version = "0.37", default-features = false, features = ["system"] }
+tokio.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

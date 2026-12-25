@@ -151,8 +151,9 @@ impl Store {
             if id.as_deref()!=Some(receipt.command.to_string().as_str()) {return Err(StoreError::WorkConflict);}
             let mut command=super::command_storage::load(db,receipt.command)?;
             let prepare=super::command_storage::load(db,prepare.parse().map_err(|_|StoreError::Internal)?)?;
-            let stopped:bool=db.query_row("SELECT NOT EXISTS(SELECT 1 FROM factory_merger_workers
-                WHERE runner_id=$1 AND seen_ms>=$2)",params![command.runner_id.to_string(),now.saturating_sub(30_000)],|r|r.get(0))?;
+            let stopped:bool=db.query_row("SELECT NOT EXISTS(SELECT 1 FROM factory_merger_workers w
+                JOIN automatic_runner_contacts c ON c.runner_id=w.runner_id
+                WHERE w.runner_id=$1 AND c.seen_ms>=$2)",params![command.runner_id.to_string(),now.saturating_sub(RUNNER_LEASE_MS)],|r|r.get(0))?;
             let empty:bool=db.query_row("SELECT NOT EXISTS(SELECT 1 FROM archive_messages WHERE command_id=$1)",
                 [command.id.to_string()],|r|r.get(0))?;
             let exclusive:bool=db.query_row("SELECT NOT EXISTS(SELECT 1 FROM commands

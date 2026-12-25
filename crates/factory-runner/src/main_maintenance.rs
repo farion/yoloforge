@@ -16,6 +16,7 @@ pub(super) async fn maintain(client: &FactoryClient, journal: &Journal, args: &A
     tokio::select! {
         result=model_catalog::run(client,args,registration,health,catalog)=>result,
         result=maintenance_queues::run(client,journal,args,registration,health)=>result,
+        result=local_mcp::maintain(client,args,registration)=>result,
         result=maintain_local(client,journal,args,health,registration,connection)=>result,
     }
 }
@@ -27,9 +28,7 @@ pub(super) async fn maintain_local(client: &FactoryClient, journal: &Journal, ar
     let mut next_delivery = 0;
     let mut delivery_retry=std::collections::HashMap::new();
     let mut next_presence = std::time::Instant::now();
-    let mut next_mcp_probe=std::time::Instant::now();
     let mut presence_candidates=presence::Candidates::new(client,args.id,registration);
-    let mut mcp_probe: Option<lifecycle::Task<()>> = None;
     let _imports_stop=background_imports::start(client.clone(),journal.maintenance_lane()?,
         args.clone(),registration,health.clone());
     let _worktree_cleanup_stop=worktree_cleanup::start(client.clone(),journal.maintenance_lane()?,
@@ -55,15 +54,6 @@ pub(super) async fn maintain_local(client: &FactoryClient, journal: &Journal, ar
                             Err(_)=>Some(std::time::Instant::now()+Duration::from_secs(3)),
                         };
                         health.deferred("Runner maintenance", result.map(|_|()))?;
-                     if std::time::Instant::now()>=next_mcp_probe && args.managed_opencode.is_some()
-                         && mcp_probe.as_ref().is_none_or(|task|task.is_finished()) {
-                          next_mcp_probe=std::time::Instant::now()+Duration::from_secs(10);
-                         let client = client.clone();
-                         let probe_args = args.clone();
-                          mcp_probe = Some(lifecycle::spawn(async move {
-                             local_mcp::test_next(&client, &probe_args, registration).await;
-                         }));
-                      }
                  if std::time::Instant::now() >= next_presence {
                     // Observation must not block command processing indefinitely or turn a
                     // missing optional endpoint on an older server into a runner failure.
@@ -72,12 +62,9 @@ pub(super) async fn maintain_local(client: &FactoryClient, journal: &Journal, ar
                         presence::sync(client, journal, args, registration,&mut presence_candidates),
                     )
                     .await;
-                    next_presence = std::time::Instant::now() + Duration::from_secs(10);
+                    next_presence = std::time::Instant::now() + Duration::from_secs(60);
                 }
                         let mut due=next_presence;
-                        if args.managed_opencode.is_some() && mcp_probe.as_ref().is_none_or(|task|task.is_finished()) {
-                            due=due.min(next_mcp_probe);
-                        }
                         if let Some(retry)=retry {due=due.min(retry);}
                         if let Some(input_due)=journal.input_cleanup_deadline()? {
                             let delay=input_due.saturating_sub(startup::unix_ms());

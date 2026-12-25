@@ -105,32 +105,6 @@ impl Store {
         })
     }
 
-    pub(crate) fn observe_mcp_runner(
-        &self,
-        id: RunnerId,
-        available: bool,
-        remote: bool,
-    ) -> Result<()> {
-        let mut connection = self.0.observation().map_err(|_| StoreError::Internal)?;
-        let db = connection.observation_transaction()?;
-        let now = super::super::unix_ms();
-        db.execute(
-            "DELETE FROM live_mcp_runners WHERE seen_ms < $1",
-            [now.saturating_sub(60_000)],
-        )?;
-        if available {
-            db.execute("INSERT INTO live_mcp_runners VALUES($1,$2,$3) ON CONFLICT(runner_id) DO UPDATE SET seen_ms=excluded.seen_ms,remote=excluded.remote",
-                        params![id.to_string(), now, remote])?;
-        } else {
-            db.execute(
-                "DELETE FROM live_mcp_runners WHERE runner_id=$1",
-                [id.to_string()],
-            )?;
-        }
-        db.commit()?;
-        Ok(())
-    }
-
 }
 
 pub(super) fn selected(db: &Connection, id: ProjectId) -> Result<McpProfile> {

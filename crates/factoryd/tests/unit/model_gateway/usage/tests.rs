@@ -11,6 +11,16 @@ fn stateless_usage_views_do_not_reload_catalogs_or_start_provider_requests() {
     assert_eq!(source.matches("store.model_usage_inputs()").count(),1,
         "Only the independent hourly/event catalog refresh may load the model catalog");
     assert!(!source.contains("tokio::time::interval"));
+    let gateway=include_str!("../../../../src/model_gateway.rs");
+    let status=gateway.split("async fn observed_access_status(").nth(1).unwrap()
+        .split("fn oauth(").next().unwrap();
+    for repeated_work in [".binding(","spawn","access_status(","factory_models(","Duration::"] {
+        assert!(!status.contains(repeated_work),"A status view must not start {repeated_work}");
+    }
+    let scheduled=source.split("if tokio::time::Instant::now()>=usage_due {").nth(1).unwrap()
+        .split("tokio::select!").next().unwrap();
+    assert!(scheduled.contains("refresh_access_statuses"));
+    assert!(scheduled.contains("+USAGE_INTERVAL"));
 }
 #[test]
 fn stateless_quota_read_uses_completed_sample_without_waiting_for_inventory_refresh() {

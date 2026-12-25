@@ -15,8 +15,8 @@ pub(super) struct Cached {
 #[derive(Default)]
 pub(super) struct UsageView {
     // Opaque binding IDs, never credential values. A reconnect fences late data.
-    identity: Option<(factory_core::Revision,BTreeMap<String,String>)>,
-    catalog: Option<factory_protocol::models::FactoryModelSettings>,
+    pub(super) identity: Option<(factory_core::Revision,BTreeMap<String,String>)>,
+    pub(super) catalog: Option<factory_protocol::models::FactoryModelSettings>,
     sampled: Option<Instant>,
     loading: bool,
     rows: Vec<ProviderUsage>,
@@ -117,6 +117,7 @@ impl Gateway {
                     }
                 }
                 if tokio::time::Instant::now()>=usage_due {
+                    gateway.refresh_access_statuses(store.clone()).await;
                     if let Err(error)=gateway.refresh_usage_inventory().await {
                         eprintln!("Provider usage unavailable; retry in five minutes: {error:#}");
                     }
@@ -168,9 +169,43 @@ impl Gateway {
             *view=UsageView {identity:Some(identity),..Default::default()};
         }
         view.catalog=Some(catalog);
+        self.0.status_observations.lock().await.retain(|(alias,binding),_| {
+            view.catalog.as_ref().is_some_and(|catalog|catalog.accesses.iter().any(|access|&access.id==alias))
+                && bindings.get(alias)==binding.as_ref()
+        });
         // A removed/rebound account must not keep refreshing in the background.
         self.0.usage_cache.lock().await.retain(|id,_|bindings.values().any(|bound|bound==id));
         Ok(changed)
+    }
+
+    async fn refresh_access_statuses(&self,store:Store) {
+        let (aliases,identity)={
+            let view=self.0.usage_view.lock().await;
+            let (Some(catalog),Some(identity))=(view.catalog.as_ref(),view.identity.as_ref()) else {return;};
+            (catalog.accesses.iter().map(|access|access.id.clone()).collect::<Vec<_>>(),identity.clone())
+        };
+        {
+            let mut cache=self.0.status_observations.lock().await;
+            for alias in &aliases {
+                cache.entry((alias.clone(),identity.1.get(alias).cloned()))
+                    .or_insert(StatusObservation {state:"checking",checked:None,loading:true}).loading=true;
+            }
+        }
+        let results=futures_util::future::join_all(aliases.into_iter().map(|alias| {
+            let store=store.clone();
+            async move {
+                let state=tokio::time::timeout(Duration::from_secs(15),self.access_status(store,alias.clone()))
+                    .await.unwrap_or("unavailable");
+                (alias,state)
+            }
+        })).await;
+        let view=self.0.usage_view.lock().await;
+        if view.identity.as_ref()!=Some(&identity) {return;}
+        let mut cache=self.0.status_observations.lock().await;
+        for (alias,state) in results {
+            let binding=identity.1.get(&alias).cloned();
+            cache.insert((alias,binding),StatusObservation {state,checked:Some(crate::unix_ms()),loading:false});
+        }
     }
 
     async fn refresh_usage_inventory(&self) -> Result<()> {

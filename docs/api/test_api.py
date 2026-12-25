@@ -43,6 +43,22 @@ class ApiTests(unittest.TestCase):
         schema = operation["responses"]["200"]["content"]["application/json"]["schema"]
         self.assertEqual(schema, {"$ref": "#/components/schemas/core.RequestId"})
 
+    def test_included_rust_types_and_handlers_keep_their_owning_module(self):
+        source = gen.ROOT / "crates/factory-protocol/src/execution_requests.rs"
+        self.assertEqual(gen.module(source), "protocol.")
+        self.assertEqual(gen.resolve("CommandResult", source), "protocol.CommandResult")
+        route = gen.ROOT / "crates/factoryd/src/http_router.rs"
+        handler, _, _ = gen.handler_source("model_gateway::remove_access", route)
+        self.assertEqual(handler.name, "authentication.rs")
+        self.assertEqual(gen.module(handler), "http.model_gateway.")
+
+    def test_runner_presence_is_a_continuous_registered_sse_transport(self):
+        operation = self.docs["factoryd"]["paths"]["/v1/runners/{id}/presence"]["get"]
+        self.assertIn("text/event-stream", operation["responses"]["200"]["content"])
+        parameters = {item["name"]: item for item in operation["parameters"]}
+        self.assertTrue(parameters["x-factory-runner-registration"]["required"])
+        self.assertIn("offline immediately", operation["responses"]["200"]["description"])
+
     def test_validation_long_poll_returns_only_the_job_not_internal_retry_metadata(self):
         operation = self.docs["factoryd"]["paths"]["/v1/runners/{id}/validations/next"]["post"]
         schema = operation["responses"]["200"]["content"]["application/json"]["schema"]

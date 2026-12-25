@@ -5,6 +5,7 @@ fn stateless_release_picker_uses_only_online_presence() {
     let registration = RegistrationId::new();
     let mut registry = Registry::default();
     registry.entries.insert(runner, Entry {
+        presence:Default::default(),
         input: RegisterRunner { id: runner, instance_id: InstanceId::new(), name: "Online".into(),
             location: RunnerLocation::Local, version: "test".into(),
             opencode: OpenCodeStatus::NotConfigured, capabilities: vec![] },

@@ -9,7 +9,7 @@ impl Store {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         super::controls::release_manual_intent_pauses(&tx,project)?;
         super::controller_lifecycle::retire_superseded(&tx,project)?;
-        super::controller_lifecycle::retire_offline(&tx, crate::unix_ms().saturating_sub(30_000),project)?;
+        super::controller_lifecycle::retire_offline(&tx, crate::unix_ms().saturating_sub(RUNNER_LEASE_MS),project)?;
         super::question_orchestrator::expire_checks(&tx, crate::unix_ms(),project)?;
         super::manual_sessions::advance_deferred(&tx,project)?;
         super::directs::advance_queued_in(&tx,project)?;
@@ -26,7 +26,7 @@ impl Store {
             let Some(mut db) = self.0.try_write()? else { return Err(StoreError::WorkConflict); };
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let Some(mut p) = super::scheduler_policy::load(&tx,policy.project_id)? else { continue; };
-            let since = crate::unix_ms().saturating_sub(30_000);
+            let since = crate::unix_ms().saturating_sub(RUNNER_LEASE_MS);
             if !p.enabled {
                 continue;
             }

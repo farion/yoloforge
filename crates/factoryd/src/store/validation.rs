@@ -385,7 +385,7 @@ fn unstarted_review(command: &RunnerCommand) -> bool {
 }
 
 fn recover_offline_pending_reviews(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
-    let since=super::super::unix_ms().saturating_sub(30_000);
+    let since=super::super::unix_ms().saturating_sub(RUNNER_LEASE_MS);
     for mut command in super::command_storage::select(tx,OFFLINE_PENDING_REVIEWS,
         params![project.to_string(),since])? {
         if !unstarted_review(&command) { continue; }

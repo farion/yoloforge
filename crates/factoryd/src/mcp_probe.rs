@@ -116,6 +116,8 @@ pub(super) async fn start(
             status: ProbeStatus::Pending,
         },
     );
+    drop(entries);
+    app.store.events_changed().notify_waiters();
     Json(LocalMcpProbeView {
         id: job,
         status: ProbeStatus::Pending,
@@ -161,10 +163,29 @@ pub(super) async fn take(
     State(app): State<App>,
     Path(runner): Path<RunnerId>,
     headers: HeaderMap,
+    axum::Extension(principal):axum::Extension<Principal>,
+    axum::extract::Query(wait):axum::extract::Query<crate::runner_queue::Wait>,
 ) -> Response {
+    if crate::runner_queue::streaming(&headers,wait.wait_seconds) {
+        return crate::runner_queue::stream(async move {
+            crate::work_wakeup::receive_scheduled(app.store.events_changed(),
+                tokio::time::Instant::now()+Duration::from_secs(3600),
+                ||async {
+                    take_value(&app,runner,&headers,&principal).await.map(|probe|(probe,None))
+                },|probe,_|probe.is_some()).await
+        });
+    }
+    match take_value(&app,runner,&headers,&principal).await {
+        Ok(probe)=>Json(probe).into_response(),
+        Err(response)=>response,
+    }
+}
+
+async fn take_value(app:&App,runner:RunnerId,headers:&HeaderMap,principal:&Principal)
+    ->Result<Option<LocalMcpProbe>,Response> {
     let guard = match runner_access(&app, runner, &headers).await {
         Ok(guard) => guard,
-        Err(error) => return *error,
+        Err(error) => return Err(*error),
     };
     let registration = guard.entries[&runner].registration;
     drop(guard);
@@ -184,16 +205,17 @@ pub(super) async fn take(
             })
     };
     let Some((id, mcp, revision, operator)) = candidate else {
-        return Json(None::<LocalMcpProbe>).into_response();
+        return Ok(None);
     };
     let store = app.store.clone();
+    let runner_principal=principal.clone();
     let command = tokio::task::spawn_blocking(move || {
         let principal = Principal {
             role: DeviceRole::Admin,
             runner_id: None,
             device_id: operator,
         };
-        if !principal.active(&store) {
+        if !runner_principal.active(&store) || !principal.active(&store) {
             return None;
         }
         lookup(&store, runner, &mcp, revision)
@@ -206,7 +228,7 @@ pub(super) async fn take(
             entry.status = ProbeStatus::Unavailable;
         }
     }
-    Json(command.map(|command| LocalMcpProbe { id, command })).into_response()
+    Ok(command.map(|command| LocalMcpProbe { id, command }))
 }
 
 pub(super) async fn finish(

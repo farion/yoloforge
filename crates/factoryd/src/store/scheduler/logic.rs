@@ -26,15 +26,15 @@ impl Hardware {
 }
 
 /// CPU is a bounded, continuous secondary penalty, not an eligibility gate.
-/// Keep full weight for
-/// 10s, then fade linearly to zero at 30s to avoid a stale-sample cliff.
+/// Keep full weight for one telemetry interval, then fade to the Runner lease.
 /// Missing, invalid and future samples are neutral. No running work is moved.
 /// Units are 0.001 percentage points, making the comparison integer-only.
 pub(super) fn cpu_pressure(percent: Option<f64>, captured_ms: Option<u64>, now: u64) -> u64 {
     let Some((percent, age)) = percent.zip(captured_ms.and_then(|ms| now.checked_sub(ms))) else { return 0; };
     if !percent.is_finite() || !(0.0..=100.0).contains(&percent) { return 0; }
-    let weight = 30_000u64.saturating_sub(age).min(20_000);
-    ((percent * 1000.0).round() as u64) * weight / 20_000
+    let fade=factory_core::RUNNER_LEASE_MS-factory_core::HEARTBEAT_INTERVAL.as_millis() as u64;
+    let weight=factory_core::RUNNER_LEASE_MS.saturating_sub(age).min(fade);
+    ((percent * 1000.0).round() as u64) * weight / fade
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

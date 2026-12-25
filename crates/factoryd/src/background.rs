@@ -100,9 +100,9 @@ impl Store {
                         UNION ALL SELECT t.updated_ms+60000 FROM tickets t JOIN commands c ON c.id=t.execution_command
                             JOIN live_automatic_runners r ON r.runner_id=c.runner_id
                             WHERE t.project_id=$1 AND t.status='recovery_queued' AND c.kind='prepare_workspace'
-                              AND c.state='failed' AND t.updated_ms+60000>$2 AND r.seen_ms+30000>=$2
-                        UNION ALL SELECT r.seen_ms+30001 FROM live_automatic_runners r
-                            WHERE r.seen_ms+30001>$2 AND (
+                              AND c.state='failed' AND t.updated_ms+60000>$2 AND r.seen_ms+$4>=$2
+                        UNION ALL SELECT r.seen_ms+$4+1 FROM live_automatic_runners r
+                            WHERE r.seen_ms+$4+1>$2 AND (
                                 EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
                                     LEFT JOIN command_agents a ON a.command_id=c.id
                                     WHERE c.runner_id=r.runner_id AND s.project_id=$1
@@ -112,7 +112,7 @@ impl Store {
                                 OR EXISTS(SELECT 1 FROM tickets t JOIN active_projects p ON p.id=t.project_id
                                     WHERE t.project_id=$1 AND NOT p.paused AND NOT t.draft
                                         AND factory_intent_lifecycle(t.status) IN ('backlog','ready')))
-                        ) deadlines",params![item.project.to_string(),now,crate::QUESTION_AUTOMATION_PENDING],|r|r.get::<_,Option<u64>>(0))?,
+                        ) deadlines",params![item.project.to_string(),now,crate::QUESTION_AUTOMATION_PENDING,factory_core::RUNNER_LEASE_MS],|r|r.get::<_,Option<u64>>(0))?,
                     "purges"=>tx.query_row("SELECT min(due) FROM (
                         SELECT 0::bigint AS due FROM input_purges p JOIN tickets t ON t.id=p.ticket_id
                             WHERE t.project_id=$1 AND p.complete=0 AND p.prepared=0 AND p.checked_ms=0
@@ -134,13 +134,13 @@ impl Store {
                     },
                     "decisions"=>tx.query_row("SELECT EXISTS(SELECT 1 FROM direct_decision_work)",[],|r|r.get::<_,bool>(0))?.then_some(0),
                     "tokens"=>tx.query_row("SELECT EXISTS(SELECT 1 FROM token_projection_work)",[],|r|r.get::<_,bool>(0))?.then_some(0),
-                    "desktop"=>tx.query_row("SELECT min(r.seen_ms+30001) FROM live_automatic_runners r
-                        WHERE r.seen_ms+30001>$2 AND EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
+                    "desktop"=>tx.query_row("SELECT min(r.seen_ms+$3+1) FROM live_automatic_runners r
+                        WHERE r.seen_ms+$3+1>$2 AND EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
                             LEFT JOIN command_progress progress ON progress.command_id=c.id
                             WHERE c.runner_id=r.runner_id AND s.project_id=$1
                               AND (c.state='pending' OR (c.state='accepted' AND progress.phase IN ('starting','running','finalizing','waiting_input')))
                               AND NOT EXISTS(SELECT 1 FROM controls control WHERE control.stream_id=c.stream_id AND control.state<>'released'))",
-                        params![item.project.to_string(),now],|r|r.get::<_,Option<u64>>(0))?,
+                        params![item.project.to_string(),now,factory_core::RUNNER_LEASE_MS],|r|r.get::<_,Option<u64>>(0))?,
                     _=>None,
                 }
             };
@@ -165,7 +165,10 @@ impl Store {
                         crate::orchestration::Stage::MainDelivery=>Ok(()),
                         crate::orchestration::Stage::Merger=>self.merger_project_tick(item.project),
                         crate::orchestration::Stage::Supervisor=>self.supervisor_project_tick(crate::unix_ms(),item.project),
-                        crate::orchestration::Stage::Scheduler=>self.scheduler_project_tick(item.project),
+                        crate::orchestration::Stage::Scheduler=>{
+                            self.reconcile_project_runner(item.project)?;
+                            self.scheduler_project_tick(item.project)
+                        },
                     });
                     errors.extend(failures);
                 }

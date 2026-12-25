@@ -25,15 +25,20 @@ pub(crate) fn runtime_names(spec: &AgentSpec, runner: RunnerId, managed: bool, c
         .chain(spec.remote_mcps.iter().filter_map(|mcp| remote_name(mcp).ok())).collect()
 }
 
-pub async fn test_next(factory: &FactoryClient, args: &crate::Args, registration: RegistrationId) {
-    let Ok(Some(probe)) = tokio::time::timeout(
-        Duration::from_secs(5),
-        factory.take_local_mcp_probe(args.id, registration),
-    )
-    .await
-    .unwrap_or_else(|_| Ok(None)) else {
-        return;
-    };
+pub async fn maintain(factory:&FactoryClient,args:&crate::Args,registration:RegistrationId)->Result<()> {
+    if args.managed_opencode.is_none() {return std::future::pending().await;}
+    let factory=factory.waiting_for_work(20);
+    loop {
+        if test_next(&factory,args,registration).await.is_err() {
+            // Optional unsupported/unreachable MCP tooling never blocks work.
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }
+    }
+}
+
+async fn test_next(factory: &FactoryClient, args: &crate::Args, registration: RegistrationId)
+    ->Result<(),factory_protocol::client::ClientError> {
+    let Some(probe)=factory.take_local_mcp_probe(args.id,registration).await? else {return Ok(());};
     let status = test_program(args.opencode_registration.as_deref(), &probe.command).await;
     let _ = factory
         .finish_local_mcp_probe(
@@ -45,6 +50,7 @@ pub async fn test_next(factory: &FactoryClient, args: &crate::Args, registration
             },
         )
         .await;
+    Ok(())
 }
 
 async fn test_program(registration: Option<&Path>, command: &[String]) -> ProbeStatus {

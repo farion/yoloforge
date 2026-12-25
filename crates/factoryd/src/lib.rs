@@ -1,6 +1,7 @@
 mod http_router;
 pub use http_router::{router,router_with_shutdown,router_with_model_gateway};
 mod runner_registration;
+mod runner_presence;
 use runner_registration::*;
 #[macro_use]
 mod process_logging;
@@ -82,6 +83,7 @@ use live::*;
 use work_routes::*;
 
 struct Entry {
+    presence:runner_presence::Transport,
     claude_usage: Option<factory_protocol::provider_usage::ProviderUsage>,
     issues: Vec<RunnerIssue>,
     resources: Option<factory_core::resources::ResourceUsage>,
@@ -98,11 +100,11 @@ struct Entry {
     checkout_verification: std::sync::Mutex<Option<project_sync_routes::PendingCheckoutVerification>>,
     sync_storage: std::sync::Mutex<Option<project_sync::RunnerStorage>>,
 }
-const SYNC_ACTIVITY_LEASE: std::time::Duration = std::time::Duration::from_secs(30);
+const SYNC_ACTIVITY_LEASE: std::time::Duration = factory_core::UNREACHABLE_AFTER;
 
 impl Entry {
     fn connection(&self) -> ConnectionState {
-        runner_connection(self.departed, self.seen.elapsed())
+        runner_connection(self.departed || self.presence.disconnected(), self.seen.elapsed())
     }
 
     fn view(&self, id: RunnerId, overview: Option<&store::project_sync::Overview>) -> RunnerView {
@@ -117,7 +119,7 @@ impl Entry {
             issues: self.issues.clone(),
             release_running: false,
             resources: self.resources.as_ref().filter(|usage|
-                connection == ConnectionState::Online && unix_ms().saturating_sub(usage.captured_unix_ms) < 30_000).cloned(),
+                connection == ConnectionState::Online && unix_ms().saturating_sub(usage.captured_unix_ms) < RUNNER_LEASE_MS).cloned(),
             project_sync_status: overview.map(|overview| {
                 let activity = self.sync_activity.lock().unwrap();
                 overview.projects(id, self.registered_unix_ms, |project, head|

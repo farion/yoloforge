@@ -17,3 +17,7 @@ anyhow = { workspace = true, optional = true }
 pulldown-cmark = { version = "0.13", default-features = false }
 factory-platform = { workspace = true, optional = true }
 tempfile = { version = "3", optional = true }
+
+[dev-dependencies]
+axum.workspace = true
+futures-util = "0.3"

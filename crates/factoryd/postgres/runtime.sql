@@ -5,9 +5,6 @@ SELECT id,rowid,revision,key,name,repository,base_branch,created_ms,deleted,
     paused,max_sessions,mapping_kind,mapping_runner
 FROM projects WHERE NOT deleted;
 
-CREATE UNLOGGED TABLE live_mcp_runners(
-    runner_id TEXT COLLATE "C" PRIMARY KEY, seen_ms BIGINT NOT NULL, remote BIGINT NOT NULL
-);
 CREATE UNLOGGED TABLE live_automatic_runners(
     runner_id TEXT COLLATE "C" PRIMARY KEY, seen_ms BIGINT NOT NULL,
     local_source BIGINT NOT NULL, checkpoint BIGINT NOT NULL, server_runner BIGINT NOT NULL,
@@ -15,7 +12,8 @@ CREATE UNLOGGED TABLE live_automatic_runners(
     host_cpu_percent DOUBLE PRECISION, cpu_captured_ms BIGINT
 );
 CREATE UNLOGGED TABLE automatic_runner_contacts(
-    runner_id TEXT COLLATE "C" PRIMARY KEY, seen_ms BIGINT NOT NULL
+    runner_id TEXT COLLATE "C" PRIMARY KEY, seen_ms BIGINT NOT NULL,
+    presence_generation BIGINT NOT NULL DEFAULT 0, presence_online BOOLEAN
 );
 CREATE UNLOGGED TABLE native_runner_boots(
     runner_id TEXT COLLATE "C" PRIMARY KEY, machine TEXT COLLATE "C" NOT NULL, boot TEXT COLLATE "C" NOT NULL

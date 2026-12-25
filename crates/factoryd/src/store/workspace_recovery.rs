@@ -314,7 +314,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
             }
             let ready: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM live_automatic_runners WHERE runner_id=$1 AND seen_ms >= $2)",
-                params![owner.runner_id.to_string(), super::super::unix_ms().saturating_sub(30_000)],
+                params![owner.runner_id.to_string(), super::super::unix_ms().saturating_sub(RUNNER_LEASE_MS)],
                 |row| row.get(0),
             )?;
             if workspace_retry_due(super::super::unix_ms(), t.updated_unix_ms, ready) {

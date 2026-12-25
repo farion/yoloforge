@@ -18,6 +18,7 @@ SOURCES = {}
 SCHEMAS = {}
 ALIASES = {}
 STORE_RETURNS = {}
+INCLUDED_BY = {}
 
 
 def split(text, delimiter=","):
@@ -81,6 +82,8 @@ def clean(text):
 
 
 def module(path):
+    if path in INCLUDED_BY:
+        return module(INCLUDED_BY[path])
     if "factory-core" in str(path):
         return "core." + ("" if path.stem == "lib" else path.stem + ".")
     if "factory-protocol" in str(path):
@@ -92,6 +95,14 @@ def module(path):
 def load():
     masked_literals.cache_clear()
     wire_module.cache_clear()
+    INCLUDED_BY.clear()
+    for crate in ("factory-core", "factory-protocol", "factoryd"):
+        source_root = ROOT / "crates" / crate / "src"
+        for path in source_root.rglob("*.rs"):
+            for name in re.findall(r'include!\("([^"]+\.rs)"\)', path.read_text(encoding="utf-8")):
+                included = (path.parent / name).resolve()
+                if included.is_relative_to(source_root) and included.is_file():
+                    INCLUDED_BY[included] = path
     for path in sorted((ROOT / "crates/factoryd/src").rglob("*.rs")):
         if path.name != "store.rs" and "store" not in path.parts:
             continue
@@ -331,6 +342,8 @@ def handler_source(handler, route_file):
     choices = [path, path.with_suffix("") / "mod.rs", route_file.with_suffix("").joinpath(*parts[:-1]).with_suffix(".rs"),
                *(ROOT / "crates/factoryd/src" / name for name in
                   ("lib.rs", "runner_registration.rs", "access.rs", "work_routes.rs", "work_routes/receive.rs", "live.rs"))]
+    scopes = {module(choice) for choice in choices}
+    choices.extend(included for included in INCLUDED_BY if module(included) in scopes)
     for path in choices:
         text = SOURCES.get(path, "")
         m = re.search(r"\basync fn " + name + r"\s*\(", text)
@@ -485,6 +498,10 @@ def document(gateway=False):
             op["responses"]["400"] = response({"type": "string"}, "OAuth did not complete", "text/html")
         if path.endswith("/events/stream"):
             op["responses"]["200"] = response({"type": "string"}, "SSE stream; event IDs support Last-Event-ID and query cursor. Swagger UI does not render endless streams.", "text/event-stream")
+        if path.startswith("/v1/runners/") and path.endswith("/presence"):
+            op["responses"]["200"] = response({"type": "string"},
+                "Continuous Runner presence SSE. Disconnect means offline immediately; replacement connections fence stale disconnects. Queue delivery does not close this transport.",
+                "text/event-stream")
             parameters.append({"name": "Last-Event-ID", "in": "header", "required": False, "schema": {"type": "string"}})
         if "body: Body" in signature or "body: Bytes" in signature:
             op["requestBody"] = {"required": False, "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}

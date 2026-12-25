@@ -18,7 +18,8 @@ pub(super) struct Listening {
 impl Listening {
     fn fresh(&self) -> bool {
         !self.dispatched && self.pending.is_none()
-            && self.observed_at.elapsed() < Duration::from_secs(30)
+            && (self.sender.as_ref().is_some_and(|sender|!sender.is_closed())
+                || self.observed_at.elapsed() < Duration::from_secs(30))
     }
 
     fn dispatch(&mut self, job: Job) {
@@ -246,6 +247,7 @@ pub(super) async fn listen(
     State(app): State<App>,
     Path(runner): Path<RunnerId>,
     headers: HeaderMap,
+    axum::Extension(principal):axum::Extension<Principal>,
     axum::extract::Query(wait):axum::extract::Query<crate::runner_queue::Wait>,
     body: Result<Json<Vec<factory_protocol::releases::Observation>>, JsonRejection>,
 ) -> Response {
@@ -290,7 +292,7 @@ pub(super) async fn listen(
             return Json(Some(job)).into_response();
         }
     }
-    listeners.retain(|_, slot| slot.observed_at.elapsed() < Duration::from_secs(30));
+    listeners.retain(|_, slot| slot.fresh() || slot.observed_at.elapsed() < Duration::from_secs(30));
     listeners.insert(
         runner,
         Listening {
@@ -303,6 +305,19 @@ pub(super) async fn listen(
         },
     );
     drop(listeners);
+    if crate::runner_queue::streaming(&headers,wait.wait_seconds) {
+        return crate::runner_queue::stream(async move {
+            let job=receive_release(receiver,app.releases.lock(),Duration::from_secs(3600),
+                async {let _=sync_changes.changed().await;}).await;
+            let guard=match runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return Err(*e)};
+            drop(guard);
+            let store=app.store.clone();
+            if !tokio::task::spawn_blocking(move ||principal.active(&store)).await.unwrap_or(false) {
+                return Err(error(StatusCode::FORBIDDEN,ErrorCode::Unauthorized,"Runner credential revoked"));
+            }
+            Ok(job)
+        });
+    }
     // A release is handed only to a runner already waiting for it. Close
     // the receiver under the same lock as dispatch to exclude timeout races.
     Json(receive_release(receiver,app.releases.lock(),Duration::from_secs(release_wait_seconds(wait.wait_seconds)),

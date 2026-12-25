@@ -660,7 +660,7 @@ impl Store {
         }
         if super::factory_orchestrator::is_role(&role) {
             let mut statement = tx.prepare("SELECT runner_id FROM live_automatic_runners WHERE seen_ms>=$1")?;
-            for id in statement.query_map([crate::unix_ms().saturating_sub(30_000)],
+            for id in statement.query_map([crate::unix_ms().saturating_sub(RUNNER_LEASE_MS)],
                 |r|r.get::<_,String>(0))? {
                 runners.insert(id?.parse().map_err(|_|StoreError::Internal)?);
             }

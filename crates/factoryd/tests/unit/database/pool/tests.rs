@@ -144,7 +144,7 @@ fn live_state_is_shared_across_connections_and_isolated_between_instances() {
     let url = writer.url.clone();
     writer
         .execute(
-            "INSERT INTO live_mcp_runners(runner_id,seen_ms,remote) VALUES('runner',1,1)",
+            "INSERT INTO automatic_runner_contacts(runner_id,seen_ms) VALUES('runner',1)",
             [],
         )
         .unwrap();
@@ -157,7 +157,7 @@ fn live_state_is_shared_across_connections_and_isolated_between_instances() {
         .unwrap();
     assert_ne!(writer_pid, reader_pid);
     let count: i64 = reader
-        .query_row("SELECT count(*) FROM live_mcp_runners", [], |r| r.get(0))
+        .query_row("SELECT count(*) FROM automatic_runner_contacts", [], |r| r.get(0))
         .unwrap();
     assert_eq!(count, 1);
     let durable: String = reader
@@ -180,7 +180,7 @@ fn live_state_is_shared_across_connections_and_isolated_between_instances() {
     let other = Pool::new(connection).unwrap();
     let reader = other.read().unwrap();
     let count: i64 = reader
-        .query_row("SELECT count(*) FROM live_mcp_runners", [], |r| r.get(0))
+        .query_row("SELECT count(*) FROM automatic_runner_contacts", [], |r| r.get(0))
         .unwrap();
     assert_eq!(count, 0);
     let value: i64 = reader

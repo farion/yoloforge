@@ -3,6 +3,7 @@ use super::*;
 
 pub(super) fn registration(app: &App, id: RegistrationId) -> Json<Registration> {
     Json(Registration {
+        runner_presence:true,
         claude_usage: true,
         runner_health_retrying: true,
         runner_health: true,
@@ -66,6 +67,8 @@ pub(super) async fn register(
         );
     }
     let mut registry = app.registry.write().await;
+    registry.revision.0+=1;
+    let presence_generation=registry.revision.0;
     let now = Instant::now();
     let mut id = RegistrationId::new();
     if let Some(existing) = registry.entries.get(&body.id) {
@@ -90,6 +93,7 @@ pub(super) async fn register(
     body.name = match tokio::task::spawn_blocking(move || {
         let name=store.identify_runner(runner, &preferred, workspace)?;
         store.set_runner_intent_policy(runner,no_intents)?;
+        store.set_runner_presence(runner,presence_generation,true)?;
         Ok::<_,StoreError>(name)
     }).await {
         Ok(Ok(name)) => name,
@@ -113,16 +117,6 @@ pub(super) async fn register(
             .capabilities
             .iter()
             .any(|c| c == LOCAL_PROJECT_CAPABILITY);
-        let remote = body
-            .capabilities
-            .iter()
-            .any(|c| c == mcp::REMOTE_MCP_CAPABILITY);
-        let mcp_ready = (remote
-            || body
-                .capabilities
-                .iter()
-                .any(|c| c == mcp::LOCAL_MCP_CAPABILITY))
-            && matches!(body.opencode, OpenCodeStatus::Ready { .. });
         let ready = matches!(body.opencode, OpenCodeStatus::Ready { .. })
             && !body.capabilities.iter().any(|c|c==WORKSPACE_HEALTH_CAPABILITY)
             && body.capabilities.iter().any(|c|factory_core::supports_intent_state_capability(c));
@@ -137,14 +131,8 @@ pub(super) async fn register(
             .flatten();
         if !matches!(
             tokio::task::spawn_blocking(move || {
-                if !merger_worker && !no_intents {store.autostart_runner_at(runner, server_runner)?;}
                 store.observe_native_runner_boot(runner, native_boot)?;
-                store.observe_mcp_runner(runner, mcp_ready, remote)?;
-                store.observe_merger_worker(runner,merger_worker && ready)?;
-                store.observe_runner_hardware(runner, ready && !merger_worker, local_source, checkpoint, server_runner, None)?;
-                if local {
-                    store.recover_local_projects(runner)?;
-                }
+                store.observe_runner_hardware(runner, ready && !merger_worker, local_source, checkpoint, server_runner, merger_worker && ready, None)?;
                 Ok::<_, StoreError>(())
             })
             .await,
@@ -157,6 +145,7 @@ pub(super) async fn register(
     registry.entries.insert(
         body.id,
         Entry {
+            presence:Default::default(),
             issues: Vec::new(),
             ip: addresses.for_runner(body.location),
             ping_ms: None,
@@ -193,9 +182,7 @@ pub(super) async fn depart(
         registry.revision.0 += 1;
         let store=app.store.clone();
         app.runner_background.submit(id,move || {
-            store.observe_runner_hardware(id,false,false,false,false,None)?;
-            store.observe_mcp_runner(id,false,false)?;
-            store.observe_merger_worker(id,false)
+            store.observe_runner_hardware(id,false,false,false,false,false,None)
         });
     }
     StatusCode::NO_CONTENT.into_response()
@@ -257,7 +244,7 @@ pub(super) async fn heartbeat(
     }
     let workspace_ready = entry.resources.as_ref().map_or_else(
         || !entry.input.capabilities.iter().any(|c|c==WORKSPACE_HEALTH_CAPABILITY),
-        |usage| usage.workspace_error.is_none() && unix_ms().saturating_sub(usage.captured_unix_ms) < 30_000);
+        |usage| usage.workspace_error.is_none() && unix_ms().saturating_sub(usage.captured_unix_ms) < RUNNER_LEASE_MS);
     let input = entry.input.clone();
     let resources = entry.resources.clone();
     registry.revision.0 += 1;
@@ -273,16 +260,6 @@ pub(super) async fn heartbeat(
             .capabilities
             .iter()
             .any(|c| c == LOCAL_PROJECT_CAPABILITY);
-        let remote = input
-            .capabilities
-            .iter()
-            .any(|c| c == mcp::REMOTE_MCP_CAPABILITY);
-        let mcp_ready = (remote
-            || input
-                .capabilities
-                .iter()
-                .any(|c| c == mcp::LOCAL_MCP_CAPABILITY))
-            && matches!(input.opencode, OpenCodeStatus::Ready { .. });
         let ready = workspace_ready && matches!(input.opencode, OpenCodeStatus::Ready { .. })
             && input.capabilities.iter().any(|c|factory_core::supports_intent_state_capability(c));
         let local_source =
@@ -290,9 +267,7 @@ pub(super) async fn heartbeat(
         let checkpoint = input.capabilities.iter().any(|c| c == AUTOMATIC_CHECKPOINT_CAPABILITY);
         let server_runner = input.location == RunnerLocation::Server;
         let merger_worker=input.capabilities.iter().any(|c|c==project_sync::MERGER_WORKER_CAPABILITY);
-        let no_intents=input.capabilities.iter().any(|c|c==NO_INTENTS_CAPABILITY);
         let local_runner=input.location==RunnerLocation::Local;
-        let recovery_store=store.clone();
         let registry=app.registry.clone();
         let expected_registration=body.registration_id;
         if local_runner && !merger_worker {
@@ -309,22 +284,9 @@ pub(super) async fn heartbeat(
                 });
             }
         }
-        app.runner_background.submit(id,move || {
-            // Replaced registrations must not replay old catalog/recovery work.
-            let current=registry.blocking_read().entries.get(&id).is_some_and(|entry|
-                !entry.departed && entry.registration==expected_registration);
-            if !current {return Ok(());}
-            if !merger_worker && !no_intents {
-                recovery_store.autostart_runner_at(id,server_runner)?;
-            }
-            if local {recovery_store.recover_local_projects(id)?;}
-            Ok(())
-        });
         if !matches!(
             tokio::task::spawn_blocking(move || {
-                store.observe_mcp_runner(id, mcp_ready, remote)?;
-                store.observe_merger_worker(id,merger_worker && ready)?;
-                store.observe_runner_hardware(id, ready && !merger_worker, local_source, checkpoint, server_runner, resources.as_ref())?;
+                store.observe_runner_hardware(id, ready && !merger_worker, local_source, checkpoint, server_runner, merger_worker && ready, resources.as_ref())?;
                 Ok::<_, StoreError>(())
             })
             .await,

@@ -292,7 +292,7 @@ pub(super) fn offline_restart_available(db: &Connection, ticket: &factory_protoc
     Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs r JOIN streams s ON s.id=r.stream_id
         JOIN automatic_runner_contacts a ON a.runner_id=s.runner_id
         WHERE r.ticket_id=$1 AND a.seen_ms<$2)",
-        params![ticket.id.to_string(), super::super::unix_ms().saturating_sub(30_000)], |r|r.get(0))?)
+        params![ticket.id.to_string(), super::super::unix_ms().saturating_sub(RUNNER_LEASE_MS)], |r|r.get(0))?)
 }
 
 impl Store {
@@ -311,7 +311,7 @@ impl Store {
             }
             let stream: String = tx.query_row("SELECT stream_id FROM scheduler_runs WHERE ticket_id=$1",[id.to_string()],|r|r.get(0)).optional()?.ok_or(StoreError::WorkConflict)?;
             let owner = super::work::stream(tx, stream.parse().map_err(|_| StoreError::Internal)?)?;
-            let since = super::super::unix_ms().saturating_sub(30_000);
+            let since = super::super::unix_ms().saturating_sub(RUNNER_LEASE_MS);
             let offline: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM automatic_runner_contacts WHERE runner_id=$1 AND seen_ms<$2)",
                 params![owner.runner_id.to_string(),since], |r|r.get(0))?;
             if !offline || !logic::offline_restart_eligible(ticket.draft, true, ticket.status)
@@ -535,15 +535,20 @@ impl Store {
 
     pub(crate) fn observe_runner_hardware(
         &self, id: RunnerId, ready: bool, local_source: bool, checkpoint: bool, server_runner: bool,
-        resources: Option<&factory_core::resources::ResourceUsage>,
+        merger:bool, resources: Option<&factory_core::resources::ResourceUsage>,
     ) -> Result<()> {
         let mut connection = self.0.observation().map_err(|_| StoreError::Internal)?;
         let db = connection.observation_transaction()?;
         if super::runner_identities::is_removed(&db, id)? { return Ok(()); }
         let now = super::super::unix_ms();
-        db.execute("INSERT INTO automatic_runner_contacts VALUES($1,$2)
-            ON CONFLICT(runner_id) DO UPDATE SET seen_ms=excluded.seen_ms",
+        db.execute("INSERT INTO automatic_runner_contacts(runner_id,seen_ms) VALUES($1,$2)
+            ON CONFLICT(runner_id) DO UPDATE SET seen_ms=CASE
+                WHEN automatic_runner_contacts.presence_online IS FALSE THEN 0 ELSE excluded.seen_ms END",
             params![id.to_string(), now])?;
+        let connected:bool=db.query_row("SELECT presence_online IS DISTINCT FROM FALSE
+            FROM automatic_runner_contacts WHERE runner_id=$1",[id.to_string()],|r|r.get(0))?;
+        let (ready,merger)=(ready && connected,merger && connected);
+        super::sync_targets::observe_merger_worker(&db,id,merger)?;
         let cpus = resources.and_then(|sample| sample.logical_cpus).unwrap_or(0);
         let memory = resources.map_or(0, |sample| sample.host_memory_total_bytes.min(i64::MAX as u64));
         // The heartbeat already stamps accepted telemetry with the server clock.
@@ -552,9 +557,8 @@ impl Store {
         let cpu_captured = resources.map(|sample| sample.captured_unix_ms);
         let previously_ready: Option<(bool, bool, bool, u32, u64)> = db.query_row(
             "SELECT local_source,checkpoint,server_runner,logical_cpus,memory_bytes FROM live_automatic_runners WHERE runner_id=$1 AND seen_ms >= $2",
-            params![id.to_string(), now.saturating_sub(30_000)], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            params![id.to_string(), now.saturating_sub(RUNNER_LEASE_MS)], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
         ).optional()?;
-        db.execute("DELETE FROM live_automatic_runners WHERE seen_ms < $1", [now.saturating_sub(60_000)])?;
         if ready {
             db.execute("INSERT INTO live_automatic_runners(runner_id,seen_ms,local_source,checkpoint,server_runner,logical_cpus,memory_bytes,host_cpu_percent,cpu_captured_ms)
                 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
@@ -582,146 +586,11 @@ impl Store {
         Ok(())
     }
 
-    pub fn recover_local_projects(&self, runner: RunnerId) -> Result<()> {
-        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let commands = super::command_storage::select(&tx,
-            "SELECT c.id FROM local_project_recovery r JOIN commands c ON c.id=r.command_id WHERE r.replacement_id IS NULL AND c.runner_id=$1",
-            [runner.to_string()])?;
-        for old in commands {
-            let owner = super::work::stream(&tx, old.stream_id)?;
-            let latest: String = tx.query_row(
-                "SELECT id FROM commands WHERE stream_id=$1 ORDER BY rowid DESC NULLS LAST LIMIT 1",
-                [owner.id.to_string()],
-                |r| r.get(0),
-            )?;
-            if latest != old.id.to_string()
-                || owner.runner_id != runner
-                || owner.ownership_epoch != old.ownership_epoch
-            {
-                continue;
-            }
-            tx.execute_batch("SAVEPOINT local_project_retry")?;
-            match Self::enqueue_in(
-                &tx,
-                owner.id,
-                &EnqueueCommand {
-                    request_id: RequestId::new(),
-                    expected_revision: owner.revision,
-                    kind: CommandKind::PrepareWorkspace,
-                    prompt: None,
-                },
-                None,
-                false,
-            ) {
-                Ok(new) => {
-                    // Never replay a previous attempt against changed project configuration.
-                    if new.workspace_spec != old.workspace_spec {
-                        tx.execute_batch("ROLLBACK TO local_project_retry")?;
-                    } else {
-                        tx.execute("UPDATE local_project_recovery SET replacement_id=$1 WHERE command_id=$2",params![new.id.to_string(),old.id.to_string()])?;
-                        tx.execute("UPDATE scheduler_runs SET prepare_id=$1 WHERE prepare_id=$2 AND agent_id IS NULL",params![new.id.to_string(),old.id.to_string()])?;
-                        let rows=tx.prepare("SELECT t.id,r.discussion FROM scheduler_runs r
-                            JOIN tickets t ON t.id=r.ticket_id WHERE r.prepare_id=$1
-                            AND r.agent_id IS NULL AND t.execution_command=$2
-                            AND NOT t.draft AND factory_intent_lifecycle(t.status) NOT IN ('done','cancelled')
-                            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)")?
-                            .query_map(params![new.id.to_string(),old.id.to_string()],
-                                |r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?)))?
-                            .collect::<pg::Result<Vec<_>>>()?;
-                        let ids=rows.iter().map(|(id,_)|id.parse().map_err(|_|StoreError::Internal))
-                            .collect::<Result<Vec<TicketId>>>()?;
-                        for (mut ticket,(_,discussion)) in super::relational::tickets_for_ids(&tx,&ids)?
-                            .into_iter().zip(rows) {
-                            ticket.execution_command=Some(new.id);
-                            ticket.status=if discussion {TicketState::DiscussionPreparing}
-                                else {TicketState::ImplementationPreparing};
-                            ticket.routing_note="Neuer Arbeitsbereich wird auf dem ursprünglichen Runner vorbereitet. Originalauftrag und Verlauf bleiben erhalten.".into();
-                            save_ticket(&tx,&mut ticket)?;
-                        }
-                        event(
-                            &tx,
-                            "project.folder_retry",
-                            owner.id.to_string(),
-                            &serde_json::json!({"previous_command":old.id,"replacement_command":new.id}),
-                        )?;
-                    }
-                }
-                Err(
-                    StoreError::WorkConflict
-                    | StoreError::Invalid(_)
-                    | StoreError::RevisionConflict(_),
-                ) => {
-                    tx.execute_batch("ROLLBACK TO local_project_retry")?;
-                }
-                Err(e) => return Err(e),
-            }
-            tx.execute_batch("RELEASE local_project_retry")?;
-        }
-        tx.commit()?;
-        Ok(())
-    }
-    pub fn autostart_runner(&self, runner: RunnerId) -> Result<()> {
-        self.autostart_runner_at(runner, false)
-    }
+}
 
-    pub(crate) fn autostart_runner_at(&self, runner: RunnerId, server_runner: bool) -> Result<()> {
-        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if super::runner_identities::is_removed(&tx, runner)? { return Ok(()); }
-        let projects=super::relational::query_projects(&tx,"WHERE NOT p.deleted AND (
-            NOT EXISTS(SELECT 1 FROM scheduler_policies policy WHERE policy.project_id=p.id)
-            OR (EXISTS(SELECT 1 FROM scheduler_policies policy
-                WHERE policy.project_id=p.id AND NOT EXISTS(
-                    SELECT 1 FROM scheduler_policy_runners r WHERE r.project_id=policy.project_id))))
-            ORDER BY p.rowid",[])?;
-        for mut p in projects {
-            {
-                // A server registration cannot claim an unbound desktop path.
-                if server_runner && super::work::absolute_runner_path(&p.repository) {
-                    continue;
-                }
-                let tasks: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM tickets WHERE project_id=$1)",
-                    [p.id.to_string()],
-                    |r| r.get(0),
-                )?;
-                let used: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM streams WHERE project_id=$1)",
-                    [p.id.to_string()],
-                    |r| r.get(0),
-                )?;
-                if p.setup.is_none() && (!tasks || used) {
-                    continue;
-                }
-                if !p.repository.contains("://")
-                    && !is_local_repository(&p.repository)
-                    && !p.repository.contains('@')
-                {
-                    p.repository = "factory:managed".into();
-                }
-                bind_project_runner(&mut p, runner);
-                p.revision.0 += 1;
-                super::relational::save_project(&tx,&p)?;
-                event(&tx, "project.automatic_setup", p.id.to_string(), &p)?;
-            }
-            if let Some(mut existing) = policy(&tx, p.id)? {
-                existing.runner_ids = vec![runner];
-                existing.revision.0 += 1;
-                save_policy(&tx, &existing)?;
-            } else {
-                save_policy(&tx, &SchedulerPolicy {
-                    project_id: p.id,
-                    revision: Revision(1),
-                    enabled: true,
-                    runner_ids: vec![runner],
-                    max_parallel: p.max_sessions,
-                })?;
-            }
-        }
-        tx.commit()?;
-        Ok(())
-    }
+include!("scheduler/runner_recovery.rs");
+
+impl Store {
     pub fn scheduler_policy(&self, id: ProjectId) -> Result<Option<SchedulerPolicy>> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;

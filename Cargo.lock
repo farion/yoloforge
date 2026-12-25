@@ -1157,6 +1157,7 @@ dependencies = [
  "serde",
  "sysinfo",
  "tempfile",
+ "tokio",
  "url",
  "windows-sys 0.61.2",
 ]
@@ -1166,8 +1167,10 @@ name = "factory-protocol"
 version = "0.2.158"
 dependencies = [
  "anyhow",
+ "axum",
  "factory-core",
  "factory-platform",
+ "futures-util",
  "pulldown-cmark",
  "reqwest",
  "serde",

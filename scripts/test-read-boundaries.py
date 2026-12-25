@@ -537,9 +537,13 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("refresh_usage_sample", refresh)
         self.assertIn("gateway.start_usage_refresh(",
                       function("crates/factoryd/src/lib.rs", "router_with_model_gateway"))
-        body = function("crates/factoryd/src/model_gateway.rs", "status")
+        body = function("crates/factoryd/src/model_gateway/authentication.rs", "status")
         self.assertIn("observed_access_status", body)
         self.assertNotIn("gateway.access_status(", body)
+        observation = function("crates/factoryd/src/model_gateway.rs", "observed_access_status")
+        for request_work in (".binding(", "tokio::spawn", ".access_status(", "factory_models("):
+            self.assertNotIn(request_work, observation)
+        self.assertIn("refresh_access_statuses", refresh)
 
     def test_integrator_history_is_bounded_and_ownership_is_relational(self):
         body = function("crates/factoryd/src/store/project_merger.rs", "view")

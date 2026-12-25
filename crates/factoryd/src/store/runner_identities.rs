@@ -181,7 +181,8 @@ impl Store {
         }
         tx.execute("UPDATE devices SET revoked=1 WHERE runner_id=$1 AND role='runner' AND revoked=0", [&key])?;
         tx.execute("DELETE FROM live_automatic_runners WHERE runner_id=$1", [&key])?;
-        tx.execute("DELETE FROM live_mcp_runners WHERE runner_id=$1", [&key])?;
+        tx.execute("DELETE FROM automatic_runner_contacts WHERE runner_id=$1", [&key])?;
+        tx.execute("DELETE FROM factory_merger_workers WHERE runner_id=$1", [&key])?;
         tx.commit()?;
         Ok(())
     }

@@ -4,7 +4,14 @@ use factory_protocol::RunnerIssue;
 /// Shared by the work loop and its independent heartbeat. Success clears only
 /// the same operation: unrelated successful work cannot hide a failed upload.
 #[derive(Clone, Default)]
-pub(crate) struct Health(Arc<Mutex<BTreeMap<String, (String, bool)>>>);
+pub(crate) struct Health(Arc<State>);
+struct State {
+    issues:Mutex<BTreeMap<String,(String,bool)>>,
+    changed:tokio::sync::watch::Sender<u64>,
+}
+impl Default for State {
+    fn default()->Self {Self {issues:Default::default(),changed:tokio::sync::watch::channel(0).0}}
+}
 
 /// Reporting starts only after the result has been persisted in the journal.
 /// Keep its retry separate from execution failures, including the first attempt.
@@ -19,6 +26,7 @@ impl std::fmt::Display for ResultDelivery {
 impl std::error::Error for ResultDelivery {}
 
 impl Health {
+    pub(crate) fn changed(&self)->tokio::sync::watch::Receiver<u64> {self.0.changed.subscribe()}
     pub(crate) fn command<T>(&self, operation: &str, result: &anyhow::Result<T>) {
         if let Err(error) = result {
             if matches!(error.downcast_ref::<factory_protocol::client::ClientError>(),
@@ -42,20 +50,26 @@ impl Health {
     }
 
     pub(crate) fn retain_deliveries(&self, pending: &[factory_core::CommandId]) {
-        self.0.lock().unwrap().retain(|operation, _| {
+        let mut issues=self.0.issues.lock().unwrap();
+        let before=issues.len();
+        issues.retain(|operation, _| {
             operation.strip_prefix("Result delivery ").is_none_or(|id|
                 pending.iter().any(|command| command.to_string() == id))
         });
+        if issues.len()!=before {self.0.changed.send_modify(|revision|*revision+=1);}
     }
 
     pub(crate) fn retain_worktree_cleanups(&self, pending: &[String]) {
-        self.0.lock().unwrap().retain(|operation,_|
+        let mut issues=self.0.issues.lock().unwrap();
+        let before=issues.len();
+        issues.retain(|operation,_|
             operation.strip_prefix("Intent worktree cleanup ").is_none_or(|key|
                 pending.iter().any(|candidate|candidate==key)));
+        if issues.len()!=before {self.0.changed.send_modify(|revision|*revision+=1);}
     }
 
     pub(crate) fn issues(&self) -> Vec<RunnerIssue> {
-        self.0.lock().unwrap().iter().take(64).map(|(operation, (message, retrying))| RunnerIssue {
+        self.0.issues.lock().unwrap().iter().take(64).map(|(operation, (message, retrying))| RunnerIssue {
             operation: operation.clone(), message: message.clone(), retrying: Some(*retrying),
         }).collect()
     }
@@ -65,7 +79,8 @@ impl Health {
     }
 
     fn record_state<T>(&self, operation: &str, result: &anyhow::Result<T>, retrying: bool) {
-        let mut issues = self.0.lock().unwrap();
+        let mut issues = self.0.issues.lock().unwrap();
+        let mut changed=false;
         if let Err(error) = result {
             // Bound UTF-8 bytes, not characters, to match the protocol limit.
             let message = format!("{error:#}");
@@ -73,13 +88,19 @@ impl Health {
             let mut end = message.len().min(if truncated { 4093 } else { 4096 });
             while !message.is_char_boundary(end) { end -= 1; }
             let message = if truncated { format!("{}…", &message[..end]) } else { message };
-            issues.insert(operation.to_owned(), (message, retrying));
+            let value=(message,retrying);
+            if issues.get(operation)!=Some(&value) {
+                issues.insert(operation.to_owned(),value);
+                changed=true;
+            }
         } else {
-            issues.remove(operation);
+            changed|=issues.remove(operation).is_some();
             if let Some(id) = operation.strip_prefix("Result delivery ") {
-                issues.remove(&format!("Command {id}"));
+                changed|=issues.remove(&format!("Command {id}")).is_some();
             }
         }
+        drop(issues);
+        if changed {self.0.changed.send_modify(|revision|*revision+=1);}
     }
 
     /// Keep a failed old delivery retryable without starving new commands.
