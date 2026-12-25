@@ -43,6 +43,14 @@ class ApiTests(unittest.TestCase):
         schema = operation["responses"]["200"]["content"]["application/json"]["schema"]
         self.assertEqual(schema, {"$ref": "#/components/schemas/core.RequestId"})
 
+    def test_statistics_source_accepts_an_optional_revision_bound(self):
+        operation = self.docs["factoryd"]["paths"]["/v1/runners/{runner}/commands/{id}/statistics-source"]["get"]
+        parameters = {item["name"]: item for item in operation["parameters"]}
+        self.assertEqual(parameters["through"], {
+            "name": "through", "in": "query", "required": False,
+            "schema": {"type": "integer", "minimum": 0},
+        })
+
     def test_included_rust_types_and_handlers_keep_their_owning_module(self):
         source = gen.ROOT / "crates/factory-protocol/src/execution_requests.rs"
         self.assertEqual(gen.module(source), "protocol.")
