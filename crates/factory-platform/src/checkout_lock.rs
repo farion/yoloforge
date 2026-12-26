@@ -112,6 +112,17 @@ fn inspect_processes(proc: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
+    /// A process that another test starts holds our closed descriptors until its exec.
+    fn remove_when_closed(path: &Path, original: &fs::Metadata) -> Result<()> {
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            match remove_same_file(path, original) {
+                Err(_) if std::time::Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
+                result => return result,
+            }
+        }
+    }
+
     fn process(proc: &Path, name: &str) -> std::path::PathBuf {
         let path = proc.join("123");
         fs::create_dir_all(path.join("fd")).unwrap();
@@ -135,7 +146,7 @@ mod tests {
         assert!(remove_same_file(&lock, &metadata).is_err());
         assert!(lock.exists());
         drop(open);
-        remove_same_file(&lock, &metadata).unwrap();
+        remove_when_closed(&lock, &metadata).unwrap();
         assert!(!lock.exists());
     }
 
@@ -166,7 +177,7 @@ mod tests {
         assert!(remove_same_file(&lock, &metadata).is_err());
         assert!(lock.exists());
         drop(open);
-        remove_same_file(&lock, &metadata).unwrap();
+        remove_when_closed(&lock, &metadata).unwrap();
     }
 
     #[test]
@@ -186,7 +197,7 @@ mod tests {
         assert!(remove_same_file(&lock, &metadata).is_err());
         assert!(lock.exists());
         drop(open);
-        remove_same_file(&lock, &metadata).unwrap();
+        remove_when_closed(&lock, &metadata).unwrap();
         assert!(!lock.exists());
     }
 
@@ -205,7 +216,7 @@ mod tests {
         }
         fs::write(pid.join("status"), "State:\tZ (zombie)\n").unwrap();
         inspect_processes(&proc).unwrap();
-        remove_same_file(&lock, &metadata).unwrap();
+        remove_when_closed(&lock, &metadata).unwrap();
         assert!(!lock.exists());
         fs::write(pid.join("status"), "Name:\tgit\n").unwrap();
         assert!(inspect_processes(&proc).is_err());
@@ -241,7 +252,7 @@ mod tests {
         process(&proc, "editor\n");
         recover_with(dir.path(), |path, metadata| {
             inspect_processes(&proc)?;
-            remove_same_file(path, metadata)
+            remove_when_closed(path, metadata)
         }).unwrap();
         assert!(!lock.exists());
         assert_eq!(fs::read(dir.path().join(".git/index")).unwrap(), index);

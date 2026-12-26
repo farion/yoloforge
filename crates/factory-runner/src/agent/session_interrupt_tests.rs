@@ -4,6 +4,10 @@ use clap::Parser;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
+/// Only bounds a hung test: a loaded CI machine may take seconds for a step.
+/// It is no proof that an ESC is fast.
+const HUNG: std::time::Duration = std::time::Duration::from_secs(30);
+
 struct Native {
     command: RunnerCommand,
     directory: String,
@@ -107,6 +111,23 @@ async fn api(State(state): State<Arc<Mutex<Native>>>, request: Request) -> axum:
     panic!("Unexpected request {method} {path}");
 }
 
+/// The lane never returns by itself, so it runs until the Factory has its receipt
+/// and one more pass, which must not stop the turn a second time.
+async fn run_lane_until_settled(lane: impl std::future::Future<Output = Result<()>>, state: &Mutex<Native>) {
+    let settled = async {
+        while state.lock().unwrap().settled == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    };
+    tokio::time::timeout(HUNG, async {
+        tokio::select! {
+            result = lane => panic!("The interrupt lane ended: {result:?}"),
+            () = settled => {}
+        }
+    }).await.expect("The interrupt lane must settle the cancellation");
+}
+
 async fn cancellation_case(mode: &'static str) {
     let dir = tempfile::tempdir().unwrap();
     // Persist the same canonical identity that execution_workspace returns.
@@ -171,8 +192,7 @@ async fn cancellation_case(mode: &'static str) {
     let factory = FactoryClient::new(&endpoint,&"t".repeat(32)).unwrap();
     let registration_id = RegistrationId::new();
     if mode=="priority-lane" {
-        let _ = tokio::time::timeout(std::time::Duration::from_millis(400),
-            interrupts(&factory,&journal,&args,registration_id)).await;
+        run_lane_until_settled(interrupts(&factory,&journal,&args,registration_id),&state).await;
         assert!(journal.initial_prompt_cancelled(command.id).unwrap());
         let native = state.lock().unwrap();
         assert_eq!(native.settled,1);
@@ -183,16 +203,15 @@ async fn cancellation_case(mode: &'static str) {
         return;
     }
     let output = {
-        let run = tokio::time::timeout(std::time::Duration::from_secs(2),
+        let run = tokio::time::timeout(HUNG,
             step(&journal,&mut record,&args,Some((&factory,registration_id))));
         if mode=="priority-slow-readiness" {
             let entered = state.lock().unwrap().info_entered.clone();
             let lane = journal.maintenance_lane().unwrap();
             let priority = async {
-                tokio::time::timeout(std::time::Duration::from_secs(2), entered.notified())
+                tokio::time::timeout(HUNG, entered.notified())
                     .await.expect("The command must reach OpenCode readiness before cancellation");
-                let _ = tokio::time::timeout(std::time::Duration::from_millis(400),
-                    interrupts(&factory,&lane,&args,registration_id)).await;
+                run_lane_until_settled(interrupts(&factory,&lane,&args,registration_id),&state).await;
             };
             let (output,())=tokio::join!(run,priority);
             output
@@ -228,7 +247,9 @@ async fn cancellation_case(mode: &'static str) {
         assert_eq!(native.posts[0]["delivery"],"queue");
         assert_eq!(serde_json::to_value(native.queue.as_ref().unwrap()).unwrap(),serde_json::to_value(queued).unwrap());
     } else {
-        assert_eq!(output.phase,AgentPhase::Failed);
+        // The lane may hold the claim while the step reads the same request; the step then reports Failed on its next pass.
+        assert!(output.phase==AgentPhase::Failed || mode=="priority-slow-readiness" && output.phase==AgentPhase::Running,
+            "{:?}",output.phase);
         drop(journal);
         let journal = Journal::open(&journal_path,&endpoint,runner).unwrap();
         let mut record = journal.record(command.id).unwrap().unwrap();

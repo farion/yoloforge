@@ -1,6 +1,8 @@
 <resources>
     <string name="preview_save">Save …</string>
     <string name="preview_share">Share …</string>
+    <string name="intent_history_jump">Jump to section</string>
+    <string name="intent_history_open">Open section</string>
     <string name="local_copy_countdown">Local changes – automatic takeover in %1$s, provided no further changes occur.</string>
     <string name="statistics_details_expanded">− Details</string>
     <string name="statistics_details_collapsed">+ Details</string>
@@ -14,6 +16,7 @@
     <string name="prompt_delivery_queue">Send after completion</string>
     <string name="prompt_delivery_steer">Send at next step</string>
     <string name="prompt_delivery_interrupt">Interrupt and send</string>
+    <string name="prompt_delivery_interrupt_now">Interrupt and send immediately</string>
     <string name="prompt_delivery_cancel">Withdraw prompt</string>
     <string name="prompt_mode_queue">After completion</string>
     <string name="prompt_mode_steer">At next step</string>
@@ -157,7 +160,6 @@
     <string name="open_code_file_runner_unavailable">The Runner did not respond to the preview request.</string>
     <string name="open_code_file_workspace_unavailable">This session’s worktree is no longer available.</string>
     <string name="open_code_file_unavailable">The file is not available in the worktree.</string>
-    <string name="open_code_file_not_text">Preview supports UTF-8 text files only.</string>
     <string name="open_code_file_failed">Could not load the file preview from the Factory.</string>
     <string name="open_code_compaction_failed">Context compaction failed</string>
     <string name="open_code_compaction_auto">automatic</string>
