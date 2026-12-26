@@ -50,7 +50,7 @@ internal fun ActivityConversation.renderMessages() {
                 val state = promptDelivery(entry!!.value!!.body!!.optString("request_id"))
                 state != null && PromptDelivery.isTerminal(state.optString("actual"))
             }
-            val flow = IntentFlow(snapshot)
+            val flow = intentFlow()
             if (phaseStrip != null) updatePhaseTabs(
                 flow,
                 if (ticket != null) ticket else if (run == null) null else flow.sessionIntent(

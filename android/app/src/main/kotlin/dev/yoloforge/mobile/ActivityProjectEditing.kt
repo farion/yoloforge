@@ -20,7 +20,7 @@ import java.util.function.Consumer
 
 fun MainActivity.projectEditor(project: JSONObject?) {
     if (project == null) { projectAddChoice(); return }
-    if (project.optBoolean("_metadata")) {
+    if (records(snapshot?.optJSONArray("projects")).any { it === project }) {
         loadProjectDetail(project, Consumer { projectEditor(it) })
         return
     }

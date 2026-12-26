@@ -35,7 +35,7 @@ class IntentOverflowComposeTest {
     @Test fun intentPaneOpensTheConversationOverflowWithoutAChat() = withActivity { scenario ->
         scenario.onActivity { activity ->
             activity.online = false
-            activity.snapshot = JSONObject().put("server_capabilities", JSONArray().put(IntentState.CAPABILITY))
+            activity.installViewFixture(JSONObject().put("server_capabilities", JSONArray().put(IntentState.CAPABILITY)))
             activity.conversationScreen("OpenCode", null, null)
             val live = ActivityConversation(activity, "", null, null, LinearLayout(activity), false)
             live.ticket = JSONObject().put("id", "intent").put("status", "backlog")
@@ -83,7 +83,7 @@ class IntentOverflowComposeTest {
                 .put("summary", "[yoloforge:publication-prepared]\nImplementation ready")))
         activity.online = true
         activity.projectId = "project"
-        activity.snapshot = JSONObject()
+        val snapshot = JSONObject()
             .put("server_capabilities", JSONArray().put(IntentState.CAPABILITY)
                 .put("intent-actions-v1").put("delete-intent-v2").put("session-options-v1"))
             .put("projects", JSONArray().put(JSONObject().put("id", "project").put("name", "Project")))
@@ -91,7 +91,8 @@ class IntentOverflowComposeTest {
             .put("commands", JSONArray().put(command))
             .put("streams", JSONArray().put(JSONObject().put("id", "stream").put("project_id", "project")
                 .put("ticket_ids", JSONArray().put("intent"))))
-            .put("_query", activity.intentSessionQuery("intent", null))
+        activity.setView(ApiView(JSONObject().put("snapshot", snapshot).put("rows", JSONArray().put(ticket)),
+            activity.intentSessionQuery("intent", null)).also { it.fullIntent = ticket })
         return ticket
     }
 
@@ -100,7 +101,7 @@ class IntentOverflowComposeTest {
             activity.online = online
             val snapshot = JSONObject().put("server_capabilities", JSONArray()
                 .put(IntentState.CAPABILITY).put("intent-actions-v1").put("delete-intent-v2"))
-            activity.snapshot = snapshot
+            activity.installViewFixture(snapshot)
             val ticket = JSONObject().put("id", "intent").put("status", state.code)
             val header = LinearLayout(activity)
             activity.setContentView(header)

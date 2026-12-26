@@ -21,7 +21,6 @@ import dev.yoloforge.mobile.IntentFlow.MilestoneStatus
 import dev.yoloforge.mobile.IntentFlow.OverviewAttention
 import dev.yoloforge.mobile.MainActivity.Companion.OVERVIEW_ICONS
 import dev.yoloforge.mobile.MainActivity.Companion.OVERVIEW_STAGES
-import dev.yoloforge.mobile.MainActivity.Companion.intentPrompt
 import dev.yoloforge.mobile.MainActivity.OverviewTarget
 import dev.yoloforge.mobile.ModelLabels.label
 import dev.yoloforge.mobile.TranscriptAnchors.offset
@@ -64,7 +63,7 @@ private fun MainActivity.renderOverview(
     newChatHeader(header)
     if (reopenMenu) frame!!.post(Runnable { if ("Overview" == screenTitle) openFlyout() })
     val projectMetadata =
-        IntentFlow.child(IntentFlow.child(snapshot, "_project_picker"), projectId)
+        IntentFlow.child(loadedView?.projectPicker, projectId)
     if (projectMetadata != null && !projectMetadata.isNull("validation_script") && !projectMetadata.optBoolean(
             "validation_script",
             true
@@ -159,7 +158,7 @@ private fun MainActivity.renderOverview(
     navigationIcon(header, R.drawable.ic_plugs_connected, "Integrator öffnen", if (!online)
             "Keine Verbindung zur Factory."
         else
-            if (!IntentFlow(snapshot).supports(ProjectAutomation.MERGER_CAPABILITY)) "Diese Factory-Version unterstützt den Integrator noch nicht." else null,
+            if (!intentFlow().supports(ProjectAutomation.MERGER_CAPABILITY)) "Diese Factory-Version unterstützt den Integrator noch nicht." else null,
     ) { projectMerger(project!!) }
     render.run()
     if (previous != null && !previous.positions()!!.isEmpty()) motion.playFrom(
@@ -182,10 +181,10 @@ internal fun MainActivity.showOverviewOptions(anchor: View, render: Runnable) {
 internal fun MainActivity.renderStages(columns: Array<OverviewLane>, motion: OverviewMotion) {
     motion.clear()
     overviewTargets.clear()
-    val flow = IntentFlow(snapshot)
+    val flow = intentFlow()
     val lanes: MutableList<MutableList<JSONObject>> = ArrayList<MutableList<JSONObject>>()
     for (title in OVERVIEW_STAGES) lanes.add(ArrayList<JSONObject>())
-    for (t in records(array("tickets"))) {
+    for (t in flow.list("tickets")) {
         if (projectId != t.optString("project_id")) continue
         if (overviewDismissals.hidden(overviewCloseKey(t.optString("id")))) continue
         val stage = flow.stage(t)
@@ -254,7 +253,7 @@ internal fun MainActivity.intentCard(
         intentState = presentationState, stateSince = ticket.optLong("state_changed_unix_ms"),
         description = TokenTotals.intentTooltip(snapshot, ticket, flow.statusDescription(ticket).orEmpty()),
         tokens = if (overview) "" else TokenTotals.intent(snapshot, ticket),
-        preview = if (overview) "" else IntentFlow.listPreview(intentPrompt(ticket)).orEmpty(),
+        preview = if (overview) "" else IntentFlow.listPreview(IntentText.preview(ticket)).orEmpty(),
         metadata = if (runnerWait == null && (!overview || inlinePreview)) metadata else "",
         footer = runnerWait ?: if (overview) { if (inlinePreview) "" else metadata } else intentListFooter(ticket),
         wrapFooter = runnerWait != null,
@@ -297,7 +296,7 @@ internal fun MainActivity.openIntentCard(ticket: JSONObject) {
         return
     }
     val id = ticket.optString("id")
-    val run = IntentFlow(snapshot).currentRun(ticket)
+    val run = intentFlow().currentRun(ticket)
     if (run != null || finishedIntent(ticket)) {
         session(run, ticket, Runnable { this.project() })
         return

@@ -31,7 +31,7 @@ internal fun ActivityConversation.interruptKey() {
                     run,
                     "runner_id"
                 )
-                && IntentFlow(snapshot).supports("session-interrupt-v1")
+                && intentFlow().supports("session-interrupt-v1")
             ) supported = true
             if (!online || editor == null || !editor!!.isShown() || spec == null || progress == null || !supported || ("accepted" != IntentFlow.field(
                     run,

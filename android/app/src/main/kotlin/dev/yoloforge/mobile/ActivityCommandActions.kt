@@ -26,9 +26,9 @@ internal fun MainActivity.emptyList(list: LinearLayout, message: String?) {
 }
 
 internal fun MainActivity.offlineRestartAvailable(ticket: JSONObject?): Boolean {
-    return online && ticket != null && snapshot != null && snapshot!!.optBoolean("_runner_offline")
+    return online && ticket != null && loadedView?.response?.optBoolean("runner_offline") == true
             && ticket.optString("id") == IntentFlow.field(
-        snapshot!!.optJSONObject("_query"),
+        loadedView?.query,
         "intent"
     )
 }
@@ -149,7 +149,7 @@ internal fun MainActivity.sendAnswer(
     answer: JSONObject?,
     pictures: MutableList<JSONObject> = mutableListOf<JSONObject>()
 ) {
-    val flow = IntentFlow(snapshot)
+    val flow = intentFlow()
     var ticket =
         flow.sessionIntent(IntentFlow.root(flow.find("commands", q.optString("command_id"))))
     val clarification = flow.find(

@@ -477,7 +477,7 @@ internal fun MainActivity.showAgentCleanupNotice(project: String?, role: String?
 }
 
 internal fun MainActivity.openIntentIntegration(ticket: JSONObject?, back: Runnable?) {
-    val phase = IntentFlow(snapshot).integrationTab(ticket)
+    val phase = intentFlow().integrationTab(ticket)
     session(if (phase == null) null else phase.shown(null)!!.run(), ticket, back, -1, true)
 }
 

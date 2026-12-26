@@ -10,6 +10,32 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ScopedReadsTest {
+    @Test fun nativeViewKeepsArtworkAndModelCachingWithoutMetadataMarkers() {
+        DelayedFactory().use { factory ->
+            val project = JSONObject().put("id", "project").put("revision", 1)
+            val response = JSONObject().put("snapshot", JSONObject()
+                .put("server_capabilities", JSONArray().put(IntentState.CAPABILITY))
+                .put("projects", JSONArray().put(project)))
+                .put("rows", JSONArray())
+                .put("project_picker", JSONObject().put("project", JSONObject().put("has_logo", true)))
+            factory.reply("POST " + Api.VIEW_PATH, 200, response.toString())
+            factory.reply("GET /v1/projects/project", 200, JSONObject(project.toString())
+                .put("logo", JSONObject().put("png_base64", "logo")).toString())
+            factory.reply("GET /v1/model-settings", 200, JSONObject().put("accesses", JSONArray()).toString())
+            val api = Api(factory.endpoint(), "test")
+            for (scope in listOf("metadata", "tasks", "overview")) {
+                val view = api.view(JSONObject().put("view", scope))
+                val metadata = view.snapshot.getJSONArray("projects").getJSONObject(0)
+                assertEquals("logo", metadata.getJSONObject("logo").getString("png_base64"))
+                assertFalse(metadata.has("_metadata"))
+                assertNotNull(view.projectPicker)
+            }
+            assertEquals(3, factory.count("POST " + Api.VIEW_PATH))
+            assertEquals(1, factory.count("GET /v1/projects/project"))
+            assertEquals(1, factory.count("GET /v1/model-settings"))
+        }
+    }
+
     @Test
     fun onePagePreservesCursorWithoutFetchingHistory() {
         DelayedFactory().use { factory ->
@@ -29,14 +55,19 @@ class ScopedReadsTest {
                 .put("q", "search").put("bucket", "draft")
             val page = api.view(query)
             assertEquals(1, factory.count("POST " + Api.VIEW_PATH).toLong())
-            assertEquals(42, page.getJSONObject("_page").getLong("sort_key"))
-            assertEquals("search", page.getJSONObject("_query").getString("q"))
-            assertTrue(page.getJSONArray("tickets").getJSONObject(0).getBoolean("_metadata"))
+            assertEquals(42, requireNotNull(page.next).getLong("sort_key"))
+            assertEquals("search", page.query.getString("q"))
+            val metadata = requireNotNull(page.rows).getJSONObject(0)
+            assertFalse(metadata.has("_metadata"))
+            assertFalse(metadata.has("prompt"))
+            assertFalse(metadata.has("description"))
+            assertEquals("Preview", IntentText.preview(metadata))
+            assertEquals("", IntentText.prompt(metadata))
             assertEquals(
                 7,
-                page.getJSONArray("tickets").getJSONObject(0).getInt("attachment_count").toLong()
+                metadata.getInt("attachment_count").toLong()
             )
-            assertFalse(page.getJSONArray("tickets").getJSONObject(0).has("files"))
+            assertFalse(metadata.has("files"))
 
         }
     }
@@ -112,4 +143,3 @@ class ScopedReadsTest {
         }
     }
 }
-

@@ -32,10 +32,10 @@ class IntentPhaseMenuActivityTest {
         compose.runOnUiThread {
             val ticket = JSONObject().put("id", "menu-test").put("project_id", "project")
                 .put("status", status).put("draft", status == "draft").put("prompt", "Menu test")
-            compose.activity.snapshot = JSONObject()
+            compose.activity.installViewFixture(JSONObject()
                 .put("server_capabilities", JSONArray().put(IntentState.CAPABILITY))
                 .put("projects", JSONArray().put(JSONObject().put("id", "project").put("name", "Test")))
-                .put("tickets", JSONArray().put(ticket))
+                .put("tickets", JSONArray().put(ticket)))
             compose.activity.session(null, ticket, Runnable {}, pane = IntentPane.INTENT)
         }
         compose.onNodeWithContentDescription("Ansicht auswählen: Intent").performTouchInput { click() }

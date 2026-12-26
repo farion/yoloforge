@@ -248,10 +248,12 @@ class AppNavigationTest : AppFlowFixture() {
     fun intentAndSessionListsShowProjectCounts() {
         withDelayedFactory(FactoryFlow { factory: DelayedFactory, vault: Vault ->
             val sample = JSONObject(snapshot(false))
+                .put("directs", JSONArray().put(JSONObject().put("id", "chat").put("project_id", "demo")
+                    .put("state", "open").put("title", "Testchat")))
             sample.getJSONArray("tickets")
                 .put(JSONObject("{\"id\":\"draft\",\"project_id\":\"demo\",\"status\":\"draft\",\"draft\":true,\"prompt\":\"Testentwurf\",\"intent_title\":\"Testentwurf\"}"))
                 .put(JSONObject("{\"id\":\"done\",\"project_id\":\"demo\",\"status\":\"cancelled\",\"prompt\":\"Testarchiv\",\"intent_title\":\"Testarchiv\"}"))
-                .put(JSONObject("{\"id\":\"other\",\"project_id\":\"other\",\"prompt\":\"Anderes Projekt\"}"))
+                .put(JSONObject("{\"id\":\"other\",\"project_id\":\"other\",\"status\":\"backlog\",\"prompt\":\"Anderes Projekt\"}"))
             factory.reply(SNAPSHOT, 200, sample.toString())
             click("Anmelden")
             click("Navigation öffnen")
@@ -274,15 +276,6 @@ class AppNavigationTest : AppFlowFixture() {
             click("Archiviert (0)")
             assertFilterTabs(1, "Offen (1)", "Archiviert (0)")
             click("Offen (1)")
-            factory.reply(
-                "/v1/projects/demo/agents",
-                200,
-                "{\"implementer\":[],\"reviewer\":[],\"sessions\":[],\"cleanup\":{}}"
-            )
-            click("Navigation öffnen")
-            click("Agenten")
-            click("Implementer")
-            assertNotNull(windowControl("Keine aktiven Intents.", false, true))
 
         })
     }
@@ -477,8 +470,11 @@ class AppNavigationTest : AppFlowFixture() {
     @Test
     fun intentDetailKeepsNavigationAvailableAlongsideBack() {
         withDelayedFactory(FactoryFlow { factory: DelayedFactory, vault: Vault ->
+            factory.reply("GET /v1/tasks/intent", 200,
+                JSONObject(snapshot(false)).getJSONArray("tickets").getJSONObject(0).toString())
             click("Anmelden")
             click("Navigation öffnen")
+            selectProject("Projekt auswählen", "Testprojekt")
             click("Intents")
             click("Testintent")
             waitLabel("Testintent")
@@ -509,7 +505,6 @@ class AppNavigationTest : AppFlowFixture() {
             val sample = JSONObject(snapshot(false)).put("boot_id", "sync-boot")
             sample.getJSONArray("server_capabilities").put(ProjectSync.STATUS_CAPABILITY)
                 .put(ProjectSync.CAPABILITY)
-            sample.getJSONArray("projects").getJSONObject(0).put("_metadata", true)
             val status = JSONObject().put("boot_id", "sync-boot")
                 .put(
                     "state", JSONObject().put("head", "a".repeat(40)).put(
@@ -536,8 +531,6 @@ class AppNavigationTest : AppFlowFixture() {
                     generation.setAccessible(true)
                     val body = type.getDeclaredField("pageBody")
                     body.setAccessible(true)
-                    val snapshot = type.getDeclaredField("snapshot")
-                    snapshot.setAccessible(true)
                     val header = type.getDeclaredField("screenHeader")
                     header.setAccessible(true)
                     val controls = requireNotNull(header.get(activity) as ViewGroup?)
@@ -557,8 +550,8 @@ class AppNavigationTest : AppFlowFixture() {
                         (activity.findViewById<View>(android.R.id.content) as ViewGroup).getChildAt(0)
                     // A fresh metadata event and a sync-status reply must both
                     // update this screen, not navigate through "Projekt laden".
-                    (snapshot.get(activity) as JSONObject).getJSONArray("projects").getJSONObject(0)
-                        .put("_metadata", true)
+                    assertFalse(requireNotNull((activity as MainActivity).snapshot)
+                        .getJSONArray("projects").getJSONObject(0).has("_metadata"))
                     (activity as MainActivity).renderProjectSync()
                     (activity as MainActivity).projectSync()
                     assertSame(integrator, controls.findViewWithTag<View>("sync-header-integrator"))
@@ -708,4 +701,3 @@ class AppNavigationTest : AppFlowFixture() {
         })
     }
 }
-

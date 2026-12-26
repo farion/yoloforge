@@ -79,7 +79,7 @@ internal fun MainActivity.sessionComposer(
                     remove
                 )
             },
-            BooleanSupplier { IntentFlow(snapshot).supports("session-prompt-delivery-v1") })
+            BooleanSupplier { intentFlow().supports("session-prompt-delivery-v1") })
         surface!!.addView(
             state.container,
             surface!!.indexOfChild(pageBody) + 1,
@@ -99,7 +99,7 @@ internal fun MainActivity.sessionComposer(
                 return@Consumer
             }
             if (state.path == null) return@Consumer
-            if ("queue" != delivery && !IntentFlow(snapshot).supports("session-prompt-delivery-v1")) {
+            if ("queue" != delivery && !intentFlow().supports("session-prompt-delivery-v1")) {
                 toast(getString(R.string.prompt_delivery_unsupported))
                 return@Consumer
             }
@@ -118,7 +118,7 @@ internal fun MainActivity.sessionComposer(
                 val body: JSONObject =
                     newRequest().put("prompt", value).put("images", JSONArray(attachments))
                         .put("files", JSONArray(files))
-                if ((state.intentInput || state.path!!.endsWith(QUEUED_PROMPT)) && IntentFlow(snapshot).supports("session-prompt-delivery-v1")) body.put(
+                if ((state.intentInput || state.path!!.endsWith(QUEUED_PROMPT)) && intentFlow().supports("session-prompt-delivery-v1")) body.put(
                     "delivery",
                     delivery
                 )

@@ -8,10 +8,84 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NavigationLoadingRegressionTest {
+    @Test fun nativeRowsRenderInListsAndOverviewAndMoveOnRefresh() {
+        withActivity { activity ->
+            val context = JSONObject().put("server_capabilities", JSONArray().put(IntentState.CAPABILITY))
+                .put("projects", JSONArray().put(JSONObject().put("id", "project").put("name", "Project")))
+            activity.installViewFixture(context)
+            activity.projectId = "project"
+            val row = JSONObject().put("id", "intent").put("project_id", "project").put("revision", 1)
+                .put("status", "backlog").put("intent_title", "Native intent")
+                .put("has_prompt", true).put("preview", "Only the preview …")
+            fun loaded(row: JSONObject) {
+                activity.setView(ApiView(JSONObject().put("snapshot", context)
+                    .put("rows", JSONArray().put(row)), activity.viewQuery))
+            }
+            activity.project()
+            activity.cancelNavigationLoad()
+            loaded(row)
+            activity.project()
+            assertSame(row, activity.find("tickets", "intent"))
+            assertFalse(requireNotNull(activity.intentListShell).rows.getChildAt(0) is ContentSkeleton)
+            assertEquals("", MainActivity.intentPrompt(row))
+            assertEquals("Only the preview …", IntentText.preview(row))
+
+            activity.overview()
+            activity.cancelNavigationLoad()
+            loaded(row)
+            activity.overview()
+            val initialStage = activity.intentFlow().stage(row)
+            assertEquals(1, (activity.overviewScrolls!![initialStage]!!.getChildAt(0) as android.widget.LinearLayout).childCount)
+            val updated = JSONObject(row, row.keys().asSequence().toList().toTypedArray())
+                .put("revision", 2).put("status", "waiting_acceptance")
+            loaded(updated)
+            activity.overview()
+            val nextStage = activity.intentFlow().stage(updated)
+            assertNotEquals(initialStage, nextStage)
+            assertEquals(0, (activity.overviewScrolls!![initialStage]!!.getChildAt(0) as android.widget.LinearLayout).childCount)
+            assertEquals(1, (activity.overviewScrolls!![nextStage]!!.getChildAt(0) as android.widget.LinearLayout).childCount)
+            assertSame(updated, activity.find("tickets", "intent"))
+            assertFalse(row.has("prompt"))
+            assertFalse(updated.has("_metadata"))
+        }
+    }
+
+    @Test fun selectedIntentUsesOnlyTheExistingExplicitFullDetailRead() {
+        DelayedFactory().use { factory ->
+            val row = JSONObject().put("id", "intent").put("revision", 1).put("status", "backlog")
+                .put("has_prompt", true).put("preview", "Only the preview …")
+            val response = JSONObject().put("snapshot", JSONObject()
+                .put("server_capabilities", JSONArray().put(IntentState.CAPABILITY)))
+                .put("rows", JSONArray().put(row))
+            factory.reply("POST " + Api.VIEW_PATH, 200, response.toString())
+            factory.reply("GET /v1/tasks/intent", 200, JSONObject().put("id", "intent")
+                .put("revision", 1).put("status", "backlog").put("prompt", "Complete original prompt").toString())
+            withActivity { activity ->
+                val (metadata, detail) = kotlinx.coroutines.runBlocking {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val api = Api(factory.endpoint(), "test")
+                        val query = JSONObject().put("view", "intent").put("intent", "intent")
+                        val metadata = activity.loadSnapshot(api, query, fullIntent = false)
+                        assertEquals(0, factory.count("GET /v1/tasks/intent"))
+                        metadata to activity.loadSnapshot(api, query)
+                    }
+                }
+                assertNull(metadata.fullIntent)
+                assertEquals("", IntentText.prompt(metadata.flow().find("tickets", "intent")!!))
+                assertEquals("Complete original prompt", IntentText.prompt(detail.flow().find("tickets", "intent")!!))
+                assertFalse(detail.rows!!.getJSONObject(0).has("prompt"))
+                assertEquals(2, factory.count("POST " + Api.VIEW_PATH))
+                assertEquals(1, factory.count("GET /v1/tasks/intent"))
+                assertEquals(2, factory.count("GET /v1/desktop/intents/intent/context"))
+                assertEquals(1, factory.count("GET /v1/model-settings"))
+            }
+        }
+    }
+
     @Test fun agentMetadataRefreshKeepsThePageHeaderScrollAndPollingGeneration() {
         withActivity { activity ->
-            activity.snapshot = JSONObject()
-                .put("projects", JSONArray().put(JSONObject().put("id", "project")))
+            activity.installViewFixture(JSONObject()
+                .put("projects", JSONArray().put(JSONObject().put("id", "project"))))
             activity.projectId = "project"
             activity.online = false
             activity.projectAgents()
@@ -46,9 +120,9 @@ class NavigationLoadingRegressionTest {
 
     @Test fun sectionReadStartsWithItsFinalNavigationIconAndKeepsItUsable() {
         withActivity { activity ->
-            activity.snapshot = JSONObject()
+            activity.installViewFixture(JSONObject()
                 .put("server_capabilities", JSONArray().put(IntentState.CAPABILITY))
-                .put("projects", JSONArray().put(JSONObject().put("id", "project").put("name", "Project")))
+                .put("projects", JSONArray().put(JSONObject().put("id", "project").put("name", "Project"))))
             activity.projectId = "project"
             for ((view, section) in listOf("tasks" to Section.INTENTS, "sessions" to Section.SESSIONS,
                 "overview" to Section.OVERVIEW, "infrastructure" to Section.INFRASTRUCTURE)) {
@@ -68,10 +142,9 @@ class NavigationLoadingRegressionTest {
         withActivity { activity ->
             val direct = JSONObject().put("id", "new-chat").put("project_id", "project")
                 .put("state", "open")
-            activity.snapshot = JSONObject()
+            activity.installViewFixture(JSONObject()
                 .put("server_capabilities", JSONArray().put(IntentState.CAPABILITY))
-                .put("_query", JSONObject().put("direct", "new-chat"))
-                .put("directs", JSONArray().put(direct))
+                .put("directs", JSONArray().put(direct)), JSONObject().put("direct", "new-chat"))
             activity.online = false
             activity.intentStateIncompatible = false
             activity.directSession(direct)
@@ -89,9 +162,9 @@ class NavigationLoadingRegressionTest {
 
     @Test fun chatFilterReadAndResponseKeepTheSameHeaderAndTabs() {
         withActivity { activity ->
-            activity.snapshot = JSONObject()
+            activity.installViewFixture(JSONObject()
                 .put("server_capabilities", JSONArray().put(IntentState.CAPABILITY))
-                .put("projects", JSONArray().put(JSONObject().put("id", "project").put("name", "Project")))
+                .put("projects", JSONArray().put(JSONObject().put("id", "project").put("name", "Project"))))
             activity.projectId = "project"
             activity.sessionList()
             activity.cancelNavigationLoad()
@@ -99,7 +172,7 @@ class NavigationLoadingRegressionTest {
             val shell = requireNotNull(activity.chatListShell)
             val filters = shell.filters
             val generation = activity.generation
-            activity.snapshot!!.put("_query", JSONObject(activity.viewQuery.toString()))
+            loaded(activity)
             activity.sessionList()
             activity.sessionArchive = true
             activity.sessionList()
@@ -110,7 +183,7 @@ class NavigationLoadingRegressionTest {
             assertEquals(generation, activity.generation)
             assertNull(activity.loading)
             assertTrue(shell.rows.getChildAt(0) is ContentSkeleton)
-            activity.snapshot!!.put("_query", JSONObject(activity.viewQuery.toString()))
+            loaded(activity)
             activity.sessionList()
             assertSame(header, activity.screenHeader)
             assertSame(filters, requireNotNull(activity.chatListShell).filters)
@@ -122,13 +195,13 @@ class NavigationLoadingRegressionTest {
 
     @Test fun chatWithoutProjectReplacesItsLoadingRowsInsteadOfAppendingMessages() {
         withActivity { activity ->
-            activity.snapshot = JSONObject()
+            activity.installViewFixture(JSONObject()
                 .put("server_capabilities", JSONArray().put(IntentState.CAPABILITY))
-                .put("projects", JSONArray().put(JSONObject().put("id", "project")))
+                .put("projects", JSONArray().put(JSONObject().put("id", "project"))))
             activity.projectId = null
             activity.sessionList()
             activity.cancelNavigationLoad()
-            activity.snapshot!!.put("_query", JSONObject(activity.viewQuery.toString()))
+            loaded(activity)
             repeat(2) { activity.sessionList() }
             assertEquals(1, activity.page.childCount)
             assertEquals(1, requireNotNull(activity.chatListShell).rows.childCount)
@@ -137,9 +210,9 @@ class NavigationLoadingRegressionTest {
 
     @Test fun intentTabsSearchAndPaginationKeepTheSamePageWhileOnlyRowsReload() {
         withActivity { activity ->
-            activity.snapshot = JSONObject()
+            activity.installViewFixture(JSONObject()
                 .put("server_capabilities", JSONArray().put(IntentState.CAPABILITY))
-                .put("projects", JSONArray().put(JSONObject().put("id", "project").put("name", "Project")))
+                .put("projects", JSONArray().put(JSONObject().put("id", "project").put("name", "Project"))))
             activity.projectId = "project"
             activity.project()
             activity.cancelNavigationLoad()
@@ -162,8 +235,7 @@ class NavigationLoadingRegressionTest {
                 assertTrue(shell.rows.getChildAt(0) is ContentSkeleton)
                 assertEquals(query, activity.viewQuery.getString("q"))
                 assertEquals(listOf("active", "draft", "archive")[bucket], activity.viewQuery.getString("bucket"))
-                activity.snapshot!!.put("_query", JSONObject(activity.viewQuery.toString()))
-                    .put("_page", JSONObject().put("sort_key", 42).put("id", "next"))
+                loaded(activity, JSONObject().put("sort_key", 42).put("id", "next"))
                 repeat(2) { activity.project() }
                 assertSame(shell, activity.intentListShell)
                 assertSame(filters, shell.filters)
@@ -186,6 +258,11 @@ class NavigationLoadingRegressionTest {
             activity.screen("Log")
             assertNull(activity.intentListShell)
         }
+    }
+
+    private fun loaded(activity: MainActivity, next: JSONObject? = null) {
+        activity.setView(ApiView(JSONObject().put("snapshot", activity.snapshot)
+            .put("rows", JSONArray()).put("next", next), activity.viewQuery))
     }
 
     private fun withActivity(test: (MainActivity) -> Unit) {

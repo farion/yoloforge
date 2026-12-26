@@ -53,7 +53,7 @@ internal fun MainActivity.renderProviderUsage() {
 
 internal fun MainActivity.renderIntentsMenu(navigation: JSONObject?) {
     val row = intentsMenuRow ?: return
-    val drafts = IntentFlow(snapshot).intentMenuDraftCount(projectId, online, navigation)
+    val drafts = intentFlow().intentMenuDraftCount(projectId, online, navigation)
     row.item = row.item.copy(count = drafts, countColor = FactoryStyle.MUTED,
         hint = if (drafts == 0) "" else if (drafts == 1) "1 Entwurf" else "$drafts Entwürfe")
 }
@@ -61,7 +61,7 @@ internal fun MainActivity.renderIntentsMenu(navigation: JSONObject?) {
 internal fun MainActivity.renderDirectsMenu(navigation: JSONObject?) {
     renderAgentCount(navigation)
     val row = directsMenuRow ?: return
-    val flow = IntentFlow(snapshot)
+    val flow = intentFlow()
     val attention = flow.directsAttention(projectId, online, navigation)
     val visible = online && projectId != null && attention.icon != 0
     val count = flow.directsMenuCount(projectId, online, navigation)

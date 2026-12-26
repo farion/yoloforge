@@ -39,7 +39,7 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
             val readSnapshot = snapshotNext || manual || !cachedFirst && (!eventUpdates.connected()
                     || active && SystemClock.elapsedRealtime() - snapshotReadAt >= 5000)
             snapshotNext = false
-            val cached = snapshot
+            val cached = loadedView
             inFlight = true
             val ticketId = openTicket
             val selectedId = selected
@@ -61,7 +61,7 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
             reads.submit(Runnable submit@{
                 try {
                     val client = api()
-                    var refreshed: JSONObject? = null
+                    var refreshed: ApiView? = null
                     if (readSnapshot || cached == null) try {
                         refreshed = loadSnapshot(client)
                     } catch (failure: Exception) {
@@ -72,9 +72,10 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
                             failure
                         )
                     }
-                    val fresh: JSONObject = (if (refreshed == null) cached else refreshed)!!
+                    val view = (if (refreshed == null) cached else refreshed)!!
+                    val fresh = view.snapshot
                     val snapshotLoaded = refreshed != null
-                    val flow = IntentFlow(fresh)
+                    val flow = view.flow()
                     val observedDirect =
                         if (directId == null) null else flow.find("directs", directId)
                     val currentTicket =
@@ -165,7 +166,7 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
                                 loadingIntentContext = false
                                 snapshotReadAt = SystemClock.elapsedRealtime()
                                 val previous = snapshot
-                                setSnapshot(fresh)
+                                setView(view)
                                 updateSnapshotEvents(fresh, previous)
                                 if (!online) setOnline(true)
                             }
@@ -212,7 +213,7 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
                             intentStateIncompatible = false
                             snapshotReadAt = SystemClock.elapsedRealtime()
                             val previous = snapshot
-                            setSnapshot(fresh)
+                            setView(view)
                             updateSnapshotEvents(fresh, previous)
                             showReleaseFailures(client.base, fresh)
                             if (!online) setOnline(true)

@@ -148,10 +148,45 @@ class DelayedFactory : AutoCloseable {
                 if (route == "POST " + Api.VIEW_PATH && requireNotNull(reply).status == 200) {
                     val value = JSONObject(json)
                     // Existing domain fixtures remain reusable; the wire contract is a ViewResponse.
-                    if (!value.has("snapshot")) json = JSONObject().put("snapshot", value)
-                        .put("rows", JSONArray()).put("counts", JSONArray())
-                        .put("next", JSONObject.NULL).put("next_sequence", JSONObject.NULL)
-                        .toString()
+                    if (!value.has("snapshot")) {
+                        val query = JSONObject(body)
+                        val rows = JSONArray()
+                        for (ticket in IntentFlow.records(value.optJSONArray("tickets"))) {
+                            val fields = ticket.keys().asSequence()
+                                .filter { it !in listOf("prompt", "description", "files", "images", "_metadata") }
+                                .toList().toTypedArray()
+                            rows.put(JSONObject(ticket, fields).put("preview", IntentText.prompt(ticket))
+                                .put("has_prompt", IntentText.hasPrompt(ticket)))
+                        }
+                        val response = JSONObject().put("snapshot", value).put("rows", rows)
+                            .put("counts", JSONArray()).put("next", JSONObject.NULL).put("next_sequence", JSONObject.NULL)
+                        val flow = IntentFlow(value)
+                        val counts = JSONArray()
+                        for ((project, intents) in flow.list("tickets").groupBy { it.optString("project_id") }) {
+                            val totals = JSONObject().put("project_id", project)
+                            for ((index, bucket) in listOf("active", "draft", "archive").withIndex()) {
+                                totals.put(bucket, intents.count { flow.bucket(it) == index })
+                            }
+                            counts.put(totals)
+                        }
+                        response.put("counts", counts)
+                        val directs = flow.list("directs").filter {
+                            !it.optBoolean("release_agent") &&
+                                (!query.has("project") || it.optString("project_id") == query.optString("project"))
+                        }
+                        response.put("direct_counts", JSONObject()
+                            .put("active", directs.count { IntentFlow.directOpen(it) })
+                            .put("archive", directs.count { !IntentFlow.directOpen(it) }))
+                        if (query.optString("view") == "tasks") {
+                            val search = query.optString("q").trim().lowercase()
+                            response.put("rows", JSONArray(IntentFlow.records(rows).filter {
+                                (!query.has("project") || it.optString("project_id") == query.optString("project")) &&
+                                    flow.bucket(it) == listOf("active", "draft", "archive").indexOf(query.optString("bucket", "active")) &&
+                                    (IntentText.title(it) + " " + IntentText.preview(it)).lowercase().contains(search)
+                            }))
+                        }
+                        json = response.toString()
+                    }
                 }
                 val bytes = json.toByteArray(StandardCharsets.UTF_8)
                 val out = socket.getOutputStream()

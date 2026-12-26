@@ -5,7 +5,6 @@ import android.net.Uri
 import android.util.Log
 import android.view.Gravity
 import android.widget.LinearLayout
-import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import dev.yoloforge.mobile.IntentFlow.IncompatibleServer
 import dev.yoloforge.mobile.IntentSessionContext.apply
 import dev.yoloforge.mobile.MainActivity.Companion.INTENT_GRILL_ME_CAPABILITY
@@ -67,7 +66,7 @@ internal fun MainActivity.compose(
     composeOptionsChanged = draft != null && draft.has("implementer")
     page!!.setGravity(Gravity.BOTTOM)
     val preferences = DevicePreferences.read(this) ?: return
-    val flow = IntentFlow(snapshot)
+    val flow = intentFlow()
     prompt = IntentComposer(
         this,
         if (draft == null && summary != null) summary else IntentFlow.field(draft, "prompt"),
@@ -151,7 +150,7 @@ internal fun MainActivity.refreshIntentComposerOptions() {
         IntentComposerOptions(
             java.lang.Boolean.TRUE == composeGrillMe,
             composeProjectKnowledge,
-            IntentFlow(snapshot).supports(INTENT_RUNNER_CAPABILITY) || !composeRunner.isEmpty(),
+            intentFlow().supports(INTENT_RUNNER_CAPABILITY) || !composeRunner.isEmpty(),
             intentRunnerLabel(composeRunner)
         )
     )
@@ -174,12 +173,12 @@ internal fun MainActivity.submitDraft(mode: IntentSubmitMode) {
             toast(IncompatibleServer().message)
             return
         }
-        val runnerSelection = IntentFlow(snapshot).supports(INTENT_RUNNER_CAPABILITY)
+        val runnerSelection = intentFlow().supports(INTENT_RUNNER_CAPABILITY)
         if (!runnerSelection && !composeRunner.isEmpty()) {
             toast("Diese Factory unterstützt keine Runner-Auswahl für Intents. Factory aktualisieren oder Auto Runner wählen.")
             return
         }
-        val interviewSelection = IntentFlow(snapshot).supports(INTENT_GRILL_ME_CAPABILITY)
+        val interviewSelection = intentFlow().supports(INTENT_GRILL_ME_CAPABILITY)
         if (!interviewSelection && java.lang.Boolean.TRUE == composeGrillMe) {
             toast("Diese Factory unterstützt Grill me nicht. Factory aktualisieren oder Grill me deaktivieren.")
             return

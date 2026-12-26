@@ -39,8 +39,8 @@ internal fun MainActivity.session(
     integrator: Boolean = ticket != null && latest != null && RunPhase.of(latest) == RunPhase.MERGER,
     pane: IntentPane = IntentPane.SESSION
 ) {
-    if (ticket == null && latest != null && IntentFlow(snapshot).supports("intent-history-input-v1")) {
-        val linked = IntentFlow(snapshot).sessionIntent(IntentFlow.root(latest))
+    if (ticket == null && latest != null && intentFlow().supports("intent-history-input-v1")) {
+        val linked = intentFlow().sessionIntent(IntentFlow.root(latest))
         if (linked != null) {
             session(latest, linked, back, implementationRevision, false, IntentPane.SESSION)
             return
@@ -76,7 +76,7 @@ internal fun MainActivity.session(
     val id = IntentFlow.field(latest, "id")
     openRun = if (latest == null) null else id
     openTicket = if (ticket == null) null else ticket.optString("id")
-    val flow = IntentFlow(snapshot)
+    val flow = intentFlow()
     val header = surface!!.getChildAt(0) as LinearLayout
     val info = conversationControls()
     val transcript = conversationTranscript()
@@ -310,7 +310,7 @@ internal fun MainActivity.bindSessionMenu(header: LinearLayout, live: ActivityCo
             if (!online) "Keine Verbindung zur Factory." else if (live.initialOptions != null && live.direct != null && live.direct!!.isNull(
                     "selection"
                 )
-            ) null else if (!IntentFlow(snapshot).supports("session-options-v1")) "Factory aktualisieren." else if (live.run == null || live.showingOrchestrator() || live.intentPane == IntentPane.INTENT || live.direct != null && "archived" == live.direct!!.optString(
+            ) null else if (!intentFlow().supports("session-options-v1")) "Factory aktualisieren." else if (live.run == null || live.showingOrchestrator() || live.intentPane == IntentPane.INTENT || live.direct != null && "archived" == live.direct!!.optString(
                     "state"
                 )
             ) "Für diese Ansicht können keine Session-Einstellungen gespeichert werden." else null
@@ -376,7 +376,7 @@ internal fun MainActivity.bindSessionMenu(header: LinearLayout, live: ActivityCo
         }
         if (live.ticket != null) intentActionMenu(
             menu!!,
-            IntentFlow(snapshot),
+            intentFlow(),
             live.ticket!!,
             false
         )

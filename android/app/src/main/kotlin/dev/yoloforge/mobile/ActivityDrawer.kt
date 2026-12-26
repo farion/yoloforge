@@ -85,7 +85,7 @@ internal fun MainActivity.openFlyout() {
         }, LinearLayout.LayoutParams(-2, -2))
         rows.addView(controls, LinearLayout.LayoutParams(-1, -2))
     }
-    val flow = IntentFlow(snapshot)
+    val flow = intentFlow()
     val selected = if (backNavigation.hasDetail()) null else section
     directsMenuRow = navigationRow(rows, R.drawable.ic_terminal_window, "Chats",
         selected == Section.SESSIONS, 0, FactoryStyle.BLUE, Runnable { sessionList() }).apply {
@@ -99,12 +99,12 @@ internal fun MainActivity.openFlyout() {
         item = item.copy(blocked = projectBlocker)
     }
     navigationAddButton(intentsMenuRow!!, "+ Intent", projectBlocker, Runnable { compose() })
-    renderDirectsMenu(snapshot!!.optJSONObject("_navigation"))
-    renderIntentsMenu(snapshot!!.optJSONObject("_navigation"))
+    renderDirectsMenu(loadedView?.navigation)
+    renderIntentsMenu(loadedView?.navigation)
     navigationRow(rows, R.drawable.ic_squares_four, "Overview", selected == Section.OVERVIEW,
         0, FactoryStyle.AMBER, Runnable { overview() }).apply {
         fun updateWaitColor() {
-            val attention = if (online) IntentFlow(snapshot).overviewAttention(projectId) else null
+            val attention = if (online) intentFlow().overviewAttention(projectId) else null
             item = item.copy(blocked = projectBlocker, indicator = attention?.icon() ?: 0,
                 indicatorColor = attention?.color ?: FactoryStyle.MUTED, hint = attention?.hint.orEmpty(),
                 working = attention == IntentFlow.OverviewAttention.WORKING)
@@ -130,7 +130,7 @@ internal fun MainActivity.openFlyout() {
     if (project != null) { renderSyncIndicator(); refreshProjectSync() }
     agentsMenuRow = navigationRow(rows, R.drawable.ic_robot, "Agenten", selected == Section.ACTIVITY, 0,
         FactoryStyle.BLUE, Runnable { projectAgents() }).apply { item = item.copy(blocked = projectBlocker) }
-    renderAgentCount(snapshot!!.optJSONObject("_navigation"))
+    renderAgentCount(loadedView?.navigation)
     if (project != null) {
         refreshProjectMenu(agentsMenuRow!!, projectId)
     }

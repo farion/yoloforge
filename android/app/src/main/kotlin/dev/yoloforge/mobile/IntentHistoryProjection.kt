@@ -73,14 +73,11 @@ internal object IntentHistoryProjection {
         }
     }
 
-    fun applyContext(snapshot: JSONObject?, context: JSONObject): JSONObject {
+    fun applyContext(snapshot: JSONObject?, context: JSONObject, currentIntent: JSONObject?): JSONObject {
         val fresh = JSONObject(snapshot?.toString() ?: "{}")
         val intent = context.getJSONObject("intent")
         val id = intent.getString("id")
-        val tickets = IntentFlow.records(fresh.optJSONArray("tickets"))
-        val current = tickets.firstOrNull { it.optString("id") == id }
-        if (current == null || current.optLong("revision") <= intent.optLong("revision")) {
-            fresh.put("tickets", JSONArray(tickets.filter { it.optString("id") != id } + intent))
+        if (currentIntent == null || currentIntent.optLong("revision") <= intent.optLong("revision")) {
             val problems = IntentFlow.records(fresh.optJSONArray("intent_problems")).filter { it.optString("ticket_id") != id }
             fresh.put("intent_problems", JSONArray(problems + listOfNotNull(context.optJSONObject("problem"))))
         }

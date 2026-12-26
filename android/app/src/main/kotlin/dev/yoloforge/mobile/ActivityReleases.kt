@@ -360,12 +360,12 @@ internal fun MainActivity.directSession(
 ) {
     val id = direct.optString("id")
     val agent = direct.optBoolean("release_agent")
-    val loaded = if (snapshot == null) null else snapshot!!.optJSONObject("_query")
+    val loaded = loadedView?.query
     if (loaded == null || id != loaded.optString("direct")) {
         loadDirectSession(id, direct.optString("project_id"), agentActions)
         return
     }
-    val flow = IntentFlow(snapshot)
+    val flow = intentFlow()
     val header = conversationScreen(
         flow.directTitle(direct),
         Runnable { this.showSection() },
