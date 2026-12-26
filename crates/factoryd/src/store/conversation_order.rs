@@ -78,11 +78,11 @@ pub(super) fn capture(tx:&Transaction<'_>,id:CommandId,child:&str,message:&mut s
 pub(super) fn headers(tx:&Transaction<'_>,sources:&[String],child:Option<&str>,after:Option<u64>,before:Option<u64>,latest_content:u64)
     ->Result<(Vec<(u64,u64,u64,usize,u64,u64)>,u64)> {
     let base="WITH versions AS (
-        SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.estimated_bytes,a.message_id,
+        SELECT h.content_sequence sequence,h.message_id,
             COALESCE(ca.continuation_root,ca.command_id) root_id,
-            MIN(h.identity_sequence) OVER(PARTITION BY a.message_id) identity,
-            ROW_NUMBER() OVER(PARTITION BY a.message_id ORDER BY a.sequence DESC) version
-        FROM archive_conversation_messages h JOIN archive_messages a ON a.sequence=h.content_sequence
+            MIN(h.identity_sequence) OVER(PARTITION BY h.message_id) identity,
+            ROW_NUMBER() OVER(PARTITION BY h.message_id ORDER BY h.content_sequence DESC) version
+        FROM archive_conversation_messages h
         JOIN command_agents ca ON ca.command_id=h.command_id
         WHERE h.command_id=ANY($1::text[]) AND h.child_id=$2
     ), current AS (
@@ -107,15 +107,21 @@ pub(super) fn headers(tx:&Transaction<'_>,sources:&[String],child:Option<&str>,a
             SELECT a.sequence event_sequence,a.message_id FROM archive_messages a
                 WHERE a.command_id=ANY($1::text[]) AND COALESCE(a.child_session_id,'')=$2 AND a.sequence>$3
             UNION ALL SELECT changed_sequence,message_id FROM current WHERE changed_sequence>$3
-        ) SELECT c.sequence,c.sample_revision,c.captured_unix_ms,c.estimated_bytes,c.position,e.event_sequence
-            FROM changes e JOIN current c ON c.message_id=e.message_id
-            ORDER BY e.event_sequence LIMIT 33"),after)
+        ) SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.estimated_bytes,page.position,page.event_sequence
+            FROM (SELECT c.sequence,c.position,e.event_sequence
+                FROM changes e JOIN current c ON c.message_id=e.message_id
+                ORDER BY e.event_sequence LIMIT 33) page
+            JOIN archive_messages a ON a.sequence=page.sequence
+            ORDER BY page.event_sequence"),after)
     } else {
-        (format!("{base} SELECT sequence,sample_revision,captured_unix_ms,estimated_bytes,position,identity
-            FROM current WHERE $3=9223372036854775807 OR (position,message_id)<
-                (SELECT c.position,c.message_id FROM current c JOIN archive_messages anchor ON anchor.message_id=c.message_id
-                    WHERE anchor.sequence=$3 AND anchor.command_id=ANY($1::text[]) LIMIT 1)
-            ORDER BY position DESC,message_id DESC LIMIT 33"),before.unwrap_or(i64::MAX as u64))
+        (format!("{base} SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.estimated_bytes,page.position,page.identity
+            FROM (SELECT sequence,position,identity,message_id
+                FROM current WHERE $3=9223372036854775807 OR (position,message_id)<
+                    (SELECT c.position,c.message_id FROM current c JOIN archive_messages anchor ON anchor.message_id=c.message_id
+                        WHERE anchor.sequence=$3 AND anchor.command_id=ANY($1::text[]) LIMIT 1)
+                ORDER BY position DESC,message_id DESC LIMIT 33) page
+            JOIN archive_messages a ON a.sequence=page.sequence
+            ORDER BY page.position DESC,page.message_id DESC"),before.unwrap_or(i64::MAX as u64))
     };
     let rows=tx.prepare(&sql)?.query_map(params![sources.to_vec(),child.unwrap_or(""),cursor],|r|Ok((
         r.get(0)?,r.get(1)?,r.get(2)?,r.get::<_,i32>(3)?.max(0) as usize,r.get(4)?,r.get(5)?

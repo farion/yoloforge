@@ -64,6 +64,7 @@ fn intent_context_is_metadata_only_even_when_original_prompt_and_files_are_large
     }))
     .unwrap();
     let context = IntentContext {
+        integration_pending: false,
         review_outcomes: Default::default(),
         integration: None,
         intent: IntentRow::from_ticket(&ticket),
@@ -75,6 +76,11 @@ fn intent_context_is_metadata_only_even_when_original_prompt_and_files_are_large
         runner_offline: false,
     };
     let value = serde_json::to_value(&context).unwrap();
+    assert_eq!(value["integration_pending"],false);
+    let mut legacy=value.clone();
+    legacy.as_object_mut().unwrap().remove("integration_pending");
+    let legacy:IntentContext=serde_json::from_value(legacy).unwrap();
+    assert!(!legacy.integration_pending,"Older servers do not advertise a pending projection");
     assert!(
         value.get("ticket").is_none(),
         "Do not disguise display metadata as a complete ticket"

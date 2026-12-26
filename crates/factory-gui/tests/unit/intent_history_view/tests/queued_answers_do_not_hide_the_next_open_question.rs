@@ -29,6 +29,7 @@ fn historical_execution_details_belong_to_the_intent_not_only_its_current_sessio
     assert!(app.tabs[0].execution_details.contains_key(&historical.id));
     app.backend.emit_for_test(crate::backend::Event::IntentPhaseRefresh(app.tabs[0].intent.unwrap(),
         Ok(Box::new(factory_protocol::desktop_reads::IntentContext {
+            integration_pending: false,
             intent:factory_protocol::desktop_reads::IntentRow::from_ticket(&app.snapshot.as_ref().unwrap().tickets[0]),
             commands:vec![header],streams:vec![],questions:vec![],next_before:None,problem:None,
             runner_offline:false,integration:None,review_outcomes:Default::default(),

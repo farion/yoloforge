@@ -246,11 +246,13 @@ impl App {
             let integration = tab.phase_log == Some("integrator")
                 || run.is_some_and(|run| matches!(intent_run_stage(run),"Git Merge" | "Integrator"))
                 || self.intent_integrations.get(&id).is_some_and(|data|data.progress.working);
+            let integration=integration || self.intent_integration_pending.contains(&id);
             Some((id,revision,integration))
-        }) else {self.intent_phase_poll=None;return;};
-        if self.intent_phase_poll.is_none_or(|(last,rev,at)| last!=id || rev!=revision
-            || integration && at.elapsed()>=Duration::from_secs(5)) {
-            self.intent_phase_poll=Some((id,revision,Instant::now()));
+        }) else {return;};
+        if self.intent_phase_poll.get(&id).is_none_or(|(rev,at)| *rev!=revision
+            || integration && at.elapsed()>=Duration::from_secs(5))
+            && self.intent_context_pending.insert(id) {
+            self.intent_phase_poll.insert(id,(revision,Instant::now()));
             self.backend.refresh_intent_phases(id);
         }
         if integration { self.backend.context().request_repaint_after(Duration::from_secs(5)); }
@@ -258,9 +260,12 @@ impl App {
 
     pub(crate) fn retain_indexed_contexts(&mut self) {
         self.indexed_contexts.retain(|id|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
+        self.intent_phase_poll.retain(|id,_|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
+        self.intent_context_errors.retain(|id,_|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
         self.offline_restart_revisions.retain(|id,_|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
         self.intent_context_next.retain(|id,_|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
         self.intent_integrations.retain(|id,_|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
+        self.intent_integration_pending.retain(|id|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
         self.intent_review_outcomes.retain(|id,_|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
         self.session_context_next.retain(|root,_|self.tabs.iter().any(|tab|tab.root==*root));
         self.session_context_loaded.retain(|root|self.tabs.iter().any(|tab|tab.root==*root));
@@ -271,16 +276,19 @@ impl App {
     }
 
     pub(super) fn open_intent(&mut self, id: TicketId, execution: Option<CommandId>, details: bool) {
+        // Navigation is local. Metadata and native archive reads can proceed
+        // independently after the destination exists, including for archive rows.
+        if !self.finish_open_intent(id, execution, details) { return; }
         if self.snapshot.as_ref().is_some_and(|s| s.server_capabilities.iter()
             .any(|c| c==factory_protocol::desktop_reads::CAPABILITY)) && !self.indexed_contexts.contains(&id) {
-            if self.opening_indexed_intent.is_none() {
-                self.opening_indexed_intent=Some((id,execution,details));
-                self.intent_context_pending.insert(id);
+            if self.intent_context_pending.insert(id) {
+                self.intent_context_errors.remove(&id);
+                if let Some(ticket)=self.snapshot.as_deref().and_then(|s|self.ticket_for_view(s,id)) {
+                    self.intent_phase_poll.insert(id,(ticket.revision,Instant::now()));
+                }
                 self.backend.intent_context(id,None);
             }
-            return;
         }
-        self.finish_open_intent(id, execution, details);
     }
 
     pub(super) fn finish_open_intent(&mut self, id: TicketId, execution: Option<CommandId>, details: bool) -> bool {
@@ -341,11 +349,13 @@ impl App {
                 return true;
             }
         }
-        match session {
+        let placeholder=session.is_none();
+        let index=match session {
             Some((root, execution, title, awaiting)) => self.activate_intent_tab(project, id, root, title, execution, awaiting, None),
             // An Intent without a session still needs a stable key for its prompt draft.
-            None => self.activate_intent_tab(project, id, CommandId(id.0), title, None, true, None),
+            None => self.activate_intent_tab(project, id, execution.unwrap_or(CommandId(id.0)), title, execution, true, None),
         };
+        self.tabs[index].intent_context_placeholder=placeholder;
         true
     }
 
@@ -402,6 +412,7 @@ impl App {
         if tab.intent != Some(intent) { tab.intent_settings = Default::default(); }
         tab.phase_log = None;
         tab.awaiting_session = awaiting_session;
+        tab.intent_context_placeholder = false;
         tab.title = title;
         tab.select_intent(intent, execution);
         tab.intent_caption = self.snapshot.as_deref().and_then(|s| tab.intent_title(s));

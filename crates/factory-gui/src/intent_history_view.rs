@@ -26,6 +26,8 @@ pub(crate) struct State {
     layout: Vec<egui::Id>,
     observed_revision: u64,
     native_revision: u64,
+    inputs_loaded: bool,
+    events_loaded: bool,
 }
 
 pub(crate) fn enabled(app:&App,index:usize)->bool {
@@ -95,6 +97,10 @@ impl Row {
             }
             Self::Gap(c)=>{
                 factory_action(ui,phase_label(c),None);
+                if app.tabs[index].loading.contains_key(&c.id) {
+                    crate::skeleton::tail(ui,crate::skeleton::Kind::History);
+                    return;
+                }
                 if ui.button(crate::tr!("Abschnitt öffnen")).clicked() {
                     if let Some(index)=app.active_tab.checked_sub(1) {
                         if !app.tabs[index].loading.contains_key(&c.id) {
@@ -301,12 +307,14 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     let mut state=std::mem::take(&mut app.tabs[index].intent_history);
     state.input_read.settle(app);state.event_read.settle(app);state.payload.settle(app);
     if let Some(page)=state.input_read.value.take() {
+        state.inputs_loaded=true;
         state.input_pages.observe(state.input_before.take(),page.next_before,page.entries.iter().map(|i|i.sequence));
         state.next_input=state.input_pages.next();
         state.inputs.extend(page.entries.into_iter().map(|v|(v.sequence,v)));
         state.revision+=1;
     }
     if let Some(page)=state.event_read.value.take() {
+        state.events_loaded=true;
         state.event_pages.observe(state.event_before.take(),page.next_before,page.entries.iter().map(|i|i.sequence));
         state.next_event=state.event_pages.next();
         state.events.extend(page.entries.into_iter().map(|v|(v.sequence,v)));
@@ -432,7 +440,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
         }
     }
     for c in commands.iter().filter(|c|c.kind==CommandKind::RunAgent && !tab.initialized.contains(&c.id)
-        && c.state!=CommandState::Pending && c.created_unix_ms>=oldest && c.created_unix_ms<=newest) {
+        && c.state!=CommandState::Pending && (oldest==u64::MAX || c.created_unix_ms>=oldest && c.created_unix_ms<=newest)) {
         rows.push(Row::Gap(c.clone()));
     }
     // Add complete Factory facts, not another native-session projection.
@@ -495,6 +503,13 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
             selection_delta=delta;
             conversation::transcript_surface(ui,visible,retained,|ui|{
             crate::intent_details_view::problems(ui,app,&snapshot,&ticket);
+            for loading in [
+                state.payload.value.is_none() && state.payload.is_pending(),
+                !state.inputs_loaded && state.input_read.is_pending(),
+                !state.events_loaded && state.event_read.is_pending(),
+            ] {
+                if loading {crate::skeleton::tail(ui,crate::skeleton::Kind::History);}
+            }
             for (part,error) in [state.input_read.error.clone(),state.event_read.error.clone(),state.payload.error.clone()]
                 .into_iter().enumerate().filter_map(|(part,error)|error.map(|error|(part,error))) {
                 ui.push_id(("intent-read-error",part),|ui|{

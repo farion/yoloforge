@@ -46,6 +46,7 @@ impl Store {
         let previous=self.observed_desktop();
         let aggregates=desktop_reads::aggregate_observations(&tx,&online,changed,
             previous.as_ref().map(|previous|&previous.aggregates))?;
+        let remaining=self.refresh_integration_observations(&tx,changed)?;
         tx.commit()?;
         let observation=Arc::new(Observation {overview,releasing,activity,aggregates});
         // Publish a complete snapshot once. On errors, retain the previous
@@ -58,7 +59,8 @@ impl Store {
             cache.desktop=Some(observation);
         }
         drop(db);
-        self.publish_desktop_observations()
+        self.publish_desktop_observations()?;
+        self.continue_integration_observations(remaining)
     }
 
     pub(super) fn publish_desktop_observations(&self) -> Result<()> {

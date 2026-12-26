@@ -6,6 +6,7 @@ use std::{collections::BTreeMap, time::{Duration, Instant}};
 
 #[derive(Default)]
 pub(super) struct Observations {
+    pub(super) integrations: BTreeMap<u64,Arc<super::integration_observations::Sample>>,
     pub(super) desktop: Option<Arc<super::desktop_observations::Observation>>,
     pub(super) desktop_generation: u64,
     pub(super) desktop_published_generation: u64,

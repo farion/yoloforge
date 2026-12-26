@@ -295,20 +295,10 @@ internal fun MainActivity.openIntentCard(ticket: JSONObject) {
         if (online) beginDraftEdit(ticket) else intentDetails(ticket)
         return
     }
-    val id = ticket.optString("id")
     val run = intentFlow().currentRun(ticket)
-    if (run != null || finishedIntent(ticket)) {
-        session(run, ticket, Runnable { this.project() })
-        return
-    }
-    // Archived pages only carry the Intent row, not its execution context.
-    if (!IntentFlow.field(ticket, "execution_command").isEmpty() &&
-        !selectedContext(id, null, "OpenCode", Runnable { this.project() }, Runnable {
-            val loaded = find("tickets", id)
-            if (loaded != null) openIntentCard(loaded)
-        })
-    ) return
-    session(null, ticket, Runnable { this.project() })
+    // Open the conversation shell locally, even for an archive-only row.
+    // Its controller resolves missing executions without blocking navigation.
+    session(run, ticket, Runnable { this.project() })
 }
 
 internal fun MainActivity.intentListFooter(ticket: JSONObject): String {

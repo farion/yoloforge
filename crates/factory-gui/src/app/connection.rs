@@ -132,8 +132,9 @@ impl App {
             intent_context_pending: BTreeSet::new(),
             intent_integrations: BTreeMap::new(),
             intent_review_outcomes: BTreeMap::new(),
-            intent_phase_poll: None,
-            opening_indexed_intent: None,
+            intent_phase_poll: BTreeMap::new(),
+            intent_context_errors: BTreeMap::new(),
+            intent_integration_pending: BTreeSet::new(),
             session_context_next: BTreeMap::new(),
             session_context_loading: BTreeSet::new(),
             session_context_errors: BTreeMap::new(),
@@ -348,8 +349,9 @@ impl App {
         self.intent_context_pending.clear();
         self.intent_integrations.clear();
         self.intent_review_outcomes.clear();
-        self.intent_phase_poll=None;
-        self.opening_indexed_intent=None;
+        self.intent_phase_poll.clear();
+        self.intent_context_errors.clear();
+        self.intent_integration_pending.clear();
         self.session_context_next.clear();
         self.session_context_loading.clear();
         self.session_context_errors.clear();

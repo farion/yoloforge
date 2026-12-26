@@ -74,6 +74,10 @@ pub(crate) fn paint(ui: &Ui, rect: Rect, kind: Kind) {
     // Clip the paint, not the layout: scrolling must not reshape placeholders.
     let clip = rect.intersect(ui.clip_rect());
     if !clip.is_positive() || !rect.is_finite() { return; }
+    #[cfg(test)]
+    if kind == Kind::History {
+        ui.ctx().data_mut(|data|data.insert_temp(egui::Id::new("test-history-skeleton"),clip));
+    }
     let motion = ui.style().animation_time > 0.0;
     let pulse = if motion { ui.input(|i| (i.time * std::f64::consts::TAU / 2.4).sin() as f32 * 0.5 + 0.5) } else { 0.5 };
     let tone = (43.0 + pulse * 10.0) as u8;

@@ -652,6 +652,6 @@ use counts::overview_pill_rank_sql;
 use counts::overview_wait_deadline_sql;
 use pages::session_page;
 use pages::overview_integration_activity;
-use pages::intent_integration;
+use pages::{intent_integration_source,integration_detail};
 #[cfg(test)]
 use pages::integration_log_preview;

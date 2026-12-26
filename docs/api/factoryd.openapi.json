@@ -44486,6 +44486,9 @@
               }
             ]
           },
+          "integration_pending": {
+            "type": "boolean"
+          },
           "problem": {
             "anyOf": [
               {

@@ -6,4 +6,12 @@ fn stateless_order_query_separates_identity_update_cursor_and_native_position() 
     assert!(headers.contains("anchor.sequence=$3"));
     assert!(headers.contains("event_sequence"));
     assert!(!headers.contains("time_created"));
+    let versions=headers.split("let base=").nth(1).unwrap().split("let latest_order").next().unwrap();
+    assert!(versions.contains("h.content_sequence"));
+    assert!(versions.contains("MIN(h.identity_sequence)"));
+    assert!(!versions.contains("JOIN archive_messages"),
+        "Version selection must not scan archive metadata for the whole conversation");
+    assert_eq!(headers.matches("LIMIT 33) page").count(),2,
+        "Both newer and older windows bound candidates before metadata lookup");
+    assert_eq!(headers.matches("JOIN archive_messages a ON a.sequence=page.sequence").count(),2);
 }

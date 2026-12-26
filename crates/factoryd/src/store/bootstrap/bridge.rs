@@ -26,7 +26,12 @@ pub(super) fn upgrade(tx: &Transaction<'_>, mut version: u32) -> anyhow::Result<
         tx.execute_batch(include_str!("../../../postgres/188_history_attachments.sql"))?;
         tx.execute_batch(include_str!("../../../postgres/189_session_navigation.sql"))?;
         // Deliberate downgrade fence. No replay or reactivation of stored work.
-        version = CURRENT_SCHEMA;
+        version = 189;
+        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
+    }
+    if version == 189 {
+        tx.execute_batch(include_str!("../../../postgres/current/integration_reads.sql"))?;
+        version = 190;
         tx.execute("UPDATE factory_schema SET version=$1", [version])?;
     }
     anyhow::ensure!(version == CURRENT_SCHEMA, "Factory PostgreSQL bridge stopped at schema {version}");

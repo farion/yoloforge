@@ -302,7 +302,7 @@ internal fun ActivityConversation.renderMessages() {
                 writable && !hasOlder && !finishedIntent(ticket) && (newDirect || confirmedEmpty && IntentFlow.agent(
                     run
                 ) && !IntentFlow.live(run) && (direct == null || IntentFlow.directOpen(direct)))
-            viewport.showLoading(online && !historyReady && !newDirect && !failed && lastMessages.isEmpty() && provisional.isEmpty())
+            viewport.showLoading(online && !historyReady && !newDirect && !failed)
             emptyArchive.setVisibility(
                 if (!integrator && finishedIntent(ticket) && confirmedEmpty && !hasOlder && lastMessages.isEmpty()
                     && toolQuestions.isEmpty() && provisional.isEmpty()
@@ -337,6 +337,9 @@ internal fun ActivityConversation.renderMessages() {
                         owner, IntentFlow.field(ticket, "project_id"), messages)
                     intentMerger!!.renderIntent(view, ConversationHistory.Page(
                         lastMessages, hasOlder, confirmedEmpty, displayedPrompts))
+                } else if (IntentSessionContext.integrationPending(snapshot, ticket)) {
+                    messages.addView(ContentSkeleton(owner, ContentSkeleton.Kind.HISTORY),
+                        android.widget.LinearLayout.LayoutParams(-1, dp(144)))
                 } else {
                     intentIntegrationLabel(messages,
                         if (integration == null || integration.length() == 0) "Noch keine Integrator-Schritte vorhanden."

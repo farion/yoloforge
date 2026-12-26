@@ -1,6 +1,10 @@
 use super::*;
 
 impl Store {
+    pub(in crate::store) fn integration_projection(db:&Transaction<'_>,project:ProjectId,sequence:u64,paused:bool)->Result<IntentIntegration> {
+        integration_detail(db,project,sequence,paused)
+    }
+
     pub fn session_context(&self,root: CommandId,before: Option<u64>) -> Result<SessionContext> {
         if before.is_some_and(|id|id>i64::MAX as u64) { return Err(StoreError::Invalid("Invalid session cursor")); }
         let mut db=self.0.read().map_err(|_|StoreError::Internal)?;
@@ -68,7 +72,12 @@ impl Store {
         }
         append_publication_sources(&mut commands, |id|
             Ok(super::super::command_storage::list_for_ids(&tx, &[id])?.pop()))?;
-        let integration = if before.is_none() { intent_integration(&tx, &ticket)? } else { None };
+        let (integration,integration_pending) = if before.is_none() {
+            match intent_integration_source(&tx,&ticket)? {
+                Some((sequence,paused,revision))=>self.observed_intent_integration(&tx,ticket.project_id,sequence,paused,revision)?,
+                None=>(None,false),
+            }
+        } else {(None,false)};
         if let Some(timeline)=integration.as_ref().and_then(|i|i.timeline.as_ref()) {
             let missing=timeline.tasks.iter().flat_map(|task|&task.commands)
                 .filter(|id|!commands.iter().any(|c|c.id==**id)).copied().collect::<Vec<_>>();
@@ -111,7 +120,7 @@ impl Store {
         let problem = super::super::desktop::intent_problems_for(&tx,Some(ticket.id))?.into_iter().next();
         let runner_offline = super::super::scheduler::offline_restart_available(&tx,&ticket)?;
         tx.commit()?;
-        Ok(IntentContext { intent:ticket,streams,commands,questions,next_before,problem,runner_offline,integration,review_outcomes })
+        Ok(IntentContext { intent:ticket,streams,commands,questions,next_before,problem,runner_offline,integration,integration_pending,review_outcomes })
     }
 
     pub fn intent_list(&self, project: ProjectId, query: IntentQuery) -> Result<IntentPage> {

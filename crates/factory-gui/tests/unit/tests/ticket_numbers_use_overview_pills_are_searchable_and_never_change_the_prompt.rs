@@ -230,9 +230,9 @@ fn opencode_loads_context_before_showing_controls_and_only_invites_writable_empt
         app.open_session(app.settings.project.unwrap(), root);
         app.session_context_loading.insert(root);
         let ctx = app.backend.context().clone();
-        let spinner = egui::Id::new("test-transcript-spinner");
+        let spinner = egui::Id::new("test-history-skeleton");
         let draw = |app: &mut App| {
-            ctx.data_mut(|d| d.remove::<(egui::Rect, egui::Rect)>(spinner));
+            ctx.data_mut(|d| d.remove::<egui::Rect>(spinner));
             let output = ctx.run(egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
                 ..Default::default()
@@ -243,7 +243,7 @@ fn opencode_loads_context_before_showing_controls_and_only_invites_writable_empt
         };
         let hint = crate::tr!("Starte mit prompten ...");
         let text = draw(&mut app);
-        assert!(ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(spinner)).is_some(), "{role}");
+        assert!(ctx.data(|d| d.get_temp::<egui::Rect>(spinner)).is_some(), "{role}");
         assert!(!text.iter().any(|text| text == hint));
         assert!(!text.iter().any(|text| text.contains("Factory-Agent")));
 
@@ -259,6 +259,7 @@ fn opencode_loads_context_before_showing_controls_and_only_invites_writable_empt
         assert!(!text.iter().any(|text| text == hint));
         app.tabs[0].archives.insert(root, vec![]);
         app.tabs[0].cursors.insert(root, 0);
+        app.tabs[0].initialized.insert(root);
         let text = draw(&mut app);
         assert_eq!(text.iter().any(|text| text == hint), role.is_empty(), "{role}: {text:?}");
         if !role.is_empty() {
@@ -268,7 +269,7 @@ fn opencode_loads_context_before_showing_controls_and_only_invites_writable_empt
 }
 
 #[test]
-fn opencode_does_not_flash_the_initial_spinner_during_archive_retries() {
+fn opencode_does_not_flash_the_initial_skeleton_during_archive_retries() {
     use crate::backend::{ArchiveRead, Event};
 
     let mut app = fixture();
@@ -279,9 +280,9 @@ fn opencode_does_not_flash_the_initial_spinner_during_archive_retries() {
     let root = snapshot.commands[0].session_root();
     app.open_session(app.settings.project.unwrap(), root);
     let ctx = app.backend.context().clone();
-    let spinner = egui::Id::new("test-transcript-spinner");
+    let spinner = egui::Id::new("test-history-skeleton");
     let draw = |app: &mut App| {
-        ctx.data_mut(|d| d.remove::<(egui::Rect, egui::Rect)>(spinner));
+        ctx.data_mut(|d| d.remove::<egui::Rect>(spinner));
         let output = ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
             ..Default::default()
@@ -290,7 +291,7 @@ fn opencode_does_not_flash_the_initial_spinner_during_archive_retries() {
         for shape in output.shapes { shape_text(&shape.shape, &mut text); }
         text
     };
-    let loading = || ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(spinner)).is_some();
+    let loading = || ctx.data(|d| d.get_temp::<egui::Rect>(spinner)).is_some();
     app.poll_tabs();
     draw(&mut app);
     assert!(loading());
@@ -358,9 +359,9 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
         app.open_session(project, root);
     }
     let ctx = app.backend.context().clone();
-    let spinner_id = egui::Id::new("test-transcript-spinner");
+    let spinner_id = egui::Id::new("test-history-skeleton");
     let draw = |app: &mut App, size, events| {
-        ctx.data_mut(|d| d.remove::<(egui::Rect, egui::Rect)>(spinner_id));
+        ctx.data_mut(|d| d.remove::<egui::Rect>(spinner_id));
         let output = ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             events, ..Default::default()
@@ -387,8 +388,8 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     let _ = draw(&mut app, size, vec![]);
     let (text, initial_pane, _) = draw(&mut app, size, vec![]);
     assert!(!text.contains(&load), "{text:?}");
-    let (_, spinner) = ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(spinner_id)).unwrap();
-    assert_eq!(spinner.center(), initial_pane.center());
+    let skeleton = ctx.data(|d| d.get_temp::<egui::Rect>(spinner_id)).unwrap();
+    assert_eq!(skeleton, initial_pane);
     // Sidebar agent-status reads share the request counter with archives.
     let after_initial_render = app.next_request;
 
@@ -465,7 +466,7 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     let (text, pending_pane, pending_offset) = draw(&mut app, size, vec![]);
     assert_eq!((pending_pane, pending_offset), (pane, offset));
     assert!(!text.contains(&load));
-    assert!(ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(spinner_id)).is_none());
+    assert!(ctx.data(|d| d.get_temp::<egui::Rect>(spinner_id)).is_none());
 
     app.backend.emit_for_test(Event::Archive(root, refresh, ArchiveRead::Newer(70), Err("HTTP failure".into())));
     let notices = app.notices.len();

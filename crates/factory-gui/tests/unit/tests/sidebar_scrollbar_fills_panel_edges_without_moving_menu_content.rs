@@ -322,6 +322,7 @@ fn offline_intent_restart_is_only_in_the_session_header_menu() {
     let mut row = IntentRow::from_ticket(&snapshot.tickets[0]);
     let revision = row.revision;
     let context = IntentContext {
+        integration_pending: false,
         intent: row.clone(), runner_offline: true,
         commands: snapshot.commands.clone(), streams: snapshot.streams.clone(), questions: snapshot.questions.clone(),
         review_outcomes: Default::default(), integration: None, problem: None, next_before: None,
@@ -694,4 +695,3 @@ fn project_limits_only_expose_one_value_and_save_with_the_revision_internally() 
     assert_eq!(request.body["max_sessions"], 3);
     assert_eq!(request.body["expected_revision"], 1);
 }
-

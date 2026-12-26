@@ -1,11 +1,21 @@
 use super::*;
 
+#[cfg(test)]
+#[path = "../../tests/unit/views/session_loading.rs"]
+mod loading_tests;
+
 impl App {
     pub(super) fn session_content(&mut self, ui: &mut egui::Ui, index: usize) {
         let context_root = self.tabs[index].root;
+        if let Some(id)=self.tabs[index].intent.filter(|id|
+            self.tabs[index].intent_context_placeholder && !self.indexed_contexts.contains(id)
+                && (self.intent_context_pending.contains(id) || self.intent_context_errors.contains_key(id))) {
+            crate::intent_details_view::context_read(ui,self,id);
+            return;
+        }
         if self.session_context_loading.contains(&context_root)
             && !self.session_context_loaded.contains(&context_root) {
-            conversation::loading_spinner(ui, ui.max_rect());
+            crate::skeleton::show(ui, crate::skeleton::Kind::History);
             return;
         }
         if !self.session_context_loaded.contains(&context_root) {
@@ -245,8 +255,9 @@ impl App {
         let follow = tab.follow && !awaiting_session;
         let show_versions = tab.show_versions;
         let archive_loading = tab.loading.values().any(|(_, mode)| *mode == crate::backend::ArchiveRead::Latest);
-        let archive_ready = tab.archives.keys().any(|id| tab.archive_in_phase(self.snapshot.as_deref(), *id))
-            || tab.cursors.keys().any(|id| tab.archive_in_phase(self.snapshot.as_deref(), *id));
+        // Only a completed initial read establishes readiness. Cached previews
+        // and optimistic prompt rows are not an archive response.
+        let archive_ready = tab.initialized.iter().any(|id| tab.archive_in_phase(self.snapshot.as_deref(), *id));
         let archive_failed = !tab.archive_errors.is_empty();
         let loading_older = tab.loading_older();
         let older = self.snapshot.as_ref().and_then(|s| tab.older_archive(s));
@@ -341,10 +352,8 @@ impl App {
             && (direct_id.is_none() || direct.as_ref().is_some_and(|d| d.state == factory_protocol::directs::DirectState::Open))
             && outcome.is_none() && submitted.is_empty() && restored.is_empty() && intent_integration.is_none() && integration_result.is_none()
             && integration_run.is_none();
-        let history_loading = rows.is_empty() && initial_prompt.is_none() && submitted.is_empty()
-            && restored.is_empty() && active_questions.is_empty() && outcome.is_none()
-            && integration_result.is_none() && intent_integration.is_none() && !archive_failed
-            && (archive_loading || !archive_ready && !awaiting_session
+        let history_loading = self.online && !archive_ready && !archive_failed
+            && (archive_loading || !awaiting_session
                 && !direct.as_ref().is_some_and(|d| d.selection.is_none()));
         let list_key = integrator.map_or_else(|| format!("archive/{root}"), |ticket| format!("intent-integrator/{ticket}"));
         let content_revision = hash_of(rows.iter().map(conversation::TranscriptRow::key).collect::<Vec<_>>());
@@ -419,6 +428,7 @@ impl App {
                 ui.add_space(height);
             }
             if merger_tab || integrator.is_some() {
+                if let Some(id)=integrator {crate::intent_details_view::context_read(ui,self,id);}
                 toggled_activity|=crate::project_merger_view::show_tasks(ui,self,index,&rows);
             } else {
             // The virtual list reserves unpainted history through min_height,
@@ -526,7 +536,7 @@ impl App {
         let direct_loading = direct_id.is_some() && direct.is_none();
         if direct_loading || history_loading || (empty && !archive_failed) {
             if history_loading || direct_loading {
-                conversation::loading_spinner(ui, scroll.inner_rect);
+                crate::skeleton::paint(ui, scroll.inner_rect, crate::skeleton::Kind::History);
             } else {
                 let mut status = ui.new_child(egui::UiBuilder::new()
                     .max_rect(scroll.inner_rect.shrink(12.0)));

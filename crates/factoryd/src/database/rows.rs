@@ -6,11 +6,14 @@ use tokio_postgres::types::{FromSql, Type};
 pub struct RowStream<'a, T = Row> {
     pub(super) rows: Pin<Box<dyn Stream<Item = Result<T>> + Send + 'a>>,
     pub(super) finished: bool,
+    pub(super) timed: bool,
 }
 impl<T> RowStream<'_, T> {
     pub fn next(&mut self) -> Result<Option<T>> {
         if self.finished { return Ok(None); }
+        let started=std::time::Instant::now();
         let result = wait(self.rows.try_next());
+        if self.timed {crate::read_diagnostics::sql_stream_wait(started.elapsed());}
         if !matches!(result, Ok(Some(_))) { self.finished = true; }
         result
     }

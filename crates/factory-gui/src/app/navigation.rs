@@ -429,6 +429,7 @@ impl App {
             intent_history: Default::default(),
             sidebar_visible: false,
             awaiting_session: false,
+            intent_context_placeholder: false,
             implementation_after: None,
             discussion_after: None,
             phase_commands:BTreeMap::new(),

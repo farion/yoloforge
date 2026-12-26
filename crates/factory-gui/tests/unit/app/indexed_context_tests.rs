@@ -223,6 +223,7 @@ fn phase_refresh_updates_the_execution_used_by_the_activity_display() {
     };
     assert!(working(&mut app));
     let refresh = |command| Event::IntentPhaseRefresh(intent.id, Ok(Box::new(desktop_reads::IntentContext {
+        integration_pending: false,
         intent: desktop_reads::IntentRow::from_ticket(&intent), commands: vec![command],
         streams: vec![], questions: vec![], next_before: None, problem: None, runner_offline: false,
         integration: None, review_outcomes: Default::default(),
@@ -296,6 +297,7 @@ fn phase_refresh_restores_implementer_tab_and_cache_keeps_each_role() {
     app.tabs[0].remember_phases([merger.clone()]);
     std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands = vec![merger.clone()];
     app.backend.emit_for_test(Event::IntentPhaseRefresh(intent.id, Ok(Box::new(desktop_reads::IntentContext {
+        integration_pending: false,
         intent: desktop_reads::IntentRow::from_ticket(intent),
         commands: vec![source.clone(), merger.clone()], streams: original.streams,
         questions: vec![], next_before: None, problem: None, runner_offline: false,
@@ -378,10 +380,14 @@ fn pending_discussion_continuation_opens_existing_history_without_runner_progres
     app.snapshot=Some(std::sync::Arc::new(list));
     app.view_intent(id);
     app.backend.emit_for_test(Event::IntentContext(id,Ok(desktop_reads::IntentContext {
+        integration_pending: false,
         review_outcomes: Default::default(),
         integration:None,
-        intent:desktop_reads::IntentRow::from_ticket(&context.tickets[0]),commands:context.commands,
-        streams:context.streams,questions:vec![],next_before:None, problem:None, runner_offline:false,
+        intent:desktop_reads::IntentRow::from_ticket(&context.tickets[0]),commands:context.commands.clone(),
+        streams:context.streams.clone(),questions:vec![],next_before:None, problem:None, runner_offline:false,
+    })));
+    app.backend.emit_for_test(Event::SessionContext(root,None,Ok(desktop_reads::SessionContext {
+        commands:context.commands,streams:context.streams,questions:vec![],next_before:None,
     })));
     app.receive();
     assert_eq!(app.tabs.len(),1);
@@ -425,7 +431,7 @@ fn pending_discussion_continuation_opens_existing_history_without_runner_progres
 }
 
 #[test]
-fn indexed_intent_opens_only_after_targeted_context_and_survives_small_state_updates() {
+fn indexed_intent_opens_before_targeted_context_and_survives_small_state_updates() {
     let mut app=crate::tests::fixture();
     let original=app.snapshot.as_ref().unwrap().as_ref().clone();
     let id=original.tickets[0].id;
@@ -438,9 +444,12 @@ fn indexed_intent_opens_only_after_targeted_context_and_survives_small_state_upd
     app.tabs.clear();app.active_tab=0;
     app.snapshot=Some(std::sync::Arc::new(list.clone()));
     app.view_intent(id);
-    assert_eq!(app.opening_indexed_intent,Some((id,None,false)));
-    assert!(app.tabs.is_empty(),"A list row must not be mistaken for loaded details");
+    assert!(app.intent_context_pending.contains(&id));
+    assert_eq!(app.tabs.len(),1,"Navigation must not wait for the context response");
+    assert!(!app.indexed_contexts.contains(&id),"A list row is not loaded context");
+    assert_eq!(app.active_tab,1);
     app.backend.emit_for_test(Event::IntentContext(id,Ok(desktop_reads::IntentContext {
+        integration_pending: false,
         review_outcomes: Default::default(),
         integration:None,
         intent:desktop_reads::IntentRow::from_ticket(&original.tickets[0]),commands:original.commands,
@@ -483,7 +492,8 @@ fn acceptance_intent_opens_from_overview_when_phase_context_fails() {
     for _ in 0..3 { draw(&mut app, vec![]); }
     let card = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-flow-task", id)))).unwrap();
     draw(&mut app, crate::tests::click_events(card.center()));
-    assert_eq!(app.opening_indexed_intent, Some((id, None, false)));
+    assert_eq!(app.active_tab,1,"The click frame already selects the destination");
+    assert!(app.intent_context_pending.contains(&id));
     app.backend.emit_for_test(Event::IntentContext(id, Err("Request timed out".into())));
     app.receive();
 
@@ -491,7 +501,7 @@ fn acceptance_intent_opens_from_overview_when_phase_context_fails() {
     assert_eq!(app.tabs[0].intent, Some(id));
     assert_eq!(app.tabs[0].root, root);
     assert!(!app.tabs[0].awaiting_session);
-    assert!(app.opening_indexed_intent.is_none());
+    assert!(!app.intent_context_pending.contains(&id));
     assert!(!app.indexed_contexts.contains(&id), "A partial view must not prevent a retry");
     app.poll_tabs();
     assert_eq!(app.tabs[0].loading[&root].1, ArchiveRead::Latest);
@@ -508,8 +518,10 @@ fn failed_intent_context_does_not_open_a_different_explicit_execution() {
     app.backend.emit_for_test(Event::IntentContext(id, Err("Request timed out".into())));
     app.receive();
 
-    assert!(app.tabs.is_empty());
-    assert!(app.opening_indexed_intent.is_none());
+    assert_eq!(app.tabs.len(),1);
+    assert_eq!(app.tabs[0].intent,Some(id));
+    assert!(app.tabs[0].awaiting_session);
+    assert!(app.intent_context_errors.contains_key(&id));
 }
 
 #[test]
@@ -524,6 +536,7 @@ fn completed_reviewer_from_compact_poll_remains_selectable_in_opencode() {
     app.snapshot = Some(std::sync::Arc::new(compact.clone()));
     app.view_intent_run(intent.id, Some(implementation.id));
     app.backend.emit_for_test(Event::IntentContext(intent.id, Ok(desktop_reads::IntentContext {
+        integration_pending: false,
         review_outcomes: Default::default(),
         integration:None,
         intent: desktop_reads::IntentRow::from_ticket(intent), commands: compact.commands.clone(),

@@ -1,7 +1,7 @@
-# PostgreSQL schema 189 bridge
+# PostgreSQL schema 190 bridge
 
 `src/store/bootstrap.rs` validates an existing version before DDL, state
-recovery or vault creation. Only versions **166 through 189, inclusive**, are
+recovery or vault creation. Only versions **166 through 190, inclusive**, are
 accepted. A missing version marker is a fresh installation only when the target
 schema has no existing objects; otherwise initialization names an existing
 object and refuses to modify the schema.
@@ -37,6 +37,12 @@ and native session/shell navigation. The attachment and navigation DDL is
 idempotent, so either variant upgrades without losing existing rows. Fresh
 installations declare navigation directly in `current/`.
 
+Version 190 extends the existing Desktop observation worker with integration-
+scoped revision markers. Source triggers update only those markers and the
+existing project outbox. Timelines remain rebuildable in-memory observations,
+not duplicated database documents. Fresh installations and the 189 upgrade use
+the same `current/integration_reads.sql` declarations.
+
 Unsupported versions are rejected before this transaction performs any write.
 Failures roll back schema changes, relation changes and the version fence
 together.
@@ -44,8 +50,8 @@ together.
 ## Next cleanup release
 
 After the bridge has been deployed for approximately a week, a separate release
-can raise `MINIMUM_SCHEMA` to **189** and physically remove `bridge.rs`, its
-166–188 upgrade inputs and the frozen schema-166 generator baseline, updating
-historical contract evolution to the 189 baseline. Keep the current historical
+can raise `MINIMUM_SCHEMA` to **190** and physically remove `bridge.rs`, its
+166–189 upgrade inputs and the frozen schema-166 generator baseline, updating
+historical contract evolution to the 190 baseline. Keep the current historical
 readers and their data. This is a separate code-removal change, never a date
 switch in this release.

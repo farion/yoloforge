@@ -28,6 +28,9 @@ pub(crate) const WINDOW_TITLE: &str = "YoloForge";
 #[cfg(test)]
 #[path = "../tests/unit/app/indexed_context_tests.rs"]
 mod indexed_context_tests;
+#[cfg(test)]
+#[path = "../tests/unit/app/intent_loading_tests.rs"]
+mod intent_loading_tests;
 
 fn session_prompt_target(request: &PendingWrite) -> Option<(CommandId, bool)> {
     if request.method != "POST" { return None; }
@@ -118,6 +121,7 @@ pub struct SessionTab {
     pub(crate) intent_history: crate::intent_history_view::State,
     pub(crate) sidebar_visible: bool,
     pub awaiting_session: bool,
+    pub(crate) intent_context_placeholder: bool,
     pub(crate) implementation_after: Option<Revision>,
     pub(crate) discussion_after: Option<Revision>,
     pub(crate) phase_commands: BTreeMap<CommandId,RunnerCommand>,
@@ -199,14 +203,15 @@ pub struct App {
     pub(crate) direct_counts: Option<desktop_reads::ActivityCounts>,
     pub(crate) desktop_cached_pages: usize,
     pub(crate) desktop_pages: Vec<crate::scroll_window::PageView>,
-    indexed_contexts: BTreeSet<TicketId>,
+    pub(crate) indexed_contexts: BTreeSet<TicketId>,
     pub(crate) offline_restart_revisions: BTreeMap<TicketId, Revision>,
     pub(crate) intent_context_next: BTreeMap<TicketId,u64>,
     pub(crate) intent_context_pending: BTreeSet<TicketId>,
     pub(crate) intent_integrations: BTreeMap<TicketId, std::sync::Arc<desktop_reads::IntentIntegration>>,
+    pub(crate) intent_integration_pending: BTreeSet<TicketId>,
     pub(crate) intent_review_outcomes: BTreeMap<TicketId, BTreeMap<CommandId, desktop_reads::ReviewOutcome>>,
-    intent_phase_poll: Option<(TicketId,Revision,Instant)>,
-    opening_indexed_intent: Option<(TicketId, Option<CommandId>, bool)>,
+    intent_phase_poll: BTreeMap<TicketId,(Revision,Instant)>,
+    pub(crate) intent_context_errors: BTreeMap<TicketId,String>,
     pub(crate) session_context_next: BTreeMap<CommandId,u64>,
     pub(crate) session_context_loading: BTreeSet<CommandId>,
     pub(crate) session_context_errors: BTreeMap<CommandId, String>,

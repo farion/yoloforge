@@ -53,6 +53,7 @@ pub(super) const SQL: &str = concat!(
     include_str!("../../../postgres/current/background.sql"),
     include_str!("../../../postgres/current/capacity.sql"),
     include_str!("../../../postgres/current/notifications.sql"),
+    include_str!("../../../postgres/current/integration_reads.sql"),
     include_str!("../../../postgres/current/indexes.sql"),
 );
 

@@ -31,6 +31,12 @@ impl App {
                     self.intent_context_pending.remove(&id);
                     match result {
                         Ok(context) => {
+                            if context.integration_pending {self.intent_integration_pending.insert(id);}
+                            else if context.integration.is_some() {self.intent_integration_pending.remove(&id);}
+                            self.intent_context_errors.remove(&id);
+                            // Count the first context as a phase refresh too. Start
+                            // the interval at completion, not at request dispatch.
+                            self.intent_phase_poll.insert(id,(context.intent.revision,Instant::now()));
                             self.intent_review_outcomes.entry(id).or_default().extend(context.review_outcomes);
                             if let Some(integration) = context.integration {
                                 self.intent_integrations.insert(id,std::sync::Arc::new(integration));
@@ -38,7 +44,6 @@ impl App {
                             self.offline_restart_revisions.remove(&id);
                             if context.runner_offline { self.offline_restart_revisions.insert(id, context.intent.revision); }
                             let phases=context.commands.clone();
-                            self.session_context_loaded.extend(context.commands.iter().map(RunnerCommand::session_root));
                             if let Some(next)=context.next_before { self.intent_context_next.insert(id,next); }
                             else { self.intent_context_next.remove(&id); }
                             if let Some(snapshot)=&mut self.snapshot {
@@ -67,36 +72,43 @@ impl App {
                                 }
                             }
                             self.indexed_contexts.insert(id);
-                            if let Some((_,execution,details))=self.opening_indexed_intent.filter(|(ticket,_,_)| *ticket==id) {
-                                self.opening_indexed_intent=None;
+                            if let Some(tab)=self.tabs.iter().find(|tab|tab.intent==Some(id)
+                                && tab.intent_context_placeholder) {
+                                let execution=tab.selected_execution;
+                                let details=tab.phase_log==Some("intent");
+                                let active=self.active_tab.checked_sub(1).and_then(|i|self.tabs.get(i))
+                                    .map(|tab|(tab.project,tab.root,tab.intent));
                                 self.finish_open_intent(id,execution,details);
+                                if let Some(key)=active.filter(|(_,_,intent)|*intent!=Some(id)) {
+                                    if let Some(index)=self.tabs.iter().position(|tab|(tab.project,tab.root,tab.intent)==key) {
+                                        self.active_tab=index+1;
+                                    }
+                                } else if active.is_none() { self.active_tab=0; }
                             }
                             for tab in self.tabs.iter_mut().filter(|tab|tab.intent==Some(id)) {
                                 tab.remember_phases(phases.clone());
                             }
                         }
                         Err(error) => {
-                            if let Some((_, execution, details)) = self.opening_indexed_intent.filter(|(ticket, _, _)| *ticket == id) {
-                                self.opening_indexed_intent=None;
-                                // The selected Intent can use the compact view and read its
-                                // transcript independently of the additional phase history.
-                                let can_open = !self.confirmed_intent_deletions.contains(&id) && self.snapshot.as_ref().is_some_and(|snapshot| {
-                                    self.ticket_for_view(snapshot, id).is_some_and(|ticket|
-                                        execution.is_none() || Self::intent_tab_command(snapshot, ticket, execution).is_some())
-                                });
-                                if !can_open || !self.finish_open_intent(id, execution, details) {
-                                    self.notice_error(crate::tr!("Intent-Daten konnten nicht geladen werden. Kachel erneut öffnen, um es noch einmal zu versuchen."));
-                                }
-                            }
+                            self.intent_context_errors.insert(id,error.clone());
                              self.record_gui_log(Severity::Error, format!("Intent context {id}: {error}"));
                         }
                     }
                 }
 
     pub(super) fn receive_intent_phase_refresh(&mut self, id: TicketId, result: Result<Box<factory_protocol::desktop_reads::IntentContext>,String>) {
+                    self.intent_context_pending.remove(&id);
+                    // The initial read can also be started by restored tabs.
+                    if !self.indexed_contexts.contains(&id) {
+                        self.receive_intent_context(id,result.map(|context|*context));
+                        return;
+                    }
+                    if let Some((_,at))=self.intent_phase_poll.get_mut(&id) { *at=Instant::now(); }
                     if self.tabs.iter().any(|tab|tab.intent==Some(id)) {
                         match result {
                             Ok(context) => {
+                                if context.integration_pending {self.intent_integration_pending.insert(id);}
+                                else {self.intent_integration_pending.remove(&id);}
                                 self.intent_review_outcomes.entry(id).or_default().extend(context.review_outcomes);
                                 // Activity and execution detail refreshes read the
                                 // snapshot, not only the phase navigation cache.

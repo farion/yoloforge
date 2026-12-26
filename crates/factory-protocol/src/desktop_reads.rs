@@ -224,6 +224,9 @@ pub struct IntentContext {
     pub review_outcomes: std::collections::BTreeMap<factory_core::CommandId, ReviewOutcome>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integration: Option<IntentIntegration>,
+    /// The independent background worker has not published this revision yet.
+    #[serde(default)]
+    pub integration_pending: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<super::IntentProblem>,
     #[serde(default)]

@@ -63,6 +63,13 @@ impl Drop for Request {
 pub(crate) enum Phase { Sql, Prepare, Pool, Navigation, Decisions, Tokens, Serialization, Shared, Page, Context }
 pub(crate) struct Span(Phase, Instant);
 pub(crate) fn span(phase: Phase) -> Span {Span(phase,Instant::now())}
+/// Streaming queries execute while rows are pulled, not only in query_raw.
+/// Add only the wait itself; row mapping and response preparation stay outside.
+pub(crate) fn sql_stream_wait(elapsed: Duration) {
+    ACTIVE.with(|active|if let Some(m)=active.borrow_mut().as_mut() {
+        m.sql_us+=elapsed.as_micros();
+    });
+}
 impl Drop for Span {
     fn drop(&mut self) {
         ACTIVE.with(|active|if let Some(m)=active.borrow_mut().as_mut() {

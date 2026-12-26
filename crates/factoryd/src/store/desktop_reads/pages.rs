@@ -114,19 +114,24 @@ pub(super) fn overview_integration_activity(db: &Connection, tickets: &[String])
     Ok(result)
 }
 
-pub(super) fn intent_integration(db: &crate::database::Transaction<'_>, ticket: &IntentRow) -> Result<Option<IntentIntegration>> {
+pub(super) fn intent_integration_source(db: &crate::database::Transaction<'_>, ticket: &IntentRow) -> Result<Option<(u64,bool,u64)>> {
     let Some(execution) = ticket.execution_command else { return Ok(None); };
     // Same reviewed-source relation used by integration_transition. Never
     // select the head of the project's queue for an individual Intent.
-    let selected = db.query_row("SELECT i.sequence,p.paused
+    let selected = db.query_row("SELECT i.sequence,p.paused,r.revision
         FROM commands c LEFT JOIN command_agents a ON a.command_id=c.id
         LEFT JOIN command_agents parent ON parent.command_id=a.merge_parent
         JOIN project_integrations i ON i.command_id=COALESCE(a.merge_source,parent.merge_source,a.approved_publication_source,c.id)
+        JOIN integration_read_revisions r ON r.integration=i.sequence
         JOIN active_projects p ON p.id=i.project_id WHERE c.id=$1 AND i.project_id=$2",
         params![execution.to_string(),ticket.project_id.to_string()],
-        |r| Ok((r.get::<_,u64>(0)?,r.get::<_,bool>(1)?))).optional()?;
-    let Some((sequence,paused)) = selected else { return Ok(None); };
-    let progress = super::super::project_integrations::integration_progress(db,ticket.project_id,paused,None,Some(sequence))?
+        |r| Ok((r.get::<_,u64>(0)?,r.get::<_,bool>(1)?,r.get::<_,u64>(2)?))).optional()?;
+    Ok(selected)
+}
+
+pub(super) fn integration_detail(db:&crate::database::Transaction<'_>,project:ProjectId,sequence:u64,paused:bool)
+    ->Result<IntentIntegration> {
+    let progress = super::super::project_integrations::integration_progress(db,project,paused,None,Some(sequence))?
         .ok_or(StoreError::Internal)?;
     // Keep logical merge steps, not repository setup or ancestry probes that
     // returned false. A successful ancestry check also covers fast-forwards.
@@ -162,7 +167,7 @@ pub(super) fn intent_integration(db: &crate::database::Transaction<'_>, ticket: 
         FROM project_validation_runs v WHERE v.integration=$1
       ) SELECT at_ms::text AS at_ms_text,kind,detail,exit_code,spawn_failed,log,validation_log_run,git_log_sequence,stderr,cut FROM timeline
         ORDER BY at_ms DESC,rank DESC,serial DESC LIMIT 64")?
-        .query_map(params![sequence,ticket.project_id.to_string(),prefix], |r| {
+        .query_map(params![sequence,project.to_string(),prefix], |r| {
             use IntentIntegrationEvent::*;
             let kind:String = r.get(1)?;
             let detail:String = r.get(2)?;
@@ -192,8 +197,8 @@ pub(super) fn intent_integration(db: &crate::database::Transaction<'_>, ticket: 
              Ok(IntentIntegrationStep {at_ms,event,log,validation_log_run,git_log_sequence:r.get(7)?})
         })?.collect::<pg::Result<Vec<_>>>()?;
     steps.reverse();
-    let timeline=Some(super::super::project_merger::integration_view(db,ticket.project_id,sequence)?);
-    Ok(Some(IntentIntegration {progress,steps,timeline}))
+    let timeline=Some(super::super::project_merger::integration_view(db,project,sequence)?);
+    Ok(IntentIntegration {progress,steps,timeline})
 }
 
 pub(super) fn integration_log_preview(bytes: &[u8]) -> String {

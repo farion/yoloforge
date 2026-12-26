@@ -5,6 +5,11 @@ import org.json.JSONObject
 
 /** Intent-scoped historical runs follow the same ownership and revision rules as Desktop. */
 internal object IntentSessionContext {
+    fun integrationPending(snapshot: JSONObject?, ticket: JSONObject?): Boolean {
+        val context = snapshot?.optJSONObject("_intent_context") ?: return false
+        return IntentFlow.field(context.optJSONObject("intent"), "id") == IntentFlow.field(ticket, "id") &&
+            context.optBoolean("integration_pending")
+    }
     @JvmStatic
     @Throws(Exception::class)
     fun read(client: Api, intent: String): JSONObject? {
@@ -46,6 +51,7 @@ internal object IntentSessionContext {
             context.put(key, merge(cached.optJSONArray(key), latest.optJSONArray(key)))
         }
         context.put("integration", latest.optJSONObject("integration"))
+        context.put("integration_pending", latest.optBoolean("integration_pending"))
         mergeReviewOutcomes(context, latest, true)
         return context
     }

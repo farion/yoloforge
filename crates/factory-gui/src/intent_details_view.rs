@@ -3,7 +3,26 @@ use crate::{app::{App, AMBER, GREEN, MUTED, RED}, conversation, design, model::*
 use factory_core::*;
 use factory_protocol::Snapshot;
 
+pub(crate) fn context_read(ui:&mut egui::Ui,app:&mut App,id:TicketId) {
+    if app.intent_integration_pending.contains(&id) && app.intent_integrations.get(&id)
+        .is_none_or(|value|value.timeline.is_none()) {
+        crate::skeleton::tail(ui,crate::skeleton::Kind::History);
+    }
+    if let Some(error)=app.intent_context_errors.get(&id).cloned() {
+        conversation::factory_error(ui,&error);
+        if design::button(ui,egui::Button::new(crate::tr!("Erneut versuchen")),design::offline(app.online)).clicked()
+            && app.intent_context_pending.insert(id) {
+            app.intent_context_errors.remove(&id);
+            app.backend.intent_context(id,None);
+        }
+    } else if app.online && !app.indexed_contexts.contains(&id)
+        && app.intent_context_pending.contains(&id) {
+        crate::skeleton::tail(ui,crate::skeleton::Kind::History);
+    }
+}
+
 pub(crate) fn problems(ui:&mut egui::Ui,app:&mut App,snapshot:&Snapshot,ticket:&Ticket) {
+    context_read(ui,app,ticket.id);
     let problems=active_intent_problems(snapshot,ticket.project_id)
         .filter(|(_,owner)|owner.id==ticket.id).collect::<Vec<_>>();
     if ticket.status.allows_runner_reassignment(ticket.execution_command.is_some(),ticket.requested_session.is_some())

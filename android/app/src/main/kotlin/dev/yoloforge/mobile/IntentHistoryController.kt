@@ -23,6 +23,10 @@ internal class IntentHistoryState {
     var page: ConversationHistory.Page? = null
     var restoring = false
     val loadedSources = mutableSetOf<String>()
+    var detailsLoaded = false
+    var inputsLoaded = false
+    var eventsLoaded = false
+    var contextLoaded = false
 }
 
 internal fun ActivityConversation.updateUnifiedHistory(flow: IntentFlow, current: JSONObject?, intent: JSONObject?) {
@@ -121,7 +125,10 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
         forceNext = false
         snapshotNext = false
         val id = intent.optString("id")
-        val oldCommands = state.commands.toMap()
+        val knownCommands = intentFlow().runs(intent).associateBy { it.optString("id") }
+        val oldCommands = IntentHistoryProjection.mergeCommands(knownCommands, state.commands.values.toList())
+        val firstArchive = state.page == null && !state.older && state.jump == null
+        val firstContext = !state.contextLoaded
         val oldDetails = state.details
         val older = state.older
         val jump = state.jump
@@ -131,6 +138,18 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
         reads.submit(Runnable {
             try {
                 val client = api()
+                // Native history does not depend on integration timelines,
+                // settings or full prompt payloads. Use already-known identities.
+                val seedSources = oldCommands.values.filter {
+                    it.optString("kind") == "run_agent" && it.optString("state") != "pending"
+                }.sortedWith(compareBy({ it.optLong("created_unix_ms") }, { it.optString("id") }))
+                    .map { it.optString("id") }
+                val seedPage = if (firstArchive && seedSources.isNotEmpty())
+                    state.reader.read(client, seedSources, force, intent.optString("execution_command")) else null
+                if (seedPage != null) {
+                    val loaded = state.reader.loadedSources()
+                    ui(Runnable { publishUnifiedArchive(oldCommands, seedPage, loaded) })
+                }
                 val suffix = if (sectionBefore > 0) "?before=$sectionBefore" else ""
                 val context = client.request("GET", "/v1/desktop/intents/$id/context$suffix", null)
                 val commands = IntentHistoryProjection.mergeCommands(oldCommands, IntentFlow.records(context.optJSONArray("commands"))).toMutableMap()
@@ -141,10 +160,13 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
                     val detail = client.request("GET", "/v1/commands/$jump/execution-context", null).optJSONObject("command")
                     if (detail != null) commands[jump] = detail
                 }
-                var page = if (jump != null && jump in sources) state.reader.openAt(client, sources, jump)
+                var page = if (seedPage != null && seedSources == sources) seedPage
+                    else if (jump != null && jump in sources) state.reader.openAt(client, sources, jump)
                     else state.reader.read(client, sources, force, context.getJSONObject("intent").optString("execution_command"))
                 if (older && page.hasOlder()) page = state.reader.older(client)
                 val loadedSources = state.reader.loadedSources()
+                val archivePage = page
+                if (archivePage !== seedPage) ui(Runnable { publishUnifiedArchive(commands, archivePage, loadedSources) })
                 val details = oldDetails.refresh(context.getJSONObject("intent").optLong("revision"), force,
                     { client.request("GET", "/v1/tasks/$id", null) },
                     { client.optionalObject("/v1/tasks/$id/settings") },
@@ -160,9 +182,13 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
                     val anchor = if (scroll.following() || jump != null) null else TranscriptAnchors.capture(messages, scroll)
                     state.commands.clear(); state.commands.putAll(commands)
                     state.details = details
+                    state.detailsLoaded = true
+                    state.inputsLoaded = true
+                    state.eventsLoaded = true
                     state.page = page
                     state.loadedSources.addAll(loadedSources)
-                    if (older || oldCommands.isEmpty()) state.nextSection = context.optLong("next_before")
+                    if (older || firstContext) state.nextSection = context.optLong("next_before")
+                    state.contextLoaded = true
                     state.inputPages.observe(inputBefore, inputs.optLong("next_before"),
                         IntentFlow.records(inputs.optJSONArray("entries")).map { it.optLong("sequence") })
                     state.eventPages.observe(eventBefore, events.optLong("next_before"),
@@ -186,17 +212,42 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
                     renderUnifiedHistory(anchor)
                     updateUnifiedHistory(intentFlow(), run, shownTicket)
                     historyReady = true
+                    viewport.showLoading(false)
                     hasOlder = page.hasOlder() || state.nextSection > 0 || state.nextInput > 0 || state.nextEvent > 0
                     finish()
                 })
             } catch (failure: Exception) {
                 ui(Runnable {
+                    if (liveConversation !== this@requestUnifiedHistory || !foreground) { inFlight = false; return@Runnable }
                     intentReadError = failure.message ?: "Intent-Verlauf konnte nicht geladen werden."
+                    viewport.showLoading(false)
                     toast(intentReadError)
+                    intentIntegrationLabel(messages, intentReadError, FactoryStyle.RED)
+                    val retry = ConversationActionView(this)
+                    retry.show("Erneut versuchen", if (online) null else "Keine Verbindung zur Factory.",
+                        Runnable { requestUnifiedHistory(true) })
+                    messages.addView(retry)
                     finish()
                 })
             }
         })
+    }
+}
+
+private fun ActivityConversation.publishUnifiedArchive(
+    commands: Map<String, JSONObject>, page: ConversationHistory.Page, loaded: Set<String>
+) {
+    val state = unifiedHistory ?: return
+    with(owner) {
+        if (liveConversation !== this@publishUnifiedArchive || !foreground) return
+        val anchor = if (scroll.following()) null else TranscriptAnchors.capture(messages, scroll)
+        state.commands.putAll(commands)
+        state.page = page
+        state.loadedSources.addAll(loaded)
+        historyReady = true
+        viewport.showLoading(false)
+        renderUnifiedHistory(anchor)
+        updateUnifiedHistory(intentFlow(), run, ticket)
     }
 }
 
@@ -207,6 +258,10 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
     with(owner) {
         state.restoring = true
         messages.removeAllViews()
+        for (loaded in listOf(state.detailsLoaded, state.inputsLoaded, state.eventsLoaded)) {
+            if (!loaded) messages.addView(ContentSkeleton(this, ContentSkeleton.Kind.HISTORY),
+                LinearLayout.LayoutParams(-1, dp(112)))
+        }
         ticket?.let { renderIntentSupport(messages, it) }
         for (error in state.details.errors.values) intentIntegrationLabel(messages, error, FactoryStyle.RED)
         if (state.details.errors.isNotEmpty()) {

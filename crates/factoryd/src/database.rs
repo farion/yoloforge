@@ -259,15 +259,16 @@ impl Statement<'_, '_> {
         use futures_util::TryStreamExt;
         if self.standalone_write {
             return Ok(RowStream { rows: Box::pin(futures_util::stream::iter(
-                self.rows(params)?.into_iter().map(Ok))), finished: false });
+                self.rows(params)?.into_iter().map(Ok))), finished: false, timed: false });
         }
+        let _timing = crate::read_diagnostics::span(crate::read_diagnostics::Phase::Sql);
         #[cfg(test)]
         self.connection.statement_counts.0.fetch_add(1, Ordering::Relaxed);
         let values = params.values();
         let refs: Vec<&(dyn ToSql + Sync)> = values.iter().map(|value| value as _).collect();
         let stream = self.connection.with_client(|client|
             Ok(wait(client.query_raw(&self.handle, refs))?))?;
-        Ok(RowStream { rows: Box::pin(stream.map_ok(Row).map_err(Error::from)), finished: false })
+        Ok(RowStream { rows: Box::pin(stream.map_ok(Row).map_err(Error::from)), finished: false, timed: true })
     }
     pub fn query(&mut self, params: impl Params) -> Result<Rows> { Ok(Rows::new(self.rows(params)?)) }
 }

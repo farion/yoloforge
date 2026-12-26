@@ -326,7 +326,7 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("glyph == egui_phosphor::regular::GEAR_SIX", desktop_icons)
 
     def test_intent_integrator_reuses_scoped_project_model_and_task_renderer(self):
-        body = function("crates/factoryd/src/store/desktop_reads.rs", "intent_integration")
+        body = function("crates/factoryd/src/store/desktop_reads.rs", "integration_detail")
         self.assertIn("project_merger::integration_view(", body)
         context = function("crates/factoryd/src/store/desktop_reads.rs", "intent_context")
         self.assertIn("timeline.tasks.iter().flat_map(|task|&task.commands)", context)
@@ -620,9 +620,9 @@ class ReadBoundaries(unittest.TestCase):
     def test_current_schema_has_current_background_projections_without_old_upgrade_steps(self):
         store = source("crates/factoryd/src/store.rs")
         version = int(re.search(r"pub const SCHEMA_VERSION: u32 = (\d+);", store)[1])
-        self.assertEqual(version, 189)
+        self.assertEqual(version, 190)
         fresh = source("crates/factoryd/src/store/bootstrap/current.rs")
-        for declaration in ("statistics", "token_projection", "background", "capacity"):
+        for declaration in ("statistics", "token_projection", "background", "capacity", "integration_reads"):
             self.assertIn(f"/current/{declaration}.sql", fresh)
         self.assertNotIn("bridge::upgrade", fresh)
         self.assertNotIn("if version == 151", store)
@@ -632,12 +632,12 @@ class ReadBoundaries(unittest.TestCase):
     def test_schema_189_converges_both_188_variants_and_installs_navigation_fresh(self):
         bridge = source("crates/factoryd/src/store/bootstrap/bridge.rs")
         reconciliation = bridge.split("if version == 188 {", 1)[1].split(
-            "version = CURRENT_SCHEMA", 1)[0]
+            "version = 189", 1)[0]
         self.assertIn("/postgres/188_history_attachments.sql", reconciliation)
         self.assertIn("/postgres/189_session_navigation.sql", reconciliation)
         migration = source("crates/factoryd/postgres/189_session_navigation.sql")
         core = source("crates/factoryd/postgres/current/core.sql")
-        self.assertIn("INSERT INTO factory_schema VALUES(189)", core)
+        self.assertIn("INSERT INTO factory_schema VALUES(190)", core)
         for column in ("native_status", "started_ms", "ended_ms", "observed_ms"):
             self.assertIn(f"ADD COLUMN IF NOT EXISTS {column}", migration)
             self.assertIn(column, core.split("CREATE TABLE archive_subagents(", 1)[1]
@@ -648,6 +648,21 @@ class ReadBoundaries(unittest.TestCase):
                          fresh.split("CREATE TABLE native_shells", 1)[1])
         self.assertIn("/current/session_navigation.sql",
                       source("crates/factoryd/src/store/bootstrap/current.rs"))
+
+    def test_integration_timelines_are_observed_in_existing_background_not_view_requests(self):
+        context = function("crates/factoryd/src/store/desktop_reads.rs", "intent_context")
+        self.assertIn("observed_intent_integration(", context)
+        self.assertNotIn("integration_detail(", context)
+        observe = function("crates/factoryd/src/store/integration_observations.rs", "observed_intent_integration")
+        self.assertNotIn("integration_projection(", observe)
+        self.assertNotIn("factory_background_enqueue", observe)
+        refresh = function("crates/factoryd/src/store/desktop_observations.rs", "refresh_desktop_observations")
+        self.assertIn("refresh_integration_observations(", refresh)
+        feed = source("crates/factoryd/postgres/current/integration_reads.sql")
+        self.assertIn("integration bigint PRIMARY KEY REFERENCES project_integrations(sequence)", feed)
+        bridge = source("crates/factoryd/src/store/bootstrap/bridge.rs")
+        self.assertIn("if version == 189", bridge)
+        self.assertIn("/current/integration_reads.sql", bridge)
 
     def bridge_step(self, version):
         bridge = source("crates/factoryd/src/store/bootstrap/bridge.rs")
