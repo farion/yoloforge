@@ -1,6 +1,10 @@
 //! A native CLI-style transcript, not an archive-card inspector or terminal emulator.
 mod markdown_table;
 mod markdown_prepare;
+mod subagent_results;
+#[cfg(test)]
+#[path = "../tests/unit/conversation/subagent_results.rs"]
+mod subagent_results_tests;
 mod native_blocks;
 mod navigation;
 pub(crate) use navigation::{NavigationControls,NavigationAction,navigation_key,navigation_controls,native_status};

@@ -1,0 +1,85 @@
+use super::*;
+use serde_json::json;
+
+#[test]
+fn subagent_results_preserve_markdown_metadata_and_native_message() {
+    let text = "<background-result state='completed' kind=\"subagent\" sessionID=\"ses_one\" description=\"Check > build\" extra=\"native\">\n**Seven tests passed**\n\n- `cargo check`\n</background-result>";
+    for role in ["synthetic", "user"] {
+        for field in ["text", "parts", "content"] {
+            let mut value = json!({"type":role});
+            value[field] = if field == "text" { json!(text) } else { json!([{"type":"text","text":text}]) };
+            let original = value.clone();
+            let (attributes, body) = subagent_results::result(&value).unwrap();
+            assert!(attributes.contains(&("description", "Check > build")));
+            assert!(attributes.contains(&("extra", "native")));
+            assert_eq!(body, "**Seven tests passed**\n\n- `cargo check`");
+            let mut app = crate::tests::fixture();
+            let ctx = egui::Context::default();
+            let frame = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    transcript_style(ui);
+                    assert!(subagent_results::render(ui, &mut app, &value));
+                });
+            });
+            fn collect(shape: &egui::Shape, texts: &mut Vec<String>) {
+                match shape {
+                    egui::Shape::Text(text) => texts.push(text.galley.text().to_owned()),
+                    egui::Shape::Vec(shapes) => for shape in shapes { collect(shape, texts); },
+                    _ => {}
+                }
+            }
+            let mut texts = Vec::new();
+            for shape in &frame.shapes { collect(&shape.shape, &mut texts); }
+            assert!(texts.iter().any(|text| text.contains("Seven tests passed")));
+            assert!(!texts.iter().any(|text| text.contains("<background-result") || text.contains("**Seven")));
+            assert_eq!(value, original);
+        }
+    }
+}
+
+#[test]
+fn malformed_and_unrelated_background_results_keep_literal_fallback() {
+    for text in [
+        "<background-result kind='subagent'>partial",
+        "<background-result kind='shell'>output</background-result>",
+        "<background-result kind='subagent' broken>output</background-result>",
+    ] {
+        assert!(subagent_results::result(&json!({"type":"synthetic","text":text})).is_none());
+    }
+    assert!(subagent_results::result(&json!({"type":"assistant","text":
+        "<background-result kind='subagent'>example</background-result>"})).is_none());
+}
+
+#[test]
+fn subagent_spawn_is_visible_between_collapsed_tool_groups() {
+    let app = crate::tests::fixture();
+    let command = app.snapshot.as_ref().unwrap().commands[0].id;
+    let entry = Arc::new(ArchivedMessage { sequence:1, sample_revision:1, captured_unix_ms:1,
+        message:json!({"type":"assistant","parts":[
+            {"type":"tool","name":"read","state":{"status":"completed"}},
+            {"type":"tool","name":"subagent","state":{"status":"completed","input":{"description":"Check build"}}},
+            {"type":"tool","name":"shell","state":{"status":"running"}}
+        ]}) });
+    let rows = vec![TranscriptRow::Message(command, entry)];
+    let display = display_rows(&rows, false);
+    assert!(matches!(&display[0], DisplayRow::Activity(items) if items.len() == 1));
+    assert!(matches!(&display[1], DisplayRow::MessageSlice(_, _, range, _) if *range == (1..2)));
+    assert!(matches!(&display[2], DisplayRow::Activity(items) if items.len() == 1));
+}
+
+#[test]
+fn subagent_delivery_is_not_a_new_user_turn() {
+    let app = crate::tests::fixture();
+    let command = app.snapshot.as_ref().unwrap().commands[0].id;
+    for role in ["synthetic", "user"] {
+        let rows = [
+            json!({"type":"assistant","parts":[{"type":"tool","name":"read","state":{"status":"running"}}]}),
+            json!({"type":role,"text":"<background-result kind='subagent' state='completed'>Done</background-result>"}),
+        ].into_iter().enumerate().map(|(index, message)| TranscriptRow::Message(command,
+            Arc::new(ArchivedMessage { sequence:index as u64, sample_revision:1, captured_unix_ms:1, message })))
+            .collect::<Vec<_>>();
+        let display = display_rows(&rows, false);
+        assert!(matches!(&display[0], DisplayRow::Activity(items) if items[0].running()));
+        assert!(ordering::completed_activity_turns(&rows).iter().all(|completed| !completed));
+    }
+}

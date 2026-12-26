@@ -1,4 +1,5 @@
 <resources>
+    <string name="open_code_subagent_result">Subagent · Rückmeldung</string>
     <string name="preview_save">Speichern …</string>
     <string name="preview_share">Teilen …</string>
     <string name="intent_jump_section">Zu Abschnitt springen</string>
