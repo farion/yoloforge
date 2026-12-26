@@ -238,6 +238,7 @@ internal fun ActivityConversation.updateQuestionTool(
             sources.add(IntentFlow.field(run, "id"))
             toolQuestions = resolvedQuestions(flow).stream()
                 .filter { q -> sources.contains(q!!.optString("command_id")) }
+                .filter { q -> navigation.mainSession.isBlank() || navigation.acceptsQuestion(q) }
                 .map<OpenCodeQuestion> { row ->
                     OpenCodeQuestion.Companion.from(
                         row
@@ -388,7 +389,7 @@ internal fun ActivityConversation.updateReplyTabs() {
 internal fun ActivityConversation.renderReplyControls() {
     with(this@renderReplyControls.owner) {
         with(this@renderReplyControls) {
-            val directQueue = intentFlow().directPromptQueue(direct)
+            val directQueue = navigation.selected == null && intentFlow().directPromptQueue(direct)
             conversationModel.presentReply(
                 reply,
                 replyLocked(),
@@ -407,7 +408,7 @@ internal fun ActivityConversation.questionBlocked(): String? {
             if (!online) return "Keine Verbindung zur Factory."
             val delivery = sessionWriteBlocker()
             if (delivery != null) return delivery
-            if (ticket != null && !IntentFlow.permits(
+            if (navigation.selected == null && ticket != null && !IntentFlow.permits(
                     ticket,
                     "answer"
                 )

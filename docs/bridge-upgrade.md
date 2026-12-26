@@ -15,7 +15,7 @@ keine historischen Importformate.
 
 | Bestand | Brückenformat |
 | --- | --- |
-| Factory/PostgreSQL | Schema 188; Übernahme ab Schema 166 |
+| Factory/PostgreSQL | Schema 189; Übernahme ab Schema 166 |
 | Runner-Journal | Schema 38; Übernahme ab Schema 36 |
 | Desktop-Einstellungen | `yoloforge-desktop`, Dokumentversion 1 |
 | Desktop-Verbindungswahl | `yoloforge-connection`, Dokumentversion 1; alleinige Quelle `last-factory.json` |
@@ -78,5 +78,5 @@ Lokale Importmodule sind ausdrücklich `persistence/bridge.rs`,
 `BridgeVaultMigration.kt` und `BridgeDevicePreferences.kt`; im Runner entfallen
 die Übernahmezweige für 36/37. Die gespeicherten inerten Zustellhistorien bleiben
 auch nach Entfernung dieser Importer erhalten. PostgreSQL-Übernahmen unter
-Schema 188 werden in derselben zweiten Stufe entfernt. Die Versionsprüfungen
+Schema 189 werden in derselben zweiten Stufe entfernt. Die Versionsprüfungen
 und die aktuellen Schema-Neuanlagen bleiben bestehen.

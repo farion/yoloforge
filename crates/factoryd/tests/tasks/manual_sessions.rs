@@ -266,7 +266,7 @@ pub(super) fn check_stop_with_open_question(keep_intent: bool) {
     s.acknowledge(runner, run.id, AckCommand {
         request_id: RequestId::new(), ownership_epoch: run.ownership_epoch,
     }).unwrap();
-    let snapshot = || QuestionSnapshot { ownership_epoch: run.ownership_epoch, questions: vec![ExternalQuestion {
+    let snapshot = || QuestionSnapshot { family:false,ownership_epoch: run.ownership_epoch, questions: vec![ExternalQuestion {
         external_id: "request_form".into(), kind: QuestionKind::Form,
         payload: serde_json::json!({"id":"request_form","sessionID":run.session_id(),"title":"Continue?",
             "fields":[{"key":"answer","type":"string","required":true}]}),

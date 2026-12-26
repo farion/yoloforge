@@ -81,6 +81,15 @@ internal class ActivityConversation(
         with(owner) { with(this@ActivityConversation) { column() } }
 
     internal var subagentCommand: String? = with(owner) { with(this@ActivityConversation) { "" } }
+    internal var navigation = SessionFamilyNavigation()
+    internal val childPages = HashMap<String, JSONObject>()
+    internal var navigationMainRoute: String? = null
+    internal var childRead = false
+    internal var childError: String? = null
+    internal var familyPageRead = false
+    internal var shellDialog: NativeShellDialog? = null
+    internal var shellRead = false
+    internal var shellRefreshPending = false
 
     internal val viewport =
         with(owner) { with(this@ActivityConversation) { pageBody as ConversationViewport } }

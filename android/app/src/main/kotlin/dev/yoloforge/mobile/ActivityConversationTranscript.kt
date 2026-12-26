@@ -27,6 +27,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal fun ActivityConversation.renderMessages() {
+    if (renderSubsession()) return
     if (unifiedHistory != null) {
         renderUnifiedHistory(if (scroll.following()) null else TranscriptAnchors.capture(messages, scroll))
         return

@@ -1,0 +1,41 @@
+    Blocking waiting for file lock on build directory
+   Compiling factoryd v0.2.159 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/19e39bf234944e0c9e17048e9d141771/crates/factoryd)
+warning: unused import: `questions::question_state_str`
+   --> crates/factoryd/src/store/structured_storage.rs:750:16
+    |
+750 | pub(super) use questions::question_state_str;
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `directs::query_directs`
+   --> crates/factoryd/src/store/workflow_storage.rs:817:16
+    |
+817 | pub(super) use directs::query_directs;
+    |                ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `completion::record_queue_retry`
+   --> crates/factoryd/src/store/directs.rs:674:16
+    |
+674 | pub(super) use completion::record_queue_retry;
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `completion::queue_changed`
+   --> crates/factoryd/src/store/directs.rs:676:16
+    |
+676 | pub(super) use completion::queue_changed;
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `factoryd` (lib test) generated 4 warnings (run `cargo fix --lib -p factoryd --tests` to apply 4 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 40.19s
+     Running unittests src/lib.rs (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.build-cache/1832c095-eb6c-4699-a3a3-88de0741f48a/19403bcb-cb4d-4856-9fd1-5070362d6b8e/cargo/040b42cea5c2d2f4c0606f2e9fa5c850f85c7abf6b1c739add183e9dfd82b086/debug/deps/factoryd-a3cc26ff03432aac)
+
+running 5 tests
+test store::directs::stateless_navigation_decisions_do_not_reconstruct_or_query_each_chat ... ok
+test store::session_navigation::tests::stateless_navigation_output_pages_are_idempotent_contiguous_and_preserve_the_native_cursor ... ok
+test store::session_navigation::tests::stateless_navigation_output_retries_are_fenced_inside_the_sql_write_and_nul_is_lossless ... ok
+test store::desktop_reads::stateless_navigation_and_page_reuse_the_same_intent_counts ... ok
+test store::session_navigation::tests::stateless_navigation_rejects_invented_end_times_and_foreign_statuses ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 700 filtered out; finished in 0.00s
+

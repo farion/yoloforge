@@ -82,7 +82,9 @@ impl Activity<'_> {
 
     pub(super) fn running(&self) -> bool {
         if self.background_result.is_some() { return false; }
-        self.background_running || (!self.turn_complete
+        let shell = matches!(tool_name(self.value), "shell" | "bash")
+            || self.value["type"].as_str().or(self.value["role"].as_str()) == Some("shell");
+        self.background_running || ((!self.turn_complete || shell)
             && (self.part.is_some() || self.value["type"].as_str().or(self.value["role"].as_str()) == Some("shell"))
             && tool_running(self.value))
     }
@@ -350,8 +352,9 @@ pub(super) fn background_shell_attribute<'a>(value: &'a Value, name: &str) -> Op
     attribute[1..].split_once(quote).map(|(value, _)| value)
 }
 
-/// Use execution records as the authority when native history has no idle or
-/// final-response marker. This changes presentation only, never native data.
+/// Settle turn-bound activity when native history has no final marker.
+/// A Factory execution result says nothing about a shell process's lifetime.
+/// This changes presentation only, never native data.
 pub fn display_rows_with_execution<'a>(
     rows: &'a [TranscriptRow], versions: bool, snapshot: Option<&factory_protocol::Snapshot>,
 ) -> Vec<DisplayRow<'a>> {
@@ -368,7 +371,6 @@ pub(crate) fn display_rows_with_execution_boundaries<'a>(
         if let DisplayRow::Activity(items) = row {
             for item in items {
                 item.turn_complete |= finished.contains(&item.command);
-                if finished.contains(&item.command) { item.background_running = false; }
             }
         }
     }

@@ -42,6 +42,7 @@ async fn run(client:&FactoryClient,journal:&Journal,args:&Args,
     let mut factory=client.command_changes(args.id,registration);
     let mut source_retry=None;
     let mut source_version=journal.statistics_source_version()?;
+    let mut navigation=crate::navigation_import::State::default();
     // Resume interrupted/previously parked final pages once per lane startup.
     // This is recovery of durable work, never an idle sampling pass.
     journal.wake_statistics_finalizations()?;
@@ -81,6 +82,9 @@ async fn run(client:&FactoryClient,journal:&Journal,args:&Args,
             if statistics.as_ref().err().is_some_and(|error|error.downcast_ref::<rusqlite::Error>().is_some()) {
                 return statistics;
             }
+            if let Err(error)=navigation.step(client,journal,args,registration,&native_sessions).await {
+                eprintln!("Native navigation import deferred: {error:#}");
+            }
             let archive=archive::backfill(client,journal,args,registration).await;
             let busy=matches!(&archive,Ok(crate::maintenance_queues::Step::Busy));
             let archive_progress=matches!(&archive,Ok(crate::maintenance_queues::Step::Completed));
@@ -99,7 +103,8 @@ async fn run(client:&FactoryClient,journal:&Journal,args:&Args,
             let archive_due=if archive_failed {Some(archive_due.unwrap_or_else(Instant::now).max(Instant::now()+RETRY))}
                 else if busy {archive_due.map(|due|due.max(Instant::now()+Duration::from_secs(3)))}
                 else {archive_due};
-            due=stats_due.into_iter().chain(archive_due).chain(source_retry).min();
+            due=stats_due.into_iter().chain(archive_due).chain(source_retry)
+                .chain(navigation.deadline().map(Instant::from_std)).min();
             tokio::task::yield_now().await;
             continue;
         }

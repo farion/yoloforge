@@ -7,6 +7,7 @@ mod native;
 
 pub(super) const SQL: &str = concat!(
     include_str!("../../../postgres/current/core.sql"),
+    include_str!("../../../postgres/current/session_navigation.sql"),
     include_str!("../../../postgres/current/runtime_records.sql"),
     include_str!("../../../postgres/current/commands.sql"),
     include_str!("../../../postgres/current/catalogs.sql"),

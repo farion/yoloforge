@@ -94,6 +94,7 @@ pub(super) fn run_discussion_handoff(from_chat: bool) {
     }).unwrap();
     assert_eq!(store.task_payload(ticket.id).unwrap().status,TicketState::DiscussionRunning);
     let questions = store.sync_questions(runner, first.id, QuestionSnapshot {
+        family:false,
         ownership_epoch: first.ownership_epoch,
         questions: vec![ExternalQuestion {
             kind: QuestionKind::Form, external_id: "request_format".into(),
@@ -127,6 +128,7 @@ pub(super) fn run_discussion_handoff(from_chat: bool) {
     }).unwrap();
     // The next tool question belongs to the same run, without another chat prompt.
     let questions = store.sync_questions(runner, first.id, QuestionSnapshot {
+        family:false,
         ownership_epoch: first.ownership_epoch,
         questions: vec![ExternalQuestion {
             kind: QuestionKind::Form, external_id: "request_encoding".into(),

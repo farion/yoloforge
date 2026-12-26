@@ -1,0 +1,23 @@
+    Checking factory-protocol v0.2.159 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/19e39bf234944e0c9e17048e9d141771/crates/factory-protocol)
+   Compiling factory-gui v0.2.159 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/19e39bf234944e0c9e17048e9d141771/crates/factory-gui)
+    Checking rfd v0.15.4
+    Checking factory-opencode v0.2.159 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/19e39bf234944e0c9e17048e9d141771/crates/factory-opencode)
+error: no rules expected `"Status: {}"`
+   --> crates/factory-gui/src/views/subagents.rs:210:37
+    |
+210 |                 ui.label(crate::tr!("Status: {}",shell.status));
+    |                                     ^^^^^^^^^^^^ no rules expected this token in macro call
+    |
+   ::: /home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.build-cache/1832c095-eb6c-4699-a3a3-88de0741f48a/19403bcb-cb4d-4856-9fd1-5070362d6b8e/cargo/040b42cea5c2d2f4c0606f2e9fa5c850f85c7abf6b1c739add183e9dfd82b086/debug/build/factory-gui-bdf4b7e98f22bd65/out/messages.rs:2:1
+    |
+  2 | macro_rules! tr {
+    | --------------- when calling this macro
+    |
+note: while trying to match `"\nWeitere Aufträge in der Session- und Runner-Ansicht."`
+   --> /home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.build-cache/1832c095-eb6c-4699-a3a3-88de0741f48a/19403bcb-cb4d-4856-9fd1-5070362d6b8e/cargo/040b42cea5c2d2f4c0606f2e9fa5c850f85c7abf6b1c739add183e9dfd82b086/debug/build/factory-gui-bdf4b7e98f22bd65/out/messages.rs:3:2
+    |
+  3 | ("\nWeitere Aufträge in der Session- und Runner-Ansicht.") => { if $crate::i18n::is_german() { "\nWeitere Aufträge in der Session- ...
+    |  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: could not compile `factory-gui` (bin "yoloforge-gui") due to 1 previous error
+warning: build failed, waiting for other jobs to finish...

@@ -69,6 +69,11 @@ internal fun ActivityConversation.update(
     currentTicket: JSONObject?,
     currentDirect: JSONObject?
 ) {
+    if (navigation.selected != null) {
+        run = latest; ticket = currentTicket; direct = currentDirect
+        updateSubsessionComposer()
+        return
+    }
     if (unifiedHistory != null) { updateUnifiedHistory(flow, latest, currentTicket); return }
     with(this@update.owner) {
         with(this@update) {
@@ -268,7 +273,7 @@ internal fun ActivityConversation.update(
                     }
                 }
             } else if (directId != null && direct != null) updateDirect(flow)
-            val full = resolvedQuestions(flow)
+            val full = resolvedQuestions(flow).filter { navigation.mainSession.isBlank() || navigation.acceptsQuestion(it) }
             val open: MutableList<JSONObject> = full.stream().filter { q ->
                 !finishedIntent(ticket) && (RunPhase.of(run) == RunPhase.ORCHESTRATOR && ticket != null
                         || IntentFlow.field(

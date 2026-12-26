@@ -1,0 +1,40 @@
+warning: unused import: `questions::question_state_str`
+   --> crates/factoryd/src/store/structured_storage.rs:750:16
+    |
+750 | pub(super) use questions::question_state_str;
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `directs::query_directs`
+   --> crates/factoryd/src/store/workflow_storage.rs:817:16
+    |
+817 | pub(super) use directs::query_directs;
+    |                ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `completion::record_queue_retry`
+   --> crates/factoryd/src/store/directs.rs:674:16
+    |
+674 | pub(super) use completion::record_queue_retry;
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `completion::queue_changed`
+   --> crates/factoryd/src/store/directs.rs:676:16
+    |
+676 | pub(super) use completion::queue_changed;
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `factoryd` (lib test) generated 4 warnings (run `cargo fix --lib -p factoryd --tests` to apply 4 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 0.12s
+     Running unittests src/lib.rs (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.build-cache/1832c095-eb6c-4699-a3a3-88de0741f48a/19403bcb-cb4d-4856-9fd1-5070362d6b8e/cargo/040b42cea5c2d2f4c0606f2e9fa5c850f85c7abf6b1c739add183e9dfd82b086/debug/deps/factoryd-a3cc26ff03432aac)
+
+running 6 tests
+test store::subagent_assets::scan::tests::stateless_deletion_verification_never_accepts_new_changed_or_missing_messages ... ok
+test store::subagent_assets::scan::tests::stateless_completed_subagent_can_resume_without_losing_its_archived_prefix ... ok
+test store::subagent_assets::scan::tests::stateless_empty_and_unchanged_completed_scans_are_idempotent ... ok
+test store::subagent_assets::scan::tests::stateless_normal_scans_preserve_native_fingerprints_and_legacy_content_checks ... ok
+test store::subagent_assets::scan::tests::stateless_partial_resumed_scan_survives_retry_and_requires_a_new_completion_receipt ... ok
+test store::subagent_assets::scan::tests::stateless_scan_receipt_invalidation_is_atomic_with_appended_messages ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 697 filtered out; finished in 0.00s
+

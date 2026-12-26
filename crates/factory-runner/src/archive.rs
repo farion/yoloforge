@@ -508,7 +508,8 @@ async fn archive_children(factory: &FactoryClient, client: &OpenCodeClient, reco
                 journal.statistics_enqueue_source(command,&id,Some(&parent))?;
             }
             let title = child["title"].as_str().unwrap_or(&id).chars().take(400).collect::<String>();
-            let child=Subagent {session_id:id.clone(), parent_session_id:parent, title, complete:false};
+            let child=Subagent {session_id:id.clone(), parent_session_id:parent, title, complete:false,
+                status:None,started_unix_ms:None,ended_unix_ms:None};
             let mut messages_cursor = None;
             let mut count=0;
             loop {

@@ -192,6 +192,12 @@ pub(crate) struct SubagentView {
     list: Option<factory_protocol::subagents::SubagentPage>,
     selected: Option<String>,
     page: Option<factory_protocol::subagents::SubagentWindow>,
+    pages: BTreeMap<String,factory_protocol::subagents::SubagentWindow>,
+    shell: Option<factory_protocol::subagents::NativeShell>,
+    shell_request: Option<(u64,String)>,
+    shell_dirty: bool,
+    shell_error: Option<String>,
+    shell_retry_after: Option<std::time::Instant>,
     request: Option<(u64, bool, String)>,
     retry: Option<(bool, String)>,
     read_failed: bool,
@@ -208,9 +214,11 @@ mod subagent_retry_tests;
 pub(crate) fn subagents_changed(app:&mut App,event:Option<&factory_protocol::FactoryEvent>) {
     let view=&mut app.subagents;
     if event.is_none_or(|event|matches!(event.kind.as_str(),"archive.subagents"|"archive.file") && view.owner.as_ref()
-        .is_some_and(|(_,command)|command.to_string()==event.aggregate_id)) {
+        .is_some_and(|(_,command)|command.to_string()==event.aggregate_id || app.snapshot.as_deref().is_some_and(|s|
+            s.commands.iter().any(|c|c.id.to_string()==event.aggregate_id && c.session_root()==*command)))) {
         if event.is_none_or(|event|event.kind=="archive.subagents") {view.list_dirty=true;}
         view.page_dirty=view.selected.is_some() && view.page.as_ref().is_none_or(|page|!page.history.more_newer);
+        view.shell_dirty=view.shell.is_some();
         view.refresh_after=None;
     }
 }

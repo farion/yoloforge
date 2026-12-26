@@ -1,7 +1,7 @@
 use super::*;
 
 fn visible_subagent_change(was_complete:bool,complete:bool,messages_changed:bool)->bool {
-    (was_complete || complete) && (!was_complete || messages_changed)
+    (!was_complete && complete) || messages_changed
 }
 
 #[cfg(test)]
@@ -36,7 +36,6 @@ impl Store {
         let (parent, complete): (String,bool) = tx.query_row("SELECT parent_session_id,complete FROM archive_subagents
             WHERE command_id=$1 AND session_id=$2", params![key,child.session_id], |r|Ok((r.get(0)?,r.get(1)?)))?;
         if parent != child.parent_session_id { return Err(StoreError::WorkConflict); }
-        if complete && body.messages.is_empty() { return Ok(true); }
         let mut changed=false;
         let mut seen = std::collections::HashSet::new();
         for mut message in body.messages.clone() {
@@ -75,20 +74,26 @@ impl Store {
     }
 
     pub fn subagents(&self, id: CommandId, after: Option<String>) -> Result<factory_protocol::subagents::SubagentPage> {
-        use factory_protocol::subagents::{Subagent, SubagentPage};
+        use factory_protocol::subagents::SubagentPage;
         if after.as_deref().is_some_and(|s|!valid_child_session_id(s)) { return Err(StoreError::Invalid("Invalid subagent cursor")); }
-        let db = self.0.read().map_err(|_|StoreError::Internal)?;
-        let key = id.to_string();
-        let count = db.query_row("SELECT count(*) FROM archive_subagents WHERE command_id=$1 AND complete", [&key], |r|r.get(0))?;
-        let mut stmt = db.prepare("SELECT session_id,parent_session_id,title FROM archive_subagents
-            WHERE command_id=$1 AND complete AND session_id>$2 ORDER BY session_id LIMIT 33")?;
-        let mut entries = stmt.query_map(params![key,after.as_deref().unwrap_or("")], |r|Ok(Subagent {
-            session_id:r.get(0)?,parent_session_id:r.get(1)?,title:r.get(2)?,complete:true,
-        }))?.collect::<pg::Result<Vec<_>>>()?;
+        let mut db = self.0.read().map_err(|_|StoreError::Internal)?;
+        let tx=db.read_transaction()?;
+        let (root,sources)=super::session_navigation::family_sources(&tx,id)?;
+        let latest=super::session_navigation::LATEST_SUBAGENTS;
+        let (count,working)=tx.query_row(&format!("{latest} SELECT count(*),
+            count(*) FILTER(WHERE native_status='working') FROM latest"),params![sources],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        let mut stmt = tx.prepare(&format!("{latest} SELECT session_id,parent_session_id,title,complete,
+            native_status,started_ms,ended_ms FROM latest WHERE session_id>$2 ORDER BY session_id LIMIT 33"))?;
+        let mut entries = stmt.query_map(params![sources,after.as_deref().unwrap_or("")],super::session_navigation::subagent_row)?
+            .collect::<pg::Result<Vec<_>>>()?;
         let more = entries.len()>32;
         entries.truncate(32);
         let next_after = if more { entries.last().map(|s|s.session_id.clone()) } else { None };
-        Ok(SubagentPage {count,entries,next_after})
+        let mut stmt=tx.prepare("SELECT id,session_id,command,status,''::bytea AS output,started_ms,ended_ms,directory,output_cursor,output_size,observed_ms,revision FROM native_shells
+            WHERE root_command_id=$1 AND status='running' ORDER BY started_ms,id")?;
+        let shells=stmt.query_map([root.to_string()],super::session_navigation::shell_row)?
+            .collect::<pg::Result<Vec<_>>>()?;
+        Ok(SubagentPage {main_session_id:agent_session_id(root),count,working,entries,next_after,shells})
     }
     pub fn report_archive(
         &self,

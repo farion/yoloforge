@@ -32,13 +32,14 @@ impl Store {
         if !exists {
             return Err(StoreError::NotFound);
         }
+        let family=if child.is_some() {Some(super::super::session_navigation::family_sources(&tx,id)?)}else{None};
         if let Some(child) = child {
-            let complete: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_subagents WHERE command_id=$1 AND session_id=$2 AND complete)",
-                params![id.to_string(),child], |r|r.get(0))?;
-            if !complete { return Err(StoreError::NotFound); }
+            let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_subagents WHERE command_id=ANY($1::text[]) AND session_id=$2)",
+                params![family.as_ref().unwrap().1,child], |r|r.get(0))?;
+            if !exists { return Err(StoreError::NotFound); }
         }
         let status = if child.is_none() { super::super::archive_state_storage::status(&tx, id)? } else { None };
-        let sources=if child.is_none() {engineer_archive_sources(&tx,id)?} else {vec![id.to_string()]};
+        let sources=if let Some((_,sources))=&family {sources.clone()} else {engineer_archive_sources(&tx,id)?};
         let latest_content=latest_archive_sequence(&tx,&sources,child)?;
         let (rows,latest_sequence)=super::super::conversation_order::headers(&tx,&sources,child,after,before,latest_content)?;
         let plan=factory_core::conversation_order::plan_page(rows.into_iter().map(

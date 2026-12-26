@@ -188,6 +188,7 @@ fn sync(
             runner,
             cmd,
             QuestionSnapshot {
+                family:false,
                 ownership_epoch: 1,
                 questions,
             },

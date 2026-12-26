@@ -18,7 +18,13 @@ pub(super) fn upgrade(tx: &Transaction<'_>, mut version: u32) -> anyhow::Result<
         version = 187;
     }
     if version == 187 {
+        version = 188;
+    }
+    if version == 188 {
+        // Version 188 shipped attachments and navigation on separate branches.
+        // Both migrations are idempotent, preserving either installed variant.
         tx.execute_batch(include_str!("../../../postgres/188_history_attachments.sql"))?;
+        tx.execute_batch(include_str!("../../../postgres/189_session_navigation.sql"))?;
         // Deliberate downgrade fence. No replay or reactivation of stored work.
         version = CURRENT_SCHEMA;
         tx.execute("UPDATE factory_schema SET version=$1", [version])?;

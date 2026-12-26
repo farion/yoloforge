@@ -122,6 +122,7 @@ impl App {
             crate::project_merger_view::intent_result(state, intent_integration.as_deref())
         });
         let mut footer = crate::dialogs::SessionPromptFooter::default();
+        footer.navigation_root=self.navigation_command(index);
         let discussion_decision=self.discussion_ticket(root).filter(|id| integrator.is_none() &&
             self.snapshot.as_ref().is_some_and(|s| s.tickets.iter().any(|t|
                 t.id == *id && crate::model::discussion_turn_needs_decision(t)

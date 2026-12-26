@@ -21,7 +21,7 @@ Scheduler-Fallback oder allgemeiner „als erledigt markieren“-Schalter.
    gespeichert. Fehlende oder widersprüchliche Belege zunächst untersuchen.
 5. Zuerst ohne `--apply` gegen die vorhandene Factory ausführen. Das Werkzeug
     verlangt `DATABASE_URL` und das bestehende aktuelle Schema (Brückenversion:
-    Schema 188). Es migriert keine alten Bestände und startet keine Datenbank,
+    Schema 189). Es migriert keine alten Bestände und startet keine Datenbank,
    keinen Server, keine Runner und keine Startup-Recovery.
 6. Nach erfolgreicher Prüfung dieselben Belege mit `--apply` übergeben.
 

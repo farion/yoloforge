@@ -2,6 +2,11 @@
 mod markdown_table;
 mod markdown_prepare;
 mod native_blocks;
+mod navigation;
+pub(crate) use navigation::{NavigationControls,NavigationAction,navigation_key,navigation_controls,native_status};
+#[cfg(test)]
+#[path = "../tests/unit/conversation/shell_lifetimes.rs"]
+mod shell_lifetimes;
 use crate::{
     app::{App, AMBER, BLUE, GREEN, MUTED, PETROL, PURPLE, RED},
     design,
@@ -97,12 +102,16 @@ fn paint_factory_background(ui: &egui::Ui, background: egui::layers::ShapeIdx, r
 pub(crate) const PENDING_PROMPT_MARKER: Color32 = Color32::from_gray(128);
 /// Factory activity is not a prompt: no provenance panel or timestamp heading.
 pub(crate) fn factory_action(ui:&mut egui::Ui,message:&str,log:Option<&str>) {
+    factory_action_colored(ui, message, log, PETROL);
+}
+
+pub(crate) fn factory_action_colored(ui:&mut egui::Ui,message:&str,log:Option<&str>,color:Color32) {
     ui.horizontal_top(|ui|{
-        ui.colored_label(MUTED,egui_phosphor::regular::FACTORY).on_hover_text("Factory");
+        ui.colored_label(color,egui_phosphor::regular::FACTORY).on_hover_text("Factory");
         ui.vertical(|ui|{
-            ui.add(egui::Label::new(RichText::new(message).monospace().color(MUTED)).wrap().selectable(true));
+            ui.add(egui::Label::new(RichText::new(message).monospace().color(color)).wrap().selectable(true));
             if let Some(log)=log {
-                ui.add(egui::Label::new(RichText::new(log).monospace().color(MUTED)).wrap().selectable(true));
+                ui.add(egui::Label::new(RichText::new(log).monospace().color(color)).wrap().selectable(true));
             }
         });
     });

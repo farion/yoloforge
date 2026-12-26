@@ -4,6 +4,12 @@ use super::*;
 use std::collections::{BTreeMap,BTreeSet};
 
 impl Journal {
+    pub(crate) fn navigation_commands(&self)->Result<Vec<CommandId>> {
+        Ok(self.db.prepare("SELECT s.command_id FROM statistics_sessions s JOIN commands c ON c.id=s.command_id
+            WHERE s.parent_session_id IS NULL AND c.inputs_purged=0 ORDER BY s.session_id")?
+            .query_map([],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter().map(|id|id.parse()).collect::<std::result::Result<Vec<_>,_>>()?)
+    }
     pub(crate) fn import_version(&self)->Result<u64> {
         Ok(self.db.query_row("PRAGMA data_version",[],|row|row.get(0))?)
     }

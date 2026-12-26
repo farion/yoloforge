@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn stateless_postgres_bridge_has_a_contiguous_plan_for_every_supported_entry() {
-    for entry in 166..=188 {
+    for entry in 166..=189 {
         let actual=pending_steps(entry).map(|(from,_)|from).collect::<Vec<_>>();
         let expected=(entry..186).collect::<Vec<_>>();
         assert_eq!(actual,expected,"entry {entry}");
@@ -10,6 +10,7 @@ fn stateless_postgres_bridge_has_a_contiguous_plan_for_every_supported_entry() {
     let source=include_str!("../../../src/store/bootstrap/bridge.rs");
     assert!(source.contains("if version == 186"));
     assert!(source.contains("if version == 187"));
+    assert!(source.contains("if version == 188"));
     assert!(source.contains("version = CURRENT_SCHEMA"));
     for (_,sql) in STEPS {
         for forbidden in ["INSERT INTO commands","INSERT INTO tickets","UPDATE commands","UPDATE tickets",

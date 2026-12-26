@@ -209,6 +209,29 @@ impl FactoryClient {
             .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
     }
 
+    pub async fn report_navigation(&self,command:&RunnerCommand,registration:RegistrationId,
+        body:&crate::subagents::NavigationReport)->Result<bool,ClientError> {
+        let (runner,id)=(command.runner_id,command.id);
+        for shell in std::iter::once(None).chain(body.shells.iter().map(Some)) {
+            if shell.is_none() && body.sessions.is_empty() && !body.shells.is_empty(){continue;}
+            let page=crate::subagents::NavigationReport {
+                ownership_epoch:body.ownership_epoch,observed_unix_ms:body.observed_unix_ms,
+                sessions:if shell.is_none(){body.sessions.clone()}else{vec![]},
+                shells:shell.cloned().into_iter().collect(),
+            };
+            if !Self::decode::<bool>(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/navigation",self.base))
+                .header(RUNNER_HEADER,registration.to_string()).json(&page).send().await).await? {
+                return Err(ClientError::InvalidResponse);
+            }
+        }
+        Ok(true)
+    }
+    pub async fn navigation_cache(&self,command:&RunnerCommand,registration:RegistrationId)->Result<crate::subagents::SubagentPage,ClientError> {
+        let (runner,id,epoch)=(command.runner_id,command.id,command.ownership_epoch);
+        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/commands/{id}/navigation?ownership_epoch={epoch}",self.base))
+            .header(RUNNER_HEADER,registration.to_string()).send().await).await
+    }
+
     pub async fn scan_subagent(&self, command: &RunnerCommand, registration: RegistrationId,
         body: &crate::subagents::SubagentScanPage) -> Result<Vec<crate::subagents::SubagentFileRef>, ClientError> {
         let (runner,id)=(command.runner_id,command.id);

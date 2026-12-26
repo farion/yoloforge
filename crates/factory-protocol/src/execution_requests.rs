@@ -420,6 +420,8 @@ pub struct ReportControl {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct QuestionSnapshot {
+    #[serde(default)]
+    pub family: bool,
     pub ownership_epoch: u64,
     pub questions: Vec<ExternalQuestion>,
 }

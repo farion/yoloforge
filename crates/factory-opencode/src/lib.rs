@@ -44,6 +44,8 @@ pub use interactive::{interactive_turn, InteractiveTurn};
 mod live_output;
 mod statistics;
 mod conversation_order;
+mod navigation;
+pub use navigation::NativeNavigation;
 pub use statistics::NativeStatisticsPage;
 pub use live_output::LiveOutput;
 

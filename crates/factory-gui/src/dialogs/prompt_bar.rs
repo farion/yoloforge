@@ -60,6 +60,7 @@ impl SessionPromptFooter {
                     self.pick_attachments = attachments.clicked();
                 }
             }
+            if let Some(root)=self.navigation_root {crate::conversation::navigation_controls(ui,root);}
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 if self.interrupt_hint {
                     ui.label(egui::RichText::new(crate::tr!("esc nochmal drücken für Abbruch"))
@@ -141,6 +142,10 @@ pub(crate) fn session_prompt_bar<T>(
 ) -> (T, egui::Response) {
     session_prompt_bar_with_action(ui, root, footer, crate::tr!("Senden"), blocked, editor)
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/dialogs/navigation_menus.rs"]
+mod navigation_menus;
 
 pub(super) fn session_prompt_bar_with_action<T>(
     ui: &mut egui::Ui, root: CommandId, footer: &mut SessionPromptFooter, label: &str,

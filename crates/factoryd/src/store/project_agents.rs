@@ -215,6 +215,7 @@ impl Store {
             for table in ["archive_messages", "archive_subagents", "archive_blob_chunks", "archive_blobs", "excerpts"] {
                 tx.execute(&format!("DELETE FROM {table} WHERE command_id IN ({ids})"), [root.to_string()])?;
             }
+            tx.execute(&format!("DELETE FROM native_shells WHERE root_command_id IN ({ids})"),[root.to_string()])?;
             // Keep final scan receipts and all workflow events for Intent history.
             tx.execute("UPDATE project_agent_session_deletions SET complete=true,error=NULL WHERE root_id=$1", [root.to_string()])?;
         }

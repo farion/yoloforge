@@ -1,7 +1,7 @@
--- Schema 188. Manually consolidated from the shipped relational definitions.
+-- Schema 189. Manually consolidated from the shipped relational definitions.
 -- Installation creates final relations directly; no document or upgrade phase.
 CREATE TABLE factory_schema(version bigint NOT NULL);
-INSERT INTO factory_schema VALUES(188);
+INSERT INTO factory_schema VALUES(189);
 CREATE TABLE input_blobs(
     digest text COLLATE "C" PRIMARY KEY CHECK(length(digest)=64),
     content bytea NOT NULL
@@ -143,6 +143,8 @@ CREATE TABLE archive_subagents(
     command_id text NOT NULL REFERENCES commands(id), session_id text NOT NULL,
     parent_session_id text NOT NULL, title text NOT NULL,
     complete boolean NOT NULL DEFAULT false, verified_scan boolean NOT NULL DEFAULT false,
+    native_status text, started_ms bigint, ended_ms bigint,
+    observed_ms bigint NOT NULL DEFAULT 0,
     PRIMARY KEY(command_id,session_id), CHECK(session_id<>parent_session_id)
 );
 CREATE TABLE archive_messages(

@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn stateless_subagent_completion_notifies_once_and_unchanged_replays_do_not() {
-    for _ in 0..100 {assert!(!visible_subagent_change(false,false,true));}
+    for _ in 0..100 {assert!(visible_subagent_change(false,false,true));}
     assert!(visible_subagent_change(false,true,false),"An empty completed child is visible too");
     for _ in 0..100 {assert!(!visible_subagent_change(true,true,false));}
     assert!(visible_subagent_change(true,true,true),"Revised completed history refreshes an open window");

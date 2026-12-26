@@ -175,8 +175,17 @@ fn list(tx: &Transaction<'_>, id: CommandId) -> Result<Vec<Question>> {
         [id.to_string()],
     )
 }
+fn snapshot_covers_session(family:bool,main:&str,session:&str)->bool {
+    family || main==session
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/store/question_family_scope.rs"]
+mod family_scope_tests;
 pub(super) fn close(tx: &Transaction<'_>, id: CommandId) -> Result<()> {
+    let (root,_)=super::session_navigation::family_sources(tx,id)?;
     for mut value in list(tx, id)? {
+        if value.session_id!=agent_session_id(root) {continue;}
         clear_answer_images(tx, value.id)?;
         if !matches!(
             value.state,
@@ -216,19 +225,26 @@ impl Store {
         if command.kind != CommandKind::RunAgent {
             return Err(StoreError::WorkConflict);
         }
-        if matches!(command.state, CommandState::Succeeded | CommandState::Failed) {
-            return Ok(terminal_handoff_replies(command.state, list(&tx, id)?).unwrap());
+        if matches!(command.state,CommandState::Succeeded|CommandState::Failed)
+            && !body.family {
+            return Ok(terminal_handoff_replies(command.state,list(&tx,id)?).unwrap());
         }
-        if command.state != CommandState::Accepted {
+        if command.state == CommandState::Pending {
             return Err(StoreError::WorkConflict);
         }
         if body.questions.len() > 64 || serde_json::to_vec(&body.questions)?.len() > 131072 {
             return Err(StoreError::Invalid("Question snapshot too large"));
         }
         let mut seen = std::collections::HashSet::new();
-        let mut existing = list(&tx, id)?;
+        let (_,sources)=super::session_navigation::family_sources(&tx,id)?;
+        let mut existing = super::structured_storage::query_questions(&tx,&format!(
+            "SELECT {} FROM questions q WHERE q.command_id=ANY($1::text[]) ORDER BY q.rowid NULLS FIRST",
+            super::structured_storage::QUESTION_HEADER_COLS),params![sources])?;
         let mut can_check = None;
         for external in &body.questions {
+            let session=external.payload["sessionID"].as_str().ok_or(StoreError::Invalid("Native question session missing"))?;
+            let allowed=session==command.session_id() || body.family && tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_subagents
+                WHERE command_id=ANY($1::text[]) AND session_id=$2)",params![sources,session],|r|r.get::<_,bool>(0))?;
             let kind = match external.kind {
                 QuestionKind::Form => "form",
                 QuestionKind::Permission => "permission",
@@ -240,7 +256,7 @@ impl Store {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'_')
                 || external.payload["id"] != external.external_id
-                || external.payload["sessionID"] != command.session_id()
+                || !allowed
                 || !seen.insert((kind, external.external_id.clone()))
             {
                 return Err(StoreError::Invalid(
@@ -288,7 +304,7 @@ impl Store {
                     } else { String::new() },
                     id: QuestionId::new(),
                     command_id: id,
-                    session_id: command.session_id(),
+                    session_id: external.payload["sessionID"].as_str().unwrap().to_owned(),
                     update_seq: Revision(1),
                     external: external.clone(),
                     state: QuestionState::Pending,
@@ -341,6 +357,7 @@ impl Store {
             }
         }
         for value in &mut existing {
+            if !snapshot_covers_session(body.family,&command.session_id(),&value.session_id){continue;}
             if !body.questions.iter().any(|q| {
                 q.kind == value.external.kind && q.external_id == value.external.external_id
             }) && matches!(

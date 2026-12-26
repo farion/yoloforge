@@ -28,13 +28,15 @@ pub(crate) async fn retain_waiting_questions(
     record: &Record, api: &OpenCodeClient, observed: &mut Vec<ExternalQuestion>,
 ) -> Result<()> {
     for question in record.question_snapshot.iter().flatten() {
+        if question.payload["sessionID"]!=record.command.session_id() {continue;}
         if observed.iter().any(|q| q.kind == question.kind && q.external_id == question.external_id)
             || record.replies.values().any(|r| r.question.external == *question
                 && r.state == Some(QuestionState::Answered))
         { continue; }
         // A form can also have been answered or cancelled directly in OpenCode.
         // Only matching terminal detail settles it; missing forms survive restarts.
-        let detail = api.question_detail(&record.command.session_id(), question.kind, &question.external_id).await?;
+        let session=question.payload["sessionID"].as_str().unwrap_or_default();
+        let detail = api.question_detail(session, question.kind, &question.external_id).await?;
         if question.kind == QuestionKind::Form && detail.as_ref().is_some_and(|detail| {
             let mut original = detail.clone();
             if let Some(object) = original.as_object_mut() { object.remove("state"); }
@@ -47,7 +49,7 @@ pub(crate) async fn retain_waiting_questions(
         // manufactures an answered receipt.
         if detail.is_none() && question.kind == QuestionKind::Form {
             if let Some(message_id) = question.payload.pointer("/metadata/tool/messageID").and_then(serde_json::Value::as_str) {
-                if let Some(message) = api.message(&record.command.session_id(), message_id).await? {
+                if let Some(message) = api.message(session, message_id).await? {
                     if settled_form_tool(question, &message) { continue; }
                 }
             }
@@ -200,11 +202,20 @@ async fn admit_form_images(api: &OpenCodeClient, session: &str, id: &str, images
 }
 
 pub async fn process(
+    client:&FactoryClient,journal:&Journal,record:&mut Record,args:&Args,registration:RegistrationId,
+) -> Result<()> {process_scoped(client,journal,record,args,registration,false).await}
+
+pub(crate) async fn process_family(
+    client:&FactoryClient,journal:&Journal,record:&mut Record,args:&Args,registration:RegistrationId,
+) -> Result<()> {process_scoped(client,journal,record,args,registration,true).await}
+
+async fn process_scoped(
     client: &FactoryClient,
     journal: &Journal,
     record: &mut Record,
     args: &Args,
     registration: RegistrationId,
+    family: bool,
 ) -> Result<()> {
     crate::containment::ready(record, args).await?;
     let mut questions = Vec::new();
@@ -215,6 +226,7 @@ pub async fn process(
                 registration,
                 record.command.id,
                 &QuestionSnapshot {
+                    family,
                     ownership_epoch: record.command.ownership_epoch,
                     questions: snapshot.clone(),
                 },

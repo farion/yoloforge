@@ -22,7 +22,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /** Actions are tool activity, not Factory prompts; receipts are quiet trailing metadata. */
-internal class IntentHistoryActivityView(context: Context, private val text: String, private val receipt: Boolean = false) :
+internal class IntentHistoryActivityView(context: Context, private val text: String, private val receipt: Boolean = false,
+    private val color: Int = if (receipt) FactoryStyle.MUTED else FactoryStyle.PETROL) :
     AbstractComposeView(context) {
     init { setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool) }
 
@@ -31,9 +32,9 @@ internal class IntentHistoryActivityView(context: Context, private val text: Str
         YoloTheme {
             Row(Modifier.fillMaxWidth()) {
                 if (!receipt) Icon(painterResource(R.drawable.ic_factory), "Factory",
-                    Modifier.padding(end = 8.dp).size(14.dp), tint = Color(FactoryStyle.MUTED))
+                    Modifier.padding(end = 8.dp).size(14.dp), tint = Color(color))
                 SelectionContainer(Modifier.weight(1f)) {
-                    Text(text, Modifier.fillMaxWidth(), color = Color(FactoryStyle.MUTED),
+                    Text(text, Modifier.fillMaxWidth(), color = Color(color),
                         textAlign = if (receipt) TextAlign.End else TextAlign.Start,
                         style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp,
                             platformStyle = PlatformTextStyle(includeFontPadding = false)))
