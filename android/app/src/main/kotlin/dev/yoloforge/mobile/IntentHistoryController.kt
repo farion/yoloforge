@@ -178,10 +178,10 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
         val owned = IntentHistoryProjection.ownedMessages(state.commands, page.messages())
         state.navigation?.let { info?.removeView(it) }
         val nav = android.widget.Button(this).apply {
-            text = "Zu Abschnitt springen"
+            text = getString(R.string.intent_history_jump)
             setOnClickListener {
                 val ordered = state.commands.values.sortedBy { it.optLong("created_unix_ms") }
-                android.app.AlertDialog.Builder(this@with).setTitle("Zu Abschnitt springen")
+                android.app.AlertDialog.Builder(this@with).setTitle(R.string.intent_history_jump)
                     .setItems((listOf("Aktueller Schritt") + ordered.mapIndexed { n, c ->
                         "${IntentHistoryProjection.phase(c)} · ${n + 1} · ${IntentHistoryProjection.time(c.optLong("created_unix_ms"))}"
                     } + if (state.nextSection > 0) listOf("Ältere Abschnitte") else emptyList()).toTypedArray()) { _, which ->
@@ -244,7 +244,7 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
                 factory(block.key, "$role · $n · ${IntentFlow.runRole(c)} · ${IntentHistoryProjection.time(c.optLong("created_unix_ms"))} · ${c.optString("state")}")
                 if (block.gap) {
                     val open = android.widget.Button(this).apply {
-                        text = "Abschnitt öffnen"
+                        text = getString(R.string.intent_history_open)
                         setOnClickListener { state.jump = c.optString("id"); requestUnifiedHistory(false) }
                     }
                     messages.addView(open)
