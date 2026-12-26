@@ -349,7 +349,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     }
     let blocked=design::offline(app.online).or((mode==ComposerMode::Locked).then_some(crate::tr!("Senden ist während Review und Integration gesperrt.")))
         .or((mode==ComposerMode::Answer && question.is_none()).then_some(crate::tr!("Antwort benötigt")));
-    let panel=egui::TopBottomPanel::bottom(egui::Id::new(("intent-composer",id))).show_inside(ui,|ui|{
+    let panel=design::session_prompt_panel(egui::Id::new(("intent-composer",id))).show_inside(ui,|ui|{
         let current=crate::tab_activity::current_run(&snapshot,&ticket).or_else(||
             ticket.execution_command.and_then(|id|snapshot.commands.iter().find(|c|c.id==id)
                 .or_else(||state.commands.get(&id))));
@@ -402,6 +402,8 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
         ui.data_mut(|d|d.insert_temp(egui::Id::new("test-intent-footer-active"),active));
         footer.paint(active);
     });
+    #[cfg(test)]
+    ui.data_mut(|d|d.insert_temp(egui::Id::new("test-intent-composer-panel"),panel.response.rect));
     let _=panel;
     let tab=&app.tabs[index];
     let mut entries=conversation::ordered_messages(tab.archives.iter()

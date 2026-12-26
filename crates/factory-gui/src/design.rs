@@ -10,6 +10,13 @@ pub use action_state::{
 };
 
 pub const INPUT_MARGIN: egui::Margin = egui::Margin::symmetric(13, 11);
+/// Chat and Intent composers share the transcript surface, without a panel divider.
+pub(crate) fn session_prompt_panel(id: egui::Id) -> egui::TopBottomPanel {
+    egui::TopBottomPanel::bottom(id)
+        .show_separator_line(false)
+        .frame(egui::Frame::new().inner_margin(egui::Margin { bottom: 8, ..egui::Margin::ZERO }))
+}
+
 pub const ICON_BUTTON_SIZE: f32 = 36.0;
 pub const DIALOG_PADDING: i8 = 24;
 pub const DIALOG_OUTER_GAP: f32 = 32.0;

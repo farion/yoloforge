@@ -339,8 +339,10 @@ fn unified_saved_native_form_loads_selects_and_submits_through_the_answer_compos
 
 #[test]
 fn unified_generic_form_uses_one_inline_submit_and_queued_answers_do_not_block_the_next_question() {
-    let template=crate::tests::fixture().snapshot.as_ref().unwrap().questions[0].clone();
+    let mut template=crate::tests::fixture().snapshot.as_ref().unwrap().questions[0].clone();
     let (mut app,_,command)=setup();
+    // Both questions belong to this execution, not the independently created fixture session.
+    template.session_id=app.tabs[0].intent_history.commands[&command].session_id();
     let mut queued=template.clone();
     queued.command_id=command;
     queued.state=QuestionState::AnswerQueued;

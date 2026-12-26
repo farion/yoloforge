@@ -162,10 +162,8 @@ impl App {
         let footer_height = crate::dialogs::SessionPromptFooter::ROW_HEIGHT + conversation::SURFACE_INSET.sum().y + 8.0;
         let previous_height = egui::containers::panel::PanelState::load(ui.ctx(), panel_id)
             .map_or(footer_height, |state| state.rect.height());
-        let _panel = egui::TopBottomPanel::bottom(panel_id)
+        let _panel = design::session_prompt_panel(panel_id)
                 .default_height(footer_height)
-                .show_separator_line(false)
-                .frame(egui::Frame::new().inner_margin(egui::Margin { bottom: 8, ..egui::Margin::ZERO }))
                 .show_inside(ui, |ui| {
                       let direct_queue = direct.as_ref().is_some_and(|d| self.snapshot.as_deref().is_some_and(|s|
                           crate::directs::durable_prompt_queue(s, d)));
