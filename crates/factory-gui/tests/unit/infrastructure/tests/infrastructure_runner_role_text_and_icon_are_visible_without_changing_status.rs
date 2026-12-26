@@ -194,20 +194,20 @@ fn runner_details_summarize_duplicate_opencode_read_failures_and_keep_other_erro
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let id = snapshot.runners[0].id;
     snapshot.runners[0].issues = vec![factory_protocol::RunnerIssue {
-        retrying: None,
+        retrying: Some(true),
         operation: "Command 123".into(),
         message: "OpenCode read transport unavailable".into(),
     }, factory_protocol::RunnerIssue {
-        retrying: None,
+        retrying: Some(true),
         operation: "Command polling and maintenance".into(),
         message: "Reading session: OpenCode read transport unavailable".into(),
     }, factory_protocol::RunnerIssue {
-        retrying: None,
+        retrying: Some(true),
         operation: "Result delivery 123".into(),
         message: "Snapshot upload failed: HTTP 500".into(),
     }, factory_protocol::RunnerIssue {
-        retrying: None,
-        operation: "Command 123".into(),
+        retrying: Some(true),
+        operation: "Result delivery 456".into(),
         message: "Uploading snapshot bundle for command 123: Factory nicht erreichbar".into(),
     }];
     assert_eq!(runner_issue_lines(&snapshot.runners[0].issues).collect::<Vec<_>>(), [

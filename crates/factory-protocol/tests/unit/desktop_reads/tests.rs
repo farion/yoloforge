@@ -39,12 +39,13 @@ fn byte_budget_reuses_shared_facts_and_preserves_keyset_edges_both_ways() {
 }
 
 #[test]
-fn legacy_desktop_queries_keep_snapshot_sync_metadata() {
+fn desktop_queries_reject_retired_snapshot_sync_negotiation() {
     let query: ViewQuery = serde_json::from_str("{}").unwrap();
-    assert!(!query.independent_sync_status);
     assert!(serde_json::to_value(&query).unwrap().get("independent_sync_status").is_none());
-    let query = ViewQuery { independent_sync_status: true, ..query };
-    assert_eq!(serde_json::to_value(query).unwrap()["independent_sync_status"], true);
+    for value in [false, true] {
+        assert!(serde_json::from_value::<ViewQuery>(
+            serde_json::json!({"independent_sync_status":value})).is_err());
+    }
 }
 #[test]
 fn intent_context_is_metadata_only_even_when_original_prompt_and_files_are_large() {

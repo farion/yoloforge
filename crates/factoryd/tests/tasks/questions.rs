@@ -36,7 +36,6 @@ pub(super) fn orchestrator_answers_supported_questions_or_escalates_to_the_user(
         let p = s
             .create_project(CreateProject {
                 logo: None,
-                runner_mapping: None,
                 key: None,
                 request_id: RequestId::new(),
                 name: "Questions".into(),

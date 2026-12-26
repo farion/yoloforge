@@ -1,6 +1,6 @@
 #[test]
 fn stateless_runner_requests_survive_offline_restarts_and_deduplicate_completed_delivery() {
-    let schema=include_str!("../../../../postgres/166_runner_checkout_sync.sql");
+    let schema=include_str!("../../../../postgres/current/runner_checkouts.sql");
     assert!(schema.contains("request_id text PRIMARY KEY"));
     assert!(schema.contains("FOREIGN KEY(project_id,runner_id)"));
     assert!(schema.contains("WHERE NOT completed"));
@@ -50,7 +50,8 @@ fn sync_revision_updates_return_numeric_as_text() {
 
 #[test]
 fn stateless_sync_schema_keeps_targets_queues_and_claims_relational() {
-    let schema=include_str!("../../../../postgres/081_sync_targets.sql");
+    let schema=concat!(include_str!("../../../../postgres/current/integration_support.sql"),
+        include_str!("../../../../postgres/current/integrations.sql"));
     for forbidden in ["json","payload","CREATE VIEW","CREATE TRIGGER"] {
         assert!(!schema.contains(forbidden));
     }

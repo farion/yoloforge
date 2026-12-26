@@ -359,46 +359,7 @@ class RunnerWorkTest {
             null
         )
         assertEquals(
-            mutableListOf<String>("Laufende Agentenaufträge werden geladen …"),
-            observations.runnerWork("hetzner", true, 100100).lines()
-        )
-        val fallback =
-            Infrastructure.readLegacyWork("hetzner", Api.ViewReader { query: JSONObject? ->
-                assertEquals("infrastructure", requireNotNull(query).getString("view"))
-                if (!requireNotNull(query).has("before_sequence")) return@ViewReader JSONObject(
-                    """
-                {"next_sequence":12,"snapshot":{"boot_id":"factory","commands":[
-                    {"id":"other","runner_id":"laptop","kind":"run_agent","state":"accepted"},
-                    {"id":"waiting","runner_id":"hetzner","kind":"run_agent","state":"accepted",
-                     "agent_progress":{"phase":"waiting_input"}}]}}
-                
-                """.trimIndent()
-                )
-                assertEquals(12, requireNotNull(query).getLong("before_sequence"))
-                JSONObject(
-                    """
-                {"snapshot":{"boot_id":"factory","commands":[
-                    {"id":"job","runner_id":"hetzner","kind":"run_agent","state":"accepted",
-                     "intent_key":"OTHER-42","stream_id":"stream","agent_spec":{"role":"reviewer"}}],
-                    "streams":[{"id":"stream","project_id":"other"}],"projects":[{"id":"other","name":"Other project"}]}}
-                
-                """.trimIndent()
-                )
-            })
-        val legacy =
-            Infrastructure.withPresence(navigation, presence).put("_legacy_runner_work", fallback)
-        observations.update("https://factory.example", legacy, null)
-        assertEquals(
-            mutableListOf<String>("Reviewer · Other project · OTHER-42"),
-            observations.runnerWork("hetzner", true, 100100).lines()
-        )
-        observations.update(
-            "https://factory.example",
-            legacy.put("_legacy_runner_work", JSONArray()),
-            null
-        )
-        assertEquals(
-            mutableListOf<String>("Für die vollständige Auftragsliste ist ein Factory-Server-Update erforderlich."),
+            mutableListOf<String>("Keine laufenden Tätigkeiten."),
             observations.runnerWork("hetzner", true, 100100).lines()
         )
     }

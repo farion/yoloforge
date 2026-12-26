@@ -98,7 +98,7 @@ internal class Api @JvmOverloads @Throws(Exception::class) constructor(
     }
 
     companion object {
-        const val PROTOCOL_VERSION = 1
+        const val PROTOCOL_VERSION = 2
         const val VIEW_PATH = "/v1/desktop/view"
         @JvmField val CLIENT_ID: String = UUID.randomUUID().toString()
 
@@ -129,16 +129,6 @@ internal class Api @JvmOverloads @Throws(Exception::class) constructor(
         @JvmStatic
         fun validateIntentResponse(method: String, path: String, result: Any?) =
             ApiIntentResponses.validate(method, path, result)
-
-        @JvmStatic
-        fun missingIntentSettingsRoute(body: String): Boolean {
-            return try {
-                val error = JSONObject(body)
-                error.optString("code") == "not_found" && error.optString("message") == "Route not found"
-            } catch (_: org.json.JSONException) {
-                false
-            }
-        }
 
         @JvmStatic
         @Throws(Exception::class)

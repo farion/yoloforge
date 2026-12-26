@@ -73,16 +73,9 @@ internal fun MainActivity.loadInfrastructureClients(client: Api) {
     val observedRunner = runnerDetailsId
     background(MainActivity.Work execute@{
         try {
-            val presence =
-                if (IntentFlow(cached).supports("desktop-presence-v1")) client.request(
-                    "GET",
-                    "/v1/desktop/presence",
-                    null
-                ) else null
-            val state = Infrastructure.observePresence(client, cached, presence, observedRunner)
-            val clients = if (presence == null) Infrastructure.readClients(client) else records(
-                presence.getJSONArray("clients")
-            )
+            val presence = client.request("GET", "/v1/desktop/presence", null)
+            val state = Infrastructure.observePresence(cached, presence, observedRunner)
+            val clients = records(presence.getJSONArray("clients"))
             ui(Runnable ui@{
                 if (generation != started) return@ui
                 infrastructureObservations.update(client.base, state, clients)

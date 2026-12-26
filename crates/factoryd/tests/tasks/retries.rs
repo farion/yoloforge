@@ -1,17 +1,20 @@
+#[path = "../support/task_submission.rs"]
+mod task_submission_support;
+use task_submission_support::task_submission;
 use super::*;
 
 #[test]
 pub(super) fn manual_retry_starts_a_fresh_session_without_waiting_for_archive_or_routing() {
     let s = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project = s.create_project(CreateProject {
-        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        logo: None, key: None, request_id: RequestId::new(),
         name: "Retry routing".into(), repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap();
     configure_models(&s);
-    let intent = s.save_task(SaveTask {
+    let intent = s.submit_task(task_submission(SaveTask {
         request_id: RequestId::new(), id: None, expected_revision: Revision(0),
         project_id: project.id, requested_session: None, prompt: "Implement this request".into(), images: vec![],
-    }).unwrap();
+    })).unwrap();
     let runner = RunnerId::new();
     s.autostart_runner(runner).unwrap();
     route_new(&s, intent.id);
@@ -43,7 +46,7 @@ pub(super) fn stopped_intent_continues_the_same_session_once_then_allows_manual_
     let path = dir.path().join("db");
     let s = Store::open_test(&path).unwrap();
     let project = s.create_project(CreateProject {
-        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        logo: None, key: None, request_id: RequestId::new(),
         name: "Continue stopped session".into(), repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap();
     configure_models(&s);
@@ -92,7 +95,7 @@ pub(super) fn recovery_answer_restarts_diagnosis_but_does_not_authorize_a_retry(
     let dir = tempfile::tempdir().unwrap();
     let s = Store::open_test(&dir.path().join("db")).unwrap();
     let project = s.create_project(CreateProject {
-        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        logo: None, key: None, request_id: RequestId::new(),
         name: "Recovery question".into(), repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap();
     configure_models(&s);
@@ -146,7 +149,7 @@ pub(super) fn legacy_checkout_block_resumes_review_after_restart_without_reimple
     let path = dir.path().join("db");
     let s = Store::open_test(&path).unwrap();
     let project = s.create_project(CreateProject {
-        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        logo: None, key: None, request_id: RequestId::new(),
         name: "Existing project".into(), repository: "/source/project".into(), base_branch: "main".into(),
     }).unwrap();
     configure_models(&s);
@@ -192,7 +195,7 @@ pub(super) fn unchanged_implementation_requires_a_justified_approval_or_an_actio
         let path = dir.path().join("db");
         let s = Store::open_test(&path).unwrap();
         let project = s.create_project(CreateProject {
-            logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+            logo: None, key: None, request_id: RequestId::new(),
             name: "Validation".into(), repository: "factory:managed".into(), base_branch: "main".into(),
         }).unwrap();
         configure_models(&s);

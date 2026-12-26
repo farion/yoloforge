@@ -6,10 +6,10 @@ use crate::{
 };
 use egui::{Color32, FontId, Galley};
 use egui_phosphor::regular as icons;
-use factory_core::{CommandId, CommandKind, ConnectionState, OpenCodeStatus, Project, ProjectId, RunnerId};
+use factory_core::{CommandKind, ConnectionState, OpenCodeStatus, Project, ProjectId, RunnerId};
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/connection_info/support/imports_10.rs"));
-use factory_protocol::{project_sync, RunnerActivity, RunnerView, RunnerWork, Snapshot};
+use factory_protocol::{project_sync, RunnerActivity, RunnerView, RunnerWork};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 pub(crate) use factory_protocol::network::public_peer;
@@ -59,28 +59,7 @@ fn runner_work_label(work: &RunnerWork) -> String {
     design::single_line_title(&parts.join(" · "))
 }
 
-pub(crate) fn needs_runner_work_fallback(app: &App, id: RunnerId) -> bool {
-    let presence = app.header_presence.as_ref();
-    if presence.is_some_and(|p| p.work.is_some()) { return false; }
-    app.online && runners(app, None).any(|details| details.runner.id == id && details.online()
-        && (details.activity.running > 0 || presence.and_then(|p| p.activity.as_ref()).is_none()))
-}
-
-/// Older Presence responses only contain counters. The Infrastructure read
-/// lists global agent commands, not every kind of work counted by Presence.
-pub(crate) fn legacy_agent_work(snapshot: &Snapshot, runner: RunnerId) -> impl Iterator<Item = (CommandId, RunnerWork)> + '_ {
-    snapshot.commands.iter().filter(move |c| {
-        c.runner_id == runner && c.kind == CommandKind::RunAgent && Activity::command_running(snapshot, c)
-    }).map(|c| {
-        let project_id = crate::model::command_project(snapshot, c);
-        let project = project_id.and_then(|id| snapshot.projects.iter().find(|p| p.id == id))
-            .map(|p| p.name.clone()).or_else(|| project_id.map(|id| id.to_string())).unwrap_or_default();
-        (c.id, RunnerWork { kind: "run_agent".into(), role: c.agent_spec.as_ref().map(|spec| spec.role.clone()),
-            project, intent_key: c.intent_key.clone(), title: None })
-    })
-}
-
-pub(crate) fn runner_work_lines(app: &App, id: RunnerId, fallback: Option<&Result<Vec<RunnerWork>, String>>) -> Vec<String> {
+pub(crate) fn runner_work_lines(app: &App, id: RunnerId) -> Vec<String> {
     if !app.online { return vec![crate::tr!("Keine Verbindung zur Factory.").into()]; }
     let Some(details) = runners(app, None).find(|details| details.runner.id == id) else {
         return vec![crate::tr!("Der Runner ist noch nicht verbunden.").into()];
@@ -99,17 +78,6 @@ pub(crate) fn runner_work_lines(app: &App, id: RunnerId, fallback: Option<&Resul
     let presence = app.header_presence.as_ref();
     if let Some(work) = presence.and_then(|presence| presence.work.as_ref()) {
         lines.extend(work.get(&id).into_iter().flatten().map(runner_work_label));
-    } else if needs_runner_work_fallback(app, id) {
-        match fallback {
-            None => lines.push(crate::tr!("Laufende Agentenaufträge werden geladen …").into()),
-            Some(Err(error)) => lines.push(crate::tr!("Agentenaufträge konnten nicht geladen werden: {}", error)),
-            Some(Ok(work)) => {
-                lines.extend(work.iter().map(runner_work_label));
-                if work.len() < details.activity.running || (work.is_empty() && presence.and_then(|p| p.activity.as_ref()).is_none()) {
-                    lines.push(crate::tr!("Für die vollständige Auftragsliste ist ein Factory-Server-Update erforderlich.").into());
-                }
-            }
-        }
     }
     if lines.is_empty() { lines.push(crate::tr!("Keine laufenden Tätigkeiten.").into()); }
     lines

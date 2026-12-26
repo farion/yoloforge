@@ -26,7 +26,6 @@ fn direct_turn_is_durable_and_follow_up_leaves_session_open() {
     let project = store.create_project(CreateProject {
         request_id: RequestId::new(), key: None, logo: None, name: "Direct test".into(),
         repository: "/tmp/direct-project".into(), base_branch: "main".into(),
-        runner_mapping: Some(ProjectRunnerMapping::Runner(runner)),
     }).unwrap();
     store.update_profile(project.id, UpdateProfile {
         request_id: RequestId::new(), expected_revision: project.revision,
@@ -284,7 +283,7 @@ fn empty_direct_can_be_archived_without_creating_work_and_then_deleted() {
     let store = Store::open_test(&dir.path().join("db")).unwrap();
     let project = store.create_project(CreateProject {
         request_id: RequestId::new(), key: None, logo: None, name: "Empty Direct".into(),
-        repository: "/tmp/direct-project".into(), base_branch: "main".into(), runner_mapping: None,
+        repository: "/tmp/direct-project".into(), base_branch: "main".into(),
     }).unwrap();
     let direct = store.create_direct(CreateDirect { request_id: RequestId::new(), project_id: project.id }).unwrap();
     assert!(store.finish_direct(direct.id,FinishDirect {request_id:RequestId::new(),action:DirectFinishAction::Discard,source:None}).is_err());

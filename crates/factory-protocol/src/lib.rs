@@ -56,7 +56,7 @@ pub struct ReportRecoveredReviewSnapshot {
 }
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u16 = 1;
+pub const PROTOCOL_VERSION: u16 = 2;
 /// Bound registration metadata without truncating the current runner's feature set.
 pub const MAX_RUNNER_CAPABILITIES: usize = 64;
 pub const VERSION_HEADER: &str = "x-factory-protocol";
@@ -235,22 +235,8 @@ pub struct Heartbeat {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Registration {
-    /// Dedicated continuous SSE transport; queue responses are not presence.
-    #[serde(default)]
-    pub runner_presence:bool,
-    /// Supports the explicit retry state on runner health issues.
-    #[serde(default)]
-    pub runner_health_retrying: bool,
-    #[serde(default)]
-    pub runner_health: bool,
-    #[serde(default)]
-    pub claude_catalog: bool,
-    #[serde(default)]
-    pub claude_usage: bool,
-    /// Omit resource telemetry when speaking to an older, strict server.
-    #[serde(default)]
-    pub resource_telemetry: bool,
     pub registration_id: RegistrationId,
     pub boot_id: BootId,
     pub heartbeat_seconds: u64,
@@ -304,28 +290,19 @@ impl RunnerView {
 pub struct RunnerIssue {
     pub operation: String,
     pub message: String,
-    /// Set by the execution path, not inferred from error text. Missing on old runners.
+    /// Set by the execution path, never inferred from operation names or error text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retrying: Option<bool>,
 }
 
 impl RunnerIssue {
-    /// Older runners reported the first delivery attempt as a command failure.
     pub fn is_result_delivery(&self) -> bool {
         self.operation.starts_with("Result delivery ")
-            || self.operation.strip_prefix("Command ").is_some_and(|id|
-                self.message.starts_with(&format!("Uploading snapshot bundle for command {id}: ")))
     }
 
-    /// The producer owns retry policy. Keep legacy operation matching only for
-    /// runners that predate explicit retry state; command lanes retain their
-    /// journal and retry execution, polling and wait reports automatically.
+    /// Only the producer owns retry policy.
     pub fn automatically_retried(&self) -> bool {
-        self.retrying.unwrap_or_else(|| self.is_result_delivery()
-            || self.operation.starts_with("Command ")
-            || self.message.rsplit(": ").next() == Some("OpenCode read transport unavailable")
-            || matches!(self.operation.as_str(), "Original input cleanup" | "Agent session deletion"
-                | "Direct cleanup" | "Input file cleanup" | "Session archive import" | "Runner maintenance"))
+        self.retrying == Some(true)
     }
 
     pub fn valid(&self) -> bool {

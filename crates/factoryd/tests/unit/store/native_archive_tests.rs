@@ -17,42 +17,31 @@ fn stateless_usage_headers_cover_the_numeric_slots_written_for_native_floats() {
     }
 }
 
-#[test]
-fn generic_upgrade_removes_adapter_relations_and_preserves_original_tool_data() {
-    let mut db=legacy_database();
-    let tx=db.transaction().unwrap();
-    tx.execute_batch(include_str!("../../../postgres/archive_native_legacy.sql")).unwrap();
-    let sequence:u64=tx.query_row("INSERT INTO archive_messages(command_id,message_id,fingerprint,
-        sample_revision,captured_unix_ms,estimated_bytes)
-        VALUES('original','old','old',1,1,100) RETURNING sequence",[],|row|row.get(0)).unwrap();
-    tx.execute("INSERT INTO archive_native(sequence,native_id_present,content_state)
-        VALUES($1,true,2)",[sequence]).unwrap();
-    tx.execute("INSERT INTO archive_native_content(sequence,position_0,type_state,type_utf8,name_state,
-        name_utf8,state_state,state_input_state,state_input_mode_state,state_input_mode_utf8)
-        VALUES($1,0,2,convert_to('tool','UTF8'),2,convert_to('any_remote_tool','UTF8'),
-            2,2,2,convert_to('original-mode','UTF8'))",[sequence]).unwrap();
-    remove_legacy_tool_storage(&tx).unwrap();
-    remove_legacy_tool_storage(&tx).unwrap();
-    let expected=json!({"id":"old","content":[{"type":"tool","name":"any_remote_tool",
-        "state":{"input":{"mode":"original-mode"}}}]});
-    assert!(native_value_exact_eq(&load(&tx,&[sequence]).unwrap()[&sequence],&expected));
-    let obsolete:u64=tx.query_row("SELECT COUNT(*) FROM information_schema.columns
-        WHERE table_schema=current_schema() AND table_name IN ('archive_native_content','archive_native_parts')
-            AND (column_name LIKE 'state_%' OR column_name LIKE 'input_%')",
-        [],|row|row.get(0)).unwrap();
-    assert_eq!(obsolete,0);
-    let obsolete:u64=tx.query_row("SELECT COUNT(*) FROM information_schema.tables
-        WHERE table_schema=current_schema() AND (table_name LIKE 'archive_native_content_state_%'
-            OR table_name LIKE 'archive_native_parts_state_%')",[],|row|row.get(0)).unwrap();
-    assert_eq!(obsolete,0);
-    tx.commit().unwrap();
+
+
+#[path = "../../../src/store/bootstrap/native_schema.rs"]
+mod current_native_schema;
+fn current_database()->Connection {
+    current_database_at(std::path::Path::new(":memory:"))
+}
+fn current_database_at(path:&std::path::Path)->Connection {
+    let db=Connection::open_test(path).unwrap();
+    db.execute_batch("CREATE TABLE archive_messages(sequence bigserial PRIMARY KEY,
+        command_id text NOT NULL,message_id text NOT NULL,fingerprint text NOT NULL,
+        sample_revision bigint NOT NULL,captured_unix_ms bigint NOT NULL,
+        estimated_bytes integer NOT NULL CHECK(estimated_bytes>=0))").unwrap();
+    db.execute_batch(current_native_schema::SQL).unwrap();
+    db
+}
+fn original(tx:&Transaction<'_>,value:&serde_json::Value)->u64 {
+    super::super::insert_archive_message(tx,CommandId::new(),value["id"].as_str().unwrap(),
+        "original",1,1,value,serde_json::to_vec(value).unwrap().len()).unwrap()
 }
 
 #[test]
 fn arbitrary_mcp_payloads_persist_once_and_keep_file_access_and_updates() {
-    let mut db=legacy_database();
+    let mut db=current_database();
     let tx=db.transaction().unwrap();
-    migrate(&tx).unwrap();
     let command=CommandId::new();
     let mut message=json!({"id":"msg_unregistered","type":"assistant","content":[{
         "type":"tool","name":"mcp_brand_new_server_and_method",
@@ -84,32 +73,9 @@ fn arbitrary_mcp_payloads_persist_once_and_keep_file_access_and_updates() {
     tx.commit().unwrap();
 }
 
-fn legacy_database()->Connection {
-    legacy_database_at(std::path::Path::new(":memory:"))
-}
-fn legacy_database_at(path:&std::path::Path)->Connection {
-    let db=Connection::open_test(path).unwrap();
-    db.execute_batch("CREATE TABLE archive_messages(sequence bigserial PRIMARY KEY,
-        command_id text NOT NULL,message_id text NOT NULL,fingerprint text NOT NULL,
-        sample_revision bigint NOT NULL,captured_unix_ms bigint NOT NULL)").unwrap();
-    let ddl=include_str!("../../../postgres/071_relational_structured_values.sql").replace("\r\n","\n");
-    let ddl=ddl.split("ALTER TABLE archive_messages\n").nth(1).unwrap()
-        .split("DROP INDEX IF EXISTS events_failed_command_activity").next().unwrap();
-    db.execute_batch(&format!("ALTER TABLE archive_messages\n{ddl}")).unwrap();
-    db
-}
-fn original(tx:&Transaction<'_>,value:&serde_json::Value)->u64 {
-    let seq:u64=tx.query_row("INSERT INTO archive_messages(command_id,message_id,fingerprint,
-        sample_revision,captured_unix_ms,estimated_bytes) VALUES('cmd_archive',$1,'old',1,1,$2) RETURNING sequence",
-        params![value["id"].as_str().unwrap(),serde_json::to_vec(value).unwrap().len() as i32],|r|r.get(0)).unwrap();
-    let nodes=super::super::flatten_value(value).into_iter().map(|n|(seq.to_string(),n)).collect::<Vec<_>>();
-    super::super::insert_nodes_batch(tx,"archive_message_nodes","sequence","bigint",&nodes).unwrap();
-    seq
-}
-
 #[test]
-fn migration_preserves_official_variants_and_native_scalar_representations() {
-    let mut db=legacy_database();
+fn current_relations_preserve_official_variants_and_native_scalar_representations() {
+    let mut db=current_database();
     let messages=vec![
         json!({"id":"msg_a","type":"assistant","time":{"created":-0.0,"completed":u64::MAX},
             "metadata":{"factory_command":"c","factory_images":"digest","factory_files":"digest"},
@@ -146,7 +112,6 @@ fn migration_preserves_official_variants_and_native_scalar_representations() {
     let sequences=messages.iter().map(|v|original(&tx,v)).collect::<Vec<_>>();
     tx.commit().unwrap();
     let tx=db.transaction().unwrap();
-    migrate(&tx).unwrap();
     assert_eq!(load(&tx,&sequences).unwrap().into_values().collect::<Vec<_>>(),messages);
     let exists:bool=tx.query_row("SELECT to_regclass('archive_message_nodes') IS NOT NULL",[],|r|r.get(0)).unwrap();
     assert!(!exists);
@@ -163,31 +128,9 @@ fn migration_preserves_official_variants_and_native_scalar_representations() {
 }
 
 #[test]
-fn missing_adapter_rolls_back_migration_and_preserves_every_original() {
-    let mut db=legacy_database();
-    let tx=db.transaction().unwrap();
-    let valid=json!({"id":"msg_ok","type":"user","text":"keep\u{0}界"});
-    let unknown=json!({"id":"msg_unknown","type":"assistant","unregistered_envelope":{"retain":[1,2]}});
-    let first=original(&tx,&valid);
-    let second=original(&tx,&unknown);
-    tx.commit().unwrap();
-    {
-        let tx=db.transaction().unwrap();
-        let error=migrate(&tx).unwrap_err().to_string();
-        assert!(error.contains("cmd_archive") && error.contains("msg_unknown")
-            && error.contains("missing adapter") && error.contains("message.unregistered_envelope"),"{error}");
-    }
-    let exists:bool=db.query_row("SELECT to_regclass('archive_native') IS NOT NULL",[],|r|r.get(0)).unwrap();
-    assert!(!exists,"DDL and partial migration must roll back together");
-    assert_eq!(super::super::legacy_archive_messages_by_sequences(&db,&[first,second]).unwrap(),
-        BTreeMap::from([(first,valid),(second,unknown)]));
-}
-
-#[test]
 fn runtime_update_and_recovery_keep_absent_null_empty_and_order() {
-    let mut db=legacy_database();
+    let mut db=current_database();
     let tx=db.transaction().unwrap();
-    migrate(&tx).unwrap();
     let command=CommandId::new();
     let first=json!({"id":"msg_runtime","text":"\u{0}界","content":[],"metadata":{}});
     let seq=super::super::insert_archive_message(&tx,command,"msg_runtime","a",1,1,&first,100).unwrap();
@@ -205,9 +148,8 @@ fn runtime_update_and_recovery_keep_absent_null_empty_and_order() {
 
 #[test]
 fn authoritative_headers_file_reference_budget_and_attachment_purges() {
-    let mut db=legacy_database();
+    let mut db=current_database();
     let tx=db.transaction().unwrap();
-    migrate(&tx).unwrap();
     let command=CommandId::new();
     let mut contents=vec![json!({"type":"tool","name":"read","state":{"status":"completed","input":{},
         "content":[{"type":"file","uri":"file:///nested","mime":"text/plain"}]}})];
@@ -243,9 +185,8 @@ fn authoritative_headers_file_reference_budget_and_attachment_purges() {
 
 #[test]
 fn selected_native_pages_use_indexes_and_bounded_queries() {
-    let mut db=legacy_database();
+    let mut db=current_database();
     let tx=db.transaction().unwrap();
-    migrate(&tx).unwrap();
     tx.execute_batch("CREATE INDEX archive_command ON archive_messages(command_id,sequence);
         INSERT INTO archive_messages(command_id,message_id,fingerprint,sample_revision,captured_unix_ms,estimated_bytes)
             SELECT 'command-page','msg_'||i,'fixture',1,1,2000 FROM generate_series(1,3000) i;
@@ -280,9 +221,8 @@ fn selected_native_pages_use_indexes_and_bounded_queries() {
 
 #[test]
 fn factory_plugin_tool_messages_roundtrip_and_streaming_updates() {
-    let mut db=legacy_database();
+    let mut db=current_database();
     let tx=db.transaction().unwrap();
-    migrate(&tx).unwrap();
     let command=CommandId::new();
     for (name,input,text) in [
         (FACTORY_HANDOFF_ACTION,json!({}),
@@ -313,9 +253,8 @@ fn factory_plugin_tool_messages_roundtrip_and_streaming_updates() {
 fn negative_zero_survives_reopen_in_every_number_kind_with_constrained_markers() {
     let dir=tempfile::tempdir().unwrap();
     let path=dir.path().join("negative-zero");
-    let mut db=legacy_database_at(&path);
+    let mut db=current_database_at(&path);
     let tx=db.transaction().unwrap();
-    migrate(&tx).unwrap();
     let command=CommandId::new();
     let mut originals=vec![];
     for (index,number) in [-0.0f64,0.0,-1.5].into_iter().enumerate() {
@@ -356,10 +295,10 @@ fn negative_zero_survives_reopen_in_every_number_kind_with_constrained_markers()
 }
 
 #[test]
-fn observed_provider_native_fields_migrate_and_reopen_without_losing_shapes() {
+fn observed_provider_native_fields_round_trip_and_reopen_without_losing_shapes() {
     let dir=tempfile::tempdir().unwrap();
     let path=dir.path().join("observed-native");
-    let mut db=legacy_database_at(&path);
+    let mut db=current_database_at(&path);
     // Attribute names/types come from the rs9tm read-only census. Values below
     // are entirely synthetic: never capture/log real encrypted reasoning.
     let messages=[
@@ -389,7 +328,6 @@ fn observed_provider_native_fields_migrate_and_reopen_without_losing_shapes() {
     let ids=messages.iter().map(|message|original(&tx,message)).collect::<Vec<_>>();
     tx.commit().unwrap();
     let tx=db.transaction().unwrap();
-    migrate(&tx).unwrap();
     let restored=load(&tx,&ids).unwrap();
     for (id,message) in ids.iter().zip(&messages) {
         assert!(native_value_exact_eq(&restored[id],message));
@@ -405,26 +343,4 @@ fn observed_provider_native_fields_migrate_and_reopen_without_losing_shapes() {
     assert!(restored[&ids[1]]["content"][2].get("native").is_none());
     assert!(restored[&ids[1]]["native"]["responseId"].is_null());
     assert_eq!(restored[&ids[1]]["native"]["itemId"],"");
-}
-
-#[test]
-fn migration_writes_one_bounded_native_page_with_constant_statement_count() {
-    let mut db=legacy_database();
-    let messages=(0..16).map(|i|json!({"id":format!("msg_page_{i}"),"type":"assistant",
-        "native":{"responseId":format!("resp_fixture_{i}"),"serviceTier":"default"},
-        "content":[{"type":"reasoning","text":"","native":{"itemId":format!("item_fixture_{i}"),
-            "reasoningEncryptedContent":"synthetic-only"}}]})).collect::<Vec<_>>();
-    let tx=db.transaction().unwrap();
-    let ids=messages.iter().map(|message|original(&tx,message)).collect::<Vec<_>>();
-    tx.commit().unwrap();
-    let tx=db.transaction().unwrap();
-    let before=tx.test_statement_counts();
-    let start=std::time::Instant::now();
-    migrate(&tx).unwrap();
-    let statements=tx.test_statement_counts().0-before.0;
-    assert!(statements<16,"one page must use batched writes, got {statements} statements");
-    eprintln!("native migration: messages=16, statements={statements}, elapsed_us={}",start.elapsed().as_micros());
-    let loaded=load(&tx,&ids).unwrap();
-    for (id,message) in ids.iter().zip(&messages) {assert!(native_value_exact_eq(&loaded[id],message));}
-    tx.commit().unwrap();
 }

@@ -77,12 +77,11 @@ pub struct ClaudeRunnerOptions {
     pub selected: Option<factory_core::RunnerId>,
     pub runners: Vec<ClaudeRunner>,
     /// Factory process has been started with consent to use its host's Claude Code login.
-    #[serde(default)]
     pub factory_granted: bool,
 }
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/models/support/claude_runner_options_remain_compatible_with_older_factories.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/models/support/claude_runner_options_require_current_factory_consent.rs"));
 
 pub fn is_copilot_access(id: &str) -> bool {
     id.strip_prefix(COPILOT_ACCESS_PREFIX).is_some_and(|suffix| {

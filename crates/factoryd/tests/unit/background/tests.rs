@@ -3,7 +3,7 @@ use tokio::sync::Notify;
 
 #[test]
 fn stateless_capacity_inputs_are_explicit_and_never_status_or_time_based() {
-    let migration=include_str!("../../../postgres/178_capacity_work.sql");
+    let migration=include_str!("../../../postgres/current/capacity.sql");
     assert!(KINDS.contains(&"capacity"));
     for table in ["commands","command_agents","projects","streams","tickets","stream_tickets",
         "scheduler_runs","directs","orchestrators","supervisor_policies","validation_controllers","deleted_intents"] {

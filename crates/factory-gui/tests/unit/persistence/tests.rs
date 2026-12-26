@@ -10,6 +10,7 @@ fn factory_claude_consent_is_opt_in_and_only_passes_an_absolute_path() {
         ["--claude-agent-config-dir", login.to_str().unwrap()]);
 }
 use super::*;
+mod bridge;
 #[cfg(windows)]
 #[test]
 #[ignore = "subprocess fixture for the Windows executable-lock regression"]

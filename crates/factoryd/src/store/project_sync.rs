@@ -30,9 +30,6 @@ pub(crate) struct Overview {
 }
 
 impl Overview {
-    pub(crate) fn state(&self, project: ProjectId) -> Option<&wire::State> {
-        self.states.get(&project)
-    }
     pub(crate) fn header_projects(&self) -> BTreeMap<ProjectId, wire::HeaderProject> {
         self.states.iter().map(|(&id, state)| (id, wire::HeaderProject {
             head: state.head.clone(),

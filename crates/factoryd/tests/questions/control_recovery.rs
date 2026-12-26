@@ -216,7 +216,7 @@ pub(super) async fn control_recovery_http_round_trip_is_authenticated_and_dedupl
     assert_eq!(
         client
             .post(&url)
-            .header(VERSION_HEADER, "1")
+            .header(VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
             .json(&body)
             .send()
             .await
@@ -227,7 +227,7 @@ pub(super) async fn control_recovery_http_round_trip_is_authenticated_and_dedupl
     let response = client
         .post(&url)
         .bearer_auth(token)
-        .header(VERSION_HEADER, "1")
+        .header(VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
         .json(&body)
         .send()
         .await
@@ -237,7 +237,7 @@ pub(super) async fn control_recovery_http_round_trip_is_authenticated_and_dedupl
     let replay = client
         .post(&url)
         .bearer_auth(token)
-        .header(VERSION_HEADER, "1")
+        .header(VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
         .json(&body)
         .send()
         .await

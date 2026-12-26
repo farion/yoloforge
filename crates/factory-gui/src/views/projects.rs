@@ -92,7 +92,6 @@ impl App {
                 crate::tr!("Allgemein"), "", "PATCH", format!("/v1/projects/{}", p.id),
                 json!(UpdateProject {
                     logo: Some(ProjectLogoUpdate { image: p.logo.clone() }),
-                    runner_mapping: None,
                     request_id: RequestId::new(),
                     expected_revision: p.revision,
                     name: Some(p.name.clone()),
@@ -106,7 +105,6 @@ impl App {
                 crate::tr!("Neues Projekt"), "", "POST", "/v1/projects".into(),
                 json!(CreateProject {
                     logo: None,
-                    runner_mapping: None,
                     request_id: RequestId::new(),
                     name: String::new(),
                     key: None,

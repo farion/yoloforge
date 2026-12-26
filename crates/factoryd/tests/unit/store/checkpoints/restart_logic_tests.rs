@@ -2,8 +2,8 @@ use super::*;
 
 #[test]
 fn stateless_snapshot_bundles_reference_the_shared_command_owner() {
-    let migration = include_str!("../../../../postgres/117_command_snapshot_bundles.sql");
-    assert!(migration.contains("DROP CONSTRAINT checkpoint_bundles_command_id_fkey"));
+    let migration = include_str!("../../../../postgres/current/runtime_records.sql");
+    assert!(migration.contains("CREATE TABLE checkpoint_bundles("));
     assert!(migration.contains("REFERENCES commands(id)"));
     assert!(!migration.contains("REFERENCES checkpoints(command_id)"));
     assert!(!migration.contains("DELETE FROM"));

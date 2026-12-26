@@ -31,7 +31,7 @@ def source(path, visited=None):
         for module in ("http_router.rs", "runner_registration.rs"):
             text += "\n" + (ROOT / "crates/factoryd/src" / module).read_text()
     if path == "crates/factoryd/src/store.rs":
-        for module in ("bootstrap.rs", "snapshot_reads.rs"):
+        for module in ("bootstrap.rs", "bootstrap/bridge.rs", "bootstrap/current.rs", "snapshot_reads.rs"):
             text += "\n" + (ROOT / "crates/factoryd/src/store" / module).read_text()
     if path == "crates/factoryd/src/store/scheduler.rs":
         for module in ("capacity.rs", "tick.rs"):
@@ -568,93 +568,58 @@ class ReadBoundaries(unittest.TestCase):
         self.assertNotIn("prompt_utf8", body)
         self.assertNotIn("integration_progress(db", body)
         self.assertIn("runs_metadata", body)
-        migration = source("crates/factoryd/postgres/143_integration_merger_ownership.sql")
+        migration = source("crates/factoryd/postgres/current/integration_ownership.sql")
         self.assertIn("UNIQUE(command_id)", migration)
         self.assertEqual(migration.count("REFERENCES "), 2)
 
-    def test_statistics_migration_follows_automatic_integration_recovery(self):
+    def test_current_schema_has_current_background_projections_without_old_upgrade_steps(self):
         store = source("crates/factoryd/src/store.rs")
-        for previous, current, name in (
-            (151, 152, "automatic_integration_recovery"),
-            (152, 153, "statistics"),
-            (153, 154, "token_projection_work"),
-            (154, 155, "integration_preview_index"),
-            (155, 156, "release_duration"),
-            (156, 157, "factory_merger_internal_failure"),
-            (157, 158, "local_checkout_quiet_period"),
-            (167, 168, "statistics_activity_lookup"),
-        ):
-            history = ('            tx.execute_batch(include_str!("../../postgres/156_release_duration_history.sql"))?;\n'
-                       if current == 156 else "")
-            self.assertIn(
-                f'if version == {previous} {{\n'
-                f'            tx.execute_batch(include_str!("../../postgres/{current}_{name}.sql"))?;\n'
-                f'{history}'
-                f'            tx.execute_batch("UPDATE factory_schema SET version={current}")?;\n'
-                f'            version={current};\n'
-                '        }', store)
-            self.assertTrue(source(f"crates/factoryd/postgres/{current}_{name}.sql"))
         version = int(re.search(r"pub const SCHEMA_VERSION: u32 = (\d+);", store)[1])
-        self.assertGreaterEqual(version, 174)
-        self.assertIn('if version == 172 {\n'
-                      '            tx.execute_batch(include_str!("../../postgres/173_scoped_scheduler_purge_lookup.sql"))?;', store)
-        self.assertIn('if version == 173 {\n'
-                      '            tx.execute_batch(include_str!("../../postgres/174_direct_decision_work.sql"))?;\n'
-                      '            tx.execute_batch("UPDATE factory_schema SET version=174")?;\n'
-                      '            version=174;\n'
-                      '        }', store)
-        self.assertIn('if version == 161 {\n'
-                      '            tx.execute_batch(include_str!("../../postgres/162_conversation_order.sql"))?;', store)
-        self.assertIn("if version == 158 {\n"
-                      "            structured_storage::ensure_metadata_payload(&tx)", store)
-        self.assertIn('include_str!("../../postgres/160_archive_root_sequence.sql")', store)
+        self.assertEqual(version, 188)
+        fresh = source("crates/factoryd/src/store/bootstrap/current.rs")
+        for declaration in ("statistics", "token_projection", "background", "capacity"):
+            self.assertIn(f"/current/{declaration}.sql", fresh)
+        self.assertNotIn("bridge::upgrade", fresh)
+        self.assertNotIn("if version == 151", store)
         for module in ("usage_totals", "statistics", "statistics_native"):
             self.assertIn(f"mod {module};", store)
 
+    def bridge_step(self, version):
+        bridge = source("crates/factoryd/src/store/bootstrap/bridge.rs")
+        match = re.search(rf"(?ms)^\s*\({version},.*?(?=^\s*\(\d+,|\n\];)", bridge)
+        self.assertIsNotNone(match, f"Missing supported bridge input {version}")
+        return match[0]
+
     def test_schema_169_reconciles_both_version_168_branches(self):
-        store = source("crates/factoryd/src/store.rs")
-        reconciliation = store.split("if version == 168 {", 1)[1].split(
-            "anyhow::ensure!(version == SCHEMA_VERSION", 1)[0]
-        self.assertIn('include_str!("../../postgres/168_chat_admin.sql")', reconciliation)
-        self.assertIn('include_str!("../../postgres/168_statistics_activity_lookup.sql")', reconciliation)
-        self.assertIn('UPDATE factory_schema SET version=169', reconciliation)
-        self.assertIn("version=169;", reconciliation)
-        admin = source("crates/factoryd/postgres/168_chat_admin.sql")
+        reconciliation = self.bridge_step(168)
+        self.assertIn("/postgres/current/chat_admin.sql", reconciliation)
+        self.assertIn("/postgres/168_statistics_activity_lookup.sql", reconciliation)
+        self.assertIn("/postgres/169_token_assignment_event_lookup.sql", reconciliation)
+        admin = source("crates/factoryd/postgres/current/chat_admin.sql")
         for table in ("chat_admin_grants", "chat_admin_permissions"):
             self.assertIn(f"CREATE TABLE IF NOT EXISTS {table} (", admin)
         self.assertIn("CREATE INDEX IF NOT EXISTS statistics_sources_source",
                       source("crates/factoryd/postgres/168_statistics_activity_lookup.sql"))
 
     def test_schema_170_reconciles_both_version_169_branches(self):
-        store = source("crates/factoryd/src/store.rs")
-        reconciliation = store.split("if version == 169 {", 1)[1].split(
-            "anyhow::ensure!(version == SCHEMA_VERSION", 1)[0]
-        for migration in ("168_chat_admin", "168_statistics_activity_lookup",
-                          "169_token_assignment_event_lookup"):
-            self.assertIn(f'include_str!("../../postgres/{migration}.sql")', reconciliation)
-        self.assertIn("UPDATE factory_schema SET version=170", reconciliation)
-        self.assertIn("version=170;", reconciliation)
+        reconciliation = self.bridge_step(169)
+        for migration in ("current/chat_admin", "168_statistics_activity_lookup",
+                           "169_token_assignment_event_lookup"):
+            self.assertIn(f"/postgres/{migration}.sql", reconciliation)
+        self.assertIn("/postgres/170_purge_history_lookup.sql", reconciliation)
         token = source("crates/factoryd/postgres/169_token_assignment_event_lookup.sql")
         self.assertIn("CREATE INDEX IF NOT EXISTS events_token_assignments", token)
 
     def test_schema_171_reconciles_both_version_170_branches(self):
-        store = source("crates/factoryd/src/store.rs")
-        reconciliation = store.split("if version == 170 {", 1)[1].split(
-            "anyhow::ensure!(version == SCHEMA_VERSION", 1)[0]
-        for migration in ("168_chat_admin", "168_statistics_activity_lookup",
-                          "169_token_assignment_event_lookup", "170_purge_history_lookup"):
-            self.assertIn(f'include_str!("../../postgres/{migration}.sql")', reconciliation)
+        reconciliation = self.bridge_step(170)
+        for migration in ("current/chat_admin", "168_statistics_activity_lookup",
+                           "169_token_assignment_event_lookup", "170_purge_history_lookup"):
+            self.assertIn(f"/postgres/{migration}.sql", reconciliation)
             self.assertIn("IF NOT EXISTS", source(f"crates/factoryd/postgres/{migration}.sql"))
-        self.assertIn("UPDATE factory_schema SET version=171", reconciliation)
-        self.assertIn("version=171;", reconciliation)
 
     def test_schema_172_installs_measurements_after_all_branch_migrations(self):
-        store = source("crates/factoryd/src/store.rs")
-        reconciliation = store.split("if version == 171 {", 1)[1].split(
-            "anyhow::ensure!(version == SCHEMA_VERSION", 1)[0]
-        self.assertIn('include_str!("../../postgres/168_statistics_measurements.sql")', reconciliation)
-        self.assertIn("UPDATE factory_schema SET version=172", reconciliation)
-        self.assertIn("version=172;", reconciliation)
+        reconciliation = self.bridge_step(171)
+        self.assertIn("/postgres/168_statistics_measurements.sql", reconciliation)
         migration = source("crates/factoryd/postgres/168_statistics_measurements.sql")
         self.assertEqual(migration.count("ADD COLUMN IF NOT EXISTS"), 7)
         self.assertIn("DROP CONSTRAINT IF EXISTS", migration)
@@ -662,7 +627,7 @@ class ReadBoundaries(unittest.TestCase):
         self.assertEqual(migration.count("CREATE TABLE IF NOT EXISTS"), 2)
 
     def test_google_quota_configuration_is_optional_relational_and_reads_no_secrets(self):
-        migration = source("crates/factoryd/postgres/165_google_usage.sql")
+        migration = source("crates/factoryd/postgres/current/google_usage.sql")
         self.assertIn("PRIMARY KEY REFERENCES model_access_bindings(access_id) ON DELETE CASCADE", migration)
         self.assertIn("ciphertext BYTEA NOT NULL", migration)
         self.assertNotIn(" JSON", migration)
@@ -679,9 +644,8 @@ class ReadBoundaries(unittest.TestCase):
         overlay = function("crates/factoryd/src/model_gateway/google_usage.rs", "overlay_google_usage")
         for forbidden in (".send()", "series(", "decrypt(", "google_usage_sources("):
             self.assertNotIn(forbidden, overlay)
-        self.assertIn('if version == 164 {\n'
-                      '            tx.execute_batch(include_str!("../../postgres/165_google_usage.sql"))?;',
-                      source("crates/factoryd/src/store.rs"))
+        self.assertIn("/postgres/current/google_usage.sql",
+                      source("crates/factoryd/src/store/bootstrap/current.rs"))
 
     def test_statistics_wire_schema_contains_only_measurements_and_shared_byte_limits(self):
         schemas = json.loads(source("docs/api/factoryd.openapi.json"))["components"]["schemas"]
@@ -742,13 +706,9 @@ class ReadBoundaries(unittest.TestCase):
         headers = function("crates/factoryd/src/store/conversation_order.rs", "headers")
         for forbidden in ("OpenCodeClient", ".await", "time_created", "captured_ms"):
             self.assertNotIn(forbidden, headers)
-        migration = source("crates/factoryd/postgres/162_conversation_order.sql")
+        migration = source("crates/factoryd/postgres/current/conversation_order.sql")
         self.assertIn("PRIMARY KEY(root_id,child_id,message_id)", migration)
-        self.assertIn("archive_order_repairs", migration)
-        retired = source("crates/factoryd/postgres/163_retire_order_repairs.sql")
-        self.assertIn("DROP TABLE archive_order_repairs", retired)
-        self.assertIn('include_str!("../../postgres/163_retire_order_repairs.sql")',
-                      source("crates/factoryd/src/store.rs"))
+        self.assertNotIn("archive_order_repairs", migration)
         for path in ("crates/factoryd/src/store/conversation_order.rs",
                      "crates/factoryd/src/store/desktop.rs"):
             self.assertNotIn("archive_order_repairs", source(path))
@@ -757,14 +717,15 @@ class ReadBoundaries(unittest.TestCase):
         for path in (ROOT / "crates/factory-protocol/src/client").glob("requests_*.rs"):
             client += path.read_text()
         self.assertNotIn("pending_archive_order", client)
-        self.assertNotIn("db_call", function("crates/factoryd/src/archive_routes.rs", "pending_order"))
+        self.assertNotIn("fn pending_order", source("crates/factoryd/src/archive_routes.rs"))
+        self.assertNotIn('"/v1/runners/{runner}/archive-order"', source("crates/factoryd/src/http_router.rs"))
         adapter = function("crates/factory-opencode/src/lib.rs", "archive_page_in_order")
         self.assertIn('("factory_archive", "1")', adapter)
         self.assertIn("self.attach_positions(&value,&mut messages)?", adapter)
         self.assertNotIn("message_positions(", source("crates/factory-opencode/src/conversation_order.rs"))
 
     def test_integration_preview_index_matches_job_scoped_query(self):
-        migration = source("crates/factoryd/postgres/155_integration_preview_index.sql")
+        migration = source("crates/factoryd/postgres/current/indexes.sql")
         self.assertIn("ON project_merger_git_operations(project_id,integration_sequence,sequence DESC)",
                       migration)
         self.assertIn("WHERE integration_step IS NULL", migration)
@@ -786,7 +747,7 @@ class ReadBoundaries(unittest.TestCase):
             self.assertIn(expected, body)
         for forbidden in ("git::", "sync_repo(", "integration_progress(", "opencode"):
             self.assertNotIn(forbidden, body)
-        migration = source("crates/factoryd/postgres/155_integration_preview_index.sql")
+        migration = source("crates/factoryd/postgres/current/indexes.sql")
         self.assertIn("project_merger_git_operations(project_id,integration_sequence,sequence DESC)", migration)
         self.assertIn("WHERE integration_step IS NULL", migration)
 

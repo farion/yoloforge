@@ -723,7 +723,7 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
         assert_eq!(mode, ArchiveRead::Latest);
         app.backend.emit_for_test(Event::Archive(implementation_root,archive_request,mode,Ok(Box::new(ArchiveWindow {
             status:None,entries:vec![],next_after:0,next_before:None,latest_sequence:0,
-            more_newer:false,positions:Default::default(),order_pending:false,
+            more_newer:false,positions:Default::default(),
         }))));
         let text=draw(&mut app,vec![]);
         assert_eq!(displayed_root(&app),discussion_root,"An empty initial archive is not a reason to clear history");
@@ -741,7 +741,7 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
                 ArchivedMessage { sequence: 2, sample_revision: 1, captured_unix_ms: 10,
                     message: json!({"id":"first-reply", "type":"assistant", "text":history, "finish":"stop"}) },
             ],
-            next_after: 2, next_before: None, latest_sequence: 2, more_newer: false, positions: Default::default(),order_pending:false,
+            next_after: 2, next_before: None, latest_sequence: 2, more_newer: false, positions: Default::default(),
         }))));
         let _ = draw(&mut app, vec![]);
         let text = draw(&mut app, vec![]);

@@ -210,7 +210,7 @@ async fn api(State(fake): State<Fake>, request: Request) -> axum::response::Resp
         if mode==11 {return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();}
         if mode==12 {return Json(json!({"version":"9.0.0"})).into_response();}
         if mode==13 {return Json(json!({"broken":"response"})).into_response();}
-        json!({"version":"2.0.27"})
+        json!({"version":factory_opencode::distribution::VERSION})
     } else if path == "/api/model/default" {
         json!({"location":{"directory":"/prepared"},"data":{"providerID":"openai","id":if mode==0 {"test"}else{"changed-default"}}})
     } else if path == "/factory-continuity" {
@@ -328,4 +328,3 @@ async fn reconcile(automatic_model: bool, controller_role: Option<&str>) {
 async fn reconcile_case(automatic_model: bool, role: Option<&str>, initial_worker: bool) {
     reconcile_case_with_recovery(automatic_model,role,initial_worker,None).await;
 }
-

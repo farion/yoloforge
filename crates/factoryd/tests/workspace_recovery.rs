@@ -1,3 +1,6 @@
+#[path = "support/task_submission.rs"]
+mod task_submission_support;
+use task_submission_support::task_submission;
 use factory_core::*;
 use factory_protocol::*;
 use factoryd::store::Store;
@@ -63,7 +66,6 @@ fn fixture(path: &std::path::Path) -> (Store, TicketId, RunnerCommand, RunnerCom
             base_branch: "main".into(),
             key: None,
             logo: None,
-            runner_mapping: None,
         })
         .unwrap();
     s.update_profile(
@@ -150,7 +152,6 @@ fn failed_git(path: &std::path::Path) -> (Store, Ticket, RunnerCommand) {
             base_branch: "main".into(),
             key: None,
             logo: None,
-            runner_mapping: None,
         })
         .unwrap();
     s.update_profile(
@@ -167,7 +168,7 @@ fn failed_git(path: &std::path::Path) -> (Store, Ticket, RunnerCommand) {
     )
     .unwrap();
     let t = s
-        .save_task(SaveTask {
+        .submit_task(task_submission(SaveTask {
             request_id: RequestId::new(),
             id: None,
             project_id: p.id,
@@ -175,7 +176,7 @@ fn failed_git(path: &std::path::Path) -> (Store, Ticket, RunnerCommand) {
             requested_session: None,
             prompt: "commit tag push".into(),
             images: vec![],
-        })
+        }))
         .unwrap();
     let db=factoryd::database::Connection::open_test(path).unwrap();
     db.execute("UPDATE tickets SET intent_title='Git-Auftrag' WHERE id=$1",

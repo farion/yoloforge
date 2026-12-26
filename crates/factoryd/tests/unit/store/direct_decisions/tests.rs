@@ -9,7 +9,7 @@ fn stateless_decisions_are_background_only_and_revision_checked_before_publish()
     assert!(worker.contains("LIMIT 16"));
     assert!(worker.contains("WHERE command_id=$1 AND revision=$2"));
     assert!(worker.contains("if old!=next"));
-    let migration=include_str!("../../../../postgres/174_direct_decision_work.sql");
+    let migration=include_str!("../../../../postgres/current/decisions.sql");
     for table in ["archive_messages","command_progress","commands","directs"] {
         assert!(migration.contains(&format!("ON {table}")));
     }

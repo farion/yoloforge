@@ -66,7 +66,7 @@ fn stateless_validation_log_retries_are_idempotent_and_cannot_rewrite_output() {
 }
 #[test]
 fn stateless_engineer_migration_preserves_existing_sessions_and_uses_typed_relations() {
-    let sql=include_str!("../../../../postgres/100_project_engineer.sql");
+    let sql=include_str!("../../../../postgres/current/validation.sql");
     assert!(sql.contains("REFERENCES project_integrations(sequence)"));
     assert!(sql.contains("WHERE state IN ('queued','running','succeeded')"));
     assert!(!sql.to_lowercase().contains("json"));

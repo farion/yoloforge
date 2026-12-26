@@ -1,6 +1,4 @@
-use super::legacy_fixtures_tests::{legacy_journal, typed_domain_rows};
 use super::*;
-use serde_json::json;
 
 const SERVER:&str="http://observations.invalid";
 
@@ -21,34 +19,21 @@ fn example(journal:&Journal,runner:RunnerId)->Record {
     record
 }
 
-fn example_record(runner: RunnerId) -> Record {
-    let dir = tempfile::tempdir().unwrap();
-    let journal = Journal::open(&dir.path().join("seed.db"), SERVER, runner).unwrap();
-    example(&journal, runner)
-}
-
-fn legacy(path:&Path,record:&Record,unknown:bool)->serde_json::Value {
-    let mut raw=serde_json::to_value(record).unwrap();
-    if unknown {raw["excerpt"]["messages"][1]["future_native"]=json!({"retain":true});}
-    legacy_journal(path,16,SERVER,record,&raw).unwrap();
-    raw
-}
-
 #[test]
-fn migration_retains_order_duplicates_empty_shapes_and_full_range_scalars() {
+fn current_observations_retain_order_duplicates_empty_shapes_and_full_range_scalars() {
     for empty in [false,true] {
         let temp=tempfile::tempdir().unwrap();
         let path=temp.path().join("journal");
         let runner=RunnerId::new();
-        let mut record=example_record(runner);
+        let journal=Journal::open(&path,SERVER,runner).unwrap();
+        let mut record=example(&journal,runner);
         if empty {
             let excerpt=record.excerpt.as_mut().unwrap();
             excerpt.messages.clear();
             excerpt.session_title=None;
             excerpt.activity=None;
         }
-        legacy(&path,&record,false);
-        let journal=Journal::open(&path,SERVER,runner).unwrap();
+        journal.save(&record).unwrap();
         assert_eq!(journal.record(record.command.id).unwrap().unwrap().excerpt,record.excerpt);
         let nodes:i64=journal.db.query_row("SELECT count(*) FROM sqlite_master WHERE name='command_nodes'",[],|r|r.get(0)).unwrap();
         assert_eq!(nodes,0);
@@ -60,26 +45,6 @@ fn migration_retains_order_duplicates_empty_shapes_and_full_range_scalars() {
         let journal=Journal::open(&path,SERVER,runner).unwrap();
         assert_eq!(journal.record(record.command.id).unwrap().unwrap().excerpt,record.excerpt);
     }
-}
-
-#[test]
-fn unknown_message_attributes_roll_back_schema_version_and_original_tree() {
-    let temp=tempfile::tempdir().unwrap();
-    let path=temp.path().join("journal");
-    let runner=RunnerId::new();
-    let record=example_record(runner);
-    legacy(&path,&record,true);
-    let baseline={
-        let db=Connection::open(&path).unwrap();
-        (storage::load_record_value(&db,&record.command.id.to_string()).unwrap().unwrap(),typed_domain_rows(&db))
-    };
-    assert!(Journal::open(&path,SERVER,runner).is_err());
-    let db=Connection::open(path).unwrap();
-    assert_eq!(db.query_row("PRAGMA user_version",[],|r|r.get::<_,u32>(0)).unwrap(),16);
-    assert_eq!(storage::load_record_value(&db,&record.command.id.to_string()).unwrap().unwrap(),baseline.0);
-    assert_eq!(typed_domain_rows(&db),baseline.1);
-    assert_eq!(db.query_row("SELECT count(*) FROM sqlite_master WHERE name='session_observations'",[],
-        |r|r.get::<_,u32>(0)).unwrap(),0);
 }
 
 #[test]

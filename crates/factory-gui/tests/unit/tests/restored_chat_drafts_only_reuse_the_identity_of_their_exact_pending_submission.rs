@@ -582,7 +582,7 @@ fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
         [crate::app::BLUE]);
     app.tabs[0].loading.insert(command.id, (999, ArchiveRead::Latest));
     app.backend.emit_for_test(Event::Archive(command.id, 999, ArchiveRead::Latest, Ok(Box::new(ArchiveWindow {
-        status: None, next_after: 1, next_before: None, latest_sequence: 1, more_newer: false, positions: Default::default(),order_pending:false,
+        status: None, next_after: 1, next_before: None, latest_sequence: 1, more_newer: false, positions: Default::default(),
         entries: vec![ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
             message: json!({"id":agent_message_id(command.id),"type":"user","text":full_prompt}),
         }],
@@ -674,9 +674,14 @@ fn completed_intent_follows_prompt(implementation: bool) {
         for _ in 0..3 { let _ = draw(&mut app, vec![]); }
         assert_eq!(app.session_prompts[&root].draft.images, [image.clone()]);
         let submit = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
+        assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, size).contains_rect(submit),
+            "Follow-up submit must remain visible with an attachment: size={size:?}, submit={submit:?}");
         let text = draw(&mut app, click_events(submit.center()));
         assert!(text.iter().any(|text| text == prompt), "{text:?}");
-        assert_eq!(app.settings.pending.len(), 1);
+        assert_eq!(app.settings.pending.len(), 1,
+            "size={size:?}, submit={submit:?}, enabled={:?}, notices={:?}, error={:?}, dialog={}",
+            ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", root)))),
+            app.notices, app.error, app.dialog.is_some());
         let request = &app.settings.pending[0];
         let action = if implementation { "implementation-prompt" } else { "discussion-prompt" };
         assert_eq!(request.path, format!("/v1/tasks/{intent}/{action}"));
@@ -770,4 +775,3 @@ fn runner_start_failure_shows_concrete_cause_without_a_custom_message() {
     assert_eq!(app.notices.last().unwrap().2, crate::app::ToastKind::Error);
     assert_eq!(app.action_errors.last().unwrap().1, diagnostic);
 }
-

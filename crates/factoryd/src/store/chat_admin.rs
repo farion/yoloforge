@@ -371,7 +371,7 @@ fn apply(tx: &Transaction<'_>, project: ProjectId, op: &Operation) -> Result<Val
         },
         Operation::EditIntent {resource,body} => {
             intent_questions(tx,*resource)?;
-            let ticket=tasks::submit_in_transaction(tx,body,false,None,None,None)?;
+            let ticket=tasks::submit_in_transaction(tx,body,None,None,None)?;
             if !ticket.draft {statistics::user_prompt(tx,body.task.request_id,"intent",&ticket.id.to_string())?;}
             serde_json::to_value(ticket)?
         },

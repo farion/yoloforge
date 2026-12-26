@@ -1,20 +1,5 @@
 use super::*;
 
-fn legacy(raw: &str) -> anyhow::Result<StreamControl> {
-    let value:serde_json::Value=serde_json::from_str(raw)?;
-    for (object,allowed) in [
-        (Some(&value),&["stream_id","request_id","command_id","action","state","summary","previous_status","proof","retry"][..]),
-        (value.get("proof"),&["container_id","started_at","frozen","observed_unix_ms"][..]),
-        (value.get("retry"),&["previous_request","reason"][..]),
-    ] {
-        if let Some(object)=object.filter(|value|!value.is_null()) {
-            let object=object.as_object().ok_or_else(||anyhow::anyhow!("Expected a stream control object"))?;
-            anyhow::ensure!(object.keys().all(|key|allowed.contains(&key.as_str())),
-                "Legacy stream control contains unmodeled attributes; migration would lose data");
-        }
-    }
-    Ok(serde_json::from_value(value)?)
-}
 
 fn pause_state(state: PauseState) -> &'static str {
     match state {
@@ -105,35 +90,6 @@ fn write(tx: &Transaction<'_>,control: &StreamControl) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
-    tx.execute_batch(include_str!("../../postgres/071_relational_controls.sql"))?;
-    tx.execute_batch("SET CONSTRAINTS ALL IMMEDIATE")?;
-    let mut after=0u64;
-    loop {
-        let mut statement=tx.prepare("SELECT rowid,stream_id,data FROM controls
-            WHERE rowid>$1 ORDER BY rowid LIMIT 64")?;
-        let rows=statement.query_map([after],|row|Ok((row.get::<_,u64>(0)?,
-            row.get::<_,String>(1)?,row.get::<_,String>(2)?)))?.collect::<pg::Result<Vec<_>>>()?;
-        if rows.is_empty() {break;}
-        for (rowid,stream,raw) in rows {
-            let control=legacy(&raw).map_err(|error|
-                anyhow::anyhow!("Stream control migration blocked at row {rowid}: {error}"))?;
-            anyhow::ensure!(control.stream_id.to_string()==stream,
-                "Stream control migration blocked: identity mismatch at row {rowid}");
-            write(tx,&control).map_err(|error|
-                anyhow::anyhow!("Stream control migration write failed at row {rowid}: {error:?}"))?;
-            let restored=load(tx,control.stream_id).map_err(|error|
-                anyhow::anyhow!("Stream control migration readback failed at row {rowid}: {error:?}"))?;
-            anyhow::ensure!(restored==Some(control),
-                "Stream control migration blocked: relational round-trip differs at row {rowid}");
-            after=rowid;
-        }
-    }
-    tx.execute_batch("ALTER TABLE controls ALTER COLUMN request_id SET NOT NULL,
-        ALTER COLUMN action SET NOT NULL,ALTER COLUMN state SET NOT NULL,ALTER COLUMN summary SET NOT NULL,
-        ALTER COLUMN previous_status SET NOT NULL,DROP COLUMN data")?;
-    Ok(())
-}
 fn save(tx: &Transaction<'_>, control: &StreamControl) -> Result<()> {
     write(tx,control)?;
     event(tx, "stream.control", control.stream_id.to_string(), control)?;

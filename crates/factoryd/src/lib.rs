@@ -202,6 +202,11 @@ fn uses_endpoint_authentication(path: &str) -> bool {
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/stateless_runtime_routes_use_endpoint_authentication_not_device_credentials.rs"));
 
+fn current_factory_protocol(headers: &HeaderMap) -> bool {
+    let expected = PROTOCOL_VERSION.to_string();
+    headers.get(VERSION_HEADER).and_then(|value| value.to_str().ok()) == Some(expected.as_str())
+}
+
 async fn authenticate(State(app): State<App>, mut request: Request, next: Next) -> Response {
     // Runtime endpoints authenticate scoped session grants themselves. Those
     // grants are deliberately not Factory device/admin credentials.
@@ -257,16 +262,11 @@ async fn authenticate(State(app): State<App>, mut request: Request, next: Next) 
             }
         }
     };
-    if request
-        .headers()
-        .get(VERSION_HEADER)
-        .and_then(|v| v.to_str().ok())
-        != Some("1")
-    {
+    if !current_factory_protocol(request.headers()) {
         return error(
             StatusCode::UPGRADE_REQUIRED,
             ErrorCode::ProtocolMismatch,
-            "Factory protocol 1 required",
+            &format!("Factory protocol {PROTOCOL_VERSION} required; upgrade all components together"),
         );
     }
     if !principal.allows(request.uri().path()) {
@@ -481,19 +481,6 @@ async fn indexed_desktop_response(app: App,mut query: factory_protocol::desktop_
             Ok(value) => value, Err(error) => return db_error(error,RequestId::new()),
         };
         let mut snapshot = snapshot_value(&app,read.snapshot,true);
-        // Existing desktop/Android clients still consume snapshot.project_sync.
-        // Advertising the new endpoint cannot silently retire their read path.
-        if !query.independent_sync_status && !query.overview_page_only {
-            if let Some(project) = query.navigation_project.or(query.project)
-                .or_else(|| snapshot.projects.first().map(|project| project.id)) {
-                let observed=app.store.observed_desktop();
-                if let Some(state) = observed.as_ref().and_then(|value|value.overview.state(project)) {
-                    snapshot.project_sync.insert(project, state.clone());
-                }
-                snapshot.runners = app.registry.blocking_read().entries.iter()
-                    .map(|(id, entry)| entry.view(*id, observed.as_ref().map(|value|&value.overview))).collect();
-            }
-        }
         snapshot.server_capabilities.push(factory_protocol::desktop_reads::CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::desktop_reads::PAGE_CONTEXT_CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::desktop_reads::SHARED_METADATA_CAPABILITY.into());

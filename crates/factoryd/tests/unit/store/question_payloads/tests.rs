@@ -42,63 +42,6 @@ fn selected_questions_use_fixed_query_count_and_indexed_bounded_rows() {
     eprintln!("{plan}");
 }
 
-#[test]
-fn migration_retains_unsupported_originals_and_drops_only_verified_payloads() {
-    let dir=tempfile::tempdir().unwrap();
-    let mut db=Connection::open_test(&dir.path().join("question-migration")).unwrap();
-    db.execute_batch("CREATE TABLE questions(id text COLLATE \"C\" PRIMARY KEY,
-        external_id text NOT NULL DEFAULT 'form',session_id text NOT NULL DEFAULT 'session',
-        title text,description text,first_field_title text,first_header text,first_question text,
-        clarification_ticket_id text,clarification_source_command text,clarification_stage text,
-        permission_action text,direct_intent_title text,direct_intent_prompt text,
-        direct_intent_enqueue boolean,has_attachment boolean)").unwrap();
-    let ddl=include_str!("../../../../postgres/071_relational_structured_values.sql");
-    let table=ddl.split("CREATE TABLE question_payload_nodes").nth(1).unwrap()
-        .split_once(';').unwrap().0;
-    db.execute_batch(&format!("CREATE TABLE question_payload_nodes{table}")).unwrap();
-    let id=QuestionId::new().to_string();
-    db.execute("INSERT INTO questions(id) VALUES($1)",[&id]).unwrap();
-    db.execute("INSERT INTO question_payload_nodes(question_id,node_id,value_kind) VALUES($1,0,'object')",[&id]).unwrap();
-    db.execute("INSERT INTO question_payload_nodes(question_id,node_id,parent_id,key_utf8,value_kind,text_utf8)
-        VALUES($1,1,0,$2,'text',$3)",params![id,b"title".as_slice(),"original\0\\000原始".as_bytes()]).unwrap();
-    db.execute("INSERT INTO question_payload_nodes(question_id,node_id,parent_id,key_utf8,value_kind)
-        VALUES($1,2,0,$2,'object')",params![id,b"unsupported_future".as_slice()]).unwrap();
-    {
-        let tx=db.transaction().unwrap();
-        let error=migrate(&tx).unwrap_err().to_string();
-        assert!(error.contains(&id) && error.contains("unsupported_future"),"{error}");
-    }
-    let count:u64=db.query_row("SELECT count(*) FROM question_payload_nodes",[],|r|r.get(0)).unwrap();
-    assert_eq!(count,3);
-    db.execute_batch("DELETE FROM question_payload_nodes WHERE node_id=2").unwrap();
-    db.execute("INSERT INTO question_payload_nodes(question_id,node_id,parent_id,key_utf8,value_kind,text_utf8)
-        VALUES($1,2,0,$2,'text',$3)",params![id,b"id".as_slice(),b"foreign-question".as_slice()]).unwrap();
-    {
-        let tx=db.transaction().unwrap();
-        let error=migrate(&tx).unwrap_err().to_string();
-        assert!(error.contains(&id) && error.contains("conflicts"),"{error}");
-    }
-    db.execute_batch("DELETE FROM question_payload_nodes WHERE node_id=2").unwrap();
-    db.execute("INSERT INTO question_payload_nodes(question_id,node_id,parent_id,key_utf8,value_kind,text_utf8)
-        VALUES($1,2,0,convert_to('metadata','UTF8'),'object',NULL),
-              ($1,3,2,convert_to('kind','UTF8'),'text',$2),
-              ($1,4,2,convert_to('tool','UTF8'),'object',NULL),
-              ($1,5,4,convert_to('id','UTF8'),'text',$3),
-              ($1,6,4,convert_to('messageID','UTF8'),'text',$4)",
-        params![id,b"native\0kind".as_slice(),b"call\0id".as_slice(),b"".as_slice()]).unwrap();
-    {
-        let tx=db.transaction().unwrap();
-        migrate(&tx).unwrap();
-        tx.commit().unwrap();
-    }
-    assert_eq!(load(&db,vec![id.clone()]).unwrap()[&id],json!({"title":"original\0\\000原始",
-        "metadata":{"kind":"native\0kind","tool":{"id":"call\0id","messageID":""}}}));
-    let displayed:String=db.query_row("SELECT factory_native_text(title) FROM question_native WHERE question_id=$1",
-        [&id],|r|r.get(0)).unwrap();
-    assert_eq!(displayed,"original\\000原始");
-    let old_table:Option<String>=db.query_row("SELECT to_regclass('question_payload_nodes')::text",[],|r|r.get(0)).unwrap();
-    assert!(old_table.is_none());
-}
 
 #[test]
 fn typed_questions_preserve_all_collections_scalars_and_rollback() {

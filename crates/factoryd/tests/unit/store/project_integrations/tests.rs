@@ -49,10 +49,12 @@ fn stateless_failed_candidate_keeps_submission_identity_even_if_already_submitte
     }
     row.resolution = None;
     assert_eq!(repair_source(&row), original);
-    let migration = include_str!("../../../../postgres/118_integration_candidate_identity.sql");
-    assert!(migration.contains("status <> 'proposed' OR resolution_oid IS NOT NULL"));
-    assert!(migration.contains("status <> 'integrated' OR resolution_oid IS NULL"));
-    assert!(!migration.contains("UNIQUE"));
+    let migration = include_str!("../../../../postgres/current/integrations.sql");
+    assert!(migration.contains("status<>'proposed' OR resolution_oid IS NOT NULL"));
+    assert!(migration.contains("status<>'integrated' OR resolution_oid IS NULL"));
+    let candidate_rule=migration.split_once("CONSTRAINT project_integrations_candidate_check").unwrap().1
+        .split_once("CHECK ((status = 'integrated')").unwrap().0;
+    assert!(!candidate_rule.contains("UNIQUE"));
 }
 
 #[test]
@@ -264,7 +266,7 @@ fn postgres_merger_progress_prefers_running_work_then_the_queue_head() {
     let directory=tempfile::tempdir().unwrap();
     let store=Store::open_test(&directory.path().join("merger-progress.db")).unwrap();
     let project=store.create_project(CreateProject {request_id:RequestId::new(),name:"Merger progress".into(),
-        key:None,logo:None,repository:"factory:managed".into(),base_branch:"main".into(),runner_mapping:None}).unwrap();
+        key:None,logo:None,repository:"factory:managed".into(),base_branch:"main".into()}).unwrap();
     let id=project.id.to_string();
     let db=store.0.get().unwrap();
     let head="a".repeat(40);

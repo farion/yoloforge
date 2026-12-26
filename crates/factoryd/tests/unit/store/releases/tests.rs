@@ -15,23 +15,10 @@ fn stateless_release_report_receipts_only_match_the_same_update() {
     assert!(!same_report(None, report));
     assert!(!same_report(Some(&RequestId::new().to_string()), report));
     assert!(same_report(Some(&report.to_string()), report));
-    let migration = include_str!("../../../../postgres/138_release_report_receipt.sql");
-    assert!(migration.contains("ALTER TABLE project_releases ADD COLUMN last_report_id"));
+    let migration = include_str!("../../../../postgres/current/core.sql");
+    assert!(migration.contains("last_report_id text COLLATE \"C\""));
 }
 
-#[test]
-fn stateless_version_139_reconciles_both_version_138_variants() {
-    let migration = include_str!("../../../../postgres/139_reconcile_release_and_merger.sql");
-    assert!(migration.contains("ADD COLUMN IF NOT EXISTS last_report_id"));
-    let source = include_str!("../../../../src/store/bootstrap.rs");
-    let upgrade = source.split_once("if version == 138 {").unwrap().1
-        .split_once("version=139;").unwrap().0;
-    assert!(upgrade.contains("139_reconcile_release_and_merger.sql"));
-    assert!(upgrade.contains("138_factory_merger_blockers.sql"));
-    assert!(upgrade.contains("UPDATE factory_schema SET version=139"));
-    // This historical upgrade stays valid when later migrations are added.
-    assert!(super::super::SCHEMA_VERSION >= 139);
-}
 
 #[test]
 fn releases_allow_project_work_and_never_redispatch() {
@@ -47,7 +34,6 @@ fn releases_allow_project_work_and_never_redispatch() {
             name: "Releases".into(),
             repository: dir.path().join("repository").to_str().unwrap().into(),
             base_branch: "main".into(),
-            runner_mapping: Some(ProjectRunnerMapping::Runner(runner)),
         })
         .unwrap();
     let def = Definition {
@@ -241,7 +227,6 @@ fn release_agent_reopens_after(reopen_reason: &str) {
             name: "Configuration".into(),
             repository: repository.clone(),
             base_branch: "main".into(),
-            runner_mapping: Some(ProjectRunnerMapping::Runner(runner)),
         })
         .unwrap();
     store

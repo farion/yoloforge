@@ -88,7 +88,7 @@ fn queue_frame<T:serde::de::DeserializeOwned>(bytes:&[u8],path:&str)->Result<Opt
         let failure:Failure=serde_json::from_str(&data).map_err(|_|ClientError::InvalidResponse)?;
         let detail=http_failure_detail(path,Some(&failure.error));
         let current_revision=failure.error.current_revision;
-        let code=runner_error_code(path,failure.error);
+        let code=failure.error.code;
         return Err(ClientError::Http {
             status:reqwest::StatusCode::from_u16(failure.status).map_err(|_|ClientError::InvalidResponse)?,
             code:Some(code),current_revision,

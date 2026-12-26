@@ -244,7 +244,7 @@ impl FactoryClient {
         let (runner,id)=(command.runner_id,command.id);
         self.waiting_for_work(20).queue_request(self.http.get(format!("{}/v1/runners/{runner}/commands/{id}/statistics-source",self.base))
             .query(&[("ownership_epoch",command.ownership_epoch.to_string()),("after",after.to_owned()),("through",through.to_string())]),
-            registration,|page:&crate::statistics::NativeStatisticsPaths|page.ready).await
+            registration).await
     }
 
     pub async fn report_subagent_asset(&self, command: &RunnerCommand, registration: RegistrationId,
@@ -469,71 +469,50 @@ impl FactoryClient {
         &self, runner: RunnerId, registration: RegistrationId, id: CommandId,
         body: &SessionPromptQueuePoll,
     ) -> Result<Option<QueuedSessionPrompt>, ClientError> {
-        let result = Self::decode(self.http.post(format!(
+        Self::decode(self.http.post(format!(
             "{}/v1/runners/{runner}/commands/{id}/prompt-queue", self.base))
-            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await;
-        match result {
-            // Older Factory versions have no route. The server still fences
-            // completion if it has admitted prompts not yet drained by the runner.
-            Err(ClientError::Http { status: StatusCode::NOT_FOUND, .. }) => Ok(None),
-            other => other,
-        }
+            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
     }
 
     pub async fn poll_session_prompt_steering(
         &self, runner: RunnerId, registration: RegistrationId, id: CommandId,
         body: &SessionPromptSteeringPoll,
     ) -> Result<Option<RequestId>, ClientError> {
-        match Self::decode(self.http.post(format!(
+        Self::decode(self.http.post(format!(
             "{}/v1/runners/{runner}/commands/{id}/prompt-steering", self.base))
-            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await {
-            Err(ClientError::Http { status: StatusCode::NOT_FOUND, .. }) => Ok(None),
-            other => other,
-        }
+            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
     }
 
     pub async fn poll_prompt_delivery(
         &self, runner: RunnerId, registration: RegistrationId, id: CommandId,
         body: &PromptDeliveryPoll,
     ) -> Result<Vec<PromptDeliveryState>, ClientError> {
-        match Self::decode(self.http.post(format!(
+        Self::decode(self.http.post(format!(
             "{}/v1/runners/{runner}/commands/{id}/prompt-delivery", self.base))
-            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await {
-            Err(ClientError::Http {status:StatusCode::NOT_FOUND,..})=>Ok(Vec::new()),
-            other=>other,
-        }
+            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
     }
 
     pub async fn settle_waiting_turn(
         &self, runner: RunnerId, registration: RegistrationId, id: CommandId,
         body: &SessionPromptQueuePoll,
     ) -> Result<bool, ClientError> {
-        match Self::decode(self.http.post(format!(
+        Self::decode(self.http.post(format!(
             "{}/v1/runners/{runner}/commands/{id}/waiting-turn", self.base))
-            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await {
-            Err(ClientError::Http { status: StatusCode::NOT_FOUND, .. }) => Ok(false),
-            other => other,
-        }
+            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
     }
 
     pub async fn pending_session_interrupts(&self, runner: RunnerId, registration: RegistrationId) -> Result<Vec<CommandId>, ClientError> {
-        match self.waiting_for_work(20).queue(format!("/v1/runners/{runner}/session-interrupts"),
-            registration,|ids:&Vec<CommandId>|!ids.is_empty()).await {
-            Err(ClientError::Http { status: StatusCode::NOT_FOUND, .. }) => Ok(Vec::new()),
-            other => other,
-        }
+        self.waiting_for_work(20).queue(format!("/v1/runners/{runner}/session-interrupts"),
+            registration).await
     }
 
     pub async fn poll_session_interrupt(
         &self, runner: RunnerId, registration: RegistrationId, id: CommandId,
         body: &SessionInterruptPoll,
     ) -> Result<Option<RequestId>, ClientError> {
-        match Self::decode(self.http.post(format!(
+        Self::decode(self.http.post(format!(
             "{}/v1/runners/{runner}/commands/{id}/interrupt", self.base))
-            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await {
-            Err(ClientError::Http { status: StatusCode::NOT_FOUND, .. }) => Ok(None),
-            other => other,
-        }
+            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
     }
 
     pub async fn runner_control(

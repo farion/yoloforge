@@ -598,7 +598,7 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
         .find(|cmd| cmd.id == command).unwrap().state = CommandState::Succeeded;
     app.tabs[0].loading.insert(command, (999, ArchiveRead::Latest));
     app.backend.emit_for_test(Event::Archive(command, 999, ArchiveRead::Latest, Ok(Box::new(ArchiveWindow {
-        status: None, next_after: 1, next_before: None, latest_sequence: 1, more_newer: false, positions: Default::default(),order_pending:false,
+        status: None, next_after: 1, next_before: None, latest_sequence: 1, more_newer: false, positions: Default::default(),
         entries: vec![ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
             message: json!({"id":agent_message_id(command),"type":"user","text":prompt}),
         }],
@@ -756,4 +756,3 @@ fn session_prompt_runner_failure_shows_one_toast_without_replaying_history() {
         assert_eq!(historical.notices.len(), before, "Connecting must not replay old failures");
     }
 }
-

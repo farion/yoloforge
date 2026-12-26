@@ -7,7 +7,7 @@ pub(super) fn manual_session_preserves_the_intent_and_only_reviews_after_handoff
         let path = dir.path().join("db");
         let s = Store::open_test(&path).unwrap();
         let project = s.create_project(CreateProject {
-            logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+            logo: None, key: None, request_id: RequestId::new(),
             name: "Manual session".into(), repository: "factory:managed".into(), base_branch: "main".into(),
         }).unwrap();
         s.set_session_limit(project.id, SetSessionLimit {
@@ -249,7 +249,7 @@ pub(super) fn check_stop_with_open_question(keep_intent: bool) {
     let db = dir.path().join("db");
     let s = Store::open_test(&db).unwrap();
     let project = s.create_project(CreateProject {
-        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        logo: None, key: None, request_id: RequestId::new(),
         name: "Delete active".into(), repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap();
     configure_models(&s);

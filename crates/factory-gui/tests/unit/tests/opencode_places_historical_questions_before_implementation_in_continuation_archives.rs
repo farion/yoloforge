@@ -493,7 +493,7 @@ fn published_intent_opens_the_implementer_history_and_can_page_back() {
                         "text":format!("Antwort aus Ausführung {sequence}."),
                         "model":{"id":"gpt-test"}, "time":{"created":0,"completed":4200},
                         "tokens":{"output":181}}) }],
-                next_after: sequence, next_before: None, latest_sequence: sequence, more_newer: false, positions: Default::default(),order_pending:false,
+                next_after: sequence, next_before: None, latest_sequence: sequence, more_newer: false, positions: Default::default(),
             }))));
         app.receive();
     }
@@ -771,4 +771,3 @@ fn opening_opencode_activity_reveals_its_end_without_jumping_to_the_latest_messa
     assert!(text_rect(&expanded, "Newest message").is_none_or(|rect| rect.top() >= pane.bottom()));
     assert!(!app.tabs[0].follow);
 }
-

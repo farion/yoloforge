@@ -21,7 +21,7 @@ fn large_intent_archive_is_paged_searchable_and_absent_from_regular_ticket_data(
     let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project = |name: &str| store.create_project(CreateProject {
         name: name.into(), repository: "factory:managed".into(), base_branch: "main".into(),
-        request_id: RequestId::new(), key: None, logo: None, runner_mapping: None,
+        request_id: RequestId::new(), key: None, logo: None,
     }).unwrap().id;
     let primary = project("Archive fixture");
     let other = project("Another project");
@@ -137,7 +137,7 @@ fn archive_distinguishes_confirmed_work_from_unresolved_publication_and_question
     let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project = store.create_project(CreateProject {
         name: "Archive states".into(), repository: "factory:managed".into(), base_branch: "main".into(),
-        request_id: RequestId::new(), key: None, logo: None, runner_mapping: None,
+        request_id: RequestId::new(), key: None, logo: None,
     }).unwrap().id;
     let mut db = store.0.get().unwrap();
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
@@ -217,7 +217,7 @@ fn database_projection_defers_only_bytes_preserving_order_metadata_and_full_reco
     let store = Store::open_test(&path).unwrap();
     let project = store.create_project(CreateProject {
         name: "Projection".into(), repository: "factory:managed".into(), base_branch: "main".into(),
-        request_id: RequestId::new(), key: None, logo: None, runner_mapping: None,
+        request_id: RequestId::new(), key: None, logo: None,
     }).unwrap().id;
     let mut db = Connection::open_test(&path).unwrap();
     let tx = db.transaction().unwrap();

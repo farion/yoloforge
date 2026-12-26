@@ -1,3 +1,6 @@
+#[path = "../../../support/task_submission.rs"]
+mod task_submission_support;
+use task_submission_support::task_submission;
 use super::*;
 
 #[test]
@@ -7,7 +10,6 @@ fn server_runner_does_not_inherit_a_desktop_path_from_an_empty_binding() {
     let mut project = store.create_project(CreateProject {
         request_id: RequestId::new(), name: "Remote source".into(), key: None, logo: None,
         repository: "/opt/repos/worldofai".into(), base_branch: "main".into(),
-        runner_mapping: Some(ProjectRunnerMapping::Runner(runner)),
     }).unwrap();
     bind_project_runner(&mut project, runner);
     store.observe_automatic_runner_location(runner, true, true, true, true).unwrap();
@@ -31,16 +33,15 @@ fn assigned_work_moves_only_after_explicit_restart_and_safe_start_fencing() {
         let project = store.create_project(CreateProject {
             request_id: RequestId::new(), name: "Failover".into(), key: None, logo: None,
             repository: "/desktop/private/checkout".into(), base_branch: "main".into(),
-            runner_mapping: Some(ProjectRunnerMapping::Automatic),
         }).unwrap();
         store.update_profile(project.id, UpdateProfile {
             request_id: RequestId::new(), expected_revision: project.revision,
             profile: ExecutionProfile { provider_id: "test".into(), model_id: "test".into(), ..Default::default() },
         }).unwrap();
-        let ticket = store.save_task(SaveTask {
+        let ticket = store.submit_task(task_submission(SaveTask {
             request_id: RequestId::new(), id: None, expected_revision: Revision(0),
             project_id: project.id, requested_session: None, prompt: "Continue work".into(), images: vec![],
-        }).unwrap();
+        })).unwrap();
         store.0.get().unwrap().execute("UPDATE tickets SET intent_title='Continue work' WHERE id=$1",
             [ticket.id.to_string()]).unwrap();
         store.observe_automatic_runner(source, true, true, true).unwrap();
@@ -177,11 +178,11 @@ fn assigned_work_moves_only_after_explicit_restart_and_safe_start_fencing() {
         assert_eq!(remote_agent.kind, CommandKind::RunAgent);
         assert_eq!(remote_agent.ownership_epoch, 2);
         if !accepted {
-            let queue = || store.save_task(SaveTask {
+            let queue = || store.submit_task(task_submission(SaveTask {
                 request_id: RequestId::new(), id: None, expected_revision: Revision(0),
                 project_id: project.id, requested_session: None,
                 prompt: "A new intent while the laptop is offline".into(), images: vec![],
-            }).unwrap();
+            })).unwrap();
             let offline_ticket = queue();
             store.scheduler_tick().unwrap();
             let [controller]: [RunnerCommand; 1] = store.pending(target).unwrap().into_iter()
@@ -345,7 +346,6 @@ fn managed_results_never_bypass_factory_integration_via_legacy_checkpoint_return
     }).unwrap();
     let project = store.update_project(setup.project.id, UpdateProject {
         logo: None,
-        runner_mapping: Some(ProjectRunnerMapping::Automatic),
         key: None,
         request_id: RequestId::new(),
         expected_revision: setup.project.revision,
@@ -434,7 +434,7 @@ fn requested_runner_survives_draft_and_waits_instead_of_using_project_default() 
     let project = store.create_project(CreateProject {
         request_id: RequestId::new(), key: None, logo: None, name: "Runner selection".into(),
         repository: "https://example.invalid/repository.git".into(),
-        base_branch: "main".into(), runner_mapping: None,
+        base_branch: "main".into(),
     }).unwrap();
     let default = RunnerId::new();
     let chosen = RunnerId::new();
@@ -499,16 +499,16 @@ fn assert_automatic_runner_replacement(repository: &str) {
         request_id: RequestId::new(), key: None, logo: None,
         name: "Automatic runner".into(),
         repository: repository.into(),
-        base_branch: "main".into(), runner_mapping: None,
+        base_branch: "main".into(),
     }).unwrap();
     let old = RunnerId::new();
     let remote = RunnerId::new();
     let local = RunnerId::new();
-    store.save_task(SaveTask {
+    store.submit_task(task_submission(SaveTask {
         request_id: RequestId::new(), id: None, expected_revision: Revision(0),
         project_id: project.id, requested_session: None,
         prompt: "Run on an available host".into(), images: vec![],
-    }).unwrap();
+    })).unwrap();
     store.autostart_runner(old).unwrap();
     // A legacy project could be pinned to its server even though the path
     // belongs to a desktop. Stop sending it there and recover when the
@@ -532,7 +532,6 @@ fn assert_automatic_runner_replacement(repository: &str) {
     store.update_project(p.id, UpdateProject {
         request_id: RequestId::new(), expected_revision: p.revision,
         name: None, key: None, logo: None, repository: None, base_branch: None,
-        runner_mapping: Some(ProjectRunnerMapping::Runner(old)),
     }).unwrap();
     store.scheduler_tick().unwrap();
     assert_runner(old);

@@ -311,7 +311,7 @@ fn opencode_does_not_flash_the_initial_spinner_during_archive_retries() {
     let (request, mode) = app.tabs[0].loading[&root];
     app.backend.emit_for_test(Event::Archive(root, request, mode, Ok(Box::new(ArchiveWindow {
         status: None, latest_sequence: 0, next_after: 0, next_before: None, more_newer: false,
-        positions: Default::default(), entries: vec![],order_pending:false,
+        positions: Default::default(), entries: vec![],
     }))));
     app.receive();
     let text = draw(&mut app);
@@ -373,7 +373,7 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     };
     let page = |after, before, entries| Ok(Box::new(ArchiveWindow {
         status: None, latest_sequence: after, next_after: after, next_before: before, more_newer: false,
-        positions: Default::default(), entries,order_pending:false,
+        positions: Default::default(), entries,
     }));
     let message = |sequence, role, text: String| ArchivedMessage { sequence, sample_revision: 1,
         captured_unix_ms: sequence, message: json!({"id":format!("msg-{sequence}"),"type":role,"text":text}) };
@@ -763,4 +763,3 @@ fn header_shows_connection_attempts_and_live_server_details() {
     let output = draw(&mut app);
     assert!(has_status(&output, "Nicht verbunden"));
 }
-

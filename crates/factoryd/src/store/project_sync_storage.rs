@@ -3,16 +3,6 @@ use super::*;
 use factory_protocol::project_sync as wire;
 use std::collections::{BTreeMap,BTreeSet};
 
-fn legacy(raw: &str) -> anyhow::Result<wire::State> {
-    let value:serde_json::Value=serde_json::from_str(raw)?;
-    let object=value.as_object().ok_or_else(||anyhow::anyhow!("Expected project sync state"))?;
-    anyhow::ensure!(object.keys().all(|key|["head","conflict","revision","bootstrap_ms",
-        "observed","replace","blocked","repairs"].contains(&key.as_str())),
-        "Legacy project sync contains unmodeled attributes; migration would lose data");
-    // Each map has a concrete domain value type. Unknown nested payloads fail
-    // decoding; none is placed in a generic value/blob/payload column.
-    Ok(serde_json::from_value(value)?)
-}
 
 pub(super) fn query(db: &Connection,suffix: &str,values: impl pg::Params) -> Result<BTreeMap<ProjectId,wire::State>> {
     let mut states=query_base(db,suffix,values)?;
@@ -221,33 +211,6 @@ pub(super) fn save(tx: &Transaction<'_>,id: ProjectId,state: &wire::State) -> Re
     Ok(())
 }
 
-pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
-    tx.execute_batch(include_str!("../../postgres/071_relational_project_sync.sql"))?;
-    tx.execute_batch("SET CONSTRAINTS ALL IMMEDIATE")?;
-    let mut after=0u64;
-    loop {
-        let mut statement=tx.prepare("SELECT rowid,project_id,data FROM project_sync
-            WHERE rowid>$1 ORDER BY rowid LIMIT 32")?;
-        let rows=statement.query_map([after],|row|Ok((row.get::<_,u64>(0)?,
-            row.get::<_,String>(1)?,row.get::<_,String>(2)?)))?.collect::<pg::Result<Vec<_>>>()?;
-        if rows.is_empty() {break;}
-        for (rowid,key,raw) in rows {
-            let project=key.parse().map_err(|_|anyhow::anyhow!("Invalid project identity at sync row {rowid}"))?;
-            let state=legacy(&raw).map_err(|error|
-                anyhow::anyhow!("Project sync migration blocked at row {rowid}: {error}"))?;
-            save(tx,project,&state).map_err(|error|
-                anyhow::anyhow!("Project sync migration write failed at row {rowid}: {error:?}"))?;
-            let restored=query_base(tx,"WHERE p.project_id=$1",[key]).map_err(|error|
-                anyhow::anyhow!("Project sync migration readback failed at row {rowid}: {error:?}"))?;
-            anyhow::ensure!(restored.get(&project)==Some(&state),
-                "Project sync migration blocked: relational round-trip differs at row {rowid}");
-            after=rowid;
-        }
-    }
-    tx.execute_batch("ALTER TABLE project_sync ALTER COLUMN revision SET NOT NULL,
-        ALTER COLUMN bootstrap_ms SET NOT NULL,DROP COLUMN data")?;
-    Ok(())
-}
 
 #[cfg(test)]
 #[path = "../../tests/unit/store/project_sync_storage/tests.rs"]

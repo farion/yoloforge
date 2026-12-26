@@ -36,9 +36,9 @@ fn stateless_statistics_measurements_validate_presence_binary_counts_and_compact
 }
 #[test]
 fn stateless_statistics_native_sources_have_relational_ownership_and_bounded_archive_invalidation() {
-    let schema=include_str!("../../../../postgres/153_statistics.sql");
+    let schema=include_str!("../../../../postgres/current/statistics.sql");
     assert_eq!(schema.matches("FOREIGN KEY(command_id,session_id) REFERENCES statistics_native_sessions").count(),2);
-    assert!(schema.contains("UNIQUE(session_id,sequence,kind,origin)"));
+    assert!(schema.contains("UNIQUE(session_id,sequence,kind,origin,part)"));
     assert!(schema.contains("CHECK(before_exists OR octet_length(before_content)=0)"));
     let source=include_str!("../../../../src/store/statistics_native.rs").split("#[cfg(test)]").next().unwrap();
     assert!(source.contains("event.files.len()).sum::<usize>()>256"));

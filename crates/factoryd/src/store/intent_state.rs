@@ -307,48 +307,7 @@ fn review_state(command: Option<&RunnerCommand>, questions: ReplyStatus) -> Tick
     }
 }
 
-pub(super) fn migrate_reviews(tx: &Transaction<'_>) -> Result<()> {
-    install_contract(tx)?;
-    let ids=tx.prepare("SELECT id FROM tickets WHERE factory_intent_lifecycle(status)='validating'")?
-        .query_map([],|r|r.get::<_,String>(0))?.collect::<pg::Result<Vec<_>>>()?;
-    for id in ids {
-        let mut ticket=relational::load_ticket(tx,id.parse().map_err(|_|StoreError::Internal)?)?;
-        scheduler::save_ticket(tx,&mut ticket)?;
-    }
-    Ok(())
-}
 
-fn assigned_execution_state(status: TicketState, command: CommandState) -> Option<TicketState> {
-    if !matches!(status, TicketState::ImplementationQueued | TicketState::WaitingSource | TicketState::WaitingRunner)
-        || !matches!(command, CommandState::Pending | CommandState::Accepted) {
-        return None;
-    }
-    Some(implementation_state(CommandKind::RunAgent, command, false, false))
-}
-
-/// One-time upgrade of continuations previously labelled as unassigned work.
-/// Only the current scheduler-owned implementation may restore the state;
-/// historical, discussion and completed commands never start an implementation.
-pub(super) fn migrate_assigned_executions(tx: &Transaction<'_>) -> Result<()> {
-    let tickets=relational::select_tickets(tx,
-        "SELECT t.id FROM tickets t
-         JOIN scheduler_runs r ON r.ticket_id=t.id AND r.agent_id=t.execution_command
-         JOIN commands c ON c.id=t.execution_command AND c.stream_id=r.stream_id
-         JOIN command_agents a ON a.command_id=c.id
-         WHERE t.status IN ('implementation_queued','waiting_source','waiting_runner')
-           AND NOT t.draft AND c.kind='run_agent' AND c.state IN ('pending','accepted')
-           AND NOT a.read_only AND NOT a.discussion AND a.role=''
-           AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)", [])?;
-    for mut ticket in tickets {
-        let command=command_storage::load(tx,ticket.execution_command.ok_or(StoreError::Internal)?)?;
-        if let Some(state)=assigned_execution_state(ticket.status,command.state) {
-            ticket.status=state;
-            ticket.routing_note.clear();
-            scheduler::save_ticket(tx,&mut ticket)?;
-        }
-    }
-    Ok(())
-}
 
 /// Integration and destination receipts change the originating intent in the
 /// SAME transaction. Never called by readers or by a state-repair poller.
@@ -423,7 +382,7 @@ pub(super) fn lifecycle_sql() -> String {
 }
 
 pub(super) fn install_contract(tx: &Transaction<'_>) -> Result<()> {
-    update_contract(tx, false)
+    update_contract(tx)
 }
 
 fn contract_signature() -> String {
@@ -447,35 +406,23 @@ pub(super) fn ensure_contract(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-fn update_contract(tx: &Transaction<'_>, classify_legacy: bool) -> Result<()> {
-    tx.execute_batch("CREATE TABLE IF NOT EXISTS command_recovery_actions(
-        command_id text PRIMARY KEY REFERENCES commands(id) ON DELETE CASCADE,
-        action text NOT NULL CHECK(action IN ('reconnect_open_code','restore_session','deliver_prompt',
-            'deliver_followup','model_missing','model_mismatch','wait_for_session','wait_for_prompt_receipt','wait_for_runtime')))")?;
+fn update_contract(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(&lifecycle_sql())?;
-    tx.execute_batch(&contract_sql(classify_legacy)).map_err(|error| {
+    tx.execute_batch(&contract_sql()).map_err(|error| {
         eprintln!("Canonical state contract: {error:?}"); StoreError::Internal
     })?;
     Ok(())
 }
 
-fn contract_sql(classify_legacy: bool) -> String {
+fn contract_sql() -> String {
     let codes=TicketState::ALL.iter().map(|state|format!("'{}'",state.code()))
         .collect::<Vec<_>>().join(",");
-    // Schema 86 must classify the original statuses before retiring the legacy code.
-    let (legacy_code, normalize) = if classify_legacy { (",'blocked'", "") } else {
-        ("", "UPDATE tickets SET status=CASE WHEN execution_command IS NULL THEN 'backlog'
-                 ELSE 'recovery_queued' END,
-             revision=revision+1
-             WHERE status='blocked';")
-    };
     format!("
         SET CONSTRAINTS ALL IMMEDIATE;
         DROP INDEX IF EXISTS tickets_project_lifecycle;
         DROP INDEX IF EXISTS tickets_execution_lifecycle;
         ALTER TABLE tickets DROP CONSTRAINT IF EXISTS tickets_status_check;
-        {normalize}
-        ALTER TABLE tickets ADD CONSTRAINT tickets_status_check CHECK(status IN ({codes}{legacy_code}));
+        ALTER TABLE tickets ADD CONSTRAINT tickets_status_check CHECK(status IN ({codes}));
         COMMENT ON CONSTRAINT tickets_status_check ON tickets IS '{}';
         CREATE INDEX tickets_project_lifecycle ON tickets
             (project_id,factory_intent_lifecycle(status),created_ms,id);
@@ -484,13 +431,6 @@ fn contract_sql(classify_legacy: bool) -> String {
         SET CONSTRAINTS ALL DEFERRED;",contract_signature())
 }
 
-pub(super) fn migrate(tx: &Transaction<'_>) -> Result<()> {
-    update_contract(tx, true)?;
-    tx.execute_batch(include_str!("../../postgres/086_canonical_intent_state.sql")).map_err(|error| {
-        eprintln!("Canonical state migration: {error:?}"); StoreError::Internal
-    })?;
-    install_contract(tx)
-}
 
 #[cfg(test)]
 #[path = "../../tests/unit/store/intent_state/tests.rs"]

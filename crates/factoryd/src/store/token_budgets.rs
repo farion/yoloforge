@@ -1,13 +1,5 @@
 use super::*;
 
-fn legacy(raw: &str) -> anyhow::Result<TokenBudget> {
-    let value:serde_json::Value=serde_json::from_str(raw)?;
-    let object=value.as_object().ok_or_else(||anyhow::anyhow!("Expected a token budget object"))?;
-    anyhow::ensure!(object.keys().all(|key|["project_id","revision","limits"].contains(&key.as_str())),
-        "Legacy token budget contains unmodeled fields; migration would lose data");
-    // TokenLimits already denies unknown fields, including nested attributes.
-    Ok(serde_json::from_value(value)?)
-}
 
 fn budget_row(row: &pg::Row) -> pg::Result<TokenBudget> {
     let integer=|name|row.get::<_,Option<String>>(name)?
@@ -44,32 +36,6 @@ fn save(tx: &Transaction<'_>,budget: &TokenBudget) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
-    tx.execute_batch(include_str!("../../postgres/071_relational_token_budgets.sql"))?;
-    let mut after=0u64;
-    loop {
-        let mut statement=tx.prepare("SELECT rowid,project_id,data FROM token_budgets
-            WHERE rowid>$1 ORDER BY rowid LIMIT 64")?;
-        let rows=statement.query_map([after],|row|Ok((row.get::<_,u64>(0)?,
-            row.get::<_,String>(1)?,row.get::<_,String>(2)?)))?.collect::<pg::Result<Vec<_>>>()?;
-        if rows.is_empty() {break;}
-        for (rowid,project,raw) in rows {
-            let budget=legacy(&raw).map_err(|error|
-                anyhow::anyhow!("Token budget migration blocked at row {rowid}: {error}"))?;
-            anyhow::ensure!(budget.project_id.to_string()==project,
-                "Token budget migration blocked: identity mismatch at row {rowid}");
-            save(tx,&budget).map_err(|error|
-                anyhow::anyhow!("Token budget migration write failed at row {rowid}: {error:?}"))?;
-            let restored=query(tx,"WHERE project_id=$1",[project]).map_err(|error|
-                anyhow::anyhow!("Token budget migration readback failed at row {rowid}: {error:?}"))?;
-            anyhow::ensure!(restored==vec![budget],
-                "Token budget migration blocked: relational round-trip differs at row {rowid}");
-            after=rowid;
-        }
-    }
-    tx.execute_batch("ALTER TABLE token_budgets ALTER COLUMN revision SET NOT NULL,DROP COLUMN data")?;
-    Ok(())
-}
 
 pub(super) fn budget_reason(reason: &str) -> bool {
     reason.starts_with("Token budget") || reason.starts_with("Project token limit")

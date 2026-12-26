@@ -1,6 +1,6 @@
 //! Latest durably observed session excerpt; messages retain their exact order.
 use super::Record;
-use anyhow::{ensure,Context,Result};
+use anyhow::{ensure,Result};
 use factory_core::*;
 use rusqlite::{params,Connection,OptionalExtension,Transaction};
 
@@ -56,28 +56,5 @@ pub(super) fn save(tx:&Transaction<'_>,record:&Record)->Result<()> {
         tx.execute("INSERT INTO session_observation_messages(command_id,position,message_id,kind,text,truncated)
             VALUES(?1,?2,?3,?4,?5,?6)",params![id,position as i64,message.id,message.kind,message.text,message.truncated])?;
     }
-    Ok(())
-}
-
-pub(super) fn migrate(tx:&Transaction<'_>)->Result<()> {
-    tx.execute_batch(DDL)?;
-    let mut after=String::new();
-    loop {
-        let mut statement=tx.prepare("SELECT id FROM commands WHERE id>?1 ORDER BY id LIMIT 16")?;
-        let ids=statement.query_map([&after],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        if ids.is_empty() {break;}
-        for id in ids {
-            let mut raw=super::storage::load_record_value(tx,&id)?.context("Legacy command record missing")?;
-            let record:Record=serde_json::from_value(raw.clone()).with_context(||format!(
-                "Unsupported session observation in command {id}; add a typed adapter before migration"))?;
-            ensure!(record.command.id.to_string()==id,"Session observation command identity differs: {id}");
-            save(tx,&record)?;
-            ensure!(load(tx,record.command.id)?==record.excerpt,"Session observation round-trip differs for {id}");
-            raw.as_object_mut().context("Invalid record")?.remove("excerpt");
-            super::storage::replace_record_nodes(tx,&id,&raw)?;
-            after=id;
-        }
-    }
-    tx.execute_batch("PRAGMA user_version=17")?;
     Ok(())
 }

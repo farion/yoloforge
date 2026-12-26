@@ -1,3 +1,6 @@
+#[path = "support/task_submission.rs"]
+mod task_submission_support;
+use task_submission_support::task_submission;
 use factory_core::*;
 use factory_protocol::*;
 use factoryd::store::{Store, StoreError};
@@ -6,7 +9,6 @@ fn project(store: &Store) -> Project {
     store
         .create_project(CreateProject {
             logo: None,
-            runner_mapping: None,
             key: None,
             request_id: RequestId::new(),
             name: "Desktop".into(),
@@ -396,13 +398,13 @@ fn explicit_scheduler_pause_is_not_undone_by_desktop_task_submission() {
 }
 
 #[test]
-fn legacy_task_replay_and_new_submission_have_distinct_fingerprints() {
+fn current_task_replay_requires_the_same_submission_fingerprint() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open_test(&dir.path().join("db")).unwrap();
     let p = project(&store);
     let body = submission(p.id, false).task;
-    let old = store.save_task(body.clone()).unwrap();
-    assert_eq!(store.save_task(body.clone()).unwrap(), old);
+    let old = store.submit_task(task_submission(body.clone())).unwrap();
+    assert_eq!(store.submit_task(task_submission(body.clone())).unwrap(), old);
     assert!(matches!(
         store.submit_task(SubmitTask {
             runner_selection: None,

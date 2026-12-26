@@ -1,52 +1,9 @@
-//! Journal 19: command identity/operational state and domain relations replace
-//! the last record tree. Migration and removal of every old projection commit
-//! together; a failed native adapter leaves the original journal untouched.
+//! Current command identity, operational state, and typed domain relations.
 use super::{Record,storage,executions,outcomes,review_evidence,command_inputs,question_receipts,archive_outbox};
-use anyhow::{ensure,Context,Result};
+use anyhow::{ensure,Result};
 use factory_core::*;
 use rusqlite::{params,Connection,OptionalExtension,Transaction};
 
-pub(super) const DDL:&str=include_str!("records.sql");
-pub(super) const FINALIZE_DDL:&str=include_str!("records_finalize.sql");
-pub(super) fn migrate(tx:&Transaction<'_>)->Result<()> {
-    // Drop redundant projections before installing the much larger native
-    // archive schema: SQLite reparses its catalog for each DROP COLUMN. These
-    // were never the legacy detail authority; command_nodes remains available
-    // until every original record has passed the lossless round-trip below.
-    // All DDL is transactional, including this early projection removal.
-    tx.execute_batch(DDL)?;
-    for ddl in [outcomes::DDL,command_inputs::DDL,executions::DDL,review_evidence::DDL,
-        question_receipts::DDL,archive_outbox::DDL] {tx.execute_batch(ddl)?;}
-    tx.execute_batch(executions::LEGACY_PRESENCE_DDL)?;
-    let mut after=0i64;
-    loop {
-        let next=tx.query_row("SELECT rowid,id FROM commands WHERE rowid>?1 ORDER BY rowid LIMIT 1",[after],
-            |r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?))).optional()?;
-        let Some((position,id))=next else{break};
-        after=position;
-        let record=storage::load_legacy_v18_record(tx,&id)?.context("Legacy command disappeared")?;
-        let identity:(String,String,i64,String,String,bool,bool,bool,bool)=tx.query_row(
-            "SELECT stream_id,runner_id,ownership_epoch,kind,state,reported,inputs_purged,recovery_required,target_git_started
-            FROM commands WHERE id=?1",[&id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?)))?;
-        ensure!(record.command.id.to_string()==id && identity.0==record.command.stream_id.to_string()
-            && identity.1==record.command.runner_id.to_string() && identity.2==record.command.ownership_epoch as i64
-            && identity.3==storage::kind_str(record.command.kind) && identity.4==storage::state_str(record.command.state)
-            && identity.5==record.reported && identity.6==record.inputs_purged && identity.7==record.recovery_required
-            && identity.8==record.target_git_started,
-            "Command {id}: legacy header and original record disagree; restore the original journal and add a reconciliation adapter");
-        write_new_root_fields(tx,&record)?;
-        save_domains(tx,&record).with_context(||format!("Command {id}: typed journal migration failed; original transaction rolled back. Add the named domain adapter and retry"))?;
-        let restored=load(tx,&id)?.context("Migrated command disappeared")?;
-        // Compare canonical in-memory wire values, not Number::eq: numeric
-        // equality treats -0.0 and +0.0 as equal and would hide original loss.
-        ensure!(serde_json::to_vec(&serde_json::to_value(&restored)?)?
-            ==serde_json::to_vec(&serde_json::to_value(&record)?)?,
-            "Command {id}: typed migration changed original values; add a lossless adapter before retrying");
-    }
-    super::plan_bindings::migrate(tx)?;
-    tx.execute_batch(FINALIZE_DDL)?;
-    Ok(())
-}
 fn notice(value:&Option<PublicationNotice>)->(Option<String>,Option<&'static str>) {
     (value.as_ref().map(|v|executions::unsigned(v.unix_ms)),value.as_ref().map(|v|match v.outcome {
         PublicationOutcome::Local=>"local",PublicationOutcome::Managed=>"managed",

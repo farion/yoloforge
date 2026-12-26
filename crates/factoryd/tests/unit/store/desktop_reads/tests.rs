@@ -30,7 +30,7 @@ fn project_activity_totals_follow_project_role_and_search_not_pagination() {
     let store=Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project=|name: &str|store.create_project(CreateProject {request_id:RequestId::new(),
         name:name.into(),key:None,logo:None,repository:"factory:managed".into(),
-        base_branch:"main".into(),runner_mapping:None}).unwrap().id;
+        base_branch:"main".into()}).unwrap().id;
     let selected=project("Selected activity");
     let other=project("Foreign activity");
     let mut db=store.0.get().unwrap();
@@ -94,7 +94,7 @@ fn direct_totals_cover_both_buckets_before_pagination() {
     let store=Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project=|name: &str|store.create_project(CreateProject {request_id:RequestId::new(),
         name:name.into(),key:None,logo:None,repository:"factory:managed".into(),
-        base_branch:"main".into(),runner_mapping:None}).unwrap().id;
+        base_branch:"main".into()}).unwrap().id;
     let selected=project("Selected Directs");
     let other=project("Other Directs");
     {
@@ -138,7 +138,7 @@ fn overview_and_active_list_keep_old_results_until_durable_acceptance() {
     let store=Store::open_test(&directory.path().join("overview.db")).unwrap();
     let project=store.create_project(CreateProject {request_id:RequestId::new(),
         name:"Completed flow".into(),key:None,logo:None,repository:"factory:managed".into(),
-        base_branch:"main".into(),runner_mapping:None}).unwrap();
+        base_branch:"main".into()}).unwrap();
     let create=|title:&str|store.create_ticket(CreateTicket {request_id:RequestId::new(),
         project_id:project.id,title:title.into(),description:String::new(),
         acceptance_criteria:String::new(),priority:1}).unwrap();
@@ -199,7 +199,7 @@ fn navigation_totals_are_project_scoped_and_independent_of_pages_filters_and_sea
     let store=Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project=|name: &str|store.create_project(CreateProject {
         request_id:RequestId::new(),name:name.into(),repository:"factory:managed".into(),
-        base_branch:"main".into(),key:None,logo:None,runner_mapping:None,
+        base_branch:"main".into(),key:None,logo:None,
     }).unwrap();
     let selected=project("Selected navigation project");
     let other=project("Other navigation project");

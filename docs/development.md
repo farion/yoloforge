@@ -48,7 +48,7 @@ und Logins werden nicht übernommen. In der GUI den Zugang unter
 gewählte Standardmodell lässt sich unter **Default-Modelle** ändern.
 Siehe [verwaltetes OpenCode](managed-opencode.md).
 
-Bei direktem `cargo run --bin factory` werden Server und Token nicht automatisch
+Bei direktem `cargo run --bin yoloforge` werden Server und Token nicht automatisch
 angelegt. Dafür den manuellen Startablauf weiter unten verwenden.
 
 Beim Beenden (Ctrl-C, SIGTERM, Stop über die GUI) gibt der Runner seine
@@ -101,8 +101,8 @@ importiert. Server und Runner gemeinsam aktualisieren.
 
 ## Stream-Steuerung und Pausewunsch
 
-CLI: `factory stream pause <ID> --expected-revision <REV>` bzw.
-`factory stream resume <ID> --expected-revision <REV>`; beide unterstützen
+CLI: `yoloforge stream pause <ID> --expected-revision <REV>` bzw.
+`yoloforge stream resume <ID> --expected-revision <REV>`; beide unterstützen
 `--request-id` für identische Wiederholung.
 
 SQLite-Schema v4 speichert den Pausewunsch atomar mit Revision und Event.
@@ -143,7 +143,7 @@ schreibende Agentenaufträge aus und übernimmt nach Runner-Neustart deren Ergeb
 | `factory-opencode` | HTTP-Adapter für Status, Sessions, Prompt und Verlauf mit nativer Service-Anmeldung |
 | `factoryd` | Axum, PostgreSQL-Projekte/Tickets, Eventlog und Live-Runner-Registry |
 | `factory-runner` | Heartbeats, Journale, Git-Worktrees und OpenCode-Ausführung/Wiederabgleich |
-| `factory-cli` | Kommandozeilenprogramme `yoloforge` und `factory` für Automatisierung und JSON-Ausgabe |
+| `factory-cli` | Kommandozeilenprogramm `yoloforge` für Automatisierung und JSON-Ausgabe |
 
 ## Build und Tests
 
@@ -331,14 +331,14 @@ Terminal 3 und beliebig weitere:
 
 ```sh
 source .factory-dev.env
-"$CARGO_BIN_DIR/factory"
+"$CARGO_BIN_DIR/yoloforge"
 ```
 
 `q`, Esc oder Ctrl+C beendet die Oberfläche; die Runner bleiben eigenständige
 Prozesse. Ohne interaktive Oberfläche:
 
 ```sh
-"$CARGO_BIN_DIR/factory" --snapshot
+"$CARGO_BIN_DIR/yoloforge" --snapshot
 ```
 
 ## Projekte und Tickets verwalten
@@ -346,22 +346,22 @@ Prozesse. Ohne interaktive Oberfläche:
 In einem Terminal mit geladenem `FACTORY_TOKEN`:
 
 ```sh
-"$CARGO_BIN_DIR/factory" project create \
+"$CARGO_BIN_DIR/yoloforge" project create \
   --name yoloforge --repository git@github.com:farion/yoloforge.git
-"$CARGO_BIN_DIR/factory" project list
+"$CARGO_BIN_DIR/yoloforge" project list
 ```
 
 `project create` speichert Metadaten; es klont noch kein Repository und prüft
 keinen Hosting-Zugang. Die zurückgegebene Projekt-ID für Tickets verwenden:
 
 ```sh
-"$CARGO_BIN_DIR/factory" ticket create \
+"$CARGO_BIN_DIR/yoloforge" ticket create \
   --project <PROJEKT-ID> --title 'SSH-Verbindungsprofil einrichten' \
   --description 'Host, Benutzer und Schlüssel im Client auswählen' \
   --acceptance-criteria 'Die Verbindung über einen vorhandenen SSH-Tunnel funktioniert' \
   --priority 2
-"$CARGO_BIN_DIR/factory" ticket list --project <PROJEKT-ID>
-"$CARGO_BIN_DIR/factory" ticket update <TICKET-ID> --expected-revision 1 --status ready
+"$CARGO_BIN_DIR/yoloforge" ticket list --project <PROJEKT-ID>
+"$CARGO_BIN_DIR/yoloforge" ticket update <TICKET-ID> --expected-revision 1 --status ready
 ```
 
 Priorität: 0 niedrig, 1 normal, 2 hoch, 3 dringend. Neue Tickets beginnen in
@@ -382,7 +382,7 @@ Ein Update mit veralteter `--expected-revision` führt zu HTTP 409
 bewusst zusammenführen; die CLI überschreibt den Konflikt nicht automatisch.
 
 ```sh
-"$CARGO_BIN_DIR/factory" events --after 0
+"$CARGO_BIN_DIR/yoloforge" events --after 0
 ```
 
 Dies liefert eine JSON-Seite mit höchstens 100 Ereignissen und `next_cursor`.
@@ -392,11 +392,11 @@ zusätzlich `limit` von 1 bis 500. Das ist noch kein SSE-Abonnement.
 ## Streams und Runner-Aufträge
 
 ```sh
-"$CARGO_BIN_DIR/factory" stream create --project <PROJEKT-ID> \
+"$CARGO_BIN_DIR/yoloforge" stream create --project <PROJEKT-ID> \
   --goal 'Aufgabe umsetzen' --runner <RUNNER-ID> --ticket <TICKET-ID>
-"$CARGO_BIN_DIR/factory" stream list
-"$CARGO_BIN_DIR/factory" stream check <STREAM-ID> --expected-revision 1
-"$CARGO_BIN_DIR/factory" commands --stream <STREAM-ID>
+"$CARGO_BIN_DIR/yoloforge" stream list
+"$CARGO_BIN_DIR/yoloforge" stream check <STREAM-ID> --expected-revision 1
+"$CARGO_BIN_DIR/yoloforge" commands --stream <STREAM-ID>
 ```
 
 `--ticket` kann mehrfach angegeben werden. Tickets müssen zum Projekt gehören
@@ -452,9 +452,9 @@ geplanter Stream behält Repository, Root, Branch und Ausgangs-Commit; geändert
 Zuordnungen führen zum Fehler statt zur stillen Verschiebung.
 
 ```sh
-"$CARGO_BIN_DIR/factory" stream list
-"$CARGO_BIN_DIR/factory" stream prepare <STREAM-ID> --expected-revision <AKTUELLE-REVISION>
-"$CARGO_BIN_DIR/factory" commands --stream <STREAM-ID>
+"$CARGO_BIN_DIR/yoloforge" stream list
+"$CARGO_BIN_DIR/yoloforge" stream prepare <STREAM-ID> --expected-revision <AKTUELLE-REVISION>
+"$CARGO_BIN_DIR/yoloforge" commands --stream <STREAM-ID>
 ```
 
 Vor Git-Schreiboperationen speichert der Runner einen Plan in Journal-Schema v2.
@@ -480,7 +480,7 @@ Ausführungsort verfügbare Modell. `configure` ersetzt das gesamte Profil mit
 Revisionsschutz; ausgelassene Textoptionen werden leer:
 
 ```sh
-"$CARGO_BIN_DIR/factory" project configure <PROJEKT-ID> --expected-revision 1 \
+"$CARGO_BIN_DIR/yoloforge" project configure <PROJEKT-ID> --expected-revision 1 \
   --toolchain 'Rust stable' --test-command 'cargo test --workspace --locked' \
   --start-command 'cargo run -p factoryd' --provider openai --model gpt-6-astra
 ```
@@ -494,10 +494,10 @@ Die Provider-Anmeldung bleibt beim jeweiligen OpenCode-Service.
 Nach erfolgreichem `stream prepare`:
 
 ```sh
-"$CARGO_BIN_DIR/factory" stream list
-"$CARGO_BIN_DIR/factory" stream run <STREAM-ID> --expected-revision <AKTUELLE-REVISION> \
+"$CARGO_BIN_DIR/yoloforge" stream list
+"$CARGO_BIN_DIR/yoloforge" stream run <STREAM-ID> --expected-revision <AKTUELLE-REVISION> \
   --prompt 'Implementiere die Aufgabe im Worktree, führe die Tests aus und berichte die Ergebnisse.'
-"$CARGO_BIN_DIR/factory" commands --stream <STREAM-ID>
+"$CARGO_BIN_DIR/yoloforge" commands --stream <STREAM-ID>
 ```
 
 Ein Lauf erhält eine eigene OpenCode-Session und einen unveränderlichen Snapshot
@@ -534,11 +534,11 @@ derzeit bewusst kein automatisch auflösbarer Fehlerstatus.
 ## Agentenfragen und Permissions beantworten
 
 ```sh
-"$CARGO_BIN_DIR/factory" question list
-"$CARGO_BIN_DIR/factory" question list --command <COMMAND-ID>
-"$CARGO_BIN_DIR/factory" question answer <FRAGE-ID> \
+"$CARGO_BIN_DIR/yoloforge" question list
+"$CARGO_BIN_DIR/yoloforge" question list --command <COMMAND-ID>
+"$CARGO_BIN_DIR/yoloforge" question answer <FRAGE-ID> \
   --answer-json '{"choice":"meine Antwort"}'
-"$CARGO_BIN_DIR/factory" question answer <PERMISSION-FRAGE-ID> \
+"$CARGO_BIN_DIR/yoloforge" question answer <PERMISSION-FRAGE-ID> \
   --decision once
 ```
 

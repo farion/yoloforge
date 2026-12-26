@@ -14,7 +14,7 @@ async fn prepared_project_readiness_needs_no_agent_or_factory_token() {
     let app = Router::new()
         .route(
             "/api/info",
-            get(|| async { Json(serde_json::json!({"version":"2.0.27"})) }),
+            get(|| async { Json(serde_json::json!({"version":factory_opencode::distribution::VERSION})) }),
         )
         .route(
             "/api/integration",

@@ -40,8 +40,6 @@ const DIRECT_COLS: &str = "d.id,d.project_id,d.stream_id,d.release_agent,d.state
     d.created_ms::text AS created_ms,d.selection_runner,d.model_access_id,d.model_id,
     d.optional_mcps_selected,d.root_command_id,d.current_command_id,d.preparation_failed";
 
-#[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/workflow_storage/support/stateless_engineer_retirement_archives_all_historical_pointers_not_only_the_visible_owner.rs"));
 
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/workflow_storage/support/stateless_result_delivery_does_not_reenter_deleted_chat_lifecycle.rs"));
@@ -791,8 +789,6 @@ pub(super) fn save_supervisor_evaluation(tx: &Transaction<'_>, e: &SupervisorEva
 
 #[path = "workflow_storage/evaluations.rs"]
 mod evaluations;
-#[path = "workflow_storage/migration.rs"]
-mod migration;
 pub(super) use evaluations::load_routing_evaluation;
 pub(super) use evaluations::save_routing_evaluation;
 pub(super) use evaluations::save_question_evaluation;
@@ -800,7 +796,6 @@ pub(super) use evaluations::save_memory_evaluation;
 pub(super) use evaluations::pending_memory_evaluations;
 pub(super) use evaluations::load_workspace_recovery;
 pub(super) use evaluations::save_workspace_recovery;
-pub(super) use migration::migrate;
 
 #[path = "workflow_storage/directs.rs"]
 mod directs;
@@ -813,5 +808,3 @@ use directs::lifecycle_direct_by_stream_sql;
 pub(super) use directs::direct_by_stream;
 pub(super) use directs::save_direct;
 pub(super) use directs::clear_direct_pending_turn;
-
-pub(super) use directs::query_directs;

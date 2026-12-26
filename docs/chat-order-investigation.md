@@ -70,8 +70,7 @@ minimum position or reorders native prompts by clocks.
 
 Migration 163 retires the repair queue. There is no order-repair worker, enqueue,
 retry timer or historical repair selection in normal operation or view reads.
-Old runner polling endpoints remain authenticated compatibility sinks: they
-return no work and accept in-flight reports without rewriting archive positions.
+The retired runner polling and report endpoints are removed.
 Native messages, tools and their parts stay intact. Factory publication facts
 are placed after the native idle boundary of their own turn; native handoff tool
 calls do not move.

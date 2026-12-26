@@ -234,7 +234,7 @@ async fn gui_key_save_does_not_return_the_key_and_rotation_requires_the_revision
         client
             .request(method, format!("{base}{path}"))
             .bearer_auth("fixture-admin-token")
-            .header(VERSION_HEADER, "1")
+            .header(VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
     };
     let path = "/v1/mcp/remote/docs";
     let body = |rev, url, key| {

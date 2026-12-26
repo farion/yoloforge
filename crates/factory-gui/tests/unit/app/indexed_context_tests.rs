@@ -27,7 +27,7 @@ fn native_order_repairs_use_update_cursors_not_content_sequences_or_older_anchor
     let receive=|app:&mut App,request,mode,entries,positions,after,before| {
         app.tabs[0].loading.insert(command.id,(request,mode));
         app.backend.emit_for_test(Event::Archive(command.id,request,mode,Ok(Box::new(ArchiveWindow {
-            status:None,entries,positions,next_after:after,next_before:before,latest_sequence:after,more_newer:false,order_pending:false,
+            status:None,entries,positions,next_after:after,next_before:before,latest_sequence:after,more_newer:false,
         }))));
         app.receive();
         assert!(!app.tabs[0].archive_errors.contains_key(&command.id));
@@ -85,7 +85,7 @@ fn historical_implementer_keeps_receiving_the_final_native_archive() {
             ArchivedMessage { sequence: 3, sample_revision: 2, captured_unix_ms: 2,
                 message: serde_json::json!({"id":"native-idle","type":"idle","outcome":"succeeded"}) },
         ],
-        positions: BTreeMap::from([(2, 1), (3, 3)]),order_pending:false,
+        positions: BTreeMap::from([(2, 1), (3, 3)]),
         next_after: 3, latest_sequence: 3, next_before: None, more_newer: false,
     }))));
     app.receive();
@@ -398,7 +398,7 @@ fn pending_discussion_continuation_opens_existing_history_without_runner_progres
         entries:vec![ArchivedMessage {sequence:40,sample_revision:1,captured_unix_ms:1,
             message:serde_json::json!({"id":"previous-answer","type":"assistant","text":"Bisherige Diskussion"})}],
         positions:BTreeMap::from([(40,40)]),next_after:40,next_before:Some(40),
-        latest_sequence:40,more_newer:false,order_pending:false,
+        latest_sequence:40,more_newer:false,
     }))));
     app.receive();
     assert_eq!(app.tabs[0].archives[&root].len(),1);

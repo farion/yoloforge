@@ -35,13 +35,38 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(self.docs[name], gen.document(name == "model-gateway"))
         self.assertEqual(self.docs["factory-gui"], gen.gui_document())
 
+    def test_retired_archive_order_contract_is_absent_and_current_archive_is_preserved(self):
+        document = self.docs["factoryd"]
+        self.assertFalse(any(path.endswith("/archive-order") for path in document["paths"]))
+        schemas = document["components"]["schemas"]
+        self.assertFalse(any(name.endswith(("ArchiveOrderRepair", "ArchiveOrderReport")) for name in schemas))
+        archive = schemas["protocol.desktop.ArchiveWindow"]["properties"]
+        self.assertNotIn("order_pending", archive)
+        for field in ("entries", "positions", "status", "next_after", "next_before"):
+            self.assertIn(field, archive)
+
+    def test_retired_registration_feature_negotiation_is_absent(self):
+        registration = self.docs["factoryd"]["components"]["schemas"]["protocol.Registration"]["properties"]
+        for field in ("runner_presence", "runner_health_retrying", "runner_health",
+                      "claude_catalog", "claude_usage", "resource_telemetry"):
+            self.assertNotIn(field, registration)
+        self.assertIn("registration_id", registration)
+        self.assertIn("boot_id", registration)
+        self.assertIn("heartbeat_seconds", registration)
+
+    def test_only_current_intent_submission_routes_are_published(self):
+        paths = self.docs["factoryd"]["paths"]
+        self.assertNotIn("/v1/tasks", paths)
+        self.assertIn("post", paths["/v1/tasks/submit"])
+        self.assertIn("post", paths["/v1/tasks/submit-with-model"])
+
     def test_model_catalog_notifications_require_registration_and_use_an_opaque_cursor(self):
         operation = self.docs["factoryd"]["paths"]["/v1/runners/{id}/model-catalog/events"]["get"]
         parameters = {item["name"]: item for item in operation["parameters"]}
         self.assertIn("after", parameters)
         self.assertTrue(parameters["x-factory-runner-registration"]["required"])
         schema = operation["responses"]["200"]["content"]["application/json"]["schema"]
-        self.assertEqual(schema, {"$ref": "#/components/schemas/core.RequestId"})
+        self.assertEqual(schema, {"$ref": "#/components/schemas/protocol.models.CatalogState"})
 
     def test_statistics_source_accepts_an_optional_revision_bound(self):
         operation = self.docs["factoryd"]["paths"]["/v1/runners/{runner}/commands/{id}/statistics-source"]["get"]

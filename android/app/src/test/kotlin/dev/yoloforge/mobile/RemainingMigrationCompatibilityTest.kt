@@ -10,7 +10,7 @@ class RemainingMigrationCompatibilityTest {
             org.json.JSONArray().put("indexed-desktop-reads-v1")))
         assertEquals(0, flow.intentMenuDraftCount(null, false, null))
         assertEquals(0, flow.directsMenuCount("demo", true, null))
-        assertNull(Infrastructure.observePresence(Api("http://127.0.0.1:1", "unused"), JSONObject(), null, null))
+        assertNull(Infrastructure.observePresence(JSONObject(), null, null))
         assertThrows(IntentFlow.IncompatibleServer::class.java) { IntentFlow.validate(null) }
         assertThrows(IntentFlow.IncompatibleServer::class.java) { flow.currentRun(null) }
     }
@@ -26,7 +26,6 @@ class RemainingMigrationCompatibilityTest {
     @Test fun publicProjectionApisKeepTheirStaticJavaEntryPoints() {
         for ((type, name) in listOf(
             FactoryStyle::class.java to "dp",
-            Infrastructure::class.java to "readClients",
             ProjectAutomation::class.java to "timeline",
             IntentFlow::class.java to "field",
             IntentState::class.java to "parse",

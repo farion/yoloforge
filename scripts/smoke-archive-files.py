@@ -23,7 +23,7 @@ def start():
 server,endpoint=start()
 try:
     def api(method,path,body=None,registration=None):
-        headers={"Authorization":"Bearer "+env["FACTORY_TOKEN"],"x-factory-protocol":"1","Content-Type":"application/json"}
+        headers={"Authorization":"Bearer "+env["FACTORY_TOKEN"],"x-factory-protocol":"2","Content-Type":"application/json"}
         if registration:headers["x-factory-runner-registration"]=registration
         req=urllib.request.Request(endpoint+path,headers=headers,method=method,data=None if body is None else json.dumps(body).encode())
         return json.load(urllib.request.urlopen(req,timeout=10))

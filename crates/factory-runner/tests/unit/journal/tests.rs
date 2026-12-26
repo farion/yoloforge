@@ -34,54 +34,6 @@ async fn journal_wakes_other_lanes_only_after_a_changed_transaction_commits() {
     assert!(journal.record(command.id).unwrap().unwrap().reported);
 }
 #[test]
-fn migrates_v1_journal_without_losing_legacy_results_and_eliminates_all_json_schema() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("runner.db");
-    let runner = RunnerId::new();
-    let id = CommandId::new();
-    let legacy = serde_json::json!({
-        "command": {"id":id,"stream_id":StreamId::new(),"runner_id":runner,
-            "ownership_epoch":1,"kind":"check_open_code","state":"accepted",
-            "result":null,"created_unix_ms":1},
-        "ack_request":RequestId::new(),"result_request":RequestId::new(),
-        "result":{"status":"not_configured"},"reported":false
-    });
-    let db = Connection::open(&path).unwrap();
-    db.execute_batch("CREATE TABLE identity(id INTEGER PRIMARY KEY,server TEXT,runner TEXT); CREATE TABLE commands(id TEXT PRIMARY KEY,data TEXT); PRAGMA user_version=1;").unwrap();
-    db.execute(
-        "INSERT INTO identity VALUES(1,?1,?2)",
-        params!["http://localhost:7432", runner.to_string()],
-    )
-    .unwrap();
-    db.execute(
-        "INSERT INTO commands VALUES(?1,?2)",
-        params![id.to_string(), legacy.to_string()],
-    )
-    .unwrap();
-    drop(db);
-    let journal = Journal::open(&path, "http://localhost:7432", runner).unwrap();
-    let outbox = journal.unreported().unwrap();
-    assert_eq!(outbox.len(), 1);
-    let record=journal.record(outbox[0]).unwrap().unwrap();
-    assert_eq!(record.result, Some(OpenCodeStatus::NotConfigured.into()));
-    assert!(record.command.workspace_spec.is_none());
-    let count: u64 = journal
-        .db
-        .query_row("SELECT COUNT(*) FROM workspaces", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(count, 0);
-    let data_cols: i64 = journal
-        .db
-        .query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('commands') WHERE name='data'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(data_cols, 0);
-}
-
-#[test]
 fn restart_keeps_receipts_and_results_and_rejects_payload_changes() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("runner.db");

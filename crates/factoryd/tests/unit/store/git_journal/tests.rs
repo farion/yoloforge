@@ -22,7 +22,7 @@ fn stateless_batched_merges_keep_each_intents_git_owner_and_restore_scope() {
 
 #[test]
 fn stateless_capture_identity_is_a_project_scoped_foreign_key_not_a_copied_status() {
-    let sql=include_str!("../../../../postgres/134_integrator_git_batches.sql");
+    let sql=include_str!("../../../../postgres/current/factory_merger.sql");
     assert!(sql.contains("FOREIGN KEY(project_id,batch_sequence)"));
     assert!(sql.contains("REFERENCES project_merger_git_operations(project_id,sequence)"));
     assert!(sql.contains("integration_sequence IS NULL AND batch_sequence<=sequence"));

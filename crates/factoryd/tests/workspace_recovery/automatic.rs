@@ -1,3 +1,6 @@
+#[path = "../support/task_submission.rs"]
+mod task_submission_support;
+use task_submission_support::task_submission;
 use super::*;
 
 #[test]
@@ -57,10 +60,10 @@ pub(super) fn return_to_draft_fences_the_session_until_the_original_runner_confi
     s.scheduler_tick().unwrap();
     let worker = s.pending(failed.runner_id).unwrap().into_iter()
         .find(|c| c.stream_id == failed.stream_id && c.kind == CommandKind::RunAgent).unwrap();
-    let followup = s.save_task(SaveTask {
+    let followup = s.submit_task(task_submission(SaveTask {
         request_id: RequestId::new(), id:None,project_id:original.project_id,expected_revision:Revision(0),
         requested_session:Some(worker.session_root()),prompt: "Later work".into(), images: vec![],
-    }).unwrap();
+    })).unwrap();
     complete(&s, &worker, CommandOutput::Agent { agent: AgentProgress {
         session_id: worker.session_id(), message_id: agent_message_id(worker.id),
         phase: AgentPhase::Failed, summary: "Work incomplete".into(),

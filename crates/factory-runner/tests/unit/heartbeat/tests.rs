@@ -13,7 +13,8 @@ fn deployment_route_404_retries_without_weakening_typed_or_authentication_errors
 }
 
 use tokio::task::JoinHandle;
-use axum::{http::StatusCode, response::IntoResponse, routing::post, Json, Router};
+use axum::{http::StatusCode, response::{IntoResponse, sse::{Event, Sse}}, routing::{get, post}, Json, Router};
+use futures_util::StreamExt;
 use factory_core::{BootId, OpenCodeStatus, RegistrationId};
 use tokio::{
     net::TcpListener,
@@ -34,10 +35,13 @@ fn heartbeat_uses_the_negotiated_server_interval_including_changes_after_recover
 
 #[tokio::test]
 async fn long_idle_lease_reports_health_changes_immediately_but_not_identical_health() {
+    // The first telemetry sample legitimately wakes every lease. Complete that
+    // independent initialization before checking unchanged health notifications.
+    let mut resources = factory_platform::resources::changes();
+    let _ = factory_platform::resources::latest();
+    timeout(TEST_TIMEOUT, resources.wait_for(|revision| *revision > 0)).await.unwrap().unwrap();
     let mut server=Server::start().await;
-    let mut registration=registration();
-    registration.runner_health=true;
-    registration.runner_health_retrying=true;
+    let registration=registration();
     let health=super::super::health::Health::default();
     let _lease=Lease::spawn(server.client.clone(),RunnerId::new(),None,true,
         registration.clone(),health.clone(),Cadence::Negotiated,TEST_INTERVAL);
@@ -58,8 +62,7 @@ async fn long_idle_lease_reports_health_changes_immediately_but_not_identical_he
 #[tokio::test]
 async fn catalog_observations_are_delivered_once_and_retried_without_requerying_native_models() {
     let mut server=Server::start().await;
-    let mut registration=registration();
-    registration.claude_catalog=true;
+    let registration=registration();
     let lease=server.lease(&registration);
     let (body,reply)=timeout(TEST_TIMEOUT,server.requests.recv()).await.unwrap().unwrap();
     assert!(body.claude_catalog.is_none(),"Advertising support must never initiate a native catalogue read");
@@ -83,11 +86,13 @@ struct Server {
     task: JoinHandle<()>,
     requests: mpsc::UnboundedReceiver<Request>,
     client: FactoryClient,
+    presence: watch::Sender<bool>,
 }
 
 impl Server {
     async fn start() -> Self {
         let (send, requests) = mpsc::unbounded_channel::<Request>();
+        let (presence, presence_state) = watch::channel(true);
         let app = Router::new().route(
             "/v1/runners/{runner}/heartbeat",
             post(move |Json(body): Json<Heartbeat>| {
@@ -97,11 +102,27 @@ impl Server {
                     send.send((body, reply)).unwrap();
                     match result.await.unwrap_or(Err(StatusCode::SERVICE_UNAVAILABLE)) {
                         Ok(registration) => Json(registration).into_response(),
+                        Err(StatusCode::CONFLICT) => (StatusCode::CONFLICT, Json(serde_json::json!({
+                            "code": "registration_expired", "message": "Runner must register",
+                            "request_id": factory_core::RequestId::new()
+                        }))).into_response(),
                         Err(status) => status.into_response(),
                     }
                 }
             }),
-        );
+        ).route("/v1/runners/{runner}/presence", get(move || {
+            let mut presence = presence_state.clone();
+            async move {
+                presence.wait_for(|online| *online).await.unwrap();
+                presence.borrow_and_update();
+                Sse::new(futures_util::stream::once(async {
+                    Ok::<_, std::convert::Infallible>(Event::default().event("connected").data("1"))
+                }).chain(futures_util::stream::once(async move {
+                    let _ = presence.wait_for(|online| !*online).await;
+                    Ok(Event::default().event("disconnected").data("1"))
+                })))
+            }
+        }));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let client = FactoryClient::new(
             &format!("http://{}", listener.local_addr().unwrap()),
@@ -113,6 +134,7 @@ impl Server {
             task,
             requests,
             client,
+            presence,
         }
     }
 
@@ -148,12 +170,6 @@ impl Drop for Server {
 
 fn registration() -> Registration {
     Registration {
-        runner_presence:false,
-        runner_health_retrying: false,
-        runner_health: false,
-        claude_catalog: false,
-        claude_usage: false,
-        resource_telemetry: false,
         registration_id: RegistrationId::new(),
         boot_id: BootId::new(),
         heartbeat_seconds: HEARTBEAT_INTERVAL.as_secs(),
@@ -163,9 +179,7 @@ fn registration() -> Registration {
 #[tokio::test]
 async fn operational_failure_is_reported_until_the_same_operation_recovers() {
     let mut server = Server::start().await;
-    let mut registration = registration();
-    registration.runner_health = true;
-    registration.runner_health_retrying = true;
+    let registration = registration();
     let health = super::super::health::Health::default();
     health.record("Snapshot upload", &Err::<(), _>(anyhow::anyhow!("HTTP 500: bundle rejected")));
     let _lease = Lease::spawn(server.client.clone(), RunnerId::new(), None, true,
@@ -180,23 +194,71 @@ async fn operational_failure_is_reported_until_the_same_operation_recovers() {
 }
 
 #[tokio::test]
-async fn retry_state_is_omitted_until_server_supports_it() {
+async fn retry_state_is_always_sent_without_feature_negotiation() {
     let mut server = Server::start().await;
-    let mut registration = registration();
-    registration.runner_health = true;
+    let registration = registration();
     let health = super::super::health::Health::default();
     health.command("Command receive", &Err::<(), _>(anyhow::anyhow!("Factory nicht erreichbar")));
     let _lease = Lease::spawn(server.client.clone(), RunnerId::new(), None, true,
         registration.clone(), health, Cadence::Fixed(TEST_INTERVAL), TEST_INTERVAL);
     let (body, reply) = timeout(TEST_TIMEOUT, server.requests.recv()).await.unwrap().unwrap();
     let issue = body.issues.unwrap().pop().unwrap();
-    assert_eq!(issue.retrying, None);
-    assert!(serde_json::to_value(issue).unwrap().get("retrying").is_none());
-    registration.runner_health_retrying = true;
+    assert_eq!(issue.retrying, Some(true));
+    assert_eq!(serde_json::to_value(issue).unwrap()["retrying"], true);
     reply.send(Ok(registration.clone())).unwrap();
     let (body, reply) = timeout(TEST_TIMEOUT, server.requests.recv()).await.unwrap().unwrap();
     assert_eq!(body.issues.unwrap()[0].retrying, Some(true));
     reply.send(Ok(registration)).unwrap();
+}
+
+#[tokio::test]
+async fn successful_heartbeats_do_not_replace_required_presence_sse() {
+    let mut server = Server::start().await;
+    server.presence.send_replace(false);
+    let registration = registration();
+    let mut lease = server.lease(&registration);
+    for _ in 0..3 {
+        server.next(&registration).await.send(Ok(registration.clone())).unwrap();
+    }
+    assert!(timeout(TEST_INTERVAL, lease.ready()).await.is_err(),
+        "Heartbeat HTTP success cannot advertise a lease without its SSE transport");
+    server.presence.send_replace(true);
+    let current = timeout(TEST_TIMEOUT, async {
+        loop {
+            tokio::select! {
+                ready = lease.ready() => break ready.unwrap(),
+                request = server.requests.recv() => {
+                    request.unwrap().1.send(Ok(registration.clone())).unwrap();
+                }
+            }
+        }
+    }).await.unwrap();
+    assert_eq!(current.registration_id, registration.registration_id);
+    let in_flight = server.next(&registration).await;
+    server.presence.send_replace(false);
+    timeout(TEST_TIMEOUT, lease.ready.wait_for(Option::is_none)).await.unwrap().unwrap();
+    in_flight.send(Ok(registration.clone())).unwrap();
+    for _ in 0..3 {
+        server.next(&registration).await.send(Ok(registration.clone())).unwrap();
+    }
+    assert!(timeout(TEST_INTERVAL, lease.ready()).await.is_err(),
+        "A disconnected presence transport must pause work despite healthy heartbeats");
+    lease.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn unconfigured_claude_features_do_not_probe_or_publish_samples() {
+    let mut server = Server::start().await;
+    let registration = registration();
+    let mut lease = server.lease(&registration);
+    lease.start_claude_usage(None);
+    let (body, reply) = timeout(TEST_TIMEOUT, server.requests.recv()).await.unwrap().unwrap();
+    assert!(body.claude_usage.is_none());
+    assert!(body.claude_catalog.is_none());
+    assert_eq!(body.issues, Some(vec![]));
+    assert!(lease.usage_task.is_none());
+    reply.send(Ok(registration)).unwrap();
+    lease.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -213,11 +275,6 @@ async fn heartbeats_continue_while_the_work_loop_is_waiting() {
         // Like the real work loop, this task still owns the lease during work.
         lease.ready().await.unwrap().registration_id
     });
-    assert_eq!(
-        timeout(TEST_TIMEOUT, work_started).await.unwrap().unwrap(),
-        registration.registration_id
-    );
-
     for _ in 0..3 {
         server
             .next(&registration)
@@ -226,6 +283,10 @@ async fn heartbeats_continue_while_the_work_loop_is_waiting() {
             .unwrap();
         assert!(!work.is_finished());
     }
+    assert_eq!(
+        timeout(TEST_TIMEOUT, work_started).await.unwrap().unwrap(),
+        registration.registration_id
+    );
     unblock.send(()).unwrap();
     assert_eq!(
         timeout(TEST_TIMEOUT, work).await.unwrap().unwrap(),
@@ -270,6 +331,7 @@ async fn heartbeat_loss_cancels_sync_and_recovery_starts_a_fresh_attempt() {
             std::future::pending::<()>().await;
         }
     });
+    server.next(&registration).await.send(Ok(registration.clone())).unwrap();
     timeout(TEST_TIMEOUT, attempts.recv()).await.unwrap().unwrap();
     server.next(&registration).await.send(Err(StatusCode::SERVICE_UNAVAILABLE)).unwrap();
     timeout(TEST_TIMEOUT, releases.recv()).await.unwrap().unwrap();
@@ -289,7 +351,7 @@ async fn missing_registration_is_returned_to_the_work_loop() {
     server
         .next(&initial_registration)
         .await
-        .send(Err(StatusCode::NOT_FOUND))
+        .send(Err(StatusCode::CONFLICT))
         .unwrap();
     timeout(TEST_TIMEOUT, lease.ready.wait_for(Option::is_none))
         .await
@@ -302,17 +364,34 @@ async fn missing_registration_is_returned_to_the_work_loop() {
     assert!(matches!(
         &error,
         ClientError::Http {
-            status: StatusCode::NOT_FOUND,
+            status: StatusCode::CONFLICT,
             ..
         }
     ));
     assert!(registration_lost(&error));
+    assert!(lease.ready.has_changed().is_ok(),
+        "The permanent heartbeat error must be returned while presence still owns a status sender");
 
-    // A bare 404 from the heartbeat endpoint still renews its own lease.
+    // A new explicit registration starts a fresh lease.
     let replacement = self::registration();
     drop(lease);
     let mut lease = server.lease(&replacement);
     server.next(&replacement).await.send(Ok(replacement.clone())).unwrap();
     let current = timeout(TEST_TIMEOUT, lease.ready()).await.unwrap().unwrap();
     assert_eq!(current.registration_id, replacement.registration_id);
+}
+
+#[tokio::test]
+async fn missing_heartbeat_route_is_not_reinterpreted_as_registration_expiry() {
+    let mut server = Server::start().await;
+    let registration = registration();
+    let mut lease = server.lease(&registration);
+    server.next(&registration).await.send(Err(StatusCode::NOT_FOUND)).unwrap();
+    timeout(TEST_TIMEOUT, lease.ready.wait_for(Option::is_none)).await.unwrap().unwrap();
+    let error = timeout(TEST_TIMEOUT, lease.ready()).await.unwrap().unwrap_err();
+    assert!(matches!(&error, ClientError::Http { status: StatusCode::NOT_FOUND, code: None, .. }));
+    assert!(!registration_lost(&error));
+    assert!(lease.ready.has_changed().is_ok(),
+        "An active presence sender must not hide a permanent heartbeat route error");
+    lease.shutdown().await.unwrap();
 }

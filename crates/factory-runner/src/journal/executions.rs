@@ -5,7 +5,6 @@ use crate::{agent::Execution,containment::{Config,Identity}};
 use factory_core::*;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use std::collections::BTreeMap;
-pub(super) const LEGACY_PRESENCE_DDL: &str = include_str!("execution_legacy_presence.sql");
 
 pub(super) const DDL: &str = "
 CREATE TABLE agent_executions(
@@ -18,7 +17,16 @@ CREATE TABLE agent_executions(
  previous_assistant TEXT,mcp_retry_after_ms TEXT NOT NULL,remote_mcp_registration TEXT,
  idle_without_result_since_ms TEXT,queued_sequence TEXT,queued_request TEXT,
  queued_input_request TEXT,queued_input_prompt TEXT,input_prompt TEXT,
- inputs_cleaned INTEGER NOT NULL CHECK(inputs_cleaned IN (0,1)),input_cleanup_after_ms TEXT NOT NULL,
+  inputs_cleaned INTEGER NOT NULL CHECK(inputs_cleaned IN (0,1)),input_cleanup_after_ms TEXT NOT NULL,
+  legacy_idle_result_fingerprint_present INTEGER NOT NULL DEFAULT 0
+      CHECK(legacy_idle_result_fingerprint_present IN (0,1)),
+  legacy_idle_result_fingerprint_value TEXT CHECK(
+      (legacy_idle_result_fingerprint_present=1 OR legacy_idle_result_fingerprint_value IS NULL)
+      AND (legacy_idle_result_fingerprint_value IS NULL OR
+          (typeof(legacy_idle_result_fingerprint_value)='text'
+           AND length(legacy_idle_result_fingerprint_value)=64
+           AND length(CAST(legacy_idle_result_fingerprint_value AS BLOB))=64
+           AND legacy_idle_result_fingerprint_value NOT GLOB '*[^0-9a-fA-F]*'))),
  CHECK((provider_id IS NULL)=(model_id IS NULL)),
  CHECK((queued_sequence IS NULL)=(queued_request IS NULL)),
  CHECK((queued_input_request IS NULL)=(queued_input_prompt IS NULL)));

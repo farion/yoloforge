@@ -152,21 +152,23 @@ fn missing_result_resource_does_not_restart_registration_or_cancel_project_sync(
 }
 
 #[tokio::test]
-async fn legacy_factory_404s_preserve_the_lease_except_when_the_runner_must_register() {
+async fn typed_registration_expiry_invalidates_the_lease_but_not_found_text_does_not() {
     use axum::{routing::{get, post}, Json, Router};
     use factory_core::{ProjectId, RegistrationId, RunnerId};
     use factory_protocol::{client::FactoryClient, ApiError, ErrorCode, project_sync};
-    let missing = |message: &'static str| async move {
-        (reqwest::StatusCode::NOT_FOUND, Json(ApiError {
-            code: ErrorCode::NotFound, message: message.into(),
+    let failure = |status, code, message: &'static str| async move {
+        (status, Json(ApiError {
+            code, message: message.into(),
             request_id: factory_core::RequestId::new(), current_revision: None,
         }))
     };
     let app = Router::new()
-        .route("/v1/runners/{runner}/project-sync", get(move || missing("Runner must register")))
-        .route("/v1/runners/{runner}/project-sync/{project}", post(move || missing("Command not found")))
+        .route("/v1/runners/{runner}/project-sync", get(move || failure(
+            reqwest::StatusCode::CONFLICT, ErrorCode::RegistrationExpired, "Runner must register")))
+        .route("/v1/runners/{runner}/project-sync/{project}", post(move || failure(
+            reqwest::StatusCode::NOT_FOUND, ErrorCode::NotFound, "Command not found")))
         .route("/v1/runners/{runner}/sync-events", get(|| async { reqwest::StatusCode::NOT_FOUND }))
-        .fallback(move || missing("Route not found"));
+        .fallback(move || failure(reqwest::StatusCode::NOT_FOUND, ErrorCode::NotFound, "Runner must register"));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let client = FactoryClient::new(&format!("http://{}", listener.local_addr().unwrap()), &"t".repeat(32)).unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
@@ -174,6 +176,12 @@ async fn legacy_factory_404s_preserve_the_lease_except_when_the_runner_must_regi
     let registration = RegistrationId::new();
     let lease = client.sync_projects(runner, registration).await.unwrap_err();
     assert!(super::super::heartbeat::registration_lost(&lease));
+    let old_text = client.heartbeat(runner, &factory_protocol::Heartbeat {
+        registration_id: registration, opencode: factory_core::OpenCodeStatus::NotConfigured,
+        issues: Some(vec![]), claude_catalog: None, claude_usage: None, resources: None,
+    }).await.unwrap_err();
+    assert!(!super::super::heartbeat::registration_lost(&old_text),
+        "NotFound text must not be reinterpreted as RegistrationExpired");
     let route = client.sync_event(None, Some((runner, registration))).await.unwrap_err();
     assert!(!super::super::heartbeat::registration_lost(&route));
     let resource = client.sync_ack(runner, ProjectId::new(), &project_sync::Input {

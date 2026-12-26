@@ -212,10 +212,6 @@ pub(super) fn load(db: &Connection, ids: Vec<String>) -> Result<BTreeMap<String,
     load_with_diagnostics(db,ids,true)
 }
 
-/// Read-only audit callers collect bounded, redacted errors themselves.
-pub(super) fn load_for_migration_check(db: &Connection, ids: Vec<String>) -> Result<BTreeMap<String,serde_json::Value>> {
-    load_with_diagnostics(db,ids,false)
-}
 
 fn load_with_diagnostics(db: &Connection, ids: Vec<String>, diagnostics: bool) -> Result<BTreeMap<String,serde_json::Value>> {
     if ids.is_empty() {return Ok(BTreeMap::new());}
@@ -297,44 +293,6 @@ fn load_with_diagnostics(db: &Connection, ids: Vec<String>, diagnostics: bool) -
     Ok(result)
 }
 
-pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
-    tx.execute_batch(include_str!("../../postgres/076_question_payloads.sql"))?;
-    let mut after=String::new();
-    loop {
-        let identities=tx.prepare("SELECT q.id,q.external_id,q.session_id FROM questions q WHERE q.id>$1
-            AND EXISTS(SELECT 1 FROM question_payload_nodes n WHERE n.question_id=q.id)
-            ORDER BY q.id LIMIT 32")?.query_map([&after],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?)))?
-            .collect::<pg::Result<Vec<_>>>()?;
-        let ids=identities.iter().map(|(id,_,_)|id.clone()).collect::<Vec<_>>();
-        if ids.is_empty() {break;}
-        let originals=super::structured_storage::legacy_question_payloads(tx,ids.clone())
-            .map_err(|e|anyhow::anyhow!("Read original native questions: {e:?}"))?;
-        for (id,external_id,session_id) in &identities {
-            let raw=originals.get(id).ok_or_else(||anyhow::anyhow!("Question {id}: original payload missing"))?;
-            NativeQuestionPayload::from_wire(raw)
-                .map_err(|e|anyhow::anyhow!("Question {id}: {e}; original retained by rollback"))?;
-            validate_identity(raw,external_id,session_id)
-                .map_err(|e|anyhow::anyhow!("Question {id}: {e}; original retained by rollback"))?;
-            save(tx,id.parse()?,raw,external_id,session_id)
-                .map_err(|e|anyhow::anyhow!("Question {id}: {e:?}; original retained by rollback"))?;
-        }
-        let restored=load(tx,ids.clone()).map_err(|e|anyhow::anyhow!("Verify native questions: {e:?}"))?;
-        anyhow::ensure!(restored.len()==originals.len() && originals.iter().all(|(id,raw)|
-            restored.get(id).is_some_and(|value|native_value_exact_eq(raw,value))),
-            "Native question roundtrip differs; originals retained by rollback");
-        after=ids.last().unwrap().clone();
-    }
-    let missing:u64=tx.query_row("SELECT count(*) FROM questions q
-        WHERE NOT EXISTS(SELECT 1 FROM question_native n WHERE n.question_id=q.id)",[],|r|r.get(0))?;
-    anyhow::ensure!(missing==0,"{missing} questions lack original payloads; restore originals before retrying migration");
-    tx.execute_batch("DROP TABLE question_payload_nodes;
-        ALTER TABLE questions DROP COLUMN title,DROP COLUMN description,DROP COLUMN first_field_title,
-        DROP COLUMN first_header,DROP COLUMN first_question,DROP COLUMN clarification_ticket_id,
-        DROP COLUMN clarification_source_command,DROP COLUMN clarification_stage,DROP COLUMN permission_action,
-        DROP COLUMN direct_intent_title,DROP COLUMN direct_intent_prompt,DROP COLUMN direct_intent_enqueue,
-        DROP COLUMN has_attachment")?;
-    Ok(())
-}
 
 pub(super) fn validate_identity(value:&serde_json::Value,external_id:&str,session_id:&str)->std::result::Result<(),String> {
     for (field,expected) in [("id",external_id),("sessionID",session_id)] {

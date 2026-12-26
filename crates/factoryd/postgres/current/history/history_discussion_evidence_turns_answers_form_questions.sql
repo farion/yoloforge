@@ -1,0 +1,27 @@
+CREATE TABLE history_discussion_evidence_turns_answers_form_questions (
+    version_id bigint NOT NULL,
+    ordinal_0 bigint NOT NULL CHECK(ordinal_0>=0),
+    ordinal_1 bigint NOT NULL CHECK(ordinal_1>=0),
+    ordinal_2 bigint NOT NULL CHECK(ordinal_2>=0),
+    PRIMARY KEY(version_id,ordinal_0,ordinal_1,ordinal_2),
+    FOREIGN KEY(version_id,ordinal_0,ordinal_1) REFERENCES history_discussion_evidence_turns_answers(version_id,ordinal_0,ordinal_1) ON DELETE CASCADE,
+    record_root_present boolean,
+    header_present boolean,
+    header_value bytea,
+    CHECK(header_present IS TRUE OR header_value IS NULL),
+    CHECK(header_present IS NOT TRUE OR header_value IS NOT NULL),
+    question_present boolean,
+    question_value bytea,
+    CHECK(question_present IS TRUE OR question_value IS NULL),
+    CHECK(question_present IS NOT TRUE OR question_value IS NOT NULL),
+    multiple_present boolean,
+    multiple_value boolean,
+    CHECK(multiple_present IS TRUE OR multiple_value IS NULL),
+    CHECK(multiple_present IS NOT TRUE OR multiple_value IS NOT NULL),
+    custom_present boolean,
+    custom_value boolean,
+    CHECK(custom_present IS TRUE OR custom_value IS NULL),
+    CHECK(custom_present IS NOT TRUE OR custom_value IS NOT NULL),
+    options_present boolean
+);
+

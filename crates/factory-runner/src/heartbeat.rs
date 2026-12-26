@@ -79,13 +79,14 @@ impl Lease {
         cadence: Cadence,
         retry_delay: Duration,
     ) -> Self {
-        let (status, ready) = watch::channel(Some(registration.clone()));
+        let (status, ready) = watch::channel(None);
         let (usage, quota) = watch::channel(None);
         let (catalog,mut observed_catalog)=watch::channel(None::<ClaudeCatalog>);
-        let (presence_state,mut presence_changed)=watch::channel(!registration.runner_presence);
-        let presence=registration.runner_presence.then(|| {
+        let (presence_state,mut presence_changed)=watch::channel(false);
+        let presence=Some({
             let client=client.clone();
             let presence_state=presence_state.clone();
+            let status=status.clone();
             let registration=registration.registration_id;
             let health=health.clone();
             crate::lifecycle::spawn(async move {
@@ -103,19 +104,20 @@ impl Lease {
                         *online=false;
                         true
                     });
+                    // Presence loss must stop new work even while a heartbeat
+                    // request is still in flight.
+                    status.send_replace(None);
                     health.record("Runner presence",&result.map_err(anyhow::Error::from));
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 }
             })
         });
-        // A legacy registration has no presence task; keep its channel open.
-        let legacy_presence=(!registration.runner_presence).then_some(presence_state);
         let mut health_changed=health.changed();
         let mut resources_changed=factory_platform::resources::changes();
         let mut next=Instant::now();
         let task = crate::lifecycle::spawn(async move {
-            let _legacy_presence=legacy_presence;
             let mut retrying = false;
+            let mut heartbeat_ready = false;
             let mut pending_catalog=None;
             loop {
                 let catalog_woken=tokio::select! {
@@ -123,10 +125,9 @@ impl Lease {
                     _=health_changed.changed()=>false,
                     _=resources_changed.changed()=>false,
                     _=presence_changed.changed()=>{
-                        if registration.runner_presence && !*presence_changed.borrow() {
-                            status.send_replace(None);
-                        }
-                        false
+                        status.send_replace((heartbeat_ready && *presence_changed.borrow_and_update())
+                            .then(|| registration.clone()));
+                        continue;
                     },
                     _=observed_catalog.changed()=>true,
                 };
@@ -135,20 +136,15 @@ impl Lease {
                 if catalog_woken || observed_catalog.has_changed().unwrap_or(false) {
                     pending_catalog=observed_catalog.borrow_and_update().clone();
                 }
+                let claude_usage = quota.borrow().clone();
                 match client
                     .heartbeat(
                         runner,
                         &Heartbeat {
-                            claude_usage: registration.claude_usage.then(|| quota.borrow().clone()).flatten(),
-                            issues: registration.runner_health.then(|| {
-                                let mut issues = health.issues();
-                                if !registration.runner_health_retrying {
-                                    for issue in &mut issues { issue.retrying = None; }
-                                }
-                                issues
-                            }),
-                            claude_catalog:if local && registration.claude_catalog {pending_catalog.clone()} else {None},
-                            resources: registration.resource_telemetry.then(factory_platform::resources::latest).flatten(),
+                            claude_usage,
+                            issues: Some(health.issues()),
+                            claude_catalog:if local {pending_catalog.clone()} else {None},
+                            resources: factory_platform::resources::latest(),
                             registration_id: registration.registration_id,
                             opencode,
                         },
@@ -156,6 +152,7 @@ impl Lease {
                     .await
                 {
                     Ok(current) => {
+                        heartbeat_ready = true;
                         pending_catalog=None;
                         registration = current;
                         if retrying {
@@ -165,11 +162,12 @@ impl Lease {
                             );
                             retrying = false;
                         }
-                        status.send_replace((!registration.runner_presence || *presence_changed.borrow())
+                        status.send_replace((*presence_changed.borrow_and_update())
                             .then(||registration.clone()));
                         next = started + cadence.interval(&registration);
                     }
                     Err(error) if retryable(&error) => {
+                        heartbeat_ready = false;
                         if !retrying {
                             eprintln!("Runner {runner} heartbeat failed; retrying: {error}");
                             status.send_replace(None);
@@ -210,13 +208,23 @@ impl Lease {
     /// Called only at work-loop boundaries, so losing a lease does not cancel
     /// an in-progress command or its local journal updates.
     pub(crate) async fn ready(&mut self) -> Result<Registration, ClientError> {
-        if self.ready.has_changed().is_ok() {
-            if let Ok(status) = self.ready.wait_for(Option::is_some).await {
-                return Ok(status.as_ref().expect("ready lease").clone());
-            }
-        }
         if self.task_joined { return Err(ClientError::InvalidResponse); }
-        let result = (&mut self.task).await;
+        // Presence also owns a status sender, so channel closure cannot signal
+        // that the heartbeat task has ended with a permanent error.
+        let finished = tokio::select! {
+            biased;
+            result = &mut self.task => Some(result),
+            status = self.ready.wait_for(Option::is_some) => {
+                if let Ok(status) = status {
+                    return Ok(status.as_ref().expect("ready lease").clone());
+                }
+                None
+            }
+        };
+        let result = match finished {
+            Some(result) => result,
+            None => (&mut self.task).await,
+        };
         self.task_joined = true;
         // The lifecycle supervisor also preserves the original panic as an error.
         Err(result.unwrap_or(ClientError::InvalidResponse))
@@ -267,8 +275,8 @@ fn retryable(error: &ClientError) -> bool {
 }
 
 pub(crate) fn registration_lost(error: &ClientError) -> bool {
-    // Missing commands and missing routes do not invalidate the heartbeat lease.
-    // The client normalizes legacy heartbeat responses at that endpoint only.
+    // Only the explicit registration error invalidates the lease; missing routes
+    // and missing commands are not registration loss.
     matches!(error, ClientError::Http {
         code: Some(ErrorCode::RegistrationExpired), ..
     })

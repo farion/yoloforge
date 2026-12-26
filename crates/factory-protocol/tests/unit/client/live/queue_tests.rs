@@ -2,49 +2,53 @@ use super::*;
 use crate::client::snapshot_upload::tests::{server,client};
 
 #[tokio::test]
-async fn worktree_batches_use_one_request_and_keep_old_factories_compatible() {
+async fn worktree_batches_never_retry_as_individual_requests() {
     let candidates=vec![
         crate::worktree_cleanup::Candidate {project:ProjectId::new(),stream:StreamId::new(),epoch:1},
         crate::worktree_cleanup::Candidate {project:ProjectId::new(),stream:StreamId::new(),epoch:2},
     ];
-    for legacy in [false,true] {
-        let responses=if legacy {vec![
+    for rejected in [false,true] {
+        let responses=if rejected {vec![
             ("422 Unprocessable Entity\r\nContent-Type: application/json","{}",Duration::ZERO),
-            ("200 OK\r\nContent-Type: application/json","true",Duration::ZERO),
-            ("200 OK\r\nContent-Type: application/json","false",Duration::ZERO),
         ]} else {vec![("200 OK\r\nContent-Type: application/json","[true,false]",Duration::ZERO)]};
         let (base,worker)=server(responses).await;
         let factory=client(base);
-        assert_eq!(factory.worktree_cleanups_allowed(RunnerId::new(),RegistrationId::new(),&candidates)
-            .await.unwrap(),vec![true,false]);
+        let result=factory.worktree_cleanups_allowed(RunnerId::new(),RegistrationId::new(),&candidates).await;
+        if rejected {
+            assert!(matches!(result,Err(ClientError::Http {status:StatusCode::UNPROCESSABLE_ENTITY,..})));
+        } else {
+            assert_eq!(result.unwrap(),vec![true,false]);
+        }
         let requests=worker.await.unwrap();
-        assert_eq!(requests.len(),if legacy {3} else {1});
+        assert_eq!(requests.len(),1);
         assert!(requests[0].contains("\"epoch\":1") && requests[0].contains("\"epoch\":2"));
     }
 }
 
 #[tokio::test]
-async fn catalogue_state_negotiates_sse_and_defaults_legacy_servers_to_no_native_probing() {
+async fn catalogue_state_negotiates_sse_and_rejects_retired_revision_only_responses() {
     let (base,worker)=server(vec![
         ("200 OK\r\nContent-Type: text/event-stream",
          "event: queue\ndata: {\"revision\":\"00000000-0000-0000-0000-000000000001\",\"claude_enabled\":true}\n\n",Duration::ZERO),
         ("200 OK\r\nContent-Type: application/json",
          "\"00000000-0000-0000-0000-000000000002\"",Duration::ZERO),
     ]).await;
-    let factory=client(base);
+    let factory=FactoryClient::new(&base,&"t".repeat(32)).unwrap();
     let (runner,registration)=(RunnerId::new(),RegistrationId::new());
     let first=factory.model_catalog_state(runner,registration,None).await.unwrap();
     assert!(first.claude_enabled);
-    let second=factory.model_catalog_state(runner,registration,Some(first.revision)).await.unwrap();
-    assert!(!second.claude_enabled);
+    assert!(matches!(factory.model_catalog_state(runner,registration,Some(first.revision)).await,
+        Err(ClientError::InvalidResponse)));
     let requests=worker.await.unwrap();
     assert!(requests.iter().all(|request|request.to_ascii_lowercase().contains("accept: text/event-stream")));
-    assert!(requests.iter().all(|request|request.contains("state=true")));
+    assert!(requests.iter().all(|request|!request.contains("state=")));
+    assert!(requests.iter().all(|request| request.to_ascii_lowercase()
+        .contains(&format!("{VERSION_HEADER}: {PROTOCOL_VERSION}"))));
     assert!(requests[1].contains(&format!("after={}",first.revision)));
 }
 
 #[tokio::test]
-async fn interrupts_negotiate_sse_and_preserve_legacy_json_and_typed_failures() {
+async fn interrupts_negotiate_sse_and_preserve_json_and_http_failures() {
     let id="00000000-0000-0000-0000-000000000001".parse::<CommandId>().unwrap();
     let body="event: queue\ndata: [\"00000000-0000-0000-0000-000000000001\"]\n\n";
     let error="event: error\ndata: {\"status\":409,\"error\":{\"code\":\"registration_expired\",\"message\":\"Register again\",\"request_id\":\"00000000-0000-0000-0000-000000000002\",\"current_revision\":null}}\n\n";
@@ -57,17 +61,19 @@ async fn interrupts_negotiate_sse_and_preserve_legacy_json_and_typed_failures() 
     let factory=client(base);
     let (runner,registration)=(RunnerId::new(),RegistrationId::new());
     assert_eq!(factory.pending_session_interrupts(runner,registration).await.unwrap(),vec![id]);
-    assert!(factory.pending_session_interrupts(runner,registration).await.unwrap().is_empty());
+    assert!(matches!(factory.pending_session_interrupts(runner,registration).await,
+        Err(ClientError::InvalidResponse)));
     assert!(matches!(factory.pending_session_interrupts(runner,registration).await,
         Err(ClientError::Http {code:Some(ErrorCode::RegistrationExpired),..})));
-    assert!(factory.pending_session_interrupts(runner,registration).await.unwrap().is_empty());
+    assert!(matches!(factory.pending_session_interrupts(runner,registration).await,
+        Err(ClientError::Http {status:StatusCode::NOT_FOUND,..})));
     let requests=worker.await.unwrap();
     assert!(requests.iter().all(|request|request.to_ascii_lowercase().contains("accept: text/event-stream")));
     assert!(requests.iter().all(|request|request.contains(&format!("/v1/runners/{runner}/session-interrupts"))));
 }
 
 #[tokio::test]
-async fn command_stream_preserves_revision_fencing_and_json_compatibility() {
+async fn command_stream_preserves_revision_fencing_without_legacy_reconciliation() {
     let (base,worker)=server(vec![
         ("200 OK\r\nContent-Type: text/event-stream\r\nx-factory-command-wakeup: 1\r\nx-factory-command-revision: 16",
             "event: queue\ndata: [[],17]\n\n",Duration::ZERO),
@@ -81,18 +87,19 @@ async fn command_stream_preserves_revision_fencing_and_json_compatibility() {
     assert!(commands.is_empty());
     assert_eq!(after,Some(17));
     assert_eq!(*revision.borrow(),Some(17));
-    let (commands,after)=client.pending_channel_after(runner,registration,20,&[],after).await.unwrap();
+    let (commands,after)=client.pending_channel_after(runner,registration,0,&[],after).await.unwrap();
     assert!(commands.is_empty());
     assert_eq!(after,Some(18));
-    assert_eq!(*revision.borrow(),None,"JSON-only factories retain their older presence reconciliation");
+    assert_eq!(*revision.borrow(),Some(17),"Immediate JSON reads do not invalidate stream revisions");
     let requests=worker.await.unwrap();
     assert!(requests[0].contains("after_revision=16"));
     assert!(requests[1].contains("after_revision=17"));
-    assert!(requests.iter().all(|request|request.to_ascii_lowercase().contains("accept: text/event-stream")));
+    assert!(requests[0].to_ascii_lowercase().contains("accept: text/event-stream"));
+    assert!(!requests[1].to_ascii_lowercase().contains("accept: text/event-stream"));
 }
 
 #[tokio::test]
-async fn queues_negotiate_sse_without_breaking_json_factories_or_control_deadlines() {
+async fn queues_require_sse_for_waiting_and_keep_immediate_json_reads() {
     let (base,worker)=server(vec![
         ("200 OK\r\nContent-Type: text/event-stream\r\nx-factory-queue-wakeup: 1",
             ": keep-alive\n\nevent: queue\ndata: [7]\n\n",Duration::from_millis(180)),
@@ -100,15 +107,78 @@ async fn queues_negotiate_sse_without_breaking_json_factories_or_control_deadlin
     ]).await;
     let client=client(base).waiting_for_work(20);
     let registration=RegistrationId::new();
-    let streamed:Vec<u8>=client.queue("/queue".into(),registration,|v:&Vec<u8>|!v.is_empty()).await.unwrap();
+    let streamed:Vec<u8>=client.queue("/queue".into(),registration).await.unwrap();
     assert_eq!(streamed,vec![7]);
-    let legacy:Vec<u8>=client.queue("/queue".into(),registration,|v:&Vec<u8>|!v.is_empty()).await.unwrap();
-    assert_eq!(legacy,vec![8]);
+    let immediate:Vec<u8>=client.waiting_for_work(0).queue("/queue".into(),registration).await.unwrap();
+    assert_eq!(immediate,vec![8]);
     let requests=worker.await.unwrap();
     assert_eq!(requests.len(),2);
-    assert!(requests.iter().all(|request|request.to_ascii_lowercase().contains("accept: text/event-stream")));
-    assert!(requests.iter().all(|request|request.contains("wait_seconds=20")));
+    assert!(requests[0].to_ascii_lowercase().contains("accept: text/event-stream"));
+    assert!(requests[0].contains("wait_seconds=20"));
+    assert!(requests[1].contains("wait_seconds=0"));
     assert!(requests.iter().all(|request|request.contains(&registration.to_string())));
+}
+
+#[tokio::test]
+async fn retired_json_queue_transport_is_rejected_without_retry() {
+    let (base,worker)=server(vec![
+        ("200 OK\r\nContent-Type: application/json","[]",Duration::ZERO),
+    ]).await;
+    let factory=client(base).waiting_for_work(20);
+    let result:Result<Vec<u8>,_>=factory.queue("/queue".into(),RegistrationId::new()).await;
+    assert!(matches!(result,Err(ClientError::InvalidResponse)));
+    assert_eq!(worker.await.unwrap().len(),1);
+}
+
+#[tokio::test]
+async fn retired_runner_error_text_does_not_replace_the_typed_error_code() {
+    let error=serde_json::json!({"code":"not_found","message":"Runner must register",
+        "request_id":RequestId::new(),"current_revision":null}).to_string();
+    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base=format!("http://{}",listener.local_addr().unwrap());
+    let task=tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt,AsyncWriteExt};
+        let (mut stream,_)=listener.accept().await.unwrap();
+        let mut header=Vec::new();
+        while !header.ends_with(b"\r\n\r\n") {header.push(stream.read_u8().await.unwrap());}
+        let reply=format!("HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{error}",error.len());
+        stream.write_all(reply.as_bytes()).await.unwrap();
+    });
+    let result=client(base).pending_session_interrupts(RunnerId::new(),RegistrationId::new()).await;
+    assert!(matches!(result,Err(ClientError::Http {code:Some(ErrorCode::NotFound),..})));
+    task.await.unwrap();
+}
+
+#[tokio::test]
+async fn retired_missing_prompt_routes_are_errors_not_empty_queues() {
+    let (base,worker)=server(vec![
+        ("404 Not Found\r\nContent-Type: application/json","{}",Duration::ZERO),
+        ("404 Not Found\r\nContent-Type: application/json","{}",Duration::ZERO),
+    ]).await;
+    let factory=client(base);
+    let (runner,registration,id)=(RunnerId::new(),RegistrationId::new(),CommandId::new());
+    let poll=SessionPromptQueuePoll {ownership_epoch:1,after:0,seal:false};
+    assert!(matches!(factory.poll_session_prompt_queue(runner,registration,id,&poll).await,
+        Err(ClientError::Http {status:StatusCode::NOT_FOUND,..})));
+    assert!(matches!(factory.settle_waiting_turn(runner,registration,id,&poll).await,
+        Err(ClientError::Http {status:StatusCode::NOT_FOUND,..})));
+    assert_eq!(worker.await.unwrap().len(),2);
+}
+
+#[tokio::test]
+async fn retired_missing_tag_routes_are_errors_before_any_git_operation() {
+    let (base,worker)=server(vec![
+        ("404 Not Found\r\nContent-Type: application/json","{}",Duration::ZERO),
+        ("404 Not Found\r\nContent-Type: application/json","{}",Duration::ZERO),
+    ]).await;
+    let factory=client(base);
+    let project=ProjectId::new();
+    let git:factory_platform::git_tags::Git=|_,_|panic!("An HTTP rejection must precede Git access");
+    let path=std::path::Path::new("not-used");
+    assert!(factory.sync_git_tags(project,None,path,git).await.is_err());
+    let tags=[("refs/tags/example".into(),"a".repeat(40))].into();
+    assert!(factory.return_git_tags(project,RunnerId::new(),RegistrationId::new(),path,tags,git).await.is_err());
+    assert_eq!(worker.await.unwrap().len(),2);
 }
 
 #[test]

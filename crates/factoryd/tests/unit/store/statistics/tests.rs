@@ -6,13 +6,14 @@ fn stateless_open_activity_source_lookup_has_a_source_leading_index() {
     let source=include_str!("../../../../src/store/statistics.rs").split("fn update_open_activity(").nth(1).unwrap()
         .split("#[cfg(test)]").next().unwrap();
     assert!(source.contains("s.source='activity/open/'||a.command_id"));
-    let migrations=include_str!("../../../../src/store/bootstrap.rs");
-    assert!(migrations.contains("include_str!(\"../../postgres/168_statistics_activity_lookup.sql\")"));
+    let migrations=include_str!("../../../../src/store/bootstrap/bridge.rs");
+    assert!(migrations.contains("../../../postgres/168_statistics_activity_lookup.sql"));
+    assert!(include_str!("../../../../postgres/current/indexes.sql").contains("statistics_sources(source)"));
 }
 
 #[test]
 fn stateless_statistics_binary_column_is_quoted_for_postgres() {
-    let schema=include_str!("../../../../postgres/153_statistics.sql");
+    let schema=include_str!("../../../../postgres/current/statistics.sql");
     assert!(schema.contains("\"binary\" boolean NOT NULL"));
     assert!(!schema.contains("\n    binary boolean"));
     let source=include_str!("../../../../src/store/statistics.rs").split("#[cfg(test)]").next().unwrap();
@@ -63,7 +64,7 @@ fn stateless_empty_statistics_outbox_never_acquires_workflow_writer() {
 }
 #[test]
 fn stateless_statistics_outbox_generations_do_not_reuse_deleted_work_identifiers() {
-    let schema=include_str!("../../../../postgres/153_statistics.sql");
+    let schema=include_str!("../../../../postgres/current/statistics.sql");
     assert!(schema.contains("revision bigserial NOT NULL"));
     assert!(schema.contains("revision=excluded.revision"));
     assert!(!schema.contains("RESTART"));

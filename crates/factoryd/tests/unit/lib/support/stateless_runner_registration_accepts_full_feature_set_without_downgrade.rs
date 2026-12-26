@@ -5,7 +5,7 @@ fn stateless_runner_registration_accepts_full_feature_set_without_downgrade() {
         instance_id: InstanceId::new(),
         name: "Laptop".into(),
         location: RunnerLocation::Local,
-        version: "0.2.72".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
         opencode: OpenCodeStatus::NotConfigured,
         capabilities: (0..38).map(|i| format!("feature-{i}")).collect(),
     };
@@ -20,4 +20,16 @@ fn stateless_runner_registration_accepts_full_feature_set_without_downgrade() {
     assert!(!valid_runner_registration(&body));
     body.capabilities = vec![String::new()];
     assert!(!valid_runner_registration(&body));
+}
+
+#[test]
+fn stateless_control_authentication_requires_the_current_protocol_before_admission() {
+    let mut headers = HeaderMap::new();
+    assert!(!current_factory_protocol(&headers));
+    for version in [0, 1, PROTOCOL_VERSION + 1] {
+        headers.insert(VERSION_HEADER, version.to_string().parse().unwrap());
+        assert!(!current_factory_protocol(&headers));
+    }
+    headers.insert(VERSION_HEADER, PROTOCOL_VERSION.to_string().parse().unwrap());
+    assert!(current_factory_protocol(&headers));
 }

@@ -68,12 +68,6 @@ fn subject(db:&Connection,proof:&LegacyCompletionProof)->Result<Ticket> {
 }
 
 impl Store {
-    /// Connect to an EXISTING external database without startup recovery,
-    /// migrations, background workers or embedded PostgreSQL.
-    pub fn open_legacy_maintenance(path:&Path)->anyhow::Result<Self> {
-        Self::open_maintenance_schema(path,87)
-    }
-
     /// Connect without migrations or startup recovery, requiring the current schema.
     pub fn open_maintenance(path:&Path)->anyhow::Result<Self> {
         Self::open_maintenance_schema(path,SCHEMA_VERSION)

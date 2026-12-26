@@ -16,12 +16,21 @@ mod request_error;
 pub use request_error::RequestFailure;
 
 fn supported_version(version: &str) -> bool {
-    let mut parts = version.trim().split(['-', '+']).next().unwrap_or("").split('.');
-    matches!(
-        (parts.next(), parts.next().and_then(|v| v.parse::<u32>().ok()),
-         parts.next().and_then(|v| v.parse::<u32>().ok()), parts.next()),
-        (Some("2"), Some(minor), Some(patch), None) if minor > 0 || patch >= 27
-    )
+    let release = |version: &str| {
+        let mut parts = version.trim().split('+').next()?.split('.');
+        let values = [parts.next()?, parts.next()?, parts.next()?];
+        if parts.next().is_some() || values.iter().any(|v|
+            v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) || v.len() > 1 && v.starts_with('0')) {
+            return None;
+        }
+        Some((values[0].parse::<u32>().ok()?, values[1].parse::<u32>().ok()?, values[2].parse::<u32>().ok()?))
+    };
+    let minimum = release(distribution::VERSION).expect("pinned OpenCode release");
+    release(version).is_some_and(|version| version.0 == minimum.0 && version >= minimum)
+}
+
+pub fn upgrade_required(version: &str) -> String {
+    format!("OpenCode {version} wird nicht unterstützt; OpenCode V2 auf mindestens {} aktualisieren. Keine ältere API wird verwendet.", distribution::VERSION)
 }
 
 #[cfg(test)]
@@ -143,6 +152,14 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/session_cr
 
 impl OpenCodeClient {
 
+    pub async fn require_supported_service(&self) -> Result<()> {
+        match self.status().await {
+            OpenCodeStatus::Ready { .. } => Ok(()),
+            OpenCodeStatus::Unsupported { version } => anyhow::bail!(upgrade_required(&version)),
+            _ => anyhow::bail!("OpenCode-Service nicht erreichbar; benötigt wird OpenCode V2 ab {}", distribution::VERSION),
+        }
+    }
+
     pub fn endpoint(&self) -> &str {
         &self.registration.url
     }
@@ -256,6 +273,11 @@ impl OpenCodeClient {
         let Ok(response) = response else {
             return OpenCodeStatus::Unavailable;
         };
+        if response.status() == StatusCode::NOT_FOUND {
+            return OpenCodeStatus::Unsupported {
+                version: "ohne native V2-API (/api/info fehlt)".into(),
+            };
+        }
         if !response.status().is_success() {
             return OpenCodeStatus::Unavailable;
         }

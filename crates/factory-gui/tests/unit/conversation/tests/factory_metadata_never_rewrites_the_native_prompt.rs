@@ -638,7 +638,7 @@ fn activity_execution_state_settles_missing_history_markers_without_rewriting_na
             "content":[{"type":"tool","name":"bash","state":{"status":"running","input":{"command":"test"}}}]}),
     }))];
     let mut snapshot: factory_protocol::Snapshot = serde_json::from_value(json!({
-        "protocol_version":1,"server_version":"test","boot_id":factory_core::BootId::new(),
+        "protocol_version":factory_protocol::PROTOCOL_VERSION,"server_version":"test","boot_id":factory_core::BootId::new(),
         "revision":0,"runners":[],"commands":[{
             "id":command,"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
             "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1
@@ -747,4 +747,3 @@ fn activity_turn_completion_requires_a_terminal_marker_or_final_step() {
         json!({"type":"user","finish":"stop","time":{"completed":2}}),
     ] { assert!(!activity_turn_complete(&message), "{message}"); }
 }
-

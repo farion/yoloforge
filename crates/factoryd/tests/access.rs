@@ -18,7 +18,7 @@ async fn admin_issues_scoped_keys_and_can_revoke_them_live() {
         client
             .request(method, format!("{url}{path}"))
             .bearer_auth(token)
-            .header(VERSION_HEADER, "1")
+            .header(VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
     };
     let operator = CreateDevice {
         name: "Android".into(),

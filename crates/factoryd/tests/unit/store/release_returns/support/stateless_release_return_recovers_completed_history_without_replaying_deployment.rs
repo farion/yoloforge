@@ -20,7 +20,7 @@ fn stateless_release_return_recovers_completed_history_without_replaying_deploym
     assert!(require_same_result(&oid,&oid).is_ok(),"A lost response must replay the same receipt");
     assert!(matches!(require_same_result(&oid,&"b".repeat(40)),Err(StoreError::RequestConflict)),
         "A release cannot be rebound to a second result after admission");
-    let schema=include_str!("../../../../../postgres/149_release_returns.sql");
+    let schema=include_str!("../../../../../postgres/current/release_returns.sql");
     assert!(schema.contains("PRIMARY KEY REFERENCES project_releases"));
     assert!(schema.contains("UNIQUE REFERENCES project_integrations"));
     for duplicate in ["oid text","status text","project_id text"] {assert!(!schema.contains(duplicate));}

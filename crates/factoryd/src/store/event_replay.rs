@@ -41,28 +41,17 @@ struct Schema {
     end: usize,
 }
 
-thread_local! {
-    static CHECK_DIAGNOSTIC: std::cell::RefCell<Option<String>> = const {std::cell::RefCell::new(None)};
-}
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/event_replay/validation.rs"));
 
 fn invalid(identity: &str, detail: impl std::fmt::Display) -> StoreError {
     let message=format!("Historical event/replay adapter blocked {identity}: {detail}");
-    CHECK_DIAGNOSTIC.with(|capture| {
-        let mut capture=capture.borrow_mut();
-        if capture.is_some() { *capture=Some(message); }
-        else {eprintln!("{message}. Add the named closed domain adapter and retry; original records must be retained.");}
-    });
+    #[cfg(test)]
+    if capture_check_diagnostic(&message) {
+        return StoreError::Invalid("Unsupported historical event/replay variant; add the diagnosed typed adapter and retry");
+    }
+    eprintln!("{message}. Add the named closed domain adapter and retry; original records must be retained.");
     StoreError::Invalid("Unsupported historical event/replay variant; add the diagnosed typed adapter and retry")
-}
-
-pub(in crate::store) fn check_original(kind: Option<(&str,&str)>, id:&str, value:&V)
-    -> std::result::Result<(),String> {
-    CHECK_DIAGNOSTIC.with(|capture|*capture.borrow_mut()=Some(String::new()));
-    let checked=if let Some((kind,aggregate))=kind {
-        validate_event_identity(kind,aggregate,value).and_then(|_|event_variant(kind,value).map(|_|()))
-    } else {request_variant(id,value,None).map(|_|())};
-    let diagnostic=CHECK_DIAGNOSTIC.with(|capture|capture.borrow_mut().take().unwrap_or_default());
-    checked.map_err(|_|if diagnostic.is_empty() {"historical adapter validation failed".into()}else{diagnostic})
 }
 
 fn at<'a>(value: &'a V, path: &[&str]) -> Option<&'a V> {
@@ -557,7 +546,7 @@ fn load(db: &Connection, schema: &Schema, predicate: &str, ids: &[String]) -> Re
     let versions=owners.keys().map(ToString::to_string).collect::<Vec<_>>();
     let mut groups=Vec::new();
     for table in &TABLES[schema.start..schema.end] {
-        let shared_attachment=db.normalized_history.get() && attachment_table(table);
+        let shared_attachment=attachment_table(table);
         let mut columns=vec!["h.version_id".into()];
         for n in 0..table.depth {columns.push(format!("ordinal_{n}"));}
         if table.named {columns.push("member_key".into());}
@@ -671,106 +660,4 @@ pub(super) fn replace_request(db: &Connection, id: &str, value: &V) -> Result<()
     prepare(schema,value)?;
     db.execute(&format!("DELETE FROM {} WHERE request_id=$1",TABLES[schema.start].name),[id])?;
     save(db,schema,None,Some(id),value,None)
-}
-
-fn legacy_value(identity: &str, nodes: &[super::FlatNode]) -> anyhow::Result<V> {
-    let value=super::unflatten_nodes(nodes).map_err(|e|anyhow::anyhow!(
-        "{identity}: invalid legacy values ({e:?}); add a lossless legacy adapter before retrying"))?;
-    // The old decoder ignored array ordinals and collapsed duplicate object
-    // keys. Verify the complete normalized legacy representation, not merely
-    // the already-collapsed JSON value, before discarding any original node.
-    let normalized=super::flatten_value(&value);
-    let exact_floats=normalized.iter().zip(nodes).all(|(a,b)| {
-        a.float_value.map(f64::to_bits)==b.float_value.map(f64::to_bits)
-    });
-    anyhow::ensure!(normalized==nodes && exact_floats,
-        "{identity}: ambiguous or noncanonical legacy node identity/order; add an explicit lossless node adapter before retrying");
-    Ok(value)
-}
-
-/// One transaction covers DDL, every historical version, verification and
-/// removal of both legacy trees. The caller commits the schema version only
-/// after this succeeds. An error names the original identity and leaves it
-/// available for an explicit adapter on the next attempt.
-pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
-    tx.execute_batch(include_str!("../../postgres/078_event_replay.sql"))?;
-    tx.execute_batch(include_str!("../../postgres/128_queued_prompt_continuation.sql"))?;
-    tx.execute_batch(include_str!("../../postgres/136_queued_prompt_receipt_cells.sql"))?;
-    tx.execute_batch(include_str!("../../postgres/156_release_duration_history.sql"))?;
-    tx.execute_batch(include_str!("../../postgres/137_direct_decision_history.sql"))?;
-    tx.execute_batch(include_str!("../../postgres/144_direct_queue_wait_history.sql"))?;
-    tx.execute_batch(include_str!("../../postgres/095_intent_runner_history.sql"))?;
-    tx.execute_batch(include_str!("../../postgres/086_intent_state_time.sql"))?;
-    tx.execute_batch(include_str!("../../postgres/112_intent_grill_me_history.sql"))?;
-    tx.execute_batch(include_str!("../../postgres/131_direct_follow_up_history.sql"))?;
-    super::migrate_event_replay_contracts(tx)?;
-    let negative:Option<String>=tx.query_row("SELECT sequence::text FROM events WHERE sequence<0 ORDER BY sequence LIMIT 1",
-        [],|r|r.get(0)).optional()?;
-    anyhow::ensure!(negative.is_none(),
-        "event/{}: negative historical identity; add an explicit identity adapter before retrying",
-        negative.as_deref().unwrap_or_default());
-    let mut after=None::<u64>;
-    loop {
-        let mut stmt=tx.prepare("SELECT sequence,kind,aggregate_id FROM events WHERE $1::bigint IS NULL OR sequence>$1 ORDER BY sequence LIMIT 32")?;
-        let headers=stmt.query_map([after],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?)))?
-            .collect::<pg::Result<Vec<_>>>()?;
-        if headers.is_empty() {break;}
-        let ids=headers.iter().map(|(seq,_,_)|seq.to_string()).collect::<Vec<_>>();
-        let mut stmt=tx.prepare(&format!("SELECT sequence,{} FROM event_nodes
-            WHERE sequence=ANY($1::bigint[]) ORDER BY sequence,node_id",super::NODE_SELECT))?;
-        let mut groups:BTreeMap<u64,Vec<super::FlatNode>>=BTreeMap::new();
-        for row in stmt.query_map([ids],|r|Ok((r.get::<_,u64>(0)?,super::read_node(r,1)?)))? {
-            let (seq,node)=row?;groups.entry(seq).or_default().push(node);
-        }
-        let mut originals=BTreeMap::new();
-        for (sequence,kind,aggregate) in &headers {
-            let nodes=groups.remove(sequence).ok_or_else(||anyhow::anyhow!(
-                "event/{sequence}/{kind}: missing legacy nodes; restore the original event before migration"))?;
-            let value=legacy_value(&format!("event/{sequence}/{kind}"),&nodes)?;
-            validate_event_identity(kind,aggregate,&value).map_err(|e|anyhow::anyhow!(
-                "event/{sequence}/{kind}/{aggregate}: conflicting historical identity ({e:?}); add an explicit identity adapter before retrying"))?;
-            save_event(tx,*sequence,kind,&value).map_err(|e|anyhow::anyhow!(
-                "event/{sequence}/{kind}: {e:?}; add the closed historical {kind} adapter and retry; all originals are retained"))?;
-            originals.insert(*sequence,value);
-        }
-        let read=event_payloads(tx,&headers.iter().map(|(s,_,_)|*s).collect::<Vec<_>>())
-            .map_err(|e|anyhow::anyhow!("event/{after:?}: historical verification read failed: {e:?}"))?;
-        for (seq,original) in originals {
-            anyhow::ensure!(read.get(&seq).is_some_and(|value|native_value_exact_eq(value,&original)),
-                "event/{seq}: historical roundtrip differs; repair the named typed adapter before retrying");
-        }
-        after=Some(headers.last().unwrap().0);
-    }
-    let mut after=None::<String>;
-    loop {
-        let mut stmt=tx.prepare("SELECT id FROM requests WHERE $1::text IS NULL OR id COLLATE \"C\">$1 COLLATE \"C\" ORDER BY id COLLATE \"C\" LIMIT 32")?;
-        let ids=stmt.query_map([&after],|r|r.get::<_,String>(0))?.collect::<pg::Result<Vec<_>>>()?;
-        if ids.is_empty() {break;}
-        let mut stmt=tx.prepare(&format!("SELECT request_id,{} FROM request_nodes
-            WHERE request_id=ANY($1::text[]) ORDER BY request_id,node_id",super::NODE_SELECT))?;
-        let mut groups:BTreeMap<String,Vec<super::FlatNode>>=BTreeMap::new();
-        for row in stmt.query_map([ids.clone()],|r|Ok((r.get::<_,String>(0)?,super::read_node(r,1)?)))? {
-            let (id,node)=row?;groups.entry(id).or_default().push(node);
-        }
-        let mut originals=BTreeMap::new();
-        for id in &ids {
-            let nodes=groups.remove(id).ok_or_else(||anyhow::anyhow!(
-                "request/{id}: missing legacy receipt; restore the original receipt before migration"))?;
-            let original=legacy_value(&format!("request/{id}"),&nodes)?;
-            save_request(tx,id,&original,None).map_err(|e|anyhow::anyhow!(
-                "request/{id}: {e:?}; add an unambiguous operation-specific historical adapter before retrying"))?;
-            originals.insert(id.clone(),original);
-        }
-        let read=request_values(tx,&ids).map_err(|e|anyhow::anyhow!(
-            "requests/{after:?}: historical verification read failed: {e:?}"))?;
-        for (id,original) in originals {
-            anyhow::ensure!(read.get(&id).is_some_and(|value|native_value_exact_eq(value,&original)),
-                "request/{id}: historical roundtrip differs; repair the typed adapter before retrying");
-        }
-        after=Some(ids.last().unwrap().clone());
-    }
-    tx.execute_batch("ALTER TABLE events ALTER COLUMN history_kind SET NOT NULL;
-        ALTER TABLE requests ALTER COLUMN history_kind SET NOT NULL;
-        DROP TABLE event_nodes; DROP TABLE request_nodes;")?;
-    Ok(())
 }

@@ -118,11 +118,10 @@ class HistoricalSchemaLayoutTests(unittest.TestCase):
         self.assertNotIn("DROP TABLE", sql)
         self.assertIn("history_chat_admin_grant", sql)
         self.assertIn("history_chat_admin_mutation_receipt", sql)
-        self.assertIn("migrate_event_replay_contracts(&tx)?",
-                      (ROOT / "crates/factoryd/src/store/bootstrap.rs").read_text())
-        adapter = (SCHEMA.parent / "event_replay.rs").read_text()
-        self.assertLess(adapter.index("super::migrate_event_replay_contracts(tx)?"),
-                        adapter.index("let negative:Option<String>"))
+        bridge = (ROOT / "crates/factoryd/src/store/bootstrap/bridge.rs").read_text()
+        self.assertIn("migrate_event_replay_contracts(tx)?", bridge)
+        self.assertLess(bridge.index("migrate_event_replay_contracts(tx)?"),
+                        bridge.index("188_history_attachments.sql"))
 
 
 if __name__ == "__main__":

@@ -49,7 +49,7 @@ def start_server(address):
     assert select.select([p.stdout],[],[],10)[0];return p,'http://'+p.stdout.readline().strip().split()[-1]
 server,url=start_server('127.0.0.1:0');runner=None
 def api(method,path,body=None,registration=None):
-    headers={'Authorization':'Bearer '+env['FACTORY_TOKEN'],'x-factory-protocol':'1','Content-Type':'application/json'}
+    headers={'Authorization':'Bearer '+env['FACTORY_TOKEN'],'x-factory-protocol':'2','Content-Type':'application/json'}
     if registration:headers['x-factory-runner-registration']=registration
     req=urllib.request.Request(url+path,method=method,headers=headers,data=None if body is None else json.dumps(body).encode())
     with urllib.request.urlopen(req,timeout=20) as response:return json.load(response)

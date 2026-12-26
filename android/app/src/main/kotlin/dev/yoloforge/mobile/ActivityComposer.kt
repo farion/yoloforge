@@ -1,8 +1,5 @@
 package dev.yoloforge.mobile
 
-import androidx.core.content.edit
-
-import android.content.Context.MODE_PRIVATE
 import android.content.Intent
 import android.net.Uri
 import android.util.Log
@@ -69,7 +66,7 @@ internal fun MainActivity.compose(
     composeMcps = if (draft == null) null else draft.optJSONArray("local_mcps")
     composeOptionsChanged = draft != null && draft.has("implementer")
     page!!.setGravity(Gravity.BOTTOM)
-    val preferences = getPreferences(MODE_PRIVATE)
+    val preferences = DevicePreferences.read(this) ?: return
     val flow = IntentFlow(snapshot)
     prompt = IntentComposer(
         this,
@@ -123,7 +120,7 @@ internal fun MainActivity.compose(
             }
 
             override fun modeChanged(mode: IntentSubmitMode) {
-                preferences.edit { putString("intent-submit-mode", mode.name) }
+                DevicePreferences.mode(this@compose, mode)
             }
 
             override fun draftChanged() {

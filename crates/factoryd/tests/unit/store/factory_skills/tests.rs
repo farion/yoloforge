@@ -10,7 +10,6 @@ fn imports_are_immutable_and_project_approval_pins_an_exact_version() {
             logo: None,
             request_id: RequestId::new(),
             key: None,
-            runner_mapping: None,
             name: "Example".into(),
             repository: "factory:managed".into(),
             base_branch: "main".into(),

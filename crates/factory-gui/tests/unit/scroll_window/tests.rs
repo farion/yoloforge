@@ -29,7 +29,7 @@ pub(crate) fn page(snapshot: &factory_protocol::Snapshot, high: u64) -> ViewResp
 
 pub(crate) fn snapshot() -> factory_protocol::Snapshot {
     serde_json::from_value(serde_json::json!({
-        "protocol_version":1,"server_version":"test","boot_id":BootId::new(),"revision":1,"runners":[]
+        "protocol_version":factory_protocol::PROTOCOL_VERSION,"server_version":"test","boot_id":BootId::new(),"revision":1,"runners":[]
     })).unwrap()
 }
 

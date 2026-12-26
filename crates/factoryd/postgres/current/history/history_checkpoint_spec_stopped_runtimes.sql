@@ -1,0 +1,26 @@
+CREATE TABLE history_checkpoint_spec_stopped_runtimes (
+    version_id bigint NOT NULL,
+    ordinal_0 bigint NOT NULL CHECK(ordinal_0>=0),
+    PRIMARY KEY(version_id,ordinal_0),
+    FOREIGN KEY(version_id) REFERENCES history_checkpoint_spec(version_id) ON DELETE CASCADE,
+    record_root_present boolean,
+    runtime_present boolean,
+    runtime_container_id_present boolean,
+    runtime_container_id_value bytea,
+    CHECK(runtime_container_id_present IS TRUE OR runtime_container_id_value IS NULL),
+    CHECK(runtime_container_id_present IS NOT TRUE OR runtime_container_id_value IS NOT NULL),
+    runtime_started_at_present boolean,
+    runtime_started_at_value bytea,
+    CHECK(runtime_started_at_present IS TRUE OR runtime_started_at_value IS NULL),
+    CHECK(runtime_started_at_present IS NOT TRUE OR runtime_started_at_value IS NOT NULL),
+    daemon_id_present boolean,
+    daemon_id_value bytea,
+    CHECK(daemon_id_present IS TRUE OR daemon_id_value IS NULL),
+    CHECK(daemon_id_present IS NOT TRUE OR daemon_id_value IS NOT NULL),
+    observed_unix_ms_present boolean,
+    observed_unix_ms_value numeric(20,0),
+    CHECK(observed_unix_ms_present IS TRUE OR observed_unix_ms_value IS NULL),
+    CHECK(observed_unix_ms_present IS NOT TRUE OR observed_unix_ms_value IS NOT NULL),
+    CHECK(observed_unix_ms_value BETWEEN 0 AND 18446744073709551615)
+);
+

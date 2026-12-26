@@ -1,3 +1,6 @@
+#[path = "../support/task_submission.rs"]
+mod task_submission_support;
+use task_submission_support::task_submission;
 use super::*;
 
 #[test]
@@ -8,7 +11,6 @@ pub(super) fn prompt_images_autostart_pause_restart_and_capability_fencing() {
     let p = s
         .create_project(CreateProject {
             logo: None,
-            runner_mapping: None,
             key: None,
             request_id: RequestId::new(),
             name: "Auto".into(),
@@ -26,8 +28,8 @@ pub(super) fn prompt_images_autostart_pause_restart_and_capability_fencing() {
         prompt: "Implement this exactly\nwith tests".into(),
         images: vec![image.clone()],
     };
-    let t = s.save_task(b.clone()).unwrap();
-    assert_eq!(s.save_task(b.clone()).unwrap().id, t.id);
+    let t = s.submit_task(task_submission(b.clone())).unwrap();
+    assert_eq!(s.submit_task(task_submission(b.clone())).unwrap().id, t.id);
     let p = s
         .pause_project(
             p.id,
@@ -169,7 +171,7 @@ pub(super) fn prompt_images_autostart_pause_restart_and_capability_fencing() {
     let mut next = b.clone();
     next.request_id = RequestId::new();
     next.prompt = "Next task".into();
-    let next = s.save_task(next).unwrap();
+    let next = s.submit_task(task_submission(next)).unwrap();
     s.scheduler_tick().unwrap();
     route_new(&s, next.id);
     assert!(s
@@ -182,5 +184,5 @@ pub(super) fn prompt_images_autostart_pause_restart_and_capability_fencing() {
     edit.id = Some(t.id);
     edit.request_id = RequestId::new();
     edit.expected_revision = s.snapshot().unwrap().tickets[0].revision;
-    assert!(s.save_task(edit).is_err());
+    assert!(s.submit_task(task_submission(edit)).is_err());
 }

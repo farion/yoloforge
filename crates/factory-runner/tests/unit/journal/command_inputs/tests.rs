@@ -1,13 +1,14 @@
-use super::super::{outcomes, storage};
 use super::*;
+use crate::journal::outcomes;
 use serde_json::json;
 
 fn database() -> Connection {
-    let db = Connection::open_in_memory().unwrap();
+    let mut db = Connection::open_in_memory().unwrap();
     db.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
-    db.execute_batch(storage::SCHEMA_DDL).unwrap();
-    db.execute_batch(DDL).unwrap();
-    db.execute_batch(outcomes::DDL).unwrap();
+    super::super::predicates::register(&db).unwrap();
+    let tx=db.transaction().unwrap();
+    super::super::schema::install(&tx,0,"http://test",RunnerId::new()).unwrap();
+    tx.commit().unwrap();
     db
 }
 
@@ -29,10 +30,8 @@ fn insert_command(db: &Connection, command: &RunnerCommand) {
     };
     db.execute(
         "INSERT INTO commands(id,stream_id,runner_id,ownership_epoch,kind,state,reported,
-            has_result,inputs_purged,recovery_required,target_git_started,target_git_started_known,
-            archive_finished,archive_supplement_complete,archive_has_incomplete_blobs,
-            archive_native_archived,archive_retry_after_ms)
-         VALUES(?1,?2,?3,?4,?5,?6,0,0,0,0,0,1,0,0,0,0,0)",
+            inputs_purged,recovery_required,target_git_started,target_git_started_known)
+         VALUES(?1,?2,?3,?4,?5,?6,0,0,0,0,1)",
         params![
             command.id.to_string(),
             command.stream_id.to_string(),

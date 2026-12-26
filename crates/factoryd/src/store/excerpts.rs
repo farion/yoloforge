@@ -93,87 +93,7 @@ pub(super) fn recovery_texts(db: &Connection, id: CommandId) -> Result<Vec<Strin
         .collect()
 }
 
-fn legacy_excerpt(raw: &str) -> anyhow::Result<SessionExcerpt> {
-    let value: serde_json::Value = serde_json::from_str(raw)?;
-    let object = value
-        .as_object()
-        .ok_or_else(|| anyhow::anyhow!("Expected a legacy excerpt object"))?;
-    let allowed = [
-        "session_title",
-        "activity",
-        "session_id",
-        "revision",
-        "captured_unix_ms",
-        "older_omitted",
-        "messages",
-    ];
-    anyhow::ensure!(
-        object.keys().all(|key| allowed.contains(&key.as_str())),
-        "Legacy excerpt contains unmodeled fields; add typed columns before migrating"
-    );
-    let messages = value
-        .get("messages")
-        .and_then(serde_json::Value::as_array)
-        .ok_or_else(|| anyhow::anyhow!("Expected ordered legacy excerpt messages"))?;
-    for message in messages {
-        let object = message
-            .as_object()
-            .ok_or_else(|| anyhow::anyhow!("Invalid legacy excerpt message"))?;
-        anyhow::ensure!(
-            object
-                .keys()
-                .all(|key| ["id", "kind", "text", "truncated"].contains(&key.as_str())),
-            "Legacy excerpt message contains unmodeled fields; model them before migrating"
-        );
-    }
-    Ok(serde_json::from_value(value)?)
-}
 
-pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
-    tx.execute_batch(include_str!("../../postgres/071_relational_excerpts.sql"))?;
-    let mut after = 0_u64;
-    loop {
-        let mut statement = tx.prepare(
-            "SELECT rowid,command_id,data FROM excerpts
-            WHERE rowid>$1 ORDER BY rowid LIMIT 64",
-        )?;
-        let rows = statement
-            .query_map([after], |r| {
-                Ok((
-                    r.get::<_, u64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                ))
-            })?
-            .collect::<pg::Result<Vec<_>>>()?;
-        if rows.is_empty() {
-            break;
-        }
-        for (rowid, command, raw) in rows {
-            let id = command
-                .parse()
-                .map_err(|_| anyhow::anyhow!("Invalid excerpt command at row {rowid}"))?;
-            let value = legacy_excerpt(&raw).map_err(|error| {
-                anyhow::anyhow!("Excerpt migration blocked at row {rowid}: {error}")
-            })?;
-            save(tx, id, &value).map_err(|error| {
-                anyhow::anyhow!("Excerpt migration blocked at row {rowid}: {error:?}")
-            })?;
-            let restored = load(tx, id).map_err(|error| {
-                anyhow::anyhow!("Excerpt migration readback failed at row {rowid}: {error:?}")
-            })?;
-            anyhow::ensure!(
-                restored == Some(value),
-                "Excerpt migration blocked: relational round-trip differs at row {rowid}"
-            );
-            after = rowid;
-        }
-    }
-    tx.execute_batch("ALTER TABLE excerpts
-        ALTER COLUMN session_id SET NOT NULL,ALTER COLUMN revision SET NOT NULL,
-        ALTER COLUMN captured_ms SET NOT NULL,ALTER COLUMN older_omitted SET NOT NULL,DROP COLUMN data")?;
-    Ok(())
-}
 
 /// A controller's workspace may serve many intents, so use the exact command
 /// assigned to the ticket, not the latest activity in the workspace/session.
@@ -298,9 +218,6 @@ impl Store {
 #[path = "../../tests/unit/store/excerpts/tests.rs"]
 mod tests;
 
-#[cfg(test)]
-#[path = "../../tests/unit/store/excerpts/migration_tests.rs"]
-mod migration_tests;
 
 #[cfg(test)]
 #[path = "../../tests/unit/store/excerpts/delta_tests.rs"]

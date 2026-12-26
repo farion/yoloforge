@@ -130,13 +130,9 @@ pub(super) fn save_native_storage(tx: &Transaction<'_>, command: CommandId, mess
 }
 
 pub(super) fn load_native(db: &Connection, command: CommandId) -> Result<Vec<StoredRow>> {
-    load_native_layout(db,command,TABLES)
-}
-
-pub(super) fn load_native_layout(db: &Connection, command: CommandId,tables:&[ArchiveTable]) -> Result<Vec<StoredRow>> {
     let command_text = command.to_string();
     let mut groups: Vec<Vec<StoredRow>> = Vec::with_capacity(TABLES.len());
-    for table in tables {
+    for table in TABLES {
         let mut names = vec!["message_ordinal".to_owned()];
         if table.parent.is_none() {
             names.push("message_id".to_owned());
@@ -229,8 +225,8 @@ pub(super) fn load_native_layout(db: &Connection, command: CommandId,tables:&[Ar
         }
         groups.push(rows);
     }
-    for index in (1..tables.len()).rev() {
-        let table = &tables[index];
+    for index in (1..TABLES.len()).rev() {
+        let table = &TABLES[index];
         let parent_index = table
             .parent
             .context("Native archive child table without parent")?;

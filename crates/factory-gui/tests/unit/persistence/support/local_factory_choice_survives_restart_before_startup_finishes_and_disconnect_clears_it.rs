@@ -18,11 +18,12 @@ fn local_factory_choice_survives_restart_before_startup_finishes_and_disconnect_
     settings.apply_remembered_factory(read_remembered_factory(directory.path()).unwrap().unwrap());
     assert!(settings.server.is_empty());
     assert!(settings.credential_file.is_none());
-    // Legacy profiles resume local startup; an explicit remote choice at the
-    // same address still remains remote.
-    let legacy: RememberedFactory = serde_json::from_value(serde_json::json!({
+    // The bridge makes the choice explicit; runtime has no address fallback.
+    let imported = bridge::connection(serde_json::json!({
         "server": LOCAL_FACTORY_URL, "credential_file": "local/token",
     })).unwrap();
+    let RememberedConnection::Connected(legacy) = imported else { panic!("Expected imported choice"); };
+    assert_eq!(legacy.local, Some(true));
     assert!(legacy.starts_local());
     assert!(!RememberedFactory { local: Some(false), ..legacy }.starts_local());
 }

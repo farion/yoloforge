@@ -1,3 +1,6 @@
+#[path = "../support/task_submission.rs"]
+mod task_submission_support;
+use task_submission_support::task_submission;
 use super::*;
 
 #[test]
@@ -15,7 +18,6 @@ pub(super) fn integrated_main_memory_is_once_only_provenanced_and_project_scoped
         let p = s
             .create_project(CreateProject {
                 logo: None,
-                runner_mapping: None,
                 key: None,
                 request_id: RequestId::new(),
                 name: "Memory".into(),
@@ -141,7 +143,7 @@ pub(super) fn integrated_main_memory_is_once_only_provenanced_and_project_scoped
         assert_eq!(evaluated,1,"Restart must not duplicate memory extraction");
         if output.contains("calculator implementation") {
             let old = notes[0].clone();
-            let follow_ticket = s.save_task(SaveTask {
+            let follow_ticket = s.submit_task(task_submission(SaveTask {
                 request_id: RequestId::new(),
                 id: None,
                 expected_revision: Revision(0),
@@ -149,7 +151,7 @@ pub(super) fn integrated_main_memory_is_once_only_provenanced_and_project_scoped
                 prompt: "Correct the calculator tests".into(),
                 images: vec![],
                 requested_session: None,
-            })
+            }))
             .unwrap();
             route_new(&s, follow_ticket.id);
             let prep = s.pending(runner).unwrap().into_iter().find(|c| c.kind == CommandKind::PrepareWorkspace).unwrap();

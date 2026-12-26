@@ -16,8 +16,9 @@ fn stateless_token_assignment_history_has_a_covering_event_index() {
             assert!(schema.contains(kind), "Missing assignment kind {kind}");
         }
     }
-    let migrations=include_str!("../../../../src/store/bootstrap.rs");
-    assert!(migrations.contains("include_str!(\"../../postgres/169_token_assignment_event_lookup.sql\")"));
+    let migrations=include_str!("../../../../src/store/bootstrap/bridge.rs");
+    assert!(migrations.contains("../../../postgres/169_token_assignment_event_lookup.sql"));
+    assert!(include_str!("../../../../postgres/current/indexes.sql").contains("events_token_assignments"));
 }
 
 #[test]
@@ -49,7 +50,7 @@ fn stateless_totals_refresh_uses_dirty_commands_and_reserved_background_capacity
     assert!(source.contains("command_id=$1 AND revision=$2"));
     assert!(source.find("changes.publish(&mut cache.totals)").unwrap()
         <source.find("let ack=db.projection_ack_transaction()").unwrap());
-    let schema=include_str!("../../../../postgres/154_token_projection_work.sql");
+    let schema=include_str!("../../../../postgres/current/token_projection.sql");
     assert!(schema.contains("AFTER INSERT OR UPDATE OR DELETE ON archive_messages"));
     assert!(schema.contains("revision bigserial"));
     assert!(schema.contains("revision=excluded.revision"));

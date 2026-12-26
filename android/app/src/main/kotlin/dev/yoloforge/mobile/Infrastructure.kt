@@ -1,11 +1,7 @@
 package dev.yoloforge.mobile
 
-import dev.yoloforge.mobile.Api.HttpFailure
-import dev.yoloforge.mobile.Api.ViewReader
-import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
-import java.io.IOException
 import java.util.Locale
 import java.util.function.Function
 import java.util.function.Predicate
@@ -19,18 +15,6 @@ internal object Infrastructure {
     const val RESULT_DELIVERY_NOTICE: String =
         "Ergebnis lokal gespeichert. Die Übertragung an die Factory wird automatisch erneut versucht. Andere Aufträge können weiterlaufen."
 
-    @Throws(Exception::class)
-    @JvmStatic
-    fun readClients(client: Api): MutableList<JSONObject> {
-        try {
-            return IntentFlow.Companion.records(client.array("/v1/desktop/clients"))
-        } catch (failure: HttpFailure) {
-            if (failure.status == 404 || failure.status == 405) return mutableListOf<JSONObject>() // Older Factories have no client registry.
-
-            throw failure
-        }
-    }
-
     @Throws(JSONException::class)
     @JvmStatic
     fun withPresence(snapshot: JSONObject, presence: JSONObject): JSONObject {
@@ -38,10 +22,7 @@ internal object Infrastructure {
         val keys = snapshot.keys()
         while (keys.hasNext()) {
             val key = keys.next()
-            if (("runner_activity" != key) && ("runner_work" != key) && ("server_resources" != key) && !key.startsWith(
-                    "_legacy_runner_"
-                )
-            ) merged.put(key, snapshot.get(key))
+            if (("runner_activity" != key) && ("runner_work" != key) && ("server_resources" != key)) merged.put(key, snapshot.get(key))
         }
         val activity = presence.optJSONObject("runner_activity")
         if (activity != null) merged.put("runner_activity", activity)
@@ -55,7 +36,6 @@ internal object Infrastructure {
     @Throws(Exception::class)
     @JvmStatic
     fun observePresence(
-        client: Api,
         snapshot: JSONObject?,
         presence: JSONObject?,
         runnerId: String?
@@ -65,131 +45,7 @@ internal object Infrastructure {
             snapshot!!,
             (if (presence == null) snapshot else presence)
         )
-        if (runnerId != null && needsLegacyWork(merged, runnerId, System.currentTimeMillis())) {
-            try {
-                merged.put(
-                    "_legacy_runner_work",
-                    readLegacyWork(
-                        runnerId,
-                        ViewReader { query: JSONObject? ->
-                            client.request(
-                                "POST",
-                                Api.Companion.VIEW_PATH,
-                                query
-                            )
-                        })
-                )
-            } catch (cancelled: InterruptedException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                merged.put("_legacy_runner_error", failure.toString())
-            }
-        }
         return merged
-    }
-
-    internal fun running(snapshot: JSONObject, id: String?): Int {
-        val activity = snapshot.optJSONObject("runner_activity")
-        val counts = if (activity == null) null else activity.optJSONObject(id)
-        return if (counts == null) 0 else counts.optInt("running")
-    }
-
-    internal fun needsLegacyWork(snapshot: JSONObject, id: String, now: Long): Boolean {
-        return snapshot.optJSONObject("runner_work") == null && (running(
-            snapshot,
-            id
-        ) > 0 || snapshot.optJSONObject("runner_activity") == null)
-                && IntentFlow.Companion.records(snapshot.optJSONArray("runners")).stream()
-            .anyMatch { r: JSONObject? ->
-                id == IntentFlow.Companion.field(r, "id")
-                        && "online" == IntentFlow.Companion.field(r, "connection") && age(
-                    now,
-                    r!!.optLong("last_seen_unix_ms")
-                ) < 30
-            }
-    }
-
-    @Throws(Exception::class)
-    @JvmStatic
-    fun readLegacyWork(runner: String, reader: ViewReader): JSONArray {
-        val query = JSONObject().put("view", "infrastructure").put("independent_sync_status", true)
-        val work = JSONArray()
-        val seen = HashSet<String>()
-        var boot: String? = null
-        var before = Long.MAX_VALUE
-        while (true) {
-            if (Thread.currentThread().isInterrupted()) throw InterruptedException()
-            val view = reader.read(query)
-            val page = view.getJSONObject("snapshot")
-            val pageBoot = page.getString("boot_id")
-            if (boot != null && boot != pageBoot) throw IOException("Factory wurde neu gestartet.")
-            boot = pageBoot
-            val flow = IntentFlow(page)
-            for (command in flow.list("commands")) {
-                if ((runner != IntentFlow.Companion.field(
-                        command,
-                        "runner_id"
-                    )) || ("run_agent" != IntentFlow.Companion.field(
-                        command,
-                        "kind"
-                    )) || ("accepted" != IntentFlow.Companion.field(command, "state"))
-                ) continue
-                val phase: String = IntentFlow.Companion.phase(command)
-                val id = command.getString("id")
-                if (!mutableListOf<String>(
-                        "",
-                        "starting",
-                        "running",
-                        "finalizing"
-                    ).contains(phase) || !trackable(
-                        flow,
-                        command
-                    ) || "finalizing" != phase && IntentFlow.Companion.records(page.optJSONArray("questions"))
-                        .stream()
-                        .anyMatch { q: JSONObject? ->
-                            id == IntentFlow.Companion.field(
-                                q,
-                                "command_id"
-                            ) && MainActivity.questionOpen(q)
-                        } || !seen.add(id)
-                ) continue
-                val projectId: String =
-                    IntentFlow.Companion.records(page.optJSONArray("streams")).stream()
-                        .filter { s: JSONObject? ->
-                            IntentFlow.Companion.field(
-                                command,
-                                "stream_id"
-                            ) == IntentFlow.Companion.field(s, "id")
-                        }
-                        .map<String> { s: JSONObject? ->
-                            IntentFlow.Companion.field(
-                                s,
-                                "project_id"
-                            )
-                        }.findFirst().orElse("")
-                val project: String =
-                    IntentFlow.Companion.records(page.optJSONArray("projects")).stream()
-                        .filter { p: JSONObject? ->
-                            projectId == IntentFlow.Companion.field(
-                                p,
-                                "id"
-                            )
-                        }
-                        .map<String> { p: JSONObject? -> IntentFlow.Companion.field(p, "name") }
-                        .findFirst().orElse(projectId)
-                work.put(
-                    JSONObject().put("kind", "run_agent")
-                        .put("role", IntentFlow.Companion.role(command))
-                        .put("project", project)
-                        .put("intent_key", IntentFlow.Companion.field(command, "intent_key"))
-                )
-            }
-            if (view.isNull("next_sequence")) return work
-            val next = view.getLong("next_sequence")
-            if (next <= 0 || next >= before) throw IOException("Ungültiger Seitenzeiger der Factory.")
-            before = next
-            query.put("before_sequence", next)
-        }
     }
 
     @JvmStatic
@@ -229,22 +85,6 @@ internal object Infrastructure {
         val work = snapshot!!.optJSONObject("runner_work")
         if (work != null) {
             for (row in IntentFlow.Companion.records(work.optJSONArray(id))) lines.add(workLabel(row))
-        } else if (Infrastructure.needsLegacyWork(snapshot, id, now)) {
-            val fallback = snapshot.optJSONArray("_legacy_runner_work")
-            if (fallback != null) {
-                for (row in IntentFlow.Companion.records(fallback)) lines.add(workLabel(row))
-                if (fallback.length() < Infrastructure.running(
-                        snapshot,
-                        id
-                    ) || (fallback.length() == 0 && snapshot.optJSONObject("runner_activity") == null)
-                ) lines.add("Für die vollständige Auftragsliste ist ein Factory-Server-Update erforderlich.")
-            } else if (snapshot.has("_legacy_runner_error")) lines.add(
-                "Agentenaufträge konnten nicht geladen werden: " + IntentFlow.Companion.field(
-                    snapshot,
-                    "_legacy_runner_error"
-                )
-            )
-            else lines.add("Laufende Agentenaufträge werden geladen …")
         }
         return RunnerWork(
             if (lines.isEmpty()) mutableListOf<String>("Keine laufenden Tätigkeiten.") else lines,

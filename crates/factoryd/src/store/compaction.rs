@@ -8,14 +8,6 @@ const LATEST_SELECTED: &str = "WHERE request_id IN (
         ORDER BY rowid DESC NULLS LAST,request_id DESC LIMIT 1
     ) newest) ORDER BY command_id";
 
-fn legacy(raw: &str) -> anyhow::Result<Compaction> {
-    let value:serde_json::Value=serde_json::from_str(raw)?;
-    let object=value.as_object().ok_or_else(||anyhow::anyhow!("Expected a compaction object"))?;
-    anyhow::ensure!(object.keys().all(|key|["request_id","command_id","session_id","message_id",
-        "reason","revision","state","summary"].contains(&key.as_str())),
-        "Legacy compaction contains unmodeled attributes; migration would lose data");
-    Ok(serde_json::from_value(value)?)
-}
 
 fn state_name(state: CompactionState) -> &'static str {
     match state {
@@ -85,34 +77,6 @@ fn update(tx: &Transaction<'_>,value: &Compaction,expected: Option<Revision>) ->
     Ok(())
 }
 
-pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
-    tx.execute_batch(include_str!("../../postgres/071_relational_compactions.sql"))?;
-    let mut after=0u64;
-    loop {
-        let mut statement=tx.prepare("SELECT rowid,request_id,command_id,data FROM compactions
-            WHERE rowid>$1 ORDER BY rowid LIMIT 64")?;
-        let rows=statement.query_map([after],|row|Ok((row.get::<_,u64>(0)?,row.get::<_,String>(1)?,
-            row.get::<_,String>(2)?,row.get::<_,String>(3)?)))?.collect::<pg::Result<Vec<_>>>()?;
-        if rows.is_empty() {break;}
-        for (rowid,request,command,raw) in rows {
-            let value=legacy(&raw).map_err(|error|
-                anyhow::anyhow!("Compaction migration blocked at row {rowid}: {error}"))?;
-            anyhow::ensure!(value.request_id.to_string()==request && value.command_id.to_string()==command,
-                "Compaction migration blocked: identity mismatch at row {rowid}");
-            update(tx,&value,None).map_err(|error|
-                anyhow::anyhow!("Compaction migration write failed at row {rowid}: {error:?}"))?;
-            let restored=query(tx,"WHERE request_id=$1",[request]).map_err(|error|
-                anyhow::anyhow!("Compaction migration readback failed at row {rowid}: {error:?}"))?;
-            anyhow::ensure!(restored==vec![value],
-                "Compaction migration blocked: relational round-trip differs at row {rowid}");
-            after=rowid;
-        }
-    }
-    tx.execute_batch("ALTER TABLE compactions ALTER COLUMN session_id SET NOT NULL,
-        ALTER COLUMN message_id SET NOT NULL,ALTER COLUMN reason SET NOT NULL,ALTER COLUMN revision SET NOT NULL,
-        ALTER COLUMN state SET NOT NULL,ALTER COLUMN summary SET NOT NULL,DROP COLUMN data")?;
-    Ok(())
-}
 
 pub(super) fn terminate(tx: &Transaction<'_>, id: CommandId) -> Result<()> {
     abort(tx, id, "Runtime wurde entfernt; die laufende Compaction ist abgebrochen.")

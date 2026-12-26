@@ -1,6 +1,4 @@
 //! Native conversation keys are independent of archive/revision cursors.
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
 /// Private archive envelope, removed before hashing/storing native content.
 pub const ENVELOPE: &str = "__yoloforge_native_order_v1";
@@ -76,26 +74,6 @@ pub fn plan_page(rows:impl IntoIterator<Item=PageRow>,after:Option<u64>,latest:u
     }
     if after.is_none() && plan.more {plan.next_before=oldest;}
     plan
-}
-
-/// Retired wire contract, retained only for old runner compatibility.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ArchiveOrderRepair {
-    pub command_id: crate::CommandId,
-    pub session_id: String,
-    pub message_ids: Vec<String>,
-}
-
-/// In-flight old-runner reports are consumed without changing archive order.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ArchiveOrderReport {
-    pub session_id: String,
-    #[serde(default)]
-    pub positions: BTreeMap<String, u64>,
-    #[serde(default)]
-    pub captured_order: bool,
-    #[serde(default)]
-    pub error: Option<String>,
 }
 
 #[cfg(test)]

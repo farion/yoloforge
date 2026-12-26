@@ -277,6 +277,12 @@ async fn reconcile_case_with_recovery(
         let deferred = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let pending = deferred.clone();
         let app = Router::new()
+            .route("/v1/runners/{runner}/commands/{command}/interrupt",
+                axum::routing::post(|| async { Json(None::<RequestId>) }))
+            .route("/v1/runners/{runner}/commands/{command}/prompt-steering",
+                axum::routing::post(|| async { Json(None::<RequestId>) }))
+            .route("/v1/runners/{runner}/commands/{command}/prompt-delivery",
+                axum::routing::post(|| async { Json(Vec::<PromptDeliveryState>::new()) }))
             .route("/v1/runners/{runner}/commands/{command}/prompt-queue",
                 axum::routing::post(|| async { Json(None::<QueuedSessionPrompt>) }))
             .route("/v1/runners/{runner}/commands/{command}/waiting-turn",
@@ -443,7 +449,18 @@ async fn reconcile_case_with_recovery(
     assert_eq!(serde_json::to_value(&record.command.agent_progress).unwrap(), before);
     assert_eq!(posts.load(Ordering::SeqCst), 0);
     std::fs::write(registration, credentials).unwrap();
-    for failed_health in [11,12,13].into_iter().chain((!automatic_model).then_some(14)) {
+    // An incompatible API is a concrete upgrade failure, not a transient read
+    // outage. Keep the retained execution intact and never try another API.
+    mode.store(12,Ordering::SeqCst);
+    let incompatible_execution=serde_json::to_value(&record.agent).unwrap();
+    let incompatible=step(&journal,&mut record,&args,None).await.unwrap();
+    assert_eq!(incompatible.phase,AgentPhase::Failed);
+    assert!(incompatible.summary.contains("9.0.0") && incompatible.summary.contains("aktualisieren")
+        && incompatible.summary.contains(factory_opencode::distribution::VERSION));
+    assert_eq!(serde_json::to_value(&record.agent).unwrap(),incompatible_execution);
+    assert_eq!(serde_json::to_value(&record.command.agent_progress).unwrap(),before);
+    assert_eq!(posts.load(Ordering::SeqCst),0,"Version rejection must not send a prompt or reconstruct a session");
+    for failed_health in [11,13].into_iter().chain((!automatic_model).then_some(14)) {
         mode.store(failed_health,Ordering::SeqCst);
         let error = step(&journal, &mut record, &args, None).await.unwrap_err();
         assert!(error.downcast_ref::<factory_opencode::ObservationReadFailed>().is_some(),

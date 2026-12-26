@@ -5,21 +5,22 @@ use super::{Destination, Identity, Provider, Receipt};
 use anyhow::{ensure, Context, Result};
 use factory_core::*;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
-use std::{fs, path::Path, time::Duration};
+use std::{path::Path, time::Duration};
 
 pub(crate) const DDL: &str = include_str!("hosting.sql");
 
 pub(super) fn open(path: &Path, server: &str, runner: RunnerId) -> Result<Connection> {
     let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
-    db.busy_timeout(Duration::from_secs(3))?;
-    db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;")?;
     let version: u32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    ensure!((21..=crate::journal::SCHEMA_VERSION).contains(&version),
-        "Hosting publication requires a supported journal; start the matching Runner to migrate before publishing");
+    ensure!(version == crate::journal::SCHEMA_VERSION,
+        "Hosting journal schema {version} cannot publish; start the matching Runner to migrate to schema {} before publishing",
+        crate::journal::SCHEMA_VERSION);
     let saved: (String,String) = db.query_row("SELECT server,runner FROM identity WHERE id=1", [],
         |r| Ok((r.get(0)?,r.get(1)?)))?;
     ensure!(saved == (server.trim_end_matches('/').to_owned(), runner.to_string()),
         "Hosting journal belongs to another Factory or Runner; select the original journal");
+    db.busy_timeout(Duration::from_secs(3))?;
+    db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;")?;
     Ok(db)
 }
 
@@ -84,43 +85,4 @@ pub(super) fn save(db: &Connection, receipt: &Receipt) -> Result<()> {
     save_in(&tx,receipt)?;
     tx.commit()?;
     Ok(())
-}
-
-pub(crate) fn migrate(tx: &Transaction<'_>, journal: &Path) -> Result<Vec<fs::File>> {
-    tx.execute_batch(DDL)?;
-    let directory = journal.parent().unwrap_or(Path::new(".")).join("hosting");
-    let owner: (String,String) = tx.query_row("SELECT server,runner FROM identity WHERE id=1", [],
-        |r| Ok((r.get(0)?,r.get(1)?)))?;
-    match fs::symlink_metadata(&directory) {
-        Err(e) if e.kind()==std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e.into()),
-        Ok(meta) => ensure!(meta.is_dir() && !meta.file_type().is_symlink(),
-            "Hosting receipt directory was replaced; restore its original location"),
-    }
-    // Streaming directory iteration, one bounded legacy document at a time.
-    // Other Runner journals may share this hosting directory.
-    let mut locks = Vec::new();
-    for entry in fs::read_dir(&directory)? {
-        let entry = entry?;
-        if entry.path().extension().and_then(|v|v.to_str()) != Some("json") { continue; }
-        let path = entry.path();
-        let lock = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true)
-            .open(path.with_extension("lock"))?;
-        fs2::FileExt::try_lock_exclusive(&lock)
-            .context("A hosting publisher is active; stop that helper and retry the journal migration")?;
-        let meta = fs::symlink_metadata(&path)?;
-        ensure!(meta.is_file() && !meta.file_type().is_symlink() && meta.len()<=1_048_576,
-            "Invalid hosting receipt at {}; restore the original regular file",path.display());
-        let receipt: Receipt = serde_json::from_slice(&fs::read(&path)?)
-            .with_context(||format!("Unsupported hosting receipt at {}; add a typed adapter before migration",path.display()))?;
-        ensure!(path.file_stem().and_then(|s|s.to_str()) == Some(receipt.identity.review.to_string().as_str()),
-            "Hosting receipt filename and review identity differ at {}",path.display());
-        if receipt.identity.server != owner.0 || receipt.identity.runner.to_string() != owner.1 { continue; }
-        save_in(tx,&receipt)?;
-        ensure!(load(tx,receipt.identity.review)?.as_ref()==Some(&receipt),
-            "Hosting receipt migration round-trip differs at {}",path.display());
-        // Original files are retained unchanged, but never read by new helpers.
-        locks.push(lock);
-    }
-    Ok(locks)
 }

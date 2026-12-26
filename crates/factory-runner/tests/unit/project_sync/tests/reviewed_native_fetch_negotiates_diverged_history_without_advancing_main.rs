@@ -553,7 +553,7 @@ async fn two_runners_converge_on_confirmed_cache_without_mutating_local_checkout
     let store = factoryd::store::Store::open_test(&root.join("server.db")).unwrap();
     let mut p = store.create_project(CreateProject {
         request_id: RequestId::new(), name: "All runner mains".into(), key: None, logo: None,
-        repository: "factory:managed".into(), base_branch: "main".into(), runner_mapping: None,
+        repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap();
     let token = "test-runner-main-sync-token-at-least-32-characters";
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -729,4 +729,3 @@ async fn two_runners_converge_on_confirmed_cache_without_mutating_local_checkout
     heartbeats.abort();
     server.abort();
 }
-

@@ -1,3 +1,6 @@
+#[path = "../support/task_submission.rs"]
+mod task_submission_support;
+use task_submission_support::task_submission;
 use super::*;
 
 #[test]
@@ -57,7 +60,7 @@ pub(super) fn pending_followup_fences_an_already_running_supervisor_close_decisi
         )
         .unwrap();
     store
-        .save_task(SaveTask {
+        .submit_task(task_submission(SaveTask {
             request_id: RequestId::new(),
             id: None,
             expected_revision: Revision(0),
@@ -65,7 +68,7 @@ pub(super) fn pending_followup_fences_an_already_running_supervisor_close_decisi
             prompt: "Continue this work".into(),
             images: vec![],
             requested_session: Some(target.id),
-        })
+        }))
         .unwrap();
     store.complete(target.runner_id,eval.id,CommandResult{request_id:RequestId::new(),ownership_epoch:1,result:CommandOutput::Agent{agent:AgentProgress{session_id:eval.session_id(),message_id:agent_message_id(eval.id),phase:AgentPhase::Succeeded,summary:r#"{"action":"close","reason":"Goal complete","memory":"The previous task completed"}"#.into()}}}).unwrap();
     store.supervisor_tick(policy.next_unix_ms).unwrap();

@@ -27,137 +27,7 @@ const TICKET_COLUMNS: &str = "id,project_id,revision,key,draft,status,title,
     priority,execution_command,requested_session,session_prompt_request,routing_note,
     created_ms,updated_ms,state_changed_ms,requested_runner";
 
-fn legacy_ticket(raw: &str) -> anyhow::Result<Ticket> {
-    let mut value: serde_json::Value = serde_json::from_str(raw)?;
-    let object = value
-        .as_object()
-        .ok_or_else(|| anyhow::anyhow!("Expected a legacy intent object"))?;
-    let allowed = [
-        "id",
-        "project_id",
-        "revision",
-        "key",
-        "draft",
-        "status",
-        "title",
-        "intent_title",
-        "intent_title_requested_unix_ms",
-        "prompt",
-        "description",
-        "acceptance_criteria",
-        "priority",
-        "execution_command",
-        "requested_session",
-        "session_prompt_request",
-        "routing_note",
-        "created_unix_ms",
-        "updated_unix_ms",
-        "state_changed_unix_ms",
-        "depends_on",
-        "images",
-        "files",
-    ];
-    anyhow::ensure!(
-        object.keys().all(|key| allowed.contains(&key.as_str())),
-        "Legacy intent contains unmodeled fields; add typed columns before migrating"
-    );
-    for kind in ["images", "files"] {
-        if let Some(inputs) = value.get(kind) {
-            for input in inputs
-                .as_array()
-                .ok_or_else(|| anyhow::anyhow!("Invalid ordered intent inputs"))?
-            {
-                let fields = input
-                    .as_object()
-                    .ok_or_else(|| anyhow::anyhow!("Invalid intent input"))?;
-                anyhow::ensure!(
-                    fields
-                        .keys()
-                        .all(|key| ["name", "mime", "data"].contains(&key.as_str())),
-                    "Legacy intent input contains unmodeled fields; preserve them before migrating"
-                );
-            }
-        }
-    }
-    // Migration input only: removed states are never admitted by runtime parsers.
-    if value["status"].as_str() == Some("blocked") {
-        value["status"] = serde_json::json!(TicketState::RecoveryQueued);
-    }
-    Ok(serde_json::from_value(value)?)
-}
 
-/// This migration is deliberately not registered while legacy intent readers
-/// and writers still exist. Preparing a parallel projection is not a rollout.
-pub(super) fn migrate_tickets(tx: &Transaction<'_>) -> anyhow::Result<()> {
-    tx.execute_batch(include_str!("../../postgres/071_relational_tickets.sql"))?;
-    tx.execute_batch(include_str!("../../postgres/095_intent_runner_ticket.sql"))?;
-    tx.execute_batch("ALTER TABLE tickets ADD COLUMN IF NOT EXISTS state_changed_ms bigint NOT NULL DEFAULT 0 CHECK(state_changed_ms>=0)")?;
-    tx.execute_batch("SET CONSTRAINTS ALL IMMEDIATE")?;
-    let mut after = 0_u64;
-    loop {
-        let mut statement = tx.prepare(
-            "SELECT rowid,id,project_id,revision,data FROM tickets
-            WHERE rowid>$1 ORDER BY rowid LIMIT 32",
-        )?;
-        let rows = statement
-            .query_map([after], |r| {
-                Ok((
-                    r.get::<_, u64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, u64>(3)?,
-                    r.get::<_, String>(4)?,
-                ))
-            })?
-            .collect::<pg::Result<Vec<_>>>()?;
-        if rows.is_empty() {
-            break;
-        }
-        for (rowid, key, project, revision, raw) in rows {
-            let mut ticket = legacy_ticket(&raw).map_err(|error| {
-                anyhow::anyhow!("Intent migration blocked at row {rowid}: {error}")
-            })?;
-            anyhow::ensure!(
-                ticket.id.to_string() == key
-                    && ticket.project_id.to_string() == project
-                    && ticket.revision.0 == revision,
-                "Intent migration blocked: identity or revision mismatch at row {rowid}"
-            );
-            // This is the one-time pre-canonical conversion: retain the old
-            // draft flag until schema86 classifies its single business state.
-            upsert_ticket_header(tx, &mut ticket).and_then(|()|
-                replace_ticket_dependencies(tx,&ticket)).and_then(|()|
-                replace_ticket_attachments(tx,&ticket)).map_err(|error| {
-                anyhow::anyhow!("Intent migration blocked at row {rowid}: {error:?}")
-            })?;
-            let restored = load_ticket(tx, ticket.id).map_err(|error| {
-                anyhow::anyhow!("Intent migration readback failed at row {rowid}: {error:?}")
-            })?;
-            anyhow::ensure!(
-                restored == ticket,
-                "Intent migration blocked: relational round-trip differs at row {rowid}"
-            );
-            after = rowid;
-        }
-    }
-    let archive: bool = tx.query_row(
-        "SELECT to_regclass('archived_intents') IS NOT NULL",
-        [],
-        |r| r.get(0),
-    )?;
-    if archive {
-        tx.execute_batch(include_str!("../../postgres/071_ticket_archive.sql"))?;
-    }
-    tx.execute_batch("ALTER TABLE tickets
-        ALTER COLUMN key SET NOT NULL,ALTER COLUMN draft SET NOT NULL,ALTER COLUMN status SET NOT NULL,
-        ALTER COLUMN title SET NOT NULL,ALTER COLUMN description SET NOT NULL,
-        ALTER COLUMN acceptance_criteria SET NOT NULL,ALTER COLUMN priority SET NOT NULL,
-        ALTER COLUMN routing_note SET NOT NULL,ALTER COLUMN created_ms SET NOT NULL,ALTER COLUMN updated_ms SET NOT NULL,
-        DROP COLUMN IF EXISTS archive_metadata,DROP COLUMN IF EXISTS desktop_metadata,
-        DROP COLUMN IF EXISTS input_hashes,DROP COLUMN data;
-        CREATE UNIQUE INDEX tickets_human_key ON tickets(key) WHERE key<>''")?;
-    Ok(())
-}
 
 fn id<T: std::str::FromStr>(raw: String) -> Result<T> {
     raw.parse().map_err(|_| StoreError::Internal)
@@ -509,21 +379,10 @@ fn read_tokenizer(value: &str) -> Result<ContextTokenizer> {
 #[path = "../../tests/unit/store/relational/tests.rs"]
 mod tests;
 
-#[cfg(test)]
-#[path = "../../tests/unit/store/relational/migration_tests.rs"]
-mod migration_tests;
-
-#[path = "relational/project_migration.rs"]
-mod project_migration;
 #[path = "relational/projects.rs"]
 mod projects;
 #[path = "relational/streams.rs"]
 mod streams;
-#[cfg(test)]
-use project_migration::legacy_project;
-pub(super) use project_migration::migrate_projects;
-#[cfg(test)]
-use project_migration::factory_project_view;
 pub(super) use projects::save_project;
 pub(super) use projects::load_project;
 pub(super) use projects::query_projects;
@@ -533,6 +392,3 @@ pub(super) use streams::save_stream;
 pub(super) use streams::load_stream;
 pub(super) use streams::streams_for_ids;
 pub(super) use streams::query_streams;
-#[cfg(test)]
-use streams::legacy_stream;
-pub(super) use streams::migrate_streams;

@@ -1,3 +1,6 @@
+#[path = "../support/task_submission.rs"]
+mod task_submission_support;
+use task_submission_support::task_submission;
 use super::*;
 
 #[test]
@@ -15,7 +18,7 @@ pub(super) fn reallocation_requires_stopped_runtime_and_preserves_fixed_session_
             .find(|s| s.id == target.stream_id)
             .unwrap();
         let ticket = store
-            .save_task(SaveTask {
+            .submit_task(task_submission(SaveTask {
                 request_id: RequestId::new(),
                 id: None,
                 expected_revision: Revision(0),
@@ -23,7 +26,7 @@ pub(super) fn reallocation_requires_stopped_runtime_and_preserves_fixed_session_
                 prompt: "Complete the original task".into(),
                 images: vec![],
                 requested_session: None,
-            })
+            }))
             .unwrap();
         let db = factoryd::database::Connection::open_test(&path).unwrap();
         db.execute("UPDATE tickets SET execution_command=$2,status='in_progress' WHERE id=$1",

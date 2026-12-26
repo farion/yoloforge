@@ -8,17 +8,6 @@ fn defer_turn(previous_busy: bool, capacity_available: bool) -> bool {
 #[path = "../../tests/unit/store/manual_sessions/admission_tests.rs"]
 mod admission_tests;
 
-pub(super) fn migrate_held_statuses(tx: &Transaction<'_>) -> Result<()> {
-    let mut tickets = super::relational::select_tickets(tx,
-        "SELECT t.id FROM tickets t WHERE t.status='manual_held'", [])?;
-    for ticket in &mut tickets {
-        if ticket.routing_note == "OpenCode-Session wird manuell geführt" {
-            ticket.routing_note.clear();
-        }
-        super::scheduler::save_ticket(tx, ticket)?;
-    }
-    Ok(())
-}
 
 fn discussion_spec(command: &mut RunnerCommand) -> Result<()> {
     let spec = command.agent_spec.as_mut().ok_or(StoreError::Internal)?;

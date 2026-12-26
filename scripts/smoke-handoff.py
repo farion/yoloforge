@@ -60,7 +60,7 @@ def main():
         url = "http://" + address
         def snapshot():
             request = urllib.request.Request(url + "/v1/snapshot", headers={
-                "Authorization": "Bearer " + env["FACTORY_TOKEN"], "x-factory-protocol": "1"})
+                "Authorization": "Bearer " + env["FACTORY_TOKEN"], "x-factory-protocol": "2"})
             with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=2) as r:
                 return json.load(r)
         def cli(*args):

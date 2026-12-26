@@ -614,7 +614,7 @@ async fn new_chat_resolves_runner_main_and_delivers_without_intent_preparation_o
                     assert_eq!(prompts.fetch_add(1, Ordering::SeqCst), 0);
                     return Json(json!({"data":{"id":message_id,"payload":{"text":"hello"}}})).into_response();
                 }
-                if path == "/api/info" { return Json(json!({"version":"2.0.27"})).into_response(); }
+                if path == "/api/info" { return Json(json!({"version":factory_opencode::distribution::VERSION})).into_response(); }
                 if path == "/api/session/active" {
                     // Another session remains busy throughout this test.
                     return Json(json!({"data":{"ses_unrelated_busy":{}}})).into_response();
@@ -738,4 +738,3 @@ struct Fake {
     posts: Arc<AtomicUsize>,
     info_reads: Arc<AtomicUsize>,
 }
-

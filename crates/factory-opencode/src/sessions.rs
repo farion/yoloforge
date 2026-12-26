@@ -67,10 +67,7 @@ impl OpenCodeClient {
         id: &str,
         directory: &Path,
     ) -> Result<std::process::Command> {
-        ensure!(
-            matches!(self.status().await, OpenCodeStatus::Ready { .. }),
-            "OpenCode-Service nicht erreichbar oder inkompatibel"
-        );
+        self.require_supported_service().await?;
         let session = self.session(id).await?.context(
             "Session existiert in diesem OpenCode-Service nicht; keine neue Session angelegt",
         )?;

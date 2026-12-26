@@ -141,31 +141,7 @@ pub(super) fn attach_created_intents(db: &Connection, items: &mut [Question]) ->
     Ok(())
 }
 
-pub(in super::super) fn legacy_question_payloads(db:&Connection,ids:Vec<String>)->Result<BTreeMap<String,serde_json::Value>> {
-    let mut payloads: BTreeMap<String, Vec<FlatNode>> = BTreeMap::new();
-    let mut stmt = db.prepare(&format!(
-        "SELECT question_id,{NODE_SELECT} FROM question_payload_nodes
-         WHERE question_id=ANY($1::text[]) ORDER BY question_id,node_id"
-    ))?;
-    for row in stmt.query_map([ids.clone()], |r| Ok((r.get::<_, String>(0)?, read_node(r, 1)?)))? {
-        let (qid, node) = row?;
-        payloads.entry(qid).or_default().push(node);
-    }
-    payloads.into_iter().map(|(id,nodes)|Ok((id,unflatten_nodes(&nodes)?))).collect()
-}
 
-pub(in super::super) fn legacy_question_answers(db:&Connection,ids:Vec<String>)->Result<BTreeMap<String,serde_json::Value>> {
-    let mut answers: BTreeMap<String, Vec<FlatNode>> = BTreeMap::new();
-    let mut stmt = db.prepare(&format!(
-        "SELECT question_id,{NODE_SELECT} FROM question_answer_nodes
-         WHERE question_id=ANY($1::text[]) ORDER BY question_id,node_id"
-    ))?;
-    for row in stmt.query_map([ids], |r| Ok((r.get::<_, String>(0)?, read_node(r, 1)?)))? {
-        let (qid, node) = row?;
-        answers.entry(qid).or_default().push(node);
-    }
-    answers.into_iter().map(|(id,nodes)|Ok((id,unflatten_nodes(&nodes)?))).collect()
-}
 
 pub(in super::super) fn load_question(db: &Connection, id: QuestionId) -> Result<Question> {
     query_questions(

@@ -69,7 +69,6 @@ impl Store {
             super::super::subagent_assets::page_files(&tx,root,&seqs)?
         } else { vec![] };
         Ok(SubagentWindow { files, history:ArchiveWindow {
-            order_pending:false,
             status,
             entries,
             positions,

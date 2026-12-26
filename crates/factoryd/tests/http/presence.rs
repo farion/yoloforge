@@ -18,7 +18,7 @@ pub(super) async fn client_observations_are_authenticated_distinct_and_ephemeral
         .is_empty());
     let unauth = http
         .get(format!("{}{path}", srv.url))
-        .header(VERSION_HEADER, "1")
+        .header(VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
         .header("x-factory-client-id", &id)
         .send()
         .await

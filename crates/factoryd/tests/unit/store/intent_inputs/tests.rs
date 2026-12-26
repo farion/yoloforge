@@ -1,5 +1,24 @@
 use crate::store::structured_storage::event_replay::check_original;
 #[test]
+fn stateless_initial_and_deferred_inputs_bind_after_command_insert_before_publication() {
+    let work=include_str!("../../../../src/store/work/enqueue.rs");
+    let start=work.split("pub(super) fn queue_command(").nth(1).unwrap().split("pub fn pending(").next().unwrap();
+    let insert=start.find("command_storage::insert").unwrap();
+    let bind=start.find("intent_inputs::bind_initial").unwrap();
+    let save=start.find("command_storage::save").unwrap();
+    let publish=start.find("\"command.created\"").unwrap();
+    assert!(insert<bind && bind<save && save<publish);
+    assert_eq!(work.matches("intent_inputs::bind_initial").count(),1);
+    assert!(!include_str!("../../../../src/store/manual_sessions.rs").contains("intent_inputs::bind_initial"));
+    assert!(start.contains("!s.read_only || s.discussion"));
+    let deferred=include_str!("../../../../src/store/manual_sessions.rs").split("pub(super) fn advance_deferred(")
+        .nth(1).unwrap().split("impl Store").next().unwrap();
+    assert!(deferred.contains("Store::queue_command(tx, &mut owner, &mut command)"));
+    let schema=include_str!("../../../../postgres/current/workflows.sql");
+    let queue=schema.split_once("CREATE TABLE session_prompt_queue(").unwrap().1.split_once(");").unwrap().0;
+    assert!(queue.contains("REFERENCES commands(id) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE"));
+}
+#[test]
 fn stateless_intent_inputs_share_the_writer_and_never_rewrite_a_dispatched_prompt() {
     let source=include_str!("../../../../src/store/intent_inputs.rs");
     let admission=source.split("pub fn submit_intent_input(").nth(1).unwrap().split("pub fn intent_inputs(").next().unwrap();
@@ -13,27 +32,6 @@ fn stateless_intent_inputs_share_the_writer_and_never_rewrite_a_dispatched_promp
     assert!(!schema.contains("prompt_utf8"),"Input bytes have only one canonical owner");
 }
 
-#[test]
-fn stateless_initial_and_deferred_inputs_bind_after_command_insert_before_publication() {
-    let work=include_str!("../../../../src/store/work/enqueue.rs");
-    let start=work.split("pub(super) fn queue_command(").nth(1).unwrap().split("pub fn pending(").next().unwrap();
-    let insert=start.find("command_storage::insert").unwrap();
-    let bind=start.find("intent_inputs::bind_initial").unwrap();
-    let save=start.find("command_storage::save").unwrap();
-    let publish=start.find("\"command.created\"").unwrap();
-    assert!(insert<bind && bind<save && save<publish,
-        "Persist the FK parent, bind requirements, save the full input, then publish the command");
-    assert_eq!(work.matches("intent_inputs::bind_initial").count(),1);
-    assert!(!include_str!("../../../../src/store/manual_sessions.rs").contains("intent_inputs::bind_initial"),
-        "Deferred turns must use the same FK-safe command admission");
-    assert!(start.contains("!s.read_only || s.discussion"),"Messages accepted before discussion startup must be consumed by that discussion");
-    let deferred=include_str!("../../../../src/store/manual_sessions.rs").split("pub(super) fn advance_deferred(")
-        .nth(1).unwrap().split("impl Store").next().unwrap();
-    assert!(deferred.contains("Store::queue_command(tx, &mut owner, &mut command)"));
-    let schema=include_str!("../../../../postgres/001_initial.sql");
-    assert!(schema.contains("ALTER TABLE session_prompt_queue ADD FOREIGN KEY (command_id) REFERENCES commands(id) ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE;"),
-        "The fix must respect immediate foreign keys, not weaken their enforcement");
-}
 
 #[test]
 fn stateless_input_receipts_do_not_mark_delivery_or_admission_as_processed() {

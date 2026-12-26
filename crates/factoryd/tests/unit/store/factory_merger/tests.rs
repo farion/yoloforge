@@ -45,16 +45,16 @@ fn stateless_every_explained_blocker_fits_the_database_rule() {
     for code in &explained {
         assert_ne!(blocker_reason(code), blocker_reason("unsupported"), "{code}");
     }
-    let migration = include_str!("../../../../postgres/157_factory_merger_internal_failure.sql");
+    let migration = include_str!("../../../../postgres/current/factory_merger.sql");
     let rule = migration.split_once("CHECK(blocker IN (").unwrap().1
         .split_once("))").unwrap().0;
     let allowed = rule.split('\'').skip(1).step_by(2)
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(explained, allowed, "Merger explanations and SQL constraint must agree");
-    assert!(migration.contains("DROP CONSTRAINT factory_merger_executions_blocker_check"));
-    assert!(migration.contains("ADD CONSTRAINT factory_merger_executions_blocker_check"));
-    assert!(include_str!("../../../../src/store/bootstrap.rs").contains(
-        "include_str!(\"../../postgres/157_factory_merger_internal_failure.sql\")"));
+    assert!(migration.contains("CREATE TABLE factory_merger_executions"));
+    assert!(!migration.contains("ALTER TABLE factory_merger_executions"));
+    assert!(include_str!("../../../../src/store/bootstrap/current.rs").contains(
+        "../../../postgres/current/factory_merger.sql"));
 }
 
 #[test]

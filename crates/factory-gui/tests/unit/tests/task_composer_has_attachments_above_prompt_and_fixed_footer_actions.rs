@@ -91,10 +91,13 @@ fn new_intent_ignores_the_previous_global_opt_out_but_restores_its_own_draft() {
     let mut app = fixture();
     app.online = false;
     let project = app.settings.project.unwrap();
-    app.settings = serde_json::from_value(json!({
-        "project": project,
-        "task_include_project_knowledge": false,
-    })).unwrap();
+    app.settings = crate::persistence::Settings {
+        project: Some(project),
+        bridge_retired_delivery: Some(json!({
+            "retired_preferences":{"task_include_project_knowledge":false}
+        })),
+        ..Default::default()
+    };
 
     app.new_task();
     let Some(Dialog::Task(task)) = app.dialog.take() else { unreachable!() };
@@ -758,4 +761,3 @@ fn task_buckets_open_the_intent_view_or_draft_editor() {
         assert!(app.settings.task_drafts.is_empty());
     }
 }
-

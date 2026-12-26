@@ -77,7 +77,7 @@ pub(crate) fn fixture() -> App {
     let t = TicketId::new();
     let question = |id| json!({"id":id,"command_id":c,"session_id":agent_session_id(c),"revision":1,"external":{"external_id":format!("form_{id}"),"kind":"form","payload":{"title":"Farbe wählen","fields":[{"key":"color","title":"Farbe","type":"string","required":true,"options":[{"value":"blue","label":"Blau"}]}]}},"state":"pending","answer":null,"answer_request":null});
     let snapshot: Snapshot = serde_json::from_value(json!({
-        "protocol_version":1,"server_version":"test","boot_id":BootId::new(),"revision":1,"event_cursor":0,
+        "protocol_version":factory_protocol::PROTOCOL_VERSION,"server_version":"test","boot_id":BootId::new(),"revision":1,"event_cursor":0,
         "server_capabilities":[INTENT_STATE_CAPABILITY],
         "runners":[{"id":runner,"name":"Test-Runner","location":"local","version":"test","connection":"online","last_seen_unix_ms":0,"opencode":{"status":"ready","version":"test"}}],
         "projects":[{"id":p,"revision":1,"name":"Projekt 界","repository":"factory:managed","base_branch":"main","created_unix_ms":0}],
@@ -776,4 +776,3 @@ fn offline_shell_redirects_disables_navigation_and_shows_status_in_header() {
     assert!(matches!(&app.dialog, Some(Dialog::Task(task)) if !task.read_only));
     assert!(app.settings.pending.is_empty());
 }
-

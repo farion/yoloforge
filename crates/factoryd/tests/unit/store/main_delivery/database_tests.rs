@@ -21,7 +21,7 @@ fn postgres_schema84_preserves_rows_and_adopts_only_one_live_registered_target()
             ('deleted','live','/deleted');
         INSERT INTO project_integrations VALUES(5,'single','integrated',repeat('a',40),repeat('b',40));
         INSERT INTO tickets VALUES('original',123,'done','Ergebnis im Factory-Stand bestätigt.');").unwrap();
-    db.execute_batch(include_str!("../../../../postgres/084_target_main_delivery.sql")).unwrap();
+    db.execute_batch(include_str!("../../../../postgres/current/main_targets.sql")).unwrap();
     let targets=db.prepare("SELECT project_id,runner_id,path,branch,revision FROM project_main_targets").unwrap()
         .query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,
             r.get::<_,String>(3)?,r.get::<_,u64>(4)?))).unwrap().collect::<pg::Result<Vec<_>>>().unwrap();
@@ -40,7 +40,7 @@ fn postgres_factory_integration_never_creates_a_personal_checkout_job() {
     let store=Store::open_test(&directory.path().join("main-delivery.db")).unwrap();
     let project=store.create_project(CreateProject {request_id:RequestId::new(),
         name:"Main receipt".into(),key:None,logo:None,repository:"factory:managed".into(),
-        base_branch:"main".into(),runner_mapping:None}).unwrap();
+        base_branch:"main".into()}).unwrap();
     let runner=RunnerId::new();
     store.enroll_runner(runner,"Target").unwrap();
     let path=directory.path().join("checkout").to_str().unwrap().to_owned();
@@ -90,7 +90,7 @@ fn check_intent_completion(repair_legacy: bool) {
     let directory=tempfile::tempdir().unwrap();
     let store=Store::open_test(&directory.path().join("intent-main.db")).unwrap();
     let project=store.create_project(CreateProject {request_id:RequestId::new(),name:"Done gate".into(),
-        key:None,logo:None,repository:"factory:managed".into(),base_branch:"main".into(),runner_mapping:None}).unwrap();
+        key:None,logo:None,repository:"factory:managed".into(),base_branch:"main".into()}).unwrap();
     let runner=RunnerId::new();
     store.enroll_runner(runner,"Target").unwrap();
     store.set_main_target(project.id,wire::SetMainTarget {request_id:RequestId::new(),expected_revision:0,

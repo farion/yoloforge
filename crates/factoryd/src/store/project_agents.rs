@@ -230,8 +230,6 @@ impl Store {
     }
 }
 
-#[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/project_agents/support/stateless_engineer_session_reset_preserves_history_and_has_no_publication_gate.rs"));
 
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/project_agents/support/stateless_agent_session_queries_project_unsigned_command_values_as_text.rs"));

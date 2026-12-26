@@ -35,7 +35,7 @@ def main():
         process = subprocess.Popen([str(profile_dir() / "factoryd"), "--listen", f"127.0.0.1:{port}", "--database", str(directory / "db")], env=env, stdout=subprocess.DEVNULL)
 
         def api(path, body=None, method=None, registration=None):
-            headers = {"Authorization": f"Bearer {token}", "x-factory-protocol": "1", "Content-Type": "application/json"}
+            headers = {"Authorization": f"Bearer {token}", "x-factory-protocol": "2", "Content-Type": "application/json"}
             if registration:
                 headers["x-factory-runner-registration"] = registration
             request = urllib.request.Request(server + path, data=None if body is None else json.dumps(body).encode(), headers=headers, method=method or ("GET" if body is None else "POST"))

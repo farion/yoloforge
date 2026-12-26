@@ -318,10 +318,6 @@ pub struct ViewQuery {
     /// Continuation of an Overview whose shared metadata was already fetched.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub overview_page_only: bool,
-    /// Only clients that actively read /sync-status may omit legacy snapshot
-    /// synchronization metadata. A server capability is not client consent.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub independent_sync_status: bool,
     /// Sidebar selection, independent of the content's project filter.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub navigation_project: Option<ProjectId>,

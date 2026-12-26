@@ -578,9 +578,6 @@ pub struct CommandResult {
 pub struct CreateProject {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<ProjectLogo>,
-    /// Retired compatibility input; ignored. Choose a Runner per Intent or chat.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub runner_mapping: Option<ProjectRunnerMapping>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     pub request_id: RequestId,
@@ -615,9 +612,6 @@ pub struct UpdateProject {
     /// Omitted: keep existing logo. Present with image=null: remove it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<ProjectLogoUpdate>,
-    /// Retired compatibility input; ignored. Cannot restrict project placement.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub runner_mapping: Option<ProjectRunnerMapping>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     pub request_id: RequestId,
@@ -672,7 +666,6 @@ pub struct SaveTask {
     pub images: Vec<PromptImage>,
 }
 
-/// New endpoint: old SaveTask continues to release immediately for compatibility.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SubmitTask {

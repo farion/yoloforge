@@ -54,21 +54,12 @@ fn native_message(id: &str) -> Value {
 }
 
 #[test]
-fn metadata_payload_upgrade_preserves_legacy_columns_and_open_metadata_after_reopen() {
+fn current_metadata_preserves_historical_fields_and_open_metadata_after_reopen() {
     let dir=tempfile::tempdir().unwrap();
     let path=dir.path().join("metadata.db");
     let mut db=Connection::open(&path).unwrap();
     db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE commands(id TEXT PRIMARY KEY NOT NULL);").unwrap();
-    // A genuine pre-extension schema, without later columns or relations.
-    let mut old_lines=vec![];
-    let mut skipping=false;
-    for line in DDL.lines() {
-        if line.starts_with("CREATE TABLE archive_native_metadata_payload ") {skipping=true;}
-        if skipping {
-            if line==");" {skipping=false;}
-        } else if !line.contains("metadata_payload") {old_lines.push(line);}
-    }
-    db.execute_batch(&old_lines.join("\n")).unwrap();
+    db.execute_batch(DDL).unwrap();
     let id=CommandId::new();
     insert_command(&db,id);
     let tx=db.transaction().unwrap();
@@ -79,10 +70,6 @@ fn metadata_payload_upgrade_preserves_legacy_columns_and_open_metadata_after_reo
         VALUES(?1,0,1,'legacy',2,2,?2)",params![id.to_string(),b"old".as_slice()]).unwrap();
     db.execute("UPDATE archive_outbox SET batch_present=1,session_id='ses_legacy',revision='1',
         captured_ms='1',final_scan_complete=1 WHERE command_id=?1",[id.to_string()]).unwrap();
-    let tx=db.transaction().unwrap();
-    migrate_metadata_payload(&tx).unwrap();
-    migrate_metadata_payload(&tx).unwrap();
-    tx.commit().unwrap();
     assert_eq!(load_native(&db,id).unwrap()[0].value,
         json!({"id":"legacy","metadata":{"factory_command":"old"}}));
     let legacy=id;
@@ -115,22 +102,10 @@ fn metadata_payload_upgrade_preserves_legacy_columns_and_open_metadata_after_reo
 }
 
 #[test]
-fn native_payload_upgrade_stores_claude_agent_native_attributes() {
+fn current_native_payload_stores_claude_agent_native_attributes() {
     let mut db=Connection::open_in_memory().unwrap();
     db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE commands(id TEXT PRIMARY KEY NOT NULL);").unwrap();
-    let mut old_lines=vec![];
-    let mut skipping=false;
-    for line in DDL.lines() {
-        if line.starts_with("CREATE TABLE archive_native_native_payload ") {skipping=true;}
-        if skipping {
-            if line==");" {skipping=false;}
-        } else if !line.contains("native_payload") {old_lines.push(line);}
-    }
-    db.execute_batch(&old_lines.join("\n")).unwrap();
-    let tx=db.transaction().unwrap();
-    migrate_native_payload(&tx).unwrap();
-    migrate_native_payload(&tx).unwrap();
-    tx.commit().unwrap();
+    db.execute_batch(DDL).unwrap();
     let id=CommandId::new();
     insert_command(&db,id);
     let mut original=record(id);
@@ -150,47 +125,30 @@ fn native_payload_upgrade_stores_claude_agent_native_attributes() {
 }
 
 #[test]
-fn generic_tool_payload_upgrade_keeps_legacy_rows_and_persists_unregistered_tools() {
+fn current_tool_payload_preserves_historical_messages_and_unregistered_tools() {
     let dir=tempfile::tempdir().unwrap();
     let path=dir.path().join("archive.db");
     let mut db=Connection::open(&path).unwrap();
     db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE commands(id TEXT PRIMARY KEY NOT NULL);").unwrap();
-    let mut old_lines=vec![];
-    let mut skipping=false;
-    db.execute_batch(include_str!("../../../../src/journal/archive_outbox.sql")).unwrap();
-    for line in include_str!("../../../../src/journal/archive_native_legacy.sql").lines() {
-        if line.starts_with("CREATE TABLE archive_native_content_tool_payload ")
-            || line.starts_with("CREATE TABLE archive_native_parts_tool_payload ") {skipping=true;}
-        if skipping {
-            if line==");" {skipping=false;}
-        } else if !line.contains("tool_payload") {old_lines.push(line);}
-    }
-    db.execute_batch(&old_lines.join("\n")).unwrap();
+    db.execute_batch(DDL).unwrap();
     let legacy=CommandId::new();
     insert_command(&db,legacy);
+    let old_expected=json!({"id":"legacy","content":[{"type":"tool","name":"read",
+        "state":{"input":{"path":"legacy"}}}]});
+    let mut historical=record(legacy);
+    historical.archive.pending=Some(ArchiveBatch {session_id:"historical".into(),revision:1,captured_unix_ms:1,
+        final_scan_complete:true,messages:vec![old_expected.clone()]});
     let tx=db.transaction().unwrap();
-    save(&tx,&record(legacy)).unwrap();
+    save(&tx,&historical).unwrap();
     tx.commit().unwrap();
-    db.execute("INSERT INTO archive_native(command_id,message_ordinal,native_id_present,message_id,content_state)
-        VALUES(?1,0,1,'legacy',2)",[legacy.to_string()]).unwrap();
-    db.execute("INSERT INTO archive_native_content(command_id,message_ordinal,position_0,
-        type_state,type_utf8,name_state,name_utf8,state_state,state_input_state,state_input_path_state,state_input_path_utf8)
-        VALUES(?1,0,0,2,?2,2,?3,2,2,2,?4)",
-        params![legacy.to_string(),b"tool".as_slice(),b"read".as_slice(),b"legacy".as_slice()]).unwrap();
     db.execute("INSERT INTO archive_native_attachments(command_id,message_ordinal,item_count)
         VALUES(?1,0,1)",[legacy.to_string()]).unwrap();
     db.execute("INSERT INTO archive_native_attachment_entries(command_id,message_ordinal,position,
         uri,name,mime,status,sha256_state,data_state,data)
         VALUES(?1,0,0,'file:///original','original.txt','text/plain','captured',0,2,'YQ==')",
         [legacy.to_string()]).unwrap();
-    let tx=db.transaction().unwrap();
-    migrate_generic_storage(&tx).unwrap();
-    migrate_generic_storage(&tx).unwrap();
-    tx.commit().unwrap();
     assert_eq!(db.query_row("SELECT data FROM archive_native_attachment_entries WHERE command_id=?1",
         [legacy.to_string()],|r|r.get::<_,String>(0)).unwrap(),"YQ==");
-    let old_expected=json!({"id":"legacy","content":[{"type":"tool","name":"read",
-        "state":{"input":{"path":"legacy"}}}]});
     assert!(factory_core::native_value_exact_eq(&load_native(&db,legacy).unwrap()[0].value,&old_expected));
 
     let id=CommandId::new();

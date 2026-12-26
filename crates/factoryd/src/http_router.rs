@@ -322,8 +322,6 @@ pub fn router_with_shutdown(
             .layer(axum::extract::DefaultBodyLimit::max(factory_protocol::file_preview::LIMIT * 2 + 4096)))
         .route("/v1/commands/{id}/subagents", get(archive_routes::subagents))
         .route("/v1/commands/{id}/subagents/{child}", get(archive_routes::subagent_window))
-        .route("/v1/runners/{runner}/archive-order",get(archive_routes::pending_order))
-        .route("/v1/runners/{runner}/commands/{id}/archive-order",post(archive_routes::report_order))
         .route("/v1/commands/{id}/subagent-assets/{hash}/{offset}", get(archive_routes::subagent_asset_chunk))
         .route("/v1/runners/{runner}/commands/{id}/statistics-source", axum::routing::put(archive_routes::statistics_source)
             .get(archive_routes::statistics_paths)
@@ -417,10 +415,6 @@ pub fn router_with_shutdown(
         .route(
             "/v1/projects/{id}/pause",
             post(review_routes::pause_project),
-        )
-        .route(
-            "/v1/tasks",
-            post(review_routes::task).layer(axum::extract::DefaultBodyLimit::max(TASK_INPUT_BODY_BYTES)),
         )
         .route(
             "/v1/tasks/submit",

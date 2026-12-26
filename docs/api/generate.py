@@ -368,6 +368,8 @@ def response(value, description="Success", media="application/json"):
 
 
 def document(gateway=False):
+    protocol = re.search(r"pub const PROTOCOL_VERSION: u16 = (\d+);",
+                         (ROOT / "crates/factory-protocol/src/lib.rs").read_text())[1]
     route_file = ROOT / "crates/factoryd/src" / ("model_gateway.rs" if gateway else "http_router.rs")
     doc = {
         "openapi": "3.1.0",
@@ -377,7 +379,7 @@ def document(gateway=False):
             "description": (
                 "Provider-compatible model proxy hosted by factoryd. Requires a model key or authorized runner credential, not an operator token. No x-factory-protocol header."
                 if gateway else
-                "Factory control API, runner protocol, SSE and MCP relay. All non-public control requests require Bearer credentials and x-factory-protocol: 1. Admin has full access; operators cannot access /v1/devices or /v1/runners; runner devices are limited to registration and their own runner prefix. Mutations use request_id and expected revisions where specified by their DTO. Dynamic responses are intentionally unconstrained; see x-rust-handler and linked source."
+                f"Factory control API, runner protocol, SSE and MCP relay. All non-public control requests require Bearer credentials and x-factory-protocol: {protocol}. Admin has full access; operators cannot access /v1/devices or /v1/runners; runner devices are limited to registration and their own runner prefix. Mutations use request_id and expected revisions where specified by their DTO. Dynamic responses are intentionally unconstrained; see x-rust-handler and linked source."
             ),
         },
         "servers": [{"url": "http://127.0.0.1:8080", "description": "Local server / SSH tunnel; adjust to your deployment"}],
@@ -410,7 +412,7 @@ def document(gateway=False):
             value = schema(path_types[i], file) if i < len(path_types) else {"type": "string"}
             parameters.append({"name": name, "in": "path", "required": True, "schema": value})
         if not gateway and not public and not relay and not knowledge_runtime and not values_runtime:
-            parameters.append({"name": "x-factory-protocol", "in": "header", "required": True, "schema": {"type": "string", "enum": ["1"], "default": "1"}})
+            parameters.append({"name": "x-factory-protocol", "in": "header", "required": True, "schema": {"type": "string", "enum": [protocol], "default": protocol}})
         if any(marker in body for marker in (
             "runner_access(", "current_runner_registration(", "runner_queue::receive(", "receive_commands(",
             "receive_catalog(", "receive_session_interrupts(",
@@ -451,7 +453,7 @@ def document(gateway=False):
         if constructor := re.search(r"\bJson\(\s*([A-Z]\w*)\s*\{", body):
             op["responses"]["200"] = response(schema(constructor[1], file))
         known_responses = {
-            "model_routes::catalog_changes": "RequestId",
+            "model_routes::catalog_changes": "factory_protocol::models::CatalogState",
             "releases::next_validation": "Option<factory_protocol::project_checks::Job>",
             "register": "Registration", "heartbeat": "Registration",
             "snapshot": "Snapshot", "desktop_snapshot": "Snapshot",
@@ -473,13 +475,6 @@ def document(gateway=False):
         }
         if handler in known_responses:
             op["responses"]["200"] = response(schema(known_responses[handler], file))
-        if handler in ("archive_routes::pending_order", "archive_routes::report_order"):
-            op["deprecated"] = True
-            op["description"] += " Retired order-repair compatibility route. Authenticated older runners receive no work; in-flight reports do not modify archive positions."
-            op["responses"]["200"] = response(
-                {"type": "null"} if handler.endswith("pending_order") else {"type": "boolean", "const": True},
-                "No repair work" if handler.endswith("pending_order") else "Legacy report consumed without mutation",
-            )
         if handler == "work_routes::pending_session_interrupts":
             op["description"] += " Independent cancellation lane. Waits up to 20 seconds for pending command IDs, waking on committed runner work; preserves queued prompts."
         if handler == "depart" and method == "delete" and path == "/v1/runners/{id}/registrations/{registration}":
@@ -580,7 +575,7 @@ def document(gateway=False):
                 if knowledge_runtime:
                     op["responses"]["401"] = response(schema("ApiError", file), "Missing or invalid read grant")
                 elif not public:
-                    for code, desc in (("401", "Missing or invalid credential"), ("403", "Device role does not permit route"), ("426", "x-factory-protocol: 1 required")):
+                    for code, desc in (("401", "Missing or invalid credential"), ("403", "Device role does not permit route"), ("426", f"x-factory-protocol: {protocol} required")):
                         op["responses"][code] = response(schema("ApiError", file), desc)
             else:
                 op["responses"]["default"] = response({"type": "object", "additionalProperties": True}, "Gateway/provider error (400/401/403/404/413/429/502/503).")
