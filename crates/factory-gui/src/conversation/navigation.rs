@@ -31,15 +31,20 @@ pub(crate) fn navigation_controls(ui:&mut egui::Ui,root:CommandId) {
     let Some(state)=ui.ctx().data(|d|d.get_temp::<NavigationControls>(navigation_key(root))) else {return;};
     let mut action=None;
     let selected=state.selected.as_ref().and_then(|id|state.page.entries.iter().find(|s|&s.session_id==id));
-    let label=format!("{} {}/{}{}",egui_phosphor::regular::ROBOT,state.page.working,state.page.count,
-        selected.map(|s|format!(" · {}",s.title)).unwrap_or_default());
-    let button=ui.add_sized([220.0_f32.min(ui.available_width()*0.4),28.0],egui::Button::new(label).truncate());
+    let label=format!("{} {}/{}",egui_phosphor::regular::ROBOT,state.page.working,state.page.count);
+    let button=ui.add(egui::Button::new(label).min_size(egui::vec2(0.0,design::ICON_BUTTON_SIZE)));
     button.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,true,crate::tr!("Subagents")));
     #[cfg(test)]
-    ui.data_mut(|d|d.insert_temp(navigation_key(root).with("agents"),button.rect));
+    ui.data_mut(|d|{
+        d.insert_temp(navigation_key(root).with("agents"),button.rect);
+        d.insert_temp(navigation_key(root).with("agents-popup"),button.id);
+    });
     let tooltip=selected.map_or_else(||crate::tr!("Subagents").to_owned(),|s|s.title.clone());
-    egui::Popup::menu(&button).show(|ui|{
-        ui.set_min_width(300.0);
+    let rows=1+state.page.entries.len()+usize::from(state.page.next_after.is_some());
+    let height=design::PICKER_ROW_HEIGHT*(1+usize::from(state.page.next_after.is_some())) as f32
+        +state.page.entries.len() as f32*design::LIST_ROW_HEIGHT
+        +(rows-1) as f32*ui.spacing().item_spacing.y;
+    design::row_popup(ui,&button,260.0,height,|ui|{
         let main=design::picker_row(ui,crate::tr!("Hauptsession"),state.selected.is_none());
         #[cfg(test)]
         ui.data_mut(|d|d.insert_temp(navigation_key(root).with("main"),main.rect));
@@ -62,17 +67,23 @@ pub(crate) fn navigation_controls(ui:&mut egui::Ui,root:CommandId) {
             }
         }
         if let Some(after)=&state.page.next_after {
-            if ui.button(crate::tr!("Weitere laden")).clicked(){action=Some(NavigationAction::More(after.clone()));}
+            if design::picker_row(ui,crate::tr!("Weitere laden"),false).clicked(){action=Some(NavigationAction::More(after.clone()));}
         }
     });
-    button.on_hover_text(tooltip);
-    ui.add_space(12.0);
-    let button=ui.button(format!("{} {}",egui_phosphor::regular::TERMINAL_WINDOW,state.page.shells.len()));
+    button.on_hover_text(tooltip).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let button=ui.add(egui::Button::new(format!("{} {}",egui_phosphor::regular::TERMINAL_WINDOW,state.page.shells.len()))
+        .min_size(egui::vec2(0.0,design::ICON_BUTTON_SIZE)));
     button.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,true,crate::tr!("Shells")));
     #[cfg(test)]
-    ui.data_mut(|d|d.insert_temp(navigation_key(root).with("shells"),button.rect));
-    egui::Popup::menu(&button).show(|ui|{
-        ui.set_min_width(300.0);
+    ui.data_mut(|d|{
+        d.insert_temp(navigation_key(root).with("shells"),button.rect);
+        d.insert_temp(navigation_key(root).with("shells-popup"),button.id);
+    });
+    let rows=state.page.shells.len().max(1);
+    let height=if state.page.shells.is_empty() {ui.text_style_height(&egui::TextStyle::Body)}
+        else {rows as f32*design::PICKER_ROW_HEIGHT
+            +rows.saturating_sub(1) as f32*ui.spacing().item_spacing.y};
+    design::row_popup(ui,&button,260.0,height,|ui|{
         for shell in &state.page.shells {
             let origin=state.page.entries.iter().find(|s|s.session_id==shell.session_id)
                 .map(|s|s.title.as_str()).unwrap_or(crate::tr!("Hauptsession"));
@@ -84,6 +95,6 @@ pub(crate) fn navigation_controls(ui:&mut egui::Ui,root:CommandId) {
         }
         if state.page.shells.is_empty(){ui.label(crate::tr!("Keine laufenden Shells"));}
     });
-    button.on_hover_text(crate::tr!("Shells"));
+    button.on_hover_text(crate::tr!("Shells")).on_hover_cursor(egui::CursorIcon::PointingHand);
     if let Some(action)=action {ui.ctx().data_mut(|d|d.insert_temp(navigation_key(root).with("action"),action));}
 }
