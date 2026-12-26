@@ -199,7 +199,8 @@ impl Store {
     pub fn native_statistics_paths(&self,runner:RunnerId,id:CommandId,epoch:u64,after:&str,through:Option<u64>)
         ->Result<factory_protocol::statistics::NativeStatisticsPaths> {
         use factory_protocol::statistics::NativeStatisticsPaths;
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         let command=super::command_storage::list_for_ids(&db,&[id])?.pop().ok_or(StoreError::WorkConflict)?;
         if command.runner_id!=runner || command.ownership_epoch!=epoch {return Err(StoreError::WorkConflict);}
         if !factory_protocol::statistics::intent_snapshot_allowed(&command) {

@@ -29,7 +29,8 @@ fn parse_revision(value: &str) -> pg::Result<u64> {
 
 impl Store {
     pub(crate) fn runner_checkouts(&self, project: Option<ProjectId>, runner: Option<RunnerId>) -> Result<Vec<wire::RunnerCheckout>> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         let rows=db.prepare("SELECT project_id,runner_id,name,path,commit_oid,phase,seen_ms,auto_submit_at_ms,
             (SELECT request_id FROM runner_checkout_requests q WHERE q.project_id=t.project_id AND q.runner_id=t.runner_id
                 AND NOT q.completed ORDER BY sequence LIMIT 1),error
@@ -115,7 +116,8 @@ impl Store {
     }
 
     pub(crate) fn local_sync_state(&self, project: ProjectId) -> Result<wire::CheckoutState> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         db.query_row("SELECT s.head,p.base_branch,EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=p.id)
             FROM active_projects p JOIN project_sync s ON s.project_id=p.id WHERE p.id=$1",
             [project.to_string()],|r|Ok(wire::CheckoutState {head:r.get(0)?,branch:r.get(1)?,conflicted:r.get(2)?}))
@@ -168,7 +170,8 @@ impl Store {
     }
 
     pub(crate) fn local_targets(&self, project: ProjectId, query: wire::TargetQuery) -> Result<wire::TargetPage> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         let mut entries=db.prepare("SELECT desktop_id,name,path,commit_oid,phase,
             CASE WHEN desktop_id=ANY($3::text[]) THEN $4 ELSE seen_ms END,auto_submit_at_ms
             FROM project_local_targets WHERE project_id=$1 AND desktop_id>$2 ORDER BY desktop_id LIMIT 17")?

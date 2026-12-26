@@ -275,7 +275,8 @@ fn release_orphan(tx: &Transaction<'_>, id: TicketId, b: &factory_protocol::chat
 
 impl Store {
     pub(crate) fn chat_admin_grant(&self, project: ProjectId, root: CommandId) -> Result<ChatAdminGrant> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         root_scope(&db,project,root)?;
         grant(&db,root)
     }
@@ -328,7 +329,8 @@ impl Store {
     pub(crate) fn chat_admin_manage(&self, runner: RunnerId, registration: RegistrationId,
         command: CommandId, token: &str, request: Manage) -> Result<Value> {
         let (project,root)={
-            let db=self.0.read().map_err(|_|StoreError::Internal)?;
+            let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+            let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
             chat_tools::chat_context(&db,runner,registration,command,token)?
         };
         let permission=request.operation.permission();

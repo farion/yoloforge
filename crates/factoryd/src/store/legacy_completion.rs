@@ -88,7 +88,8 @@ impl Store {
         validate(proof)?;
         // All potentially expensive Git reads happen outside the writer lock.
         let head={
-            let db=self.0.read().map_err(|_|StoreError::Internal)?;
+            let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+            let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
             subject(&db,proof)?;
             db.query_row("SELECT head FROM project_sync WHERE project_id=$1",
                 [proof.project.to_string()],|r|r.get::<_,Option<String>>(0))?

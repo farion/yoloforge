@@ -1,281 +1,216 @@
-//! Bounded pools with reserved read capacity, sharing one instance-local live schema.
-use super::{Connection, Error, Result};
+//! Separate native pools reserve capacity for each existing work class.
+use super::{driver, Connection, Error, Result};
+use deadpool_postgres::{Hook, HookError, Manager, ManagerConfig, RecyclingMethod, Timeouts};
 use std::{sync::Arc, time::Duration};
 
-fn pool_builder<M:r2d2::ManageConnection>()->r2d2::Builder<M> {
-    // The driver detects closed connections, and has_broken fences failed or
-    // unfinished leases on return. A SELECT 1 before every actual operation is
-    // redundant (and cannot guarantee that the following operation succeeds).
-    r2d2::Pool::builder().test_on_check_out(false)
+pub(super) fn acquisition_error(error: deadpool_postgres::PoolError) -> Error {
+    Error::Configuration(format!("PostgreSQL connection acquisition failed: {error}"))
 }
 
-fn acquire_projection<M:r2d2::ManageConnection>(
-    pool:&r2d2::Pool<M>,
-)->Result<r2d2::PooledConnection<M>> {
-    // Let the existing pool wait for its reserved connection. Ordinary capacity
-    // contention is not failed work and must not feed the durable retry outbox.
-    pool.get().map_err(|error|Error::Configuration(
+pub(super) fn build(url: &str, setup: &str, capacity: usize, timeout: Duration, keepalive: Option<Arc<Runtime>>)
+    -> Result<deadpool_postgres::Pool> {
+    let manager = Manager::from_config(driver::config(url)?, driver::tls()?,
+        ManagerConfig { recycling_method: RecyclingMethod::Fast });
+    let setup = format!("SET synchronous_commit=on; {setup}");
+    deadpool_postgres::Pool::builder(manager).config(pool_config(capacity, timeout))
+        .runtime(deadpool_postgres::Runtime::Tokio1)
+        .post_create(Hook::async_fn(move |client, _| {
+            let setup = setup.clone();
+            let keepalive = keepalive.clone();
+            Box::pin(async move {
+                let _keepalive = keepalive;
+                client.batch_execute(&setup).await.map_err(HookError::Backend)
+            })
+        }))
+        .build().map_err(|error| Error::Configuration(format!("Cannot initialize PostgreSQL pool: {error}")))
+}
+
+fn pool_config(capacity: usize, timeout: Duration) -> deadpool_postgres::PoolConfig {
+    deadpool_postgres::PoolConfig {
+        max_size: capacity,
+        timeouts: Timeouts { wait: Some(timeout), create: None, recycle: None },
+        ..Default::default()
+    }
+}
+
+fn acquire_projection(pool: &deadpool_postgres::Pool) -> Result<deadpool_postgres::Object> {
+    // Capacity contention waits in deadpool, never in a durable work retry queue.
+    driver::wait(pool.get()).map_err(|error| Error::Configuration(
         format!("PostgreSQL projection connection acquisition failed: {error}")))
 }
 
-struct Runtime {
+pub(super) struct Runtime {
     url: String,
     schema: String,
     setup: String,
     work_wakeups: Arc<crate::work_wakeup::Wakeups>,
-    stopping: Arc<std::sync::atomic::AtomicBool>,
-    // Outlives every pooled connection and runtime-schema cleanup.
+    listener: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     _embedded: Option<Arc<super::embedded::Server>>,
 }
-
 impl Drop for Runtime {
     fn drop(&mut self) {
-        self.stopping.store(true, std::sync::atomic::Ordering::Release);
-        // All leases/managers have gone away. Never touch another instance's schema.
+        if let Some(listener) = self.listener.get_mut().unwrap().take() { listener.abort(); }
         if let Ok(connection) = Connection::connect(self.url.clone()) {
             let _ = connection.execute_batch(&format!("DROP SCHEMA {} CASCADE", self.schema));
         }
     }
 }
 
-pub struct Manager(Arc<Runtime>, bool);
-impl r2d2::ManageConnection for Manager {
-    type Connection = Connection;
-    type Error = Error;
-
-    fn connect(&self) -> Result<Connection> {
-        let mut connection = Connection::connect(self.0.url.clone())?;
-        connection.work_wakeups = Some(self.0.work_wakeups.clone());
-        connection.execute_batch(&self.0.setup)?;
-        connection.normalized_history.set(true);
-        if self.1 {
-            connection.execute_batch("SET default_transaction_read_only=on")?;
-        }
-        Ok(connection)
-    }
-
-    fn is_valid(&self, connection: &mut Connection) -> Result<()> {
-        connection.execute_batch("SELECT 1")
-    }
-
-    fn has_broken(&self, connection: &mut Connection) -> bool {
-        connection.broken.get()
-            || connection.in_transaction.get()
-            || connection
-                .call(|client| Ok(client.is_closed()))
-                .unwrap_or(true)
-    }
-}
-
 pub struct Lease {
-    connection: r2d2::PooledConnection<Manager>,
+    connection: Connection<'static>,
     writer: bool,
+    // Keeps the runtime schema and embedded server alive through cleanup.
+    _runtime: Arc<Runtime>,
 }
-
 impl std::ops::Deref for Lease {
-    type Target = Connection;
-    fn deref(&self) -> &Connection {
-        &self.connection
-    }
+    type Target = Connection<'static>;
+    fn deref(&self) -> &Self::Target { &self.connection }
 }
 impl std::ops::DerefMut for Lease {
-    fn deref_mut(&mut self) -> &mut Connection {
-        &mut self.connection
-    }
+    fn deref_mut(&mut self) -> &mut Self::Target { &mut self.connection }
 }
 impl Drop for Lease {
     fn drop(&mut self) {
-        if self.connection.in_transaction.get() {
-            if self.connection.execute_batch("ROLLBACK").is_err() {
-                self.connection.broken.set(true);
-            }
-            self.connection.in_transaction.set(false);
+        if std::thread::panicking() {
+            self.connection.broken.store(true, std::sync::atomic::Ordering::Release);
+            return;
         }
-        if self.writer
-            && self
-                .connection
-                .execute_batch("SELECT pg_advisory_unlock(hashtextextended((current_schemas(false))[array_length(current_schemas(false),1)],74320001))")
-                .is_err()
-        {
-            self.connection.broken.set(true);
+        // The native transaction's queued rollback precedes this barrier.
+        // Also fence forgotten guards or raw savepoint errors. Release *all*
+        // session locks so no recursive acquisition can survive pool return.
+        let cleanup = if self.writer {
+            "ROLLBACK; SELECT pg_advisory_unlock_all(); RESET lock_timeout"
+        } else { "ROLLBACK; SELECT pg_advisory_unlock_all()" };
+        if self.connection.execute_batch(cleanup).is_err() {
+            self.connection.broken.store(true, std::sync::atomic::Ordering::Release);
         }
+        self.connection.sync_projects.lock().unwrap().clear();
     }
 }
 
 pub struct Pool {
-    general: r2d2::Pool<Manager>,
-    readers: r2d2::Pool<Manager>,
-    projections: r2d2::Pool<Manager>,
-    observations: r2d2::Pool<Manager>,
-    desktop_observations: r2d2::Pool<Manager>,
+    general: deadpool_postgres::Pool,
+    readers: deadpool_postgres::Pool,
+    projections: deadpool_postgres::Pool,
+    observations: deadpool_postgres::Pool,
+    desktop_observations: deadpool_postgres::Pool,
     pub(crate) work_wakeups: Arc<crate::work_wakeup::Wakeups>,
+    runtime: Arc<Runtime>,
+}
+
+fn capacity(value: std::result::Result<String, std::env::VarError>) -> Result<usize> {
+    let size = match value {
+        Ok(value) => value.parse().map_err(|_| Error::Configuration(
+            "FACTORY_DB_POOL_SIZE must be an integer between 2 and 64".into()))?,
+        Err(std::env::VarError::NotPresent) => 8,
+        Err(_) => return Err(Error::Configuration("Invalid FACTORY_DB_POOL_SIZE".into())),
+    };
+    if !(2..=64).contains(&size) {
+        return Err(Error::Configuration("FACTORY_DB_POOL_SIZE must be between 2 and 64".into()));
+    }
+    Ok(size)
 }
 
 impl Pool {
-    pub fn new(connection: Connection) -> Result<Self> {
-        let size: u32 = match std::env::var("FACTORY_DB_POOL_SIZE") {
-            Ok(value) => value.parse().map_err(|_| {
-                Error::Configuration(
-                    "FACTORY_DB_POOL_SIZE must be an integer between 2 and 64".into(),
-                )
-            })?,
-            Err(std::env::VarError::NotPresent) => 8,
-            Err(_) => return Err(Error::Configuration("Invalid FACTORY_DB_POOL_SIZE".into())),
-        };
-        if !(2..=64).contains(&size) {
-            return Err(Error::Configuration(
-                "FACTORY_DB_POOL_SIZE must be between 2 and 64".into(),
-            ));
-        }
+    pub fn new(connection: Connection<'_>) -> Result<Self> {
+        let size = capacity(std::env::var("FACTORY_DB_POOL_SIZE"))?;
         let durable: String = connection.query_row("SELECT current_schema()", [], |r| r.get(0))?;
-        let schema = format!(
-            "factory_runtime_{}_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_err(|_| Error::Conversion)?
-                .as_nanos(),
-            super::NEXT_TEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        );
-        let setup = format!(
-            "SET search_path TO {schema},\"{}\";",
-            durable.replace('"', "\"\"")
-        );
+        let schema = format!("factory_runtime_{}_{}_{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                .map_err(|_| Error::Conversion)?.as_nanos(),
+            super::NEXT_TEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+        let setup = format!("SET search_path TO {schema},\"{}\";", durable.replace('"', "\"\""));
         connection.execute_batch(&format!("CREATE SCHEMA {schema}"))?;
-        let runtime = Arc::new(Runtime {
-            url: connection.url.clone(),
-            schema,
-            setup,
-            work_wakeups: Default::default(),
-            stopping: Default::default(),
-            _embedded: connection.embedded.clone(),
-        });
+        let runtime = Arc::new(Runtime { url: connection.url.clone(), schema, setup,
+            work_wakeups: Default::default(), listener: Default::default(),
+            _embedded: connection.embedded.clone() });
         connection.execute_batch(&runtime.setup)?;
         connection.execute_batch(include_str!("../../postgres/runtime.sql"))?;
-        super::background_notifications::start(runtime.url.clone(),durable,runtime.setup.clone(),
-            runtime.work_wakeups.clone(),runtime.stopping.clone())?;
+        *runtime.listener.lock().unwrap() = Some(super::background_notifications::start(
+            runtime.url.clone(), durable, runtime.setup.clone(), runtime.work_wakeups.clone()));
         drop(connection);
-        let build = |capacity, read_only| {
-            pool_builder()
-                .max_size(capacity)
-                .min_idle(Some(0))
-                .connection_timeout(Duration::from_secs(30))
-                .idle_timeout(Some(Duration::from_secs(300)))
-                .build(Manager(runtime.clone(), read_only))
-                .map_err(|_| {
-                    Error::Configuration("Cannot initialize PostgreSQL connection pool".into())
-                })
+        let make = |capacity, read_only, timeout| build(&runtime.url,
+            &format!("{} {}", runtime.setup,
+                if read_only { "SET default_transaction_read_only=on;" } else { "" }), capacity, timeout, Some(runtime.clone()));
+        let pool = Self {
+            general: make(size - size / 2, false, Duration::from_secs(30))?,
+            readers: make(size / 2, true, Duration::from_secs(30))?,
+            observations: make(2, false, Duration::from_secs(30))?,
+            projections: make(1, false, Duration::from_secs(3))?,
+            desktop_observations: make(1, true, Duration::from_secs(3))?,
+            work_wakeups: runtime.work_wakeups.clone(), runtime,
         };
-        let readers = build(size / 2, true)?;
-        let general = build(size - size / 2, false)?;
-        // Presence and lease renewals only touch their own rows. They must not
-        // queue behind workflow writers or historical projection rebuilds.
-        let observations = build(2, false)?;
-        // Background UI aggregates never borrow a request/heartbeat connection
-        // or queue behind historical statistics/deletion planning.
-        let desktop_observations = pool_builder().max_size(1).min_idle(Some(1))
-            .connection_timeout(Duration::from_secs(3))
-            .build_unchecked(Manager(runtime.clone(),true));
-        // Establish the optional projection connection in the background. A
-        // statistics connection failure must not prevent Factory startup.
-        let projections = pool_builder().max_size(1).min_idle(Some(1))
-            .connection_timeout(Duration::from_secs(3))
-            .idle_timeout(Some(Duration::from_secs(300)))
-            .build_unchecked(Manager(runtime.clone(),false));
-        let pool = Self { general, readers, projections, observations, desktop_observations,
-            work_wakeups: runtime.work_wakeups.clone() };
-        // Fail startup rather than discover unusable session setup on first request.
+        // Optional background pools are established without blocking startup.
+        for optional in [&pool.projections, &pool.desktop_observations] {
+            let optional = optional.clone();
+            driver::runtime().spawn(async move { let _ = optional.get().await; });
+        }
         drop(pool.get()?);
-        drop(pool.read()?);
+        {
+            let mut reader = pool.read()?;
+            drop(reader.read_transaction()?);
+        }
         Ok(pool)
     }
-
-    pub fn get(&self) -> Result<Lease> {
-        let connection = self.general.get().map_err(|_| {
-            Error::Configuration(
-                "PostgreSQL connection pool unavailable (30-second acquisition limit)".into(),
-            )
-        })?;
-        Self::writer(connection)
+    fn lease(&self, client: deadpool_postgres::Object, writer: bool) -> Lease {
+        let mut connection = Connection::from_client(client, self.runtime.url.clone());
+        connection.work_wakeups = Some(self.work_wakeups.clone());
+        Lease { connection, writer, _runtime: self.runtime.clone() }
     }
-
-    fn writer(connection:r2d2::PooledConnection<Manager>)->Result<Lease> {
-        // Retain the former critical section for read/modify/write helpers that
-        // span multiple statements (including auxiliary-file updates). Readers
-        // use their reserved pool and never acquire this writer-only lock.
-        if let Err(error) = connection.execute_batch(
-            "SET lock_timeout='30s'; SELECT pg_advisory_lock(hashtextextended((current_schemas(false))[array_length(current_schemas(false),1)],74320001)); RESET lock_timeout",
-        ) {
-            connection.broken.set(true);
+    pub fn get(&self) -> Result<Lease> {
+        self.writer(driver::wait(self.general.get()).map_err(acquisition_error)?)
+    }
+    fn writer(&self, client: deadpool_postgres::Object) -> Result<Lease> {
+        // Construct the cleanup owner before issuing a possibly failing lock
+        // request. Errors and unwinding must not return a locked pool object.
+        let lease = self.lease(client, true);
+        if let Err(error) = lease.execute_batch(
+            "SET lock_timeout='30s'; SELECT pg_advisory_lock(hashtextextended((current_schemas(false))[array_length(current_schemas(false),1)],74320001)); RESET lock_timeout") {
+            lease.broken.store(true, std::sync::atomic::Ordering::Release);
             return Err(error);
         }
-        Ok(Lease {
-            connection,
-            writer: true,
-        })
-    }
-
-    /// Background mutations wait on the same PostgreSQL writer lock using the
-    /// reserved background connection, never a foreground pool slot or a retry
-    /// outbox entry. Callers must release their planning lease first.
-    pub(crate) fn background_write(&self)->Result<Lease> {
-        Self::writer(acquire_projection(&self.projections)?)
-    }
-
-    /// Background maintenance must not occupy a pool slot while queued behind
-    /// foreground writers. No work has started when this returns None.
-    pub fn try_write(&self) -> Result<Option<Lease>> {
-        let Some(connection) = self.general.try_get() else { return Ok(None); };
-        let acquired: bool = match connection.query_row(
-            "SELECT pg_try_advisory_lock(hashtextextended((current_schemas(false))[array_length(current_schemas(false),1)],74320001))", [], |r| r.get(0)) {
-            Ok(acquired) => acquired,
-            Err(error) => {
-                connection.broken.set(true);
-                return Err(error);
-            }
-        };
-        if !acquired { return Ok(None); }
-        Ok(Some(Lease { connection, writer: true }))
-    }
-
-    pub fn read(&self) -> Result<Lease> {
-        let timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Pool);
-        let connection = self.readers.get().map_err(|_| {
-            Error::Configuration(
-                "PostgreSQL read pool unavailable (30-second acquisition limit)".into(),
-            )
-        })?;
-        drop(timing);
-        let lease = Lease {
-            connection,
-            writer: false,
-        };
-        lease.execute_batch("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")?;
-        lease.in_transaction.set(true);
         Ok(lease)
     }
-
-    /// Reserved capacity for rebuildable projections. Source decoding must not
-    /// occupy a foreground writer slot or acquire its advisory lock.
-    pub(crate) fn projection(&self)->Result<Lease> {
-        acquire_projection(&self.projections).map(|connection|Lease {connection,writer:false})
+    /// Background mutations wait for the same lock using reserved capacity.
+    pub(crate) fn background_write(&self) -> Result<Lease> {
+        self.writer(acquire_projection(&self.projections)?)
     }
-
+    /// Background maintenance does not wait behind foreground writers.
+    pub fn try_write(&self) -> Result<Option<Lease>> {
+        let client = match driver::wait(self.general.timeout_get(&Timeouts {
+            wait: Some(Duration::ZERO), ..self.general.timeouts()
+        })) {
+            Ok(client) => client,
+            Err(deadpool_postgres::PoolError::Timeout(deadpool_postgres::TimeoutType::Wait)) => return Ok(None),
+            Err(error) => return Err(acquisition_error(error)),
+        };
+        let lease = self.lease(client, true);
+        let acquired: bool = lease.query_row(
+            "SELECT pg_try_advisory_lock(hashtextextended((current_schemas(false))[array_length(current_schemas(false),1)],74320001))",
+            [], |r| r.get(0))?;
+        if acquired { Ok(Some(lease)) } else { Ok(None) }
+    }
+    /// Callers establish their snapshot using the native read transaction.
+    pub fn read(&self) -> Result<Lease> {
+        let _timing = crate::read_diagnostics::span(crate::read_diagnostics::Phase::Pool);
+        driver::wait(self.readers.get()).map(|client| self.lease(client, false)).map_err(acquisition_error)
+    }
+    pub(crate) fn projection(&self) -> Result<Lease> {
+        acquire_projection(&self.projections).map(|client| self.lease(client, false))
+    }
     pub(crate) fn observation(&self) -> Result<Lease> {
-        let connection=self.observations.get().map_err(|_|
-            Error::Configuration("PostgreSQL observation connection unavailable".into()))?;
-        Ok(Lease {connection,writer:false})
+        driver::wait(self.observations.get()).map(|client| self.lease(client, false)).map_err(acquisition_error)
     }
-
     pub(crate) fn try_desktop_observation(&self) -> Option<Lease> {
-        self.desktop_observations.try_get().map(|connection| Lease {connection,writer:false})
+        driver::wait(self.desktop_observations.timeout_get(&Timeouts {
+            wait: Some(Duration::ZERO), ..self.desktop_observations.timeouts()
+        })).ok().map(|client| self.lease(client, false))
     }
 }
 
 #[cfg(test)]
 #[path = "../../tests/unit/database/pool/tests.rs"]
 mod tests;
-
 #[cfg(test)]
 #[path = "../../tests/unit/database/pool/projection_wait_tests.rs"]
 mod projection_wait_tests;

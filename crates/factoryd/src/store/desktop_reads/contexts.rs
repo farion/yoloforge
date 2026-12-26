@@ -156,7 +156,8 @@ impl Store {
         if let Some(counts)=self.observed_desktop().and_then(|value|value.aggregates.counts.get(&project).cloned()) {
             return Ok(counts);
         }
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=$1)",
             [project.to_string()],|r|r.get(0))?;
         Err(if exists {StoreError::ReadProjectionPending} else {StoreError::NotFound})

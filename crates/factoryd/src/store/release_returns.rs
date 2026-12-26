@@ -71,13 +71,15 @@ impl Store {
         Ok(())
     }
     pub(crate) fn pending_release_returns(&self, runner: RunnerId) -> Result<Vec<ReturnJob>> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         db.prepare(&pending_query())?.query_map(params![runner.to_string(),crate::unix_ms()],decode)?
             .collect::<pg::Result<Vec<_>>>().map_err(Into::into)
     }
 
     pub(crate) fn release_return_deadline(&self,runner:RunnerId,after:u64)->Result<Option<u64>> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         Ok(db.query_row(&deadline_query(),params![runner.to_string(),after],|r|r.get(0))?)
     }
 
@@ -85,7 +87,8 @@ impl Store {
         input: ReturnCommit) -> Result<ReturnReceipt> {
         if !valid_git_oid(&input.oid) {return Err(StoreError::Invalid("Ungültiger Release-Ergebniscommit"));}
         let (work,already_accepted)={
-            let db=self.0.read().map_err(|_|StoreError::Internal)?;
+            let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+            let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
             let work=job(&db,runner,release)?;
             let receipt=accepted(&db,&work,&input.oid)?;
             if let Some(result)=receipt.as_ref().filter(|_|!input.tags_returned) {

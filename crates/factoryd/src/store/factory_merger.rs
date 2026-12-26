@@ -203,7 +203,8 @@ impl Store {
     }
 
     pub fn factory_session_deadline(&self,orchestrator:bool)->Result<Option<u64>> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         Ok(db.query_row("SELECT min(due) FROM (
             SELECT greatest(e.retry_after_ms,COALESCE(retry.retry_after_ms,0)) AS due
             FROM factory_merger_executions e JOIN commands c ON c.id=e.command_id
@@ -229,7 +230,8 @@ impl Store {
     }
 
     pub fn factory_session_executions(&self, after: Option<(u64,String)>, orchestrator: bool) -> Result<Vec<Execution>> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         let (after_row,after_id)=after.unwrap_or_default();
         let records=db.prepare("SELECT e.command_id,e.workspace_path,e.archive_cursor,
             COALESCE(a.revision,0)::text,e.prompt_admitted,e.project_id,c.stream_id,COALESCE(a.final_scan_complete,false),e.prompt_attempted,c.rowid,
@@ -419,7 +421,8 @@ impl Store {
     }
 
     pub fn factory_merger_pending_prompt(&self, project: ProjectId) -> Result<Option<(RequestId,String,bool,bool)>> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         db.query_row("SELECT q.request_id,convert_from(q.prompt_utf8,'UTF8'),q.delivery_attempted,q.delivery_retry FROM project_merger_prompts q
             JOIN active_projects p ON p.id=q.project_id
             WHERE q.project_id=$1 AND NOT p.paused AND q.command_id IS NULL ORDER BY q.sequence LIMIT 1",
@@ -428,7 +431,8 @@ impl Store {
     }
 
     pub fn factory_merger_latest_prompt(&self, command: CommandId) -> Result<Option<RequestId>> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         db.query_row("SELECT request_id FROM project_merger_prompts
             WHERE command_id=$1 AND native_queued ORDER BY sequence DESC LIMIT 1",
             [command.to_string()],|r|r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion))

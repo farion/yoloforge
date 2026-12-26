@@ -15,7 +15,8 @@ mod tests;
 
 impl Store {
     pub fn factory_skill_catalog(&self) -> Result<Vec<FactorySkillSummary>> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         super::catalog_storage::factory_skill_catalog(&db)
     }
 
@@ -59,7 +60,8 @@ impl Store {
         id: CommandId,
         skill: FactorySkillRef,
     ) -> Result<FactorySkillBundle> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let pair: Option<(String,String)> = db.query_row(
             "SELECT c.id, s.id FROM commands c JOIN streams s ON s.id=c.stream_id
              JOIN active_projects p ON p.id=s.project_id WHERE c.id=$1 AND c.runner_id=$2 AND c.state='accepted'",

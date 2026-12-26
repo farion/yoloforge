@@ -48,7 +48,7 @@ fn stateless_background_acknowledgement_is_revision_fenced_and_restart_safe() {
     assert!(!migration.contains("AFTER DELETE ON background_work"));
     assert!(migration.contains("pg_notify('factory_background'"));
     let listener=include_str!("../../../src/database/background_notifications.rs");
-    assert!(listener.find("LISTEN factory_background").unwrap()<listener.find("if bootstrap").unwrap());
+    assert!(listener.find("LISTEN factory_background").unwrap()<listener.find("if *bootstrap").unwrap());
     assert!(listener.contains("wakeups.background_all()"));
 }
 

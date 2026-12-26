@@ -178,7 +178,8 @@ impl Store {
     }
 
     pub fn next_project_agent_session_deletion(&self, runner: RunnerId) -> Result<Option<SessionDeletion>> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let mut job = db.query_row(NEXT_DELETION, params![runner.to_string(), crate::unix_ms()], |row|
             Ok(SessionDeletion {root: row.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
                 execution: row.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?, ownership_epoch: integer(row, "ownership_epoch")?,
@@ -190,7 +191,8 @@ impl Store {
     }
 
     pub(crate) fn agent_session_deletion_deadline(&self,runner:RunnerId,after:u64)->Result<Option<u64>> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         Ok(db.query_row("SELECT min(j.retry_after_ms) FROM project_agent_session_deletions j
             JOIN commands c ON c.id=j.execution_id
             WHERE c.runner_id=$1 AND NOT j.complete AND j.retry_after_ms>$2",
@@ -224,7 +226,8 @@ impl Store {
     }
 
     pub fn factory_agent_session_directory(&self, command: CommandId) -> Result<String> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         Ok(db.query_row("SELECT e.workspace_path FROM factory_merger_executions e
             JOIN commands c ON c.id=e.command_id WHERE e.command_id=$1 AND c.runner_id=$2 AND e.workspace_path<>''",
             params![command.to_string(), FACTORY_EXECUTOR_ID], |row| row.get(0)).optional()?.ok_or(StoreError::NotFound)?)

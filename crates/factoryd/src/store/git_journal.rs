@@ -124,7 +124,8 @@ impl Drop for Capture {
 impl Store {
     pub fn merger_git_log(&self, project: ProjectId, sequence: u64) -> Result<MergerGitLog> {
         if sequence>i64::MAX as u64 {return Err(StoreError::NotFound);}
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         let mut log=db.query_row("SELECT g.integration_sequence,g.started_ms,g.finished_ms,g.directory,g.exit_code,g.spawn_failed,
                 o.stdout,o.stderr,COALESCE(o.truncated,false),g.batch_sequence,
                 EXISTS(SELECT 1 FROM project_merger_git_operations b WHERE b.project_id=g.project_id

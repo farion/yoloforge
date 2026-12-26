@@ -1,36 +1,18 @@
 use super::*;
 
 #[test]
-fn stateless_pool_reuses_healthy_connections_without_a_database_health_query_and_replaces_broken_ones() {
-    use std::sync::atomic::{AtomicUsize,Ordering};
-    struct Counts {connected:AtomicUsize,validated:AtomicUsize,checked:AtomicUsize}
-    struct FakeManager(Arc<Counts>);
-    struct FakeConnection {id:usize,closed:bool}
-    impl r2d2::ManageConnection for FakeManager {
-        type Connection=FakeConnection;
-        type Error=Error;
-        fn connect(&self)->Result<FakeConnection> {
-            Ok(FakeConnection {id:self.0.connected.fetch_add(1,Ordering::SeqCst),closed:false})
-        }
-        fn is_valid(&self,_:&mut FakeConnection)->Result<()> {
-            self.0.validated.fetch_add(1,Ordering::SeqCst);
-            Ok(())
-        }
-        fn has_broken(&self,connection:&mut FakeConnection)->bool {
-            self.0.checked.fetch_add(1,Ordering::SeqCst);
-            connection.closed
-        }
+fn stateless_native_pool_capacity_keeps_foreground_partitions_and_validates_operator_input() {
+    assert_eq!(capacity(Err(std::env::VarError::NotPresent)).unwrap(), 8);
+    for size in 2..=64 {
+        let total = capacity(Ok(size.to_string())).unwrap();
+        let readers = total / 2;
+        let writers = total - readers;
+        assert!(readers >= 1 && writers >= 1);
+        assert_eq!(readers + writers, total);
     }
-    let counts=Arc::new(Counts {connected:AtomicUsize::new(0),validated:AtomicUsize::new(0),checked:AtomicUsize::new(0)});
-    let pool=pool_builder().max_size(1).min_idle(Some(0)).connection_timeout(Duration::from_secs(2))
-        .build(FakeManager(counts.clone())).unwrap();
-    let first=pool.get().unwrap().id;
-    for _ in 0..100 {assert_eq!(pool.get().unwrap().id,first);}
-    assert_eq!(counts.validated.load(Ordering::SeqCst),0);
-    assert!(counts.checked.load(Ordering::SeqCst)>=100,"Broken-connection checks must remain active");
-    pool.get().unwrap().closed=true;
-    assert_ne!(pool.get().unwrap().id,first,"A closed connection must never be reused");
-    assert_eq!(counts.validated.load(Ordering::SeqCst),0);
+    for invalid in ["", "1", "65", "-1", "eight"] {
+        assert!(capacity(Ok(invalid.into())).is_err());
+    }
 }
 
 fn pool() -> Arc<Pool> {
@@ -118,7 +100,8 @@ fn snapshot_is_consistent_and_returned_lease_has_no_stale_transaction() {
         })
         .unwrap()
     };
-    let reader = pool.read().unwrap();
+    let mut reader_lease = pool.read().unwrap();
+    let reader = reader_lease.read_transaction().unwrap();
     assert_eq!(read(&reader), 10);
     {
         let writer = pool.get().unwrap();
@@ -128,12 +111,15 @@ fn snapshot_is_consistent_and_returned_lease_has_no_stale_transaction() {
     }
     assert_eq!(read(&reader), 10);
     drop(reader);
-    let next = pool.read().unwrap();
+    drop(reader_lease);
+    let mut next_lease = pool.read().unwrap();
+    let next = next_lease.read_transaction().unwrap();
     assert_eq!(read(&next), 20);
     assert!(next
         .execute("UPDATE probe SET value=30 WHERE id=1", [])
         .is_err());
     drop(next);
+    drop(next_lease);
     assert_eq!(read(&pool.read().unwrap()), 20);
 }
 

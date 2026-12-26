@@ -8,19 +8,18 @@ fn stateless_excerpt_batch_preserves_original_binary_text_and_order() {
     ];
     let values=message_values(CommandId::new(),&messages);
     assert_eq!(values.len(),5);
-    match &values[1] {
-        pg::Value::Text(Some(ids))=>assert_eq!(ids,"{\"second\",\"first\"}"),
-        other=>panic!("Ordered text array expected: {other:?}"),
-    }
+    use tokio_postgres::types::{FromSql, ToSql, Type};
+    let mut ids=bytes::BytesMut::new();
+    values[1].to_sql_checked(&Type::TEXT_ARRAY,&mut ids).unwrap();
+    assert_eq!(Vec::<String>::from_sql(&Type::TEXT_ARRAY,&ids).unwrap(),vec!["second","first"]);
     match &values[3] {
         pg::Value::BinaryArray(bytes)=>assert_eq!(bytes.as_ref(),
             &vec![Some(messages[0].text.as_bytes().to_vec()),Some(Vec::new())]),
         other=>panic!("Native bytea array expected: {other:?}"),
     }
-    match &values[4] {
-        pg::Value::Text(Some(flags))=>assert_eq!(flags,"{\"false\",\"true\"}"),
-        other=>panic!("Ordered flags expected: {other:?}"),
-    }
+    let mut flags=bytes::BytesMut::new();
+    values[4].to_sql_checked(&Type::BOOL_ARRAY,&mut flags).unwrap();
+    assert_eq!(Vec::<bool>::from_sql(&Type::BOOL_ARRAY,&flags).unwrap(),vec![false,true]);
 }
 
 #[test]

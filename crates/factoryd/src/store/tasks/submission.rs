@@ -96,7 +96,8 @@ impl Store {
 
     pub(super) fn legacy_session_submission(&self, root: CommandId, body: &PromptSession) -> Result<SubmitTask> {
         let project = {
-            let db = self.0.read().map_err(|_| StoreError::Internal)?;
+            let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+            let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
             db.query_row("SELECT s.project_id FROM commands c JOIN streams s ON s.id=c.stream_id WHERE c.id=$1",
                 [root.to_string()], |r| r.get::<_, String>(0)).optional()?.ok_or(StoreError::NotFound)?
                 .parse().map_err(|_| StoreError::Internal)?

@@ -72,13 +72,15 @@ impl Store {
     }
 
     pub fn factory_initial_prompt_cancelled(&self, command: CommandId) -> Result<bool> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM session_cancelled_initial_prompts WHERE command_id=$1)",
             [command.to_string()], |r|r.get(0))?)
     }
 
     pub fn factory_session_interrupt_generation(&self, command: CommandId) -> Result<u64> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         Ok(db.query_row("SELECT COUNT(*) FROM session_interrupts WHERE command_id=$1 AND turn_pinned",
             [command.to_string()], |r|r.get(0))?)
     }
@@ -165,7 +167,8 @@ impl Store {
     }
 
     pub fn pending_session_interrupts(&self, runner: RunnerId) -> Result<Vec<CommandId>> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let mut query = db.prepare("SELECT i.command_id FROM session_interrupts i
             JOIN commands c ON c.id=i.command_id JOIN streams s ON s.id=c.stream_id
             WHERE NOT i.settled AND c.runner_id=$1 AND c.state='accepted'

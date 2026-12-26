@@ -60,7 +60,8 @@ impl Store {
         // The immutable request journal owns idempotency, while the normalized
         // inbox owns receipt data. Do not duplicate the requirement or timestamps
         // into another request document.
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         let (sequence,accepted_unix_ms)=db.query_row("SELECT i.sequence,i.accepted_ms FROM intent_inputs i
             JOIN session_prompt_queue q ON q.sequence=i.sequence WHERE i.ticket_id=$1 AND q.request_id=$2",
             params![id.to_string(),body.request_id.to_string()],|r|Ok((r.get(0)?,r.get(1)?)))?;

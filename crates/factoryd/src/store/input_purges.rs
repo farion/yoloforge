@@ -557,7 +557,8 @@ mod tests;
 
 impl Store {
     pub(crate) fn input_purge_deadline(&self,runner:RunnerId,before:u64)->Result<Option<u64>> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         db.query_row("SELECT min(checked_ms+CASE WHEN blocker IS NULL THEN 15000 ELSE 300000 END)
             FROM input_purge_jobs WHERE runner_id=$1 AND complete=0 AND retryable
             AND checked_ms+CASE WHEN blocker IS NULL THEN 15000 ELSE 300000 END>$2",
@@ -678,7 +679,8 @@ impl Store {
     }
 
     pub fn input_purge_status(&self, ticket: TicketId) -> Result<InputPurgeStatus> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let row: Option<(bool, Option<String>, Option<String>)> = db.query_row(
             "SELECT complete,blocker,solution FROM input_purges WHERE ticket_id=$1",
             [ticket.to_string()], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).optional()?;
@@ -701,7 +703,8 @@ impl Store {
     }
 
     pub fn pending_input_purges(&self, runner: RunnerId) -> Result<Vec<InputPurgeJob>> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         // Select the job page first, then fetch its relationships in the same
         // query. No per-job lookups, no JSON, and empty jobs remain visible.
         let mut stmt = db.prepare(PENDING_RUNNER_JOBS_SQL)?;

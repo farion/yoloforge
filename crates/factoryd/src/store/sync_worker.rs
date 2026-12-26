@@ -20,7 +20,8 @@ impl Store {
     /// are already queued, so mutations during this scan cannot be lost.
     pub fn initialize_sync_work(&self) -> Result<()> {
         let projects = {
-            let db = self.0.read().map_err(|_| StoreError::Internal)?;
+            let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+            let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
             let mut statement = db.prepare("SELECT id FROM active_projects")?;
             statement.query_map([], |r| r.get::<_, String>(0))?
                 .collect::<pg::Result<Vec<_>>>()?

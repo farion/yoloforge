@@ -61,7 +61,8 @@ impl Store {
     }
 
     pub fn project_skills(&self, project: ProjectId) -> Result<ProjectSkills> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         check_project(&db, project)?;
         Ok(settings(&db, project)?.unwrap_or(ProjectSkills {
             revision: Revision(0),

@@ -27,7 +27,8 @@ impl Store {
     }
 
     pub fn has_remote_mcp_key(&self) -> Result<bool> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         Ok(db.query_row(
             "SELECT EXISTS(SELECT 1 FROM remote_mcps WHERE sealed IS NOT NULL)",
             [],
@@ -36,12 +37,14 @@ impl Store {
     }
 
     pub(crate) fn remote_mcps(&self) -> Result<Vec<RemoteMcp>> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         entries(&db)
     }
 
     pub(crate) fn remote_mcp_credentials(&self, id: &str) -> Result<Stored> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         entry(&db, id)?.ok_or(StoreError::NotFound)
     }
 
@@ -126,7 +129,8 @@ impl Store {
         command: CommandId,
         id: &str,
     ) -> Result<Stored> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let raw: Option<(String, String)> = db
             .query_row(
                 "SELECT c.id, s.id FROM commands c JOIN streams s ON s.id=c.stream_id

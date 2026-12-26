@@ -12,7 +12,8 @@ impl Store {
     }
 
     fn history(&self, id: TicketId, before: Option<u64>, role: &str) -> Result<TaskHistoryPage> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let id = id.to_string();
         let exists: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM tickets WHERE id=$1)", [&id], |r| r.get(0),

@@ -291,9 +291,11 @@ include!("project_integrations/reads.rs");
 impl Store {
     pub(super) fn import_integration(&self, project: ProjectId, oid: &str) -> Result<std::path::PathBuf> {
         if !valid_git_oid(oid) { return Err(StoreError::Invalid("Ungültiger Commit")); }
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let head = base(&db, project)?;
         drop(db);
+        drop(db_lease);
         if head.len() != oid.len() { return Err(StoreError::Invalid("Das Git-Objektformat passt nicht zur Factory")); }
         let repo = self.sync_repo(project, &head)?;
         if !git::git(&repo,&["cat-file","-e",&format!("{oid}^{{commit}}")])?.0 {
@@ -329,7 +331,8 @@ impl Store {
         db.commit()?;
         drop(conn);
         self.wake_scheduler();
-        entry(&*self.0.read().map_err(|_| StoreError::Internal)?, project, id)
+        entry(&*self.0.read().map_err(|_| StoreError::Internal)?
+            .read_transaction().map_err(|_| StoreError::Internal)?, project, id)
     }
 
     pub(crate) fn submit_intent(&self, project: ProjectId, runner: RunnerId, input: wire::IntentSubmission) -> Result<wire::Integration> {
@@ -362,7 +365,8 @@ impl Store {
             db.commit()?;
             drop(conn);
             self.wake_scheduler();
-            return entry(&*self.0.read().map_err(|_|StoreError::Internal)?,project,sequence);
+            return entry(&*self.0.read().map_err(|_|StoreError::Internal)?
+                .read_transaction().map_err(|_|StoreError::Internal)?,project,sequence);
         }
         if let Some((sequence, pinned, oid)) = personal_merger(&cmd) {
             let row = entry(&db, project, sequence)?;
@@ -404,7 +408,8 @@ impl Store {
         db.commit()?;
         drop(conn);
         self.wake_scheduler();
-        entry(&*self.0.read().map_err(|_| StoreError::Internal)?, project, sequence)
+        entry(&*self.0.read().map_err(|_| StoreError::Internal)?
+            .read_transaction().map_err(|_| StoreError::Internal)?, project, sequence)
     }
 
     /// Git can be expensive. Build the candidate without the database writer
@@ -476,7 +481,8 @@ impl Store {
         if paused || entry(&db, project, sequence)?.status != Status::Queued || base(&db, project)? != head {
             db.execute("UPDATE project_integrations SET processing_token=NULL,processing_until_ms=0 WHERE sequence=$1",[sequence])?;
             db.commit()?;
-            return entry(&*self.0.read().map_err(|_|StoreError::Internal)?,project,sequence);
+            return entry(&*self.0.read().map_err(|_|StoreError::Internal)?
+                .read_transaction().map_err(|_|StoreError::Internal)?,project,sequence);
         }
         // A merge candidate is not yet a new project base. Only the exact
         // candidate's successful Runner validation can authorize advance().
@@ -519,13 +525,15 @@ impl Store {
 
     fn integration_tick_in(&self,project:Option<ProjectId>)->Result<()> {
         self.finish_proposals(project)?;
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let now = super::super::unix_ms();
         let query=READY_INTEGRATIONS.replace("WHERE i.status='queued'",
             &format!("WHERE {} AND i.status='queued'",crate::background::project_scope(project,"i.project_id")));
         let rows = db.prepare(&query)?.query_map([now], |r| Ok((r.get::<_, String>(0)?,r.get::<_, u64>(1)?)))?
             .collect::<pg::Result<Vec<_>>>()?;
         drop(db);
+        drop(db_lease);
         for (project, sequence) in rows {
             let id = project.parse().map_err(|_| StoreError::Internal)?;
             if let Err(error) = self.process_integration(id, sequence) {
@@ -550,7 +558,8 @@ impl Store {
 
     fn finish_proposals(&self,project:Option<ProjectId>) -> Result<()> {
         let rows={
-            let db=self.0.read().map_err(|_|StoreError::Internal)?;
+            let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+            let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
             // Waiting/failed validations own no queue slot. Missing/interrupted
             // validations do have an executable next step: queue the candidate.
             let validated=super::project_checks::CANDIDATE_SUCCEEDED
@@ -608,7 +617,8 @@ impl Store {
         // contains, including an earlier candidate repaired by this result.
         // Do expensive Git reads outside the writer; recheck rows when applying.
         let queued={
-            let db=self.0.read().map_err(|_|StoreError::Internal)?;
+            let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+            let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
             let rows=db.prepare("SELECT sequence,COALESCE(resolution_oid,oid) FROM project_integrations
                 WHERE project_id=$1 AND status IN ('queued','proposed') ORDER BY sequence")?
                 .query_map([project.to_string()],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?)))?
@@ -653,7 +663,8 @@ impl Store {
         if action==ProposalAction::Validate {
             super::project_checks::queue(&db,sequence,&input.resolution)?;
             db.commit()?;
-            return entry(&*self.0.read().map_err(|_|StoreError::Internal)?,project,sequence);
+            return entry(&*self.0.read().map_err(|_|StoreError::Internal)?
+                .read_transaction().map_err(|_|StoreError::Internal)?,project,sequence);
         }
         if action==ProposalAction::Advance {
             advance(&db, project, &input.base, &input.resolution)?;

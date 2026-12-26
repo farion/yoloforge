@@ -66,7 +66,8 @@ impl Store {
     /// prevent late results from being displayed for a newer head/target.
     pub fn refresh_read_observations(&self, project: ProjectId) -> Result<()> {
         let projects = {
-            let db = self.0.read().map_err(|_| StoreError::Internal)?;
+            let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+            let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
             let mut statement = db.prepare("SELECT p.project_id,p.head FROM project_sync p
                 JOIN active_projects a ON a.id=p.project_id
                 WHERE p.head IS NOT NULL AND p.project_id=$1")?;
@@ -98,7 +99,8 @@ impl Store {
                     .insert((project,head.clone()),Sample {value,running:false});
             }
             let commits = {
-                let db = self.0.read().map_err(|_| StoreError::Internal)?;
+                let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+                let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
                 let mut statement = db.prepare("SELECT commit_oid FROM project_local_targets
                     WHERE project_id=$1 AND commit_oid IS NOT NULL
                     UNION SELECT oid FROM project_sync_ready WHERE project_id=$1")?;

@@ -27,8 +27,10 @@ fn stateless_automatic_and_manual_admission_share_the_serialized_writer_boundary
         assert_eq!(active,3);
         assert_eq!(admitted,vec![order[0]]);
     }
-    let database=include_str!("../../../../src/database.rs");
-    assert!(database.contains("BEGIN; SELECT pg_advisory_xact_lock"));
+    let database=include_str!("../../../../src/database/transaction.rs");
+    assert!(database.contains("self.start(IsolationLevel::ReadCommitted, false, true)"));
+    assert!(database.contains("if workflow { wait(tx.batch_execute(WORKFLOW_LOCK))?; }"));
+    assert!(database.contains("SELECT pg_advisory_xact_lock(hashtextextended((current_schemas(false))[array_length(current_schemas(false),1)],74320001))"));
     let store=include_str!("../../../../src/store.rs");
     assert!(store.contains("let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;"));
     let work=include_str!("../../../../src/store/work.rs");

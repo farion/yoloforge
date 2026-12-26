@@ -378,12 +378,9 @@ fn save_oauth_outcome(db: &Connection, access: &str, attempt: &str, result: &ser
     super::catalog_storage::save_oauth_outcome(db, access, attempt, result)
 }
 
+mod claude_reads;
+
 impl Store {
-    pub(crate) fn claude_catalog_enabled(&self)->Result<bool> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
-        db.query_row("SELECT EXISTS(SELECT 1 FROM factory_model_accesses WHERE access_id=$1)",
-            [CLAUDE_AGENT_ACCESS],|row|row.get(0)).map_err(Into::into)
-    }
     pub(crate) fn update_model_access(&self, alias: &str, name: &str, credential: Option<&str>) -> Result<()> {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -464,7 +461,8 @@ impl Store {
     }
 
     pub(crate) fn model_credentials_to_clean(&self) -> Result<Vec<String>> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let mut query = db.prepare("SELECT credential_id FROM model_credential_cleanup c
             WHERE NOT EXISTS(SELECT 1 FROM model_access_bindings b WHERE b.credential_id=c.credential_id)
             ORDER BY c.rowid NULLS FIRST LIMIT 16")?;
@@ -492,33 +490,6 @@ impl Store {
     pub(crate) fn add_opencode_free_access(&self, access: ModelAccess) -> Result<Option<ModelSelection>> {
         debug_assert_eq!(access.id, OPENCODE_FREE_ACCESS);
         self.add_model_access(access, None, None)
-    }
-
-    pub(crate) fn claude_runner_options(&self) -> Result<ClaudeRunnerOptions> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        let selected = claude_runner(&db)?;
-        let selected_id = selected.map(|id| id.to_string());
-        let mut stmt = db.prepare("SELECT i.id,i.name,COALESCE(a.seen_ms >= $1 AND NOT i.removed,false),
-                COALESCE(l.seen_ms >= $1 AND l.server_runner=0 AND c.verified_ms > 0,false)
-            FROM runner_identities i LEFT JOIN live_automatic_runners l ON l.runner_id=i.id
-            LEFT JOIN automatic_runner_contacts a ON a.runner_id=i.id
-            LEFT JOIN claude_runner_catalogs c ON c.runner_id=i.id
-            WHERE NOT i.removed OR i.id=$2
-            ORDER BY lower(i.name),i.id")?;
-        let rows = stmt.query_map(params![fresh_after(), selected_id], |r| Ok((r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?, r.get::<_, bool>(2)?, r.get::<_, bool>(3)?)))?.collect::<pg::Result<Vec<_>>>()?;
-        let mut runners = Vec::new();
-        for (id, name, online, catalog_ready) in rows {
-            let id = id.parse().map_err(|_| StoreError::Internal)?;
-            runners.push(ClaudeRunner { id, name, online, catalog_ready: online && catalog_ready, models: claude_models(&db, id)? });
-        }
-        Ok(ClaudeRunnerOptions { selected, runners,
-            factory_granted: FACTORY_CLAUDE_AGENT.load(std::sync::atomic::Ordering::Relaxed) })
-    }
-
-    pub(crate) fn selected_claude_runner(&self) -> Result<Option<RunnerId>> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        claude_runner(&db)
     }
 
     pub(crate) fn observe_claude_catalog(&self, runner: RunnerId, catalog: ClaudeCatalog) -> Result<()> {
@@ -669,7 +640,8 @@ impl Store {
         super::catalog_storage::enable_factory_models(&db)
     }
     pub(crate) fn model_binding(&self, alias: &str) -> Result<Option<String>> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         Ok(db
             .query_row(
                 "SELECT credential_id FROM model_access_bindings WHERE access_id=$1",
@@ -679,7 +651,8 @@ impl Store {
             .optional()?)
     }
     pub(crate) fn model_bindings(&self) -> Result<HashSet<String>> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let mut statement = db.prepare("SELECT access_id FROM model_access_bindings")?;
         let rows = statement.query_map([], |row| row.get(0))?;
         Ok(rows.collect::<pg::Result<_>>()?)
@@ -729,7 +702,8 @@ impl Store {
     }
 
     pub(crate) fn oauth_completion(&self, access: &str, attempt: &str) -> Result<Option<Option<serde_json::Value>>> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         super::catalog_storage::load_oauth_outcome(&db, access, attempt)
     }
 
@@ -741,7 +715,8 @@ impl Store {
     }
 
     pub fn factory_models(&self) -> Result<FactoryModelSettings> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         Ok(factory(&db)?.unwrap_or(FactoryModelSettings {
             revision: Revision(0),
             default_model: None,
@@ -751,7 +726,8 @@ impl Store {
     }
 
     pub(crate) fn model_usage_inputs(&self) -> Result<(FactoryModelSettings,std::collections::BTreeMap<String,String>)> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         let settings=factory(&db)?.unwrap_or(FactoryModelSettings {
             revision:Revision(0),default_model:None,roles:RoleModels::default(),accesses:vec![],
         });
@@ -818,7 +794,8 @@ impl Store {
     }
 
     pub fn project_models(&self, id: ProjectId) -> Result<ProjectModelSettings> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         verify_project(&db, id)?;
         project(&db, id)
     }
@@ -858,7 +835,8 @@ impl Store {
     }
 
     pub fn task_models(&self, id: TicketId) -> Result<Option<TaskModels>> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let exists: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM tickets WHERE id=$1)",
             [id.to_string()],

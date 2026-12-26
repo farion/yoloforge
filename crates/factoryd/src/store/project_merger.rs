@@ -253,7 +253,8 @@ impl Store {
     /// Idempotent automatic initialization. Polling is never its trigger.
     pub fn prepare_project_merger_step(&self, id: ProjectId) -> Result<()> {
         let project = {
-            let db=self.0.read().map_err(|_|StoreError::Internal)?;
+            let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+            let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
             db.query_row("SELECT p.id FROM active_projects p JOIN project_sync s ON s.project_id=p.id
                 WHERE p.id=$1 AND NOT p.paused AND p.repository='factory:managed' AND s.head IS NOT NULL
                 AND NOT EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=p.id)

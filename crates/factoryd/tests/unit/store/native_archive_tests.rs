@@ -21,10 +21,10 @@ fn stateless_usage_headers_cover_the_numeric_slots_written_for_native_floats() {
 
 #[path = "../../../src/store/bootstrap/native_schema.rs"]
 mod current_native_schema;
-fn current_database()->Connection {
+fn current_database()->Connection<'static> {
     current_database_at(std::path::Path::new(":memory:"))
 }
-fn current_database_at(path:&std::path::Path)->Connection {
+fn current_database_at(path:&std::path::Path)->Connection<'static> {
     let db=Connection::open_test(path).unwrap();
     db.execute_batch("CREATE TABLE archive_messages(sequence bigserial PRIMARY KEY,
         command_id text NOT NULL,message_id text NOT NULL,fingerprint text NOT NULL,

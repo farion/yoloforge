@@ -44,7 +44,8 @@ pub(super) struct Input {
 
 pub(super) fn inputs_in(store:&Store,project:Option<ProjectId>)->Result<std::collections::BTreeMap<ProjectId,Input>> {
     let rows = {
-        let db = store.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = store.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let confirmed = super::project_integrations::FACTORY_INTEGRATED_SQL;
         let source_allowed=super::agent_policy::postprocessing_sql("COALESCE(origin.merge_source,c.id)");
         let scope=crate::background::project_scope(project,"p.id");
@@ -73,7 +74,8 @@ pub(super) fn inputs_in(store:&Store,project:Option<ProjectId>)->Result<std::col
         if !valid_git_oid(&base) || !valid_git_oid(&integrated) { continue; }
         let project: ProjectId = project.parse().map_err(|_| StoreError::Internal)?;
         let source:CommandId=source.parse().map_err(|_|StoreError::Internal)?;
-        if !super::agent_policy::memory_source(&*store.0.read().map_err(|_|StoreError::Internal)?,source)? {continue;}
+        if !super::agent_policy::memory_source(&*store.0.read().map_err(|_|StoreError::Internal)?
+            .read_transaction().map_err(|_|StoreError::Internal)?,source)? {continue;}
         let repo = store.2.join(project.to_string());
         let Ok(details) = super::project_sync::checked(&repo, &[
             "diff", "--no-ext-diff", "--no-textconv", "--stat=120,90,100", &base, &integrated, "--",

@@ -1,19 +1,25 @@
-//! Synchronous Store access to PostgreSQL on a dedicated driver thread.
-//!
-//! Keeping SQL execution off the caller's Tokio runtime lets the existing
-//! synchronous domain operations retain their transaction boundaries.
-use postgres::Client;
-use std::{path::Path, sync::mpsc};
+//! PostgreSQL libraries own transport, pooling, statements and transactions.
+//! The remaining boundary retains synchronous Store callers and Factory rules.
+use std::{cell::{Cell, RefCell}, collections::BTreeSet, path::Path,
+    sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}};
+use tokio_postgres::types::ToSql;
+mod background_notifications;
+mod driver;
 mod embedded;
-mod integer;
+mod parameters;
 mod pool;
+mod rows;
+mod transaction;
+pub use parameters::{bytea_array, params, Params, ToValue, Value};
 pub use pool::Pool;
+pub use rows::{OptionalExtension, Row, RowStream, Rows};
+pub use transaction::{Transaction, TransactionBehavior};
+use driver::wait;
 
 pub type Result<T> = std::result::Result<T, Error>;
-
 #[derive(Debug)]
 pub enum Error {
-    Driver(postgres::Error),
+    Driver(tokio_postgres::Error),
     MissingRow,
     Conversion,
     Closed,
@@ -22,802 +28,250 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Driver(e) => write!(f, "PostgreSQL: {e}"),
-            Self::Configuration(e) => write!(f, "{e}"),
+            Self::Driver(error) => write!(f, "PostgreSQL: {error}"),
+            Self::Configuration(error) => write!(f, "{error}"),
             other => write!(f, "PostgreSQL operation failed: {other:?}"),
         }
     }
 }
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Driver(error) => Some(error),
-            _ => None,
-        }
+        match self { Self::Driver(error) => Some(error), _ => None }
     }
 }
-impl From<postgres::Error> for Error {
-    fn from(value: postgres::Error) -> Self {
-        Self::Driver(value)
-    }
+impl From<tokio_postgres::Error> for Error {
+    fn from(error: tokio_postgres::Error) -> Self { Self::Driver(error) }
 }
 impl Error {
     pub fn is_constraint_violation(&self) -> bool {
-        matches!(self, Self::Driver(e) if e.code().is_some_and(|c| c.code().starts_with("23")))
+        matches!(self, Self::Driver(error) if error.code().is_some_and(|c| c.code().starts_with("23")))
     }
 }
 
-/// Scalars retain the text protocol; bytea uses the binary protocol without
-/// constructing a second, hex-encoded copy of the input.
-#[derive(Debug, Clone)]
-pub enum Value {
-    Text(Option<String>),
-    Binary(bytes::Bytes),
-    BinaryArray(std::sync::Arc<Vec<Option<Vec<u8>>>>),
+enum Driver<'a> {
+    Client(deadpool_postgres::Object),
+    Transaction(deadpool_postgres::Transaction<'a>),
+    Closed,
 }
-/// Typed bytea[] parameters for the set-wise relational writers. Empty values,
-/// SQL NULL and embedded NUL bytes remain distinct without hex/text escaping.
-pub fn bytea_array<'a>(values: impl IntoIterator<Item=Option<&'a [u8]>>) -> Value {
-    Value::BinaryArray(std::sync::Arc::new(values.into_iter().map(|v|v.map(<[u8]>::to_vec)).collect()))
-}
-pub trait ToValue {
-    fn to_value(&self) -> Value;
-}
-impl<T: ToValue + ?Sized> ToValue for &T {
-    fn to_value(&self) -> Value {
-        (*self).to_value()
-    }
-}
-impl<T: ToValue> ToValue for Option<T> {
-    fn to_value(&self) -> Value {
-        self.as_ref().map(ToValue::to_value).unwrap_or(Value::Text(None))
-    }
-}
-impl ToValue for str {
-    fn to_value(&self) -> Value {
-        Value::Text(Some(self.into()))
-    }
-}
-impl ToValue for String {
-    fn to_value(&self) -> Value {
-        self.as_str().to_value()
-    }
-}
-impl ToValue for bool {
-    fn to_value(&self) -> Value {
-        Value::Text(Some(if *self { "1" } else { "0" }.into()))
-    }
-}
-impl ToValue for [u8] {
-    fn to_value(&self) -> Value {
-        Value::Binary(bytes::Bytes::copy_from_slice(self))
-    }
-}
-impl ToValue for Vec<u8> {
-    fn to_value(&self) -> Value {
-        self.as_slice().to_value()
-    }
-}
-impl ToValue for bytes::Bytes {
-    fn to_value(&self) -> Value {
-        Value::Binary(self.clone())
-    }
-}
-/// PostgreSQL text-array parameters, not JSON documents or persisted arrays.
-/// Quote every element so quotes, backslashes, commas and NULL remain literal.
-impl ToValue for Vec<String> {
-    fn to_value(&self) -> Value {
-        let elements=self.iter().map(|value|format!("\"{}\"",
-            value.replace('\\',"\\\\").replace('"',"\\\""))).collect::<Vec<_>>().join(",");
-        Value::Text(Some(format!("{{{elements}}}")))
-    }
-}
-impl ToValue for Vec<Option<String>> {
-    fn to_value(&self) -> Value {
-        let elements = self
-            .iter()
-            .map(|value| match value {
-                None => "NULL".to_owned(),
-                Some(s) => format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")),
-            })
-            .collect::<Vec<_>>()
-            .join(",");
-        Value::Text(Some(format!("{{{elements}}}")))
-    }
-}
-macro_rules! numbers {
-    ($($t:ty),*) => { $(impl ToValue for $t {
-        fn to_value(&self) -> Value { Value::Text(Some(self.to_string())) }
-    })* };
-}
-numbers!(i8, i16, i32, i64, u8, u16, u32, u64, usize, isize, f32, f64);
-
-impl postgres::types::ToSql for Value {
-    fn to_sql(
-        &self,
-        ty: &postgres::types::Type,
-        out: &mut bytes::BytesMut,
-    ) -> std::result::Result<postgres::types::IsNull, Box<dyn std::error::Error + Sync + Send>>
-    {
-        match self {
-            Self::Text(None) => Ok(postgres::types::IsNull::Yes),
-            Self::Text(Some(value)) => {
-                out.extend_from_slice(value.as_bytes());
-                Ok(postgres::types::IsNull::No)
-            }
-            Self::Binary(value) => {
-                out.extend_from_slice(value);
-                Ok(postgres::types::IsNull::No)
-            }
-            Self::BinaryArray(values) => values.as_ref().to_sql(ty, out),
-        }
-    }
-    fn accepts(_: &postgres::types::Type) -> bool {
-        true
-    }
-    fn encode_format(&self, _: &postgres::types::Type) -> postgres::types::Format {
-        match self {
-            Self::Text(_) => postgres::types::Format::Text,
-            Self::Binary(_) | Self::BinaryArray(_) => postgres::types::Format::Binary,
-        }
-    }
-    postgres::types::to_sql_checked!();
-}
-
-#[macro_export]
-macro_rules! pg_params {
-    ($($value:expr),* $(,)?) => {
-        vec![$($crate::database::ToValue::to_value(&$value)),*]
-    };
-}
-pub use crate::pg_params as params;
-
-#[cfg(test)]
-#[path = "../tests/unit/database/array_parameter_tests.rs"]
-mod array_parameter_tests;
-pub trait Params {
-    fn values(self) -> Vec<Value>;
-}
-impl Params for Vec<Value> {
-    fn values(self) -> Vec<Value> {
-        self
-    }
-}
-impl Params for [(); 0] {
-    fn values(self) -> Vec<Value> {
-        Vec::new()
-    }
-}
-macro_rules! arrays {
-    ($($n:expr),*) => { $(impl<T: ToValue> Params for [T; $n] {
-        fn values(self) -> Vec<Value> { self.iter().map(ToValue::to_value).collect() }
-    })* };
-}
-arrays!(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
-
-type Job = Box<dyn FnOnce(&mut Client) + Send>;
-mod statement_cache;
-mod background_notifications;
-pub struct Connection {
-    // Startup migration readers use the old layout until schema 145 commits.
-    // Pooled runtime connections always see the normalized historical layout.
-    pub(crate) normalized_history: std::cell::Cell<bool>,
-    sender: mpsc::Sender<Job>,
-    statements: std::cell::RefCell<statement_cache::StatementCache<postgres::Statement>>,
-    in_transaction: std::cell::Cell<bool>,
-    sync_projects: std::cell::RefCell<std::collections::BTreeSet<factory_core::ProjectId>>,
+pub struct Connection<'a> {
+    driver: RefCell<Driver<'a>>,
+    sync_projects: Arc<Mutex<BTreeSet<factory_core::ProjectId>>>,
     url: String,
-    broken: std::cell::Cell<bool>,
-    embedded: Option<std::sync::Arc<embedded::Server>>,
-    work_wakeups: Option<std::sync::Arc<crate::work_wakeup::Wakeups>>,
+    broken: Arc<AtomicBool>,
+    embedded: Option<Arc<embedded::Server>>,
+    work_wakeups: Option<Arc<crate::work_wakeup::Wakeups>>,
     #[cfg(test)]
-    statement_counts: std::cell::Cell<(u64,u64)>,
+    statement_counts: Arc<(std::sync::atomic::AtomicU64, std::sync::atomic::AtomicU64)>,
 }
-impl Connection {
-    /// Dedicated integration-test database only. Paths select isolated schemas,
-    /// so existing reopen/parallel-writer fixtures retain their semantics.
+impl<'db> Connection<'db> {
     #[doc(hidden)]
     pub fn open_test(path: impl AsRef<Path>) -> Result<Self> {
         use sha2::{Digest, Sha256};
-        let url = std::env::var("TEST_DATABASE_URL").map_err(|_| {
-            Error::Configuration(
-                "Set TEST_DATABASE_URL to a disposable PostgreSQL 16+ database".into(),
-            )
-        })?;
+        let url = std::env::var("TEST_DATABASE_URL").map_err(|_| Error::Configuration(
+            "Set TEST_DATABASE_URL to a disposable PostgreSQL 16+ database".into()))?;
         if url.trim().is_empty() {
-            return Err(Error::Configuration(
-                "TEST_DATABASE_URL must not be empty".into(),
-            ));
+            return Err(Error::Configuration("TEST_DATABASE_URL must not be empty".into()));
         }
         let identity = if path.as_ref() == Path::new(":memory:") {
-            format!(
-                "{}-{:?}-{}",
-                std::process::id(),
-                std::time::SystemTime::now(),
-                NEXT_TEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            )
+            format!("{}-{:?}-{}", std::process::id(), std::time::SystemTime::now(),
+                NEXT_TEST.fetch_add(1, Ordering::Relaxed))
         } else {
-            std::path::absolute(path.as_ref())
-                .map_err(|_| Error::Conversion)?
-                .to_string_lossy()
-                .into_owned()
+            std::path::absolute(path.as_ref()).map_err(|_| Error::Conversion)?
+                .to_string_lossy().into_owned()
         };
         let hash = format!("{:x}", Sha256::digest(identity.as_bytes()));
         let schema = format!("factory_test_{}", &hash[..40]);
         let connection = Self::connect(url)?;
         connection.execute_batch(&format!(
-            "CREATE SCHEMA IF NOT EXISTS {schema}; SET search_path TO {schema};"
-        ))?;
+            "CREATE SCHEMA IF NOT EXISTS {schema}; SET search_path TO {schema};"))?;
         Ok(connection)
     }
-
-    /// An explicitly configured URL never falls back to local storage.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         Self::configured(path.as_ref(), std::env::var("DATABASE_URL"))
     }
-
-    fn configured(
-        path: &Path,
-        url: std::result::Result<String, std::env::VarError>,
-    ) -> Result<Self> {
+    fn configured(path: &Path, url: std::result::Result<String, std::env::VarError>) -> Result<Self> {
         match url {
-            Ok(url) => {
-                if url.trim().is_empty() {
-                    return Err(Error::Configuration(
-                        "DATABASE_URL must not be empty".into(),
-                    ));
-                }
-                Self::connect(url)
-            }
+            Ok(url) if url.trim().is_empty() =>
+                Err(Error::Configuration("DATABASE_URL must not be empty".into())),
+            Ok(url) => Self::connect(url),
             Err(std::env::VarError::NotPresent) => {
                 let (url, server) = embedded::Server::start(path)?;
                 let mut connection = Self::connect(url)?;
                 connection.embedded = Some(server);
                 Ok(connection)
             }
-            Err(_) => Err(Error::Configuration(
-                "DATABASE_URL must contain valid Unicode".into(),
-            )),
+            Err(_) => Err(Error::Configuration("DATABASE_URL must contain valid Unicode".into())),
         }
     }
-
     pub fn connect(url: String) -> Result<Self> {
-        let worker_url = url.clone();
-        let (sender, jobs) = mpsc::channel::<Job>();
-        let (ready, receive) = mpsc::sync_channel(1);
-        std::thread::Builder::new()
-            .name("factory-postgres".into())
-            .spawn(move || {
-                let tls = match native_tls::TlsConnector::new() {
-                    Ok(tls) => postgres_native_tls::MakeTlsConnector::new(tls),
-                    Err(_) => {
-                        let _ = ready.send(Err(Error::Configuration(
-                            "Cannot initialize PostgreSQL TLS".into(),
-                        )));
-                        return;
-                    }
-                };
-                let config = worker_url.parse::<postgres::Config>().map(|mut config| {
-                    if config.get_connect_timeout().is_none() {
-                        config.connect_timeout(std::time::Duration::from_secs(10));
-                    }
-                    config
-                });
-                let mut client = match config.and_then(|config| config.connect(tls)) {
-                    Ok(mut client) => {
-                        if let Err(error) = client.batch_execute("SET synchronous_commit=on") {
-                            let _ = ready.send(Err(Error::Driver(error)));
-                            return;
-                        }
-                        let _ = ready.send(Ok(()));
-                        client
-                    }
-                    Err(error) => {
-                        let _ = ready.send(Err(Error::Driver(error)));
-                        return;
-                    }
-                };
-                for job in jobs {
-                    job(&mut client);
-                }
-            })
-            .map_err(|_| Error::Closed)?;
-        receive.recv().map_err(|_| Error::Closed)??;
-        Ok(Self {
-            normalized_history: std::cell::Cell::new(false),
-            sender,
-            statements: Default::default(),
-            in_transaction: std::cell::Cell::new(false),
-            sync_projects: Default::default(),
-            url,
-            broken: std::cell::Cell::new(false),
-            embedded: None,
-            work_wakeups: None,
-            #[cfg(test)]
-            statement_counts: std::cell::Cell::new((0,0)),
-        })
+        let pool = pool::build(&url, "", 1, std::time::Duration::from_secs(30), None)?;
+        let client = wait(pool.get()).map_err(pool::acquisition_error)?;
+        Ok(Self::from_client(client, url))
     }
-
-    fn call<T: Send + 'static>(
-        &self,
-        action: impl FnOnce(&mut Client) -> Result<T> + Send + 'static,
-    ) -> Result<T> {
-        let (send, receive) = mpsc::sync_channel(1);
-        self.sender
-            .send(Box::new(move |client| {
-                let _ = send.send(action(client));
-            }))
-            .map_err(|_| Error::Closed)?;
-        receive.recv().map_err(|_| Error::Closed)?
+    fn from_client(client: deadpool_postgres::Object, url: String) -> Self {
+        Self {
+            driver: RefCell::new(Driver::Client(client)),
+            sync_projects: Default::default(), url, broken: Default::default(),
+            embedded: None, work_wakeups: None,
+            #[cfg(test)]
+            statement_counts: Default::default(),
+        }
+    }
+    fn with_client<T>(&self, action: impl FnOnce(&tokio_postgres::Client) -> Result<T>) -> Result<T> {
+        self.ensure_healthy()?;
+        match &*self.driver.borrow() {
+            Driver::Client(client) => action(client),
+            Driver::Transaction(tx) => action(tx.client()),
+            Driver::Closed => Err(Error::Closed),
+        }
+    }
+    fn cache(&self) -> Result<Arc<deadpool_postgres::StatementCache>> {
+        self.ensure_healthy()?;
+        match &*self.driver.borrow() {
+            Driver::Client(client) => Ok(client.statement_cache.clone()),
+            Driver::Transaction(tx) => Ok(tx.statement_cache.clone()),
+            Driver::Closed => Err(Error::Closed),
+        }
     }
     pub fn execute_batch(&self, sql: &str) -> Result<()> {
-        let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Sql);
-        // Keep read-lease transaction boundaries and pool health checks warm.
-        // Other batches may change schema/search_path or invalidate handles;
-        // invalidate conservatively, including when that batch later fails.
-        if !matches!(sql.trim(), "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
-            | "COMMIT" | "ROLLBACK" | "SELECT 1") {
-            self.statements.borrow_mut().clear();
+        let _timing = crate::read_diagnostics::span(crate::read_diagnostics::Phase::Sql);
+        // DDL/search_path changes invalidate native prepared handles as before.
+        if sql.split(';').any(|part| matches!(part.split_whitespace().next(),
+            Some("CREATE" | "ALTER" | "DROP" | "DISCARD" | "DEALLOCATE" | "DO"))
+            || part.trim_start().starts_with("SET search_path")) {
+            self.cache()?.clear();
         }
-        let sql = sql.to_owned();
-        self.call(move |client| Ok(client.batch_execute(&sql)?))
-    }
-    /// Keep a multi-relation journal write atomic, including the few callers
-    /// that append events without an enclosing Store mutation transaction.
-    /// Nested writes use a savepoint so a caller cannot commit a partial event
-    /// after handling an adapter/child-write failure.
-    pub(crate) fn atomic_journal_write<T, E: From<Error>>(
-        &self,
-        write: impl FnOnce(&Self) -> std::result::Result<T, E>,
-    ) -> std::result::Result<T, E> {
-        let nested = self.in_transaction.get();
-        self.execute_batch(if nested { "SAVEPOINT factory_journal_write" } else {
-            "BEGIN; SELECT pg_advisory_xact_lock(hashtextextended((current_schemas(false))[array_length(current_schemas(false),1)],74320001))"
-        })?;
-        self.in_transaction.set(true);
-        struct Guard<'a> {
-            db: &'a Connection, nested: bool, finished: bool,
-            sync_before: std::collections::BTreeSet<factory_core::ProjectId>,
-        }
-        impl Drop for Guard<'_> {
-            fn drop(&mut self) {
-                if !self.finished {
-                    let _ = self.db.execute_batch(if self.nested {
-                        "ROLLBACK TO factory_journal_write; RELEASE factory_journal_write"
-                    } else { "ROLLBACK" });
-                    *self.db.sync_projects.borrow_mut() = std::mem::take(&mut self.sync_before);
-                }
-                self.db.in_transaction.set(self.nested);
-            }
-        }
-        let mut guard = Guard { db: self, nested, finished: false,
-            sync_before: self.sync_projects.borrow().clone() };
-        let value = write(self)?;
-        self.execute_batch(if nested { "RELEASE factory_journal_write" } else { "COMMIT" })?;
-        guard.finished = true;
-        if !nested { self.publish_sync_work(); }
-        Ok(value)
+        self.with_client(|client| Ok(wait(client.batch_execute(sql))?))
     }
     pub(crate) fn sync_project_on_commit(&self, project: factory_core::ProjectId) {
-        self.sync_projects.borrow_mut().insert(project);
+        self.sync_projects.lock().unwrap().insert(project);
     }
-
     fn publish_sync_work(&self) {
-        let projects = std::mem::take(&mut *self.sync_projects.borrow_mut());
+        let projects = std::mem::take(&mut *self.sync_projects.lock().unwrap());
         if let Some(wakeups) = &self.work_wakeups { wakeups.sync.enqueue(projects); }
     }
-
     pub(crate) fn connected_sync_desktops(&self) -> Vec<String> {
-        self.work_wakeups.as_ref().map(|w|w.sync.connected_desktops()).unwrap_or_default()
+        self.work_wakeups.as_ref().map(|w| w.sync.connected_desktops()).unwrap_or_default()
+    }
+    // Standalone writes still acquire the workflow transaction lock, including
+    // migration/startup connections which do not own a writer-pool session lock.
+    fn write<T>(&self, action: impl FnOnce(&tokio_postgres::Client) -> Result<T>) -> Result<T> {
+        self.ensure_healthy()?;
+        let mut driver = self.driver.borrow_mut();
+        match &mut *driver {
+            Driver::Client(client) => {
+                let tx = wait(client.build_transaction()
+                    .isolation_level(tokio_postgres::IsolationLevel::ReadCommitted).start())?;
+                wait(tx.batch_execute(transaction::WORKFLOW_LOCK))?;
+                let value = action(tx.client())?;
+                if let Err(error) = wait(tx.commit()) {
+                    self.broken.store(true, Ordering::Release);
+                    return Err(error.into());
+                }
+                Ok(value)
+            }
+            Driver::Transaction(tx) => action(tx.client()),
+            Driver::Closed => Err(Error::Closed),
+        }
     }
     pub fn execute(&self, sql: &str, params: impl Params) -> Result<usize> {
-        let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Sql);
+        let _timing = crate::read_diagnostics::span(crate::read_diagnostics::Phase::Sql);
         #[cfg(test)]
-        self.statement_counts.set((self.statement_counts.get().0+1,self.statement_counts.get().1));
-        let sql = sql.to_owned();
+        self.statement_counts.0.fetch_add(1, Ordering::Relaxed);
         let values = params.values();
-        let standalone = !self.in_transaction.get();
-        self.call(move |client| {
-            let refs: Vec<&(dyn postgres::types::ToSql + Sync)> =
-                values.iter().map(|v| v as _).collect();
-            serialized(client, standalone, |client| {
-                Ok(client.execute(&sql, &refs)? as usize)
-            })
-        })
+        let refs: Vec<&(dyn ToSql + Sync)> = values.iter().map(|value| value as _).collect();
+        let statement = self.prepare(sql)?.handle;
+        self.write(|client| Ok(wait(client.execute(&statement, &refs))? as usize))
     }
-    fn rows(&self, sql: &str, params: impl Params) -> Result<Vec<Row>> {
-        self.prepare(sql)?.rows(params)
+    pub fn query_row<T>(&self, sql: &str, params: impl Params,
+        map: impl FnOnce(&Row) -> Result<T>) -> Result<T> {
+        self.prepare(sql)?.query_row(params, map)
     }
-    pub fn query_row<T>(
-        &self,
-        sql: &str,
-        params: impl Params,
-        map: impl FnOnce(&Row) -> Result<T>,
-    ) -> Result<T> {
-        let rows = self.rows(sql, params)?;
+    pub fn prepare<'a>(&'a self, sql: &str) -> Result<Statement<'a, 'db>> {
+        self.ensure_healthy()?;
+        let _timing = crate::read_diagnostics::span(crate::read_diagnostics::Phase::Prepare);
+        #[cfg(test)]
+        let cache = self.cache()?;
+        #[cfg(test)]
+        let before = cache.size();
+        let handle = match &*self.driver.borrow() {
+            Driver::Client(client) => wait(client.prepare_cached(sql))?,
+            Driver::Transaction(tx) => wait(tx.prepare_cached(sql))?,
+            Driver::Closed => return Err(Error::Closed),
+        };
+        #[cfg(test)]
+        if cache.size() > before { self.statement_counts.1.fetch_add(1, Ordering::Relaxed); }
+        Ok(Statement { connection: self, handle,
+            standalone_write: matches!(sql.split_whitespace().next(), Some("INSERT" | "UPDATE" | "DELETE")) })
+    }
+    fn ensure_healthy(&self) -> Result<()> {
+        if self.broken.load(Ordering::Acquire) { Err(Error::Closed) } else { Ok(()) }
+    }
+}
+impl Drop for Connection<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            // Share the fence with the owner even when this is a transaction
+            // view and its caller catches the panic before dropping the lease.
+            self.broken.store(true, Ordering::Release);
+        }
+        if self.broken.load(Ordering::Acquire) || std::thread::panicking() {
+            // Taking an object prevents recycling. ClientWrapper aborts the
+            // native connection task, releasing server locks/transactions.
+            if matches!(self.driver.get_mut(), Driver::Client(_)) {
+                if let Driver::Client(client) = std::mem::replace(self.driver.get_mut(), Driver::Closed) {
+                    drop(deadpool_postgres::Object::take(client));
+                }
+            }
+        }
+    }
+}
+pub struct Statement<'a, 'db> {
+    connection: &'a Connection<'db>,
+    handle: tokio_postgres::Statement,
+    standalone_write: bool,
+}
+impl Statement<'_, '_> {
+    fn rows(&self, params: impl Params) -> Result<Vec<Row>> {
+        let _timing = crate::read_diagnostics::span(crate::read_diagnostics::Phase::Sql);
+        #[cfg(test)]
+        self.connection.statement_counts.0.fetch_add(1, Ordering::Relaxed);
+        let values = params.values();
+        let refs: Vec<&(dyn ToSql + Sync)> = values.iter().map(|value| value as _).collect();
+        let query = |client: &tokio_postgres::Client| {
+            Ok(wait(client.query(&self.handle, &refs))?.into_iter().map(Row).collect())
+        };
+        if self.standalone_write { self.connection.write(query) }
+        else { self.connection.with_client(query) }
+    }
+    pub fn query_row<T>(&mut self, params: impl Params, map: impl FnOnce(&Row) -> Result<T>) -> Result<T> {
+        let rows = self.rows(params)?;
         map(rows.first().ok_or(Error::MissingRow)?)
     }
-    pub fn prepare<'a>(&'a self, sql: &str) -> Result<Statement<'a>> {
-        let cached = self.statements.borrow_mut().get(sql);
-        let handle = match cached {
-            Some(handle) => handle,
-            None => {
-                let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Prepare);
-                #[cfg(test)]
-                self.statement_counts.set((self.statement_counts.get().0,self.statement_counts.get().1+1));
-                let query = sql.to_owned();
-                let handle = self.call(move |client| Ok(client.prepare(&query)?))?;
-                self.statements.borrow_mut().insert(sql, handle.clone());
-                handle
-            }
-        };
-        Ok(Statement {
-            connection: self,
-            handle,
-            standalone_write: matches!(sql.split_whitespace().next(), Some("INSERT" | "UPDATE" | "DELETE")),
-        })
+    pub fn query_map<T>(&mut self, params: impl Params, mut map: impl FnMut(&Row) -> Result<T>)
+        -> Result<std::vec::IntoIter<Result<T>>> {
+        let mut rows = self.query_stream(params)?;
+        let mut mapped = Vec::new();
+        while let Some(row) = rows.next()? { mapped.push(map(&row)); }
+        Ok(mapped.into_iter())
     }
-    
-    pub fn transaction(&mut self) -> Result<Transaction<'_>> {
-        // The previous Store serialized all access. Retain that invariant across
-        // processes too, including event cursor commit order, during this port.
-        self.execute_batch(
-            "BEGIN ISOLATION LEVEL READ COMMITTED; SELECT pg_advisory_xact_lock(hashtextextended((current_schemas(false))[array_length(current_schemas(false),1)],74320001));",
-        )?;
-        self.in_transaction.set(true);
-        Ok(Transaction {
-            connection: self,
-            finished: false,
-            wake_runners: Default::default(),
-            wake_all: Default::default(),
-            wake_events: Default::default(),
-            wake_sync: Default::default(),
-            created_work: Default::default(),
-        })
-    }
-    /// MVCC snapshot: no writer advisory lock, including while a writer commits.
-    pub fn read_transaction(&mut self) -> Result<Transaction<'_>> {
-        // A read-pool lease already owns its snapshot; direct connections start
-        // one here. The guard adopts it and ends it on commit/drop.
-        if !self.in_transaction.get() {
-            self.execute_batch("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")?;
-            self.in_transaction.set(true);
+    pub fn query_stream(&mut self, params: impl Params) -> Result<RowStream<'_>> {
+        use futures_util::TryStreamExt;
+        if self.standalone_write {
+            return Ok(RowStream { rows: Box::pin(futures_util::stream::iter(
+                self.rows(params)?.into_iter().map(Ok))), finished: false });
         }
-        Ok(Transaction {
-            connection: self,
-            finished: false,
-            wake_runners: Default::default(),
-            wake_all: Default::default(),
-            wake_events: Default::default(),
-            wake_sync: Default::default(),
-            created_work: Default::default(),
-        })
+        #[cfg(test)]
+        self.connection.statement_counts.0.fetch_add(1, Ordering::Relaxed);
+        let values = params.values();
+        let refs: Vec<&(dyn ToSql + Sync)> = values.iter().map(|value| value as _).collect();
+        let stream = self.connection.with_client(|client|
+            Ok(wait(client.query_raw(&self.handle, refs))?))?;
+        Ok(RowStream { rows: Box::pin(stream.map_ok(Row).map_err(Error::from)), finished: false })
     }
-    pub fn transaction_with_behavior(&mut self, _: TransactionBehavior) -> Result<Transaction<'_>> {
-        self.transaction()
-    }
-    pub(crate) fn projection_transaction(&mut self)->Result<Transaction<'_>> {
-        self.execute_batch("BEGIN ISOLATION LEVEL REPEATABLE READ")?;
-        self.projection_guard()
-    }
-    pub(crate) fn projection_ack_transaction(&mut self)->Result<Transaction<'_>> {
-        self.execute_batch("BEGIN ISOLATION LEVEL READ COMMITTED")?;
-        self.projection_guard()
-    }
-    /// Only row-scoped presence/lease metadata; never workflow transitions or
-    /// event insertion, whose commit ordering still uses the workflow writer.
-    pub(crate) fn observation_transaction(&mut self)->Result<Transaction<'_>> {
-        self.execute_batch("BEGIN ISOLATION LEVEL READ COMMITTED")?;
-        self.projection_guard()
-    }
-    fn projection_guard(&mut self)->Result<Transaction<'_>> {
-        self.in_transaction.set(true);
-        Ok(Transaction {
-            connection:self,finished:false,wake_runners:Default::default(),wake_all:Default::default(),
-            wake_events:Default::default(),wake_sync:Default::default(),created_work:Default::default(),
-        })
-    }
+    pub fn query(&mut self, params: impl Params) -> Result<Rows> { Ok(Rows::new(self.rows(params)?)) }
 }
 
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/database/support/impl_Connection.rs"));
 static NEXT_TEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-fn serialized<T>(
-    client: &mut Client,
-    standalone: bool,
-    action: impl FnOnce(&mut Client) -> Result<T>,
-) -> Result<T> {
-    if !standalone {
-        return action(client);
-    }
-    client.batch_execute(
-        "BEGIN ISOLATION LEVEL READ COMMITTED; SELECT pg_advisory_xact_lock(hashtextextended((current_schemas(false))[array_length(current_schemas(false),1)],74320001))",
-    )?;
-    match action(client) {
-        Ok(value) => {
-            if let Err(error) = client.batch_execute("COMMIT") {
-                let _ = client.batch_execute("ROLLBACK");
-                return Err(error.into());
-            }
-            Ok(value)
-        }
-        Err(error) => {
-            let _ = client.batch_execute("ROLLBACK");
-            Err(error)
-        }
-    }
-}
-pub enum TransactionBehavior {
-    Immediate,
-}
-pub struct Transaction<'a> {
-    connection: &'a Connection,
-    finished: bool,
-    wake_runners: std::cell::RefCell<std::collections::BTreeSet<factory_core::RunnerId>>,
-    wake_all: std::cell::Cell<bool>,
-    wake_events: std::cell::Cell<bool>,
-    wake_sync: std::cell::Cell<bool>,
-    created_work: std::cell::RefCell<Vec<(factory_core::CommandId, factory_core::CommandKind, factory_core::StreamId)>>,
-}
-impl std::ops::Deref for Transaction<'_> {
-    type Target = Connection;
-    fn deref(&self) -> &Connection {
-        self.connection
-    }
-}
-impl Transaction<'_> {
-    pub(crate) fn wake_sync_on_commit(&self) { self.wake_sync.set(true); }
-
-    pub(crate) fn wake_runner_on_commit(&self, runner: factory_core::RunnerId) {
-        self.wake_runners.borrow_mut().insert(runner);
-    }
-
-    pub(crate) fn wake_all_on_commit(&self) {
-        self.wake_all.set(true);
-    }
-
-    pub(crate) fn wake_events_on_commit(&self) {
-        self.wake_events.set(true);
-    }
-
-    pub(crate) fn log_work_on_commit(&self, command: &factory_core::RunnerCommand) {
-        self.created_work.borrow_mut().push((command.id, command.kind, command.stream_id));
-    }
-
-    pub fn commit(mut self) -> Result<()> {
-        self.connection.execute_batch("COMMIT")?;
-        self.connection.in_transaction.set(false);
-        self.finished = true;
-        self.connection.publish_sync_work();
-        let committed_ms = (!self.created_work.get_mut().is_empty()).then(crate::unix_ms);
-        if let Some(wakeups) = &self.connection.work_wakeups {
-            if self.wake_all.get() {
-                wakeups.wake_all();
-            } else {
-                for runner in self.wake_runners.get_mut().iter() {
-                    wakeups.wake(*runner);
-                }
-            }
-            if self.wake_events.get() { wakeups.events.notify_waiters(); }
-            if self.wake_sync.get() { wakeups.sync.signal(); }
-        }
-        if let Some(at_ms) = committed_ms {
-            for (id, kind, stream) in self.created_work.get_mut().iter() {
-                eprintln!("direct_start event=committed stream={stream} command={id} kind={kind:?} at_ms={at_ms}");
-            }
-        }
-        Ok(())
-    }
-}
-impl Drop for Transaction<'_> {
-    fn drop(&mut self) {
-        if !self.finished {
-            let _ = self.connection.execute_batch("ROLLBACK");
-            self.connection.in_transaction.set(false);
-            self.connection.sync_projects.borrow_mut().clear();
-        }
-    }
-}
-pub struct Statement<'a> {
-    connection: &'a Connection,
-    // This handle can only be executed through the connection that prepared it.
-    // Statement's borrow prevents returning the pool lease before its last use.
-    handle: postgres::Statement,
-    standalone_write: bool,
-}
-impl Statement<'_> {
-    /// Decode-only mapping callbacks can consume a bounded row stream. The
-    /// database worker never accumulates a complete second copy of the result.
-    fn stream(&self, params: impl Params) -> Result<RowStream> {
-        #[cfg(test)]
-        self.connection.statement_counts.set((self.connection.statement_counts.get().0+1,
-            self.connection.statement_counts.get().1));
-        let handle = self.handle.clone();
-        let values = params.values();
-        let standalone_write = self.standalone_write && !self.connection.in_transaction.get();
-        let (send, stream) = row_channel();
-        self.connection.sender.send(Box::new(move |client| {
-            use postgres::fallible_iterator::FallibleIterator;
-            let result = serialized(client, standalone_write, |client| {
-                let refs: Vec<&(dyn postgres::types::ToSql + Sync)> =
-                    values.iter().map(|value| value as _).collect();
-                let mut rows = client.query_raw(&handle, refs)?;
-                while let Some(row) = rows.next()? {
-                    if send.send(Ok(Some(Row(row)))).is_err() { break; }
-                }
-                Ok(())
-            });
-            let _ = send.send(result.map(|()| None));
-        })).map_err(|_| Error::Closed)?;
-        Ok(stream)
-    }
-
-    fn rows(&self, params: impl Params) -> Result<Vec<Row>> {
-        let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Sql);
-        #[cfg(test)]
-        self.connection.statement_counts.set((self.connection.statement_counts.get().0+1,
-            self.connection.statement_counts.get().1));
-        let handle = self.handle.clone();
-        let values = params.values();
-        let standalone_write = self.standalone_write && !self.connection.in_transaction.get();
-        self.connection.call(move |client| {
-            let refs: Vec<&(dyn postgres::types::ToSql + Sync)> =
-                values.iter().map(|value| value as _).collect();
-            serialized(client, standalone_write, |client|
-                Ok(client.query(&handle, &refs)?.into_iter().map(Row).collect()))
-        })
-    }
-    pub fn query_row<T>(
-        &mut self,
-        params: impl Params,
-        map: impl FnOnce(&Row) -> Result<T>,
-    ) -> Result<T> {
-        let rows = self.rows(params)?;
-        map(rows.first().ok_or(Error::MissingRow)?)
-    }
-    pub fn query_map<T>(
-        &mut self,
-        params: impl Params,
-        mut map: impl FnMut(&Row) -> Result<T>,
-    ) -> Result<std::vec::IntoIter<Result<T>>> {
-        let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Sql);
-        let mut rows = self.stream(params)?;
-        let mut mapped = Vec::new();
-        while let Some(row) = rows.next()? {
-            mapped.push(map(&row));
-        }
-        Ok(mapped.into_iter())
-    }
-    /// For aggregation-only readers. Do not execute another statement on this
-    /// connection until the stream is exhausted or dropped. `query` deliberately
-    /// remains materialized for read/modify/write loops using the same lease.
-    pub fn query_stream(&mut self, params: impl Params) -> Result<RowStream> {
-        self.stream(params)
-    }
-    pub fn query(&mut self, params: impl Params) -> Result<Rows> {
-        Ok(Rows {
-            rows: self.rows(params)?.into_iter(),
-            current: None,
-        })
-    }
-}
-pub struct RowStream<T=Row> {
-    receive: mpsc::Receiver<Result<Option<T>>>,
-    finished: bool,
-}
-fn row_channel<T>() -> (mpsc::SyncSender<Result<Option<T>>>, RowStream<T>) {
-    let (send, receive)=mpsc::sync_channel(8);
-    (send,RowStream {receive,finished:false})
-}
-impl<T> RowStream<T> {
-    pub fn next(&mut self) -> Result<Option<T>> {
-        if self.finished { return Ok(None); }
-        match self.receive.recv().map_err(|_| Error::Closed)? {
-            Ok(Some(row)) => Ok(Some(row)),
-            result => {
-                self.finished = true;
-                result
-            }
-        }
-    }
-}
-#[cfg(test)]
-#[path = "../tests/unit/database/row_stream_tests.rs"]
-mod row_stream_tests;
-pub struct Rows {
-    rows: std::vec::IntoIter<Row>,
-    current: Option<Row>,
-}
-impl Rows {
-    pub fn next(&mut self) -> Result<Option<&Row>> {
-        self.current = self.rows.next();
-        Ok(self.current.as_ref())
-    }
-}
-pub struct Row(postgres::Row);
-pub trait ColumnIndex:
-    postgres::row::RowIndex + std::fmt::Debug + std::fmt::Display + Copy
-{
-}
-impl<T: postgres::row::RowIndex + std::fmt::Debug + std::fmt::Display + Copy> ColumnIndex for T {}
-impl Row {
-    pub fn get<I: ColumnIndex, T: FromColumn>(&self, index: I) -> Result<T> {
-        T::read(&self.0, index)
-    }
-}
-pub trait FromColumn: Sized {
-    fn read<I: ColumnIndex>(row: &postgres::Row, index: I) -> Result<Self>;
-}
-impl<T: FromColumn> FromColumn for Option<T> {
-    fn read<I: ColumnIndex>(row: &postgres::Row, index: I) -> Result<Self> {
-        if row.try_get::<_, Option<NullProbe>>(index)?.is_none() {
-            Ok(None)
-        } else {
-            T::read(row, index).map(Some)
-        }
-    }
-}
-struct NullProbe;
-impl<'a> postgres::types::FromSql<'a> for NullProbe {
-    fn from_sql(
-        _: &postgres::types::Type,
-        _: &'a [u8],
-    ) -> std::result::Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        Ok(Self)
-    }
-    fn accepts(_: &postgres::types::Type) -> bool {
-        true
-    }
-}
-impl FromColumn for String {
-    fn read<I: ColumnIndex>(row: &postgres::Row, index: I) -> Result<Self> {
-        Ok(row.try_get(index)?)
-    }
-}
-impl FromColumn for Vec<u8> {
-    fn read<I: ColumnIndex>(row: &postgres::Row, index: I) -> Result<Self> {
-        Ok(row.try_get(index)?)
-    }
-}
-impl FromColumn for i64 {
-    fn read<I: ColumnIndex>(row: &postgres::Row, index: I) -> Result<Self> {
-        row.try_get::<_, integer::Integer>(index)?.0.try_into().map_err(|_| Error::Conversion)
-    }
-}
-macro_rules! column_integers {
-    ($($t:ty),*) => { $(impl FromColumn for $t {
-        fn read<I: ColumnIndex>(row: &postgres::Row, index: I) -> Result<Self> {
-            row.try_get::<_, integer::Integer>(index)?.0.try_into().map_err(|_| Error::Conversion)
-        }
-    })* };
-}
-column_integers!(i32, u8, u16, u32, u64, usize);
-impl FromColumn for bool {
-    fn read<I: ColumnIndex>(row: &postgres::Row, index: I) -> Result<Self> {
-        if let Ok(value) = row.try_get::<_, bool>(index) {
-            return Ok(value);
-        }
-        Ok(i64::read(row, index)? != 0)
-    }
-}
-impl FromColumn for f64 {
-    fn read<I: ColumnIndex>(row: &postgres::Row, index: I) -> Result<Self> {
-        if let Ok(value) = row.try_get::<_, f64>(index) {
-            return Ok(value);
-        }
-        Ok(i64::read(row, index)? as f64)
-    }
-}
-pub trait OptionalExtension<T> {
-    fn optional(self) -> Result<Option<T>>;
-}
-impl<T> OptionalExtension<T> for Result<T> {
-    fn optional(self) -> Result<Option<T>> {
-        match self {
-            Ok(v) => Ok(Some(v)),
-            Err(Error::MissingRow) => Ok(None),
-            Err(e) => Err(e),
-        }
-    }
-}

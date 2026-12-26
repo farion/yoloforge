@@ -16,7 +16,8 @@ fn clean(value: &str, max: usize) -> bool {
 
 impl Store {
     pub fn local_mcp_catalog(&self) -> Result<LocalMcpCatalog> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         catalog(&db)
     }
 
@@ -70,7 +71,8 @@ impl Store {
     }
 
     pub fn project_local_mcps(&self, id: ProjectId) -> Result<ProjectLocalMcps> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         super::skills::check_project(&db, id)?;
         project(&db, id)
     }

@@ -21,6 +21,6 @@ fn stateless_only_new_credential_cleanup_rows_notify_on_the_existing_commit_tran
     assert!(source.contains("ON CONFLICT DO NOTHING\", [&old])?>0 {notify_credential_cleanup(&tx)?;}"));
     assert!(source.contains("ON CONFLICT DO NOTHING\", [id])?>0 {\n                    notify_credential_cleanup(&tx)?;"));
     let listener=include_str!("../../../src/database/background_notifications.rs");
-    assert!(listener.contains("kind==\"model-credential-cleanup\""));
+    assert!(listener.contains("kind == \"model-credential-cleanup\""));
     assert!(listener.contains("wakeups.background_all()"),"DB reconnect recovers missed cleanup notifications");
 }

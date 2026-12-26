@@ -141,7 +141,8 @@ impl Store {
     }
 
     pub fn archive_blobs(&self, id: CommandId, through: Option<u64>) -> Result<ArchiveBlobIndex> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         Ok(ArchiveBlobIndex { files: super::archive_state_storage::completed_blobs(&db, id, through)? })
     }
     pub fn archive_blob_chunk(
@@ -154,7 +155,8 @@ impl Store {
         if offset > ARCHIVE_BLOB_LIMIT || !offset.is_multiple_of(ARCHIVE_CHUNK_LIMIT as u64) {
             return Err(StoreError::Invalid("Invalid chunk offset"));
         }
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let (file, bytes) = super::archive_state_storage::completed_chunk(&db, id, sha256, offset)?
             .ok_or(StoreError::NotFound)?;
         Ok(ArchiveBlobChunk::new(file, offset, &bytes))

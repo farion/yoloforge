@@ -229,7 +229,8 @@ impl Store {
         let mut shared_unchanged=false;
         {
             let _phase=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Shared);
-            let db = self.0.read().map_err(|_| StoreError::Internal)?;
+            let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+            let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
             timing.acquired();
             snapshot.cursor = db.query_row("SELECT COALESCE(MAX(sequence),0) FROM events",[],|row| row.get(0))?;
             if let Some(after)=query.shared_since.filter(|after|*after<=snapshot.cursor
@@ -277,7 +278,8 @@ impl Store {
         if query.view == "overview" {
             if let Some(project) = project {
                 let head: Option<String> = {
-                    let db = self.0.read().map_err(|_| StoreError::Internal)?;
+                    let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+                    let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
                     db.query_row("SELECT head FROM project_sync WHERE project_id=$1",
                         [project.to_string()], |row| row.get::<_,Option<String>>(0)).optional()?.flatten()
                 };
@@ -292,7 +294,8 @@ impl Store {
         }
         if query.view=="intent" {
             if let Some(id)=query.intent {
-                let db=self.0.read().map_err(|_|StoreError::Internal)?;
+                let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+                let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
                 let row=intent_rows(&db,"SELECT t.id FROM tickets t
                     JOIN active_projects p ON p.id=t.project_id WHERE t.id=$1
                     AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
@@ -547,7 +550,8 @@ impl Store {
     }
 
     pub fn desktop_project_detail(&self,id: ProjectId) -> Result<Project> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         super::relational::load_project(&db,id)
     }
 }

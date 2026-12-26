@@ -339,7 +339,8 @@ impl Store {
         self.set_project_mirror_inner(id, body, Some(base))
     }
     pub(crate) fn mirror_checkout_base(&self, id: ProjectId) -> Result<String> {
-        project_sync::confirmed_checkout_base(&*self.0.read().map_err(|_| StoreError::Internal)?, id)
+        project_sync::confirmed_checkout_base(&*self.0.read().map_err(|_| StoreError::Internal)?
+            .read_transaction().map_err(|_| StoreError::Internal)?, id)
     }
     fn set_project_mirror_inner(&self, id: ProjectId, body: SetProjectMirror, verified_base: Option<&str>) -> Result<Project> {
         self.mutate(body.request_id, &format!("project.mirror/{id}"), &body, |tx| {
@@ -507,7 +508,8 @@ impl Store {
 
     pub(crate) fn health_probe(&self) -> Result<()> {
         let mut timing = DbTiming::new("health");
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         timing.acquired();
         let _: u32 = db.query_row("SELECT version FROM factory_schema", [], |row| row.get(0))?;
         Ok(())
@@ -518,7 +520,8 @@ impl Store {
             return Err(StoreError::Invalid("Invalid event cursor or limit"));
         }
         let mut timing = health.then(|| DbTiming::new("health"));
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         if let Some(timing) = &mut timing {
             timing.acquired();
         }

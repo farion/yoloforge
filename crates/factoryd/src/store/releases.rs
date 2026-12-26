@@ -124,7 +124,8 @@ impl Store {
     }
 
     pub(crate) fn release_checkouts(&self, _runner: RunnerId) -> Result<Vec<Checkout>> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let projects=super::relational::query_projects(&db,"WHERE NOT p.deleted ORDER BY p.rowid",[])?;
         Ok(projects.iter().map(release_checkout).collect())
     }
@@ -132,7 +133,8 @@ impl Store {
     
 
     pub(crate) fn release_overview_page(&self,id:ProjectId,runners:Vec<AvailableRunner>,before:Option<RequestId>) -> Result<Overview> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let p = project(&db, id)?;
         let mut rows = super::catalog_storage::release_metadata(
             &db,
@@ -156,7 +158,8 @@ impl Store {
     }
 
     pub(crate) fn release_detail(&self, project_id: ProjectId, id: RequestId) -> Result<Detail> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         project(&db, project_id)?;
         detail(&db, project_id, id)
     }

@@ -318,7 +318,8 @@ impl Store {
         if after > i64::MAX as u64 || !(1..=500).contains(&limit) {
             return Err(StoreError::Invalid("Invalid event cursor or limit"));
         }
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let mut stmt = db.prepare("SELECT e.sequence,e.kind,e.aggregate_id,e.created_unix_ms,
             COALESCE(e.project_id,t.project_id,s.project_id,qs.project_id,p.id,d.project_id),
             COALESCE(ca.continuation_root,c.id,qa.continuation_root,qc.id),
@@ -360,7 +361,8 @@ impl Store {
         if after > i64::MAX as u64 {
             return Err(StoreError::Invalid("Invalid event cursor"));
         }
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let mut events = super::structured_storage::query_events(
             &db,
             "SELECT sequence,kind,aggregate_id,created_unix_ms FROM events WHERE sequence>$1 ORDER BY sequence NULLS FIRST LIMIT 100",
@@ -376,7 +378,8 @@ impl Store {
         })
     }
     pub fn task_payload(&self, id: TicketId) -> Result<Ticket> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let mut ticket = super::relational::load_visible_ticket(&db,id)?;
         if super::routing::visible_note(&ticket.routing_note).is_none() {
             ticket.routing_note.clear();
@@ -384,11 +387,13 @@ impl Store {
         Ok(ticket)
     }
     pub fn command_payload(&self, id: CommandId) -> Result<RunnerCommand> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         super::command_storage::load(&db,id)
     }
     pub fn question_payload(&self, id: QuestionId) -> Result<Question> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         super::structured_storage::load_question(&db, id)
     }
     pub fn question_payloads(&self, ids: &[QuestionId]) -> Result<Vec<Question>> {
@@ -447,7 +452,8 @@ impl Store {
         })
     }
     pub fn hosting_candidates(&self, project: ProjectId, runner: RunnerId) -> Result<Vec<CommandId>> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let mut stmt = db.prepare(
             "SELECT c.id FROM commands c
              JOIN streams s ON s.id=c.stream_id
@@ -488,7 +494,8 @@ impl Store {
                 "tickets", "($1::text IS NULL OR project_id=$1) AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=tickets.id)"),
             _ => return Err(StoreError::Invalid("Invalid list resource")),
         };
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let sql=format!("SELECT {columns} FROM {table} WHERE {filter}
             AND ($2::text IS NULL OR id<$2)
             ORDER BY id DESC LIMIT {}", PAGE_SIZE+1);
@@ -595,13 +602,15 @@ impl Store {
     }
     pub fn validate_instance_commands(&self, runner: RunnerId, ids: &[CommandId]) -> Result<()> {
         validate_instance_command_owners(runner,ids,|runner,ids| {
-            let db=self.0.read().map_err(|_|StoreError::Internal)?;
+            let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+            let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
             Ok(db.query_row(INSTANCE_COMMAND_OWNERS,params![runner.to_string(),ids],|r|r.get(0))?)
         })
     }
     pub fn event_history(&self, before: Option<u64>) -> Result<EventHistoryPage> {
         let mut timing = DbTiming::new("event_history");
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         timing.acquired();
         // The global log renders these scalar fields only. Do not fetch prompts,
         // results or event_nodes and then discard them after deserialization.
@@ -619,7 +628,8 @@ impl Store {
         self.notifications_filtered(owner, before, false)
     }
     pub fn notifications_filtered(&self, owner: &str, before: Option<u64>, unread_only: bool) -> Result<NotificationPage> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let ceiling = before.unwrap_or(i64::MAX as u64).min(i64::MAX as u64);
         let mut entries = super::catalog_storage::notifications_filtered(&db, owner, ceiling, unread_only)?;
         let more = entries.len() > 100;
@@ -658,7 +668,8 @@ impl Store {
         })?;
         // The durable receipt is Unit (an existing typed relational receipt),
         // so replay cannot mark notifications created after the original click.
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         let unread=db.query_row("SELECT count(*) FROM notifications n WHERE NOT EXISTS(
             SELECT 1 FROM notification_reads r WHERE r.owner=$1 AND r.notification_id=n.id)",
             [owner],|r|r.get(0))?;

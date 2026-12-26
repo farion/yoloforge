@@ -138,7 +138,8 @@ impl Store {
     pub fn subagent_asset_chunk(&self, root: CommandId, sha: &str, offset: u64) -> Result<ArchiveBlobChunk> {
         if sha.len()!=64 || !sha.bytes().all(|b|b.is_ascii_hexdigit()) || offset>=ARCHIVE_BLOB_LIMIT
             || !offset.is_multiple_of(ARCHIVE_CHUNK_LIMIT as u64) { return Err(StoreError::Invalid("Invalid child asset cursor")); }
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         let (total,bytes):(u64,Vec<u8>)=db.query_row("SELECT a.bytes,c.content FROM archive_subagent_assets a
             JOIN archive_subagent_asset_chunks c USING(root_command_id,sha256) WHERE a.root_command_id=$1 AND a.sha256=$2 AND c.chunk_offset=$3
             AND a.received=a.bytes",params![root.to_string(),sha,offset],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or(StoreError::NotFound)?;

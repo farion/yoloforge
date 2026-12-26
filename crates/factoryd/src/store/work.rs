@@ -214,7 +214,8 @@ impl Store {
     /// Historical archive reads follow the immutable execution assignment, not
     /// a stream's later scheduling owner. The purge fence remains authoritative.
     pub(crate) fn require_archive_access(&self, runner: RunnerId, id: CommandId, epoch: u64) -> Result<()> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         command_access(&db,id,runner,epoch,false)?;
         Ok(())
     }
@@ -354,7 +355,8 @@ impl Store {
     }
 
     pub(crate) fn pending_with_direct_support(&self, runner: RunnerId, directs: bool) -> Result<Vec<RunnerCommand>> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         // Reconcile the entire admitted working set. Only new admissions are
         // paged: accepted commands must never fill a global page forever and
         // make later reviews or Implementers invisible to the Runner.

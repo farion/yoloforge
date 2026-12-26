@@ -236,7 +236,8 @@ pub(super) fn retire_untriggered(tx: &Transaction<'_>,project:Option<ProjectId>)
 
 impl Store {
     pub fn factory_agent_policy_stop(&self, id: CommandId) -> Result<Option<String>> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         Ok(db.query_row("SELECT reason FROM agent_policy_stops WHERE command_id=$1",
             [id.to_string()],|r|r.get(0)).optional()?)
     }

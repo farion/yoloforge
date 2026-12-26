@@ -289,7 +289,8 @@ impl Store {
     pub(crate) fn project_check_queue(&self,runner:RunnerId,registration:RegistrationId)
         ->Result<(Option<wire::Job>,Option<u64>)> {
         let (ready,deadline)={
-            let db=self.0.read().map_err(|_|StoreError::Internal)?;
+            let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+            let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
             if !super::runner_identities::accepts_intents(&db,runner)? {return Ok((None,None));}
             db.query_row(&check_readiness_sql(),[crate::unix_ms()],|r|Ok((r.get(0)?,r.get(1)?)))?
         };
@@ -300,7 +301,8 @@ impl Store {
 
     #[doc(hidden)]
     pub fn engineer_repair_commits(&self,project:ProjectId,integration:u64) -> Result<Vec<String>> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         Ok(db.prepare("SELECT DISTINCT p.commit_oid FROM project_validation_runs v
             JOIN project_integrations i ON i.sequence=v.integration
             JOIN project_engineer_publications p ON p.command_id=v.engineer_command
@@ -309,13 +311,15 @@ impl Store {
     }
 
     pub(crate) fn project_check_runs(&self, project: ProjectId, run: Option<RequestId>, before:Option<RequestId>) -> Result<Vec<wire::Run>> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         super::relational::load_project(&db,project)?;
         runs_matching(&db,project,run,run.is_some(),None,before,None)
     }
 
     pub(crate) fn runner_project_check_runs(&self, runner: RunnerId, id: CommandId) -> Result<Vec<wire::Run>> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         let command=super::command_storage::load(&db,id)?;
         let owner=super::relational::load_stream(&db,command.stream_id)?;
         if !chat_validation_reader(runner,&command,&owner) { return Err(StoreError::WorkConflict); }

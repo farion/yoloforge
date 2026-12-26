@@ -36,12 +36,14 @@ fn page(mut rows: Vec<(u64,Value)>, size: usize, key: &str)->Value {
 
 impl Store {
     pub(crate) fn chat_tool_project(&self, runner: RunnerId, registration: RegistrationId, command: CommandId, token: &str)->Result<ProjectId> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         chat_context(&db,runner,registration,command,token).map(|(project,_)|project)
     }
 
     fn chat_command_scope(&self, project: ProjectId, command: CommandId)->Result<RunnerCommand> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         let command=command_storage::load(&db,command)?;
         let owner:String=db.query_row("SELECT project_id FROM streams WHERE id=$1",
             [command.stream_id.to_string()],|r|r.get(0))?;
@@ -62,7 +64,8 @@ impl Store {
             },
             Tool::ListIntents {query}=>output(self.intent_list(project,query)?),
             Tool::ListSessions {before}=> {
-                let db=self.0.read().map_err(|_|StoreError::Internal)?;
+                let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+                let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
                 let rows=db.prepare(SESSION_LIST_SQL)?
                     .query_map(params![project.to_string(),before.unwrap_or(i64::MAX as u64).min(i64::MAX as u64)],|r|
                         Ok((r.get::<_,u64>(0)?,json!({"root":r.get::<_,String>(1)?,
@@ -88,7 +91,8 @@ impl Store {
                 output(self.conversation_window(command,after,before)?)
             },
             Tool::ProjectLog {before}=>{
-                let db=self.0.read().map_err(|_|StoreError::Internal)?;
+                let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+                let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
                 let rows=db.prepare("SELECT e.sequence,e.kind,e.aggregate_id,e.created_unix_ms,
                         e.entity_state,e.command_kind,e.agent_phase,e.runner_id
                     FROM events e WHERE e.sequence<$2 AND (

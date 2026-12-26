@@ -123,7 +123,10 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn('"desktop.aggregates"', publication)
         self.assertIn("background_write()", publication)
         pool = source("crates/factoryd/src/database/pool.rs")
-        self.assertIn("desktop_observations.try_get()", pool)
+        observation = function("crates/factoryd/src/database/pool.rs", "try_desktop_observation")
+        self.assertIn("desktop_observations.timeout_get(", observation)
+        self.assertIn("wait: Some(Duration::ZERO)", observation)
+        self.assertNotIn(".general", observation)
 
     def test_scheduler_uses_live_candidates_and_releases_writer_between_projects(self):
         path = "crates/factoryd/src/store/scheduler.rs"
@@ -387,9 +390,12 @@ class ReadBoundaries(unittest.TestCase):
         self.assertNotIn("PollWatcher", watcher)
 
     def test_client_sync_events_are_commit_scoped_not_checkout_receipt_feedback(self):
-        text = source("crates/factoryd/src/database.rs")
-        commit = text.split("pub fn commit(mut self)", 1)[1].split("impl Drop", 1)[0]
-        self.assertLess(commit.index('execute_batch("COMMIT")'), commit.index("wakeups.sync.signal()"))
+        path = "crates/factoryd/src/database/transaction.rs"
+        commit = function(path, "commit_inner")
+        self.assertIn("after_commit(tx.commit(),", commit)
+        boundary = function(path, "after_commit")
+        self.assertLess(boundary.index("commit.await?"), boundary.index("publish()"))
+        self.assertIn("wakeups.sync.signal()", function(path, "publish"))
         self.assertNotIn("wake_sync_on_commit",function("crates/factoryd/src/store/sync_targets.rs", "report_local_target"))
         self.assertIn("cursor != after",function("crates/factory-protocol/src/client.rs", "changed_sync_cursor"))
         self.assertIn("invalidate_runner_sync",function("crates/factoryd/src/lib.rs", "register"))
@@ -422,14 +428,20 @@ class ReadBoundaries(unittest.TestCase):
         self.assertNotIn("5_000", evaluate)
 
     def test_sync_events_publish_after_commit_not_after_rollback(self):
-        text = source("crates/factoryd/src/database.rs")
-        commit = text.split("pub fn commit(mut self)", 1)[1].split("impl Drop", 1)[0]
-        self.assertLess(commit.index('execute_batch("COMMIT")'), commit.index("publish_sync_work()"))
-        rollback = text.split("impl Drop for Transaction", 1)[1].split("pub struct Statement", 1)[0]
-        self.assertIn("sync_projects.borrow_mut().clear()", rollback)
-        atomic = function("crates/factoryd/src/database.rs", "atomic_journal_write")
-        self.assertIn("sync_before", atomic)
-        self.assertIn("if !nested { self.publish_sync_work(); }", atomic)
+        path = "crates/factoryd/src/database/transaction.rs"
+        text = source(path)
+        boundary = function(path, "after_commit")
+        self.assertLess(boundary.index("commit.await?"), boundary.index("publish()"))
+        commit = function(path, "commit_inner")
+        self.assertIn("if publish { self.publish(); }", commit)
+        self.assertIn("publish_sync_work()", function(path, "publish"))
+        rollback = text.split("impl Drop for Transaction", 1)[1].split("async fn after_commit", 1)[0]
+        self.assertIn("if !self.finished", rollback)
+        self.assertIn("std::mem::take(&mut self.sync_before)", rollback)
+        self.assertNotIn("publish_sync_work()", rollback)
+        atomic = function(path, "atomic_journal_write")
+        self.assertIn("wait(tx.transaction())", atomic)
+        self.assertIn("tx.commit_inner(!nested)?", atomic)
         event = function("crates/factoryd/src/store/structured_storage.rs", "insert_event_in")
         self.assertLess(event.index("save_event("), event.index("sync_project_on_commit("))
 
@@ -473,7 +485,11 @@ class ReadBoundaries(unittest.TestCase):
             self.assertNotIn(forbidden, idle)
         notifications = source("crates/factoryd/src/database/background_notifications.rs")
         self.assertIn("LISTEN factory_events", notifications)
-        self.assertIn('notification.channel()=="factory_events"', notifications)
+        self.assertIn("connection.poll_message(cx)", notifications)
+        self.assertIn("AsyncMessage::Notification", notifications)
+        self.assertIn('channel == "factory_events"', function(
+            "crates/factoryd/src/database/background_notifications.rs", "dispatch"))
+        self.assertNotIn("timeout_iter(", notifications)
         migration = source("crates/factoryd/postgres/176_event_notifications.sql")
         self.assertIn("AFTER INSERT ON events", migration)
         self.assertIn("pg_notify('factory_events',TG_TABLE_SCHEMA)", migration)
@@ -506,8 +522,9 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("shrink_intent_page(", body)
 
     def test_statement_executes_bound_handle(self):
-        body = source("crates/factoryd/src/database.rs").split("impl Statement<'_>", 1)[1]
-        self.assertIn("client.query(&handle, &refs)", body)
+        body = source("crates/factoryd/src/database.rs").split("impl Statement<'_, '_>", 1)[1]
+        self.assertIn("client.query(&self.handle, &refs)", body)
+        self.assertIn("client.query_raw(&self.handle, refs)", body)
         self.assertNotIn(".rows(&self.sql", body)
         self.assertNotIn("sql: String", body.split("pub struct Rows", 1)[0])
 
@@ -543,14 +560,28 @@ class ReadBoundaries(unittest.TestCase):
 
     def test_warm_statement_handles_are_connection_local_and_queries_use_them(self):
         text = source("crates/factoryd/src/database.rs")
-        self.assertIn("RefCell<statement_cache::StatementCache<postgres::Statement>>", text)
+        self.assertIn("Client(deadpool_postgres::Object)", text)
+        self.assertIn("Transaction(deadpool_postgres::Transaction<'a>)", text)
         prepare = function("crates/factoryd/src/database.rs", "prepare")
-        self.assertLess(prepare.index(".get(sql)"), prepare.index("client.prepare("))
-        self.assertIn(".insert(sql, handle.clone())", prepare)
-        self.assertIn("self.prepare(sql)?.rows(params)",
-                      function("crates/factoryd/src/database.rs", "rows"))
-        self.assertIn("self.statements.borrow_mut().clear()",
-                      function("crates/factoryd/src/database.rs", "execute_batch"))
+        self.assertIn("client.prepare_cached(sql)", prepare)
+        self.assertIn("tx.prepare_cached(sql)", prepare)
+        self.assertNotIn("client.prepare(", prepare)
+        self.assertIn("self.prepare(sql)?.query_row(params, map)",
+                      function("crates/factoryd/src/database.rs", "query_row"))
+        self.assertIn("self.cache()?.clear()",
+                       function("crates/factoryd/src/database.rs", "execute_batch"))
+        self.assertFalse((ROOT / "crates/factoryd/src/database/statement_cache.rs").exists())
+
+    def test_native_database_access_has_no_sql_worker_or_message_channel(self):
+        for path in ["database.rs", "database/driver.rs", "database/rows.rs",
+                     "database/background_notifications.rs", "database/transaction.rs"]:
+            text = source("crates/factoryd/src/" + path)
+            for forbidden in ("mpsc::", "type Job =", "sender.send(", "receive.recv(", "row_channel("):
+                self.assertNotIn(forbidden, text)
+        pool = source("crates/factoryd/src/database/pool.rs")
+        self.assertIn("ROLLBACK; SELECT pg_advisory_unlock_all()", pool)
+        self.assertIn("Object::take(client)", source("crates/factoryd/src/database.rs"))
+        self.assertNotIn("r2d2", pool)
 
     def test_provider_inventory_is_not_in_status_request(self):
         body = function("crates/factoryd/src/model_gateway/usage.rs", "provider_usage")

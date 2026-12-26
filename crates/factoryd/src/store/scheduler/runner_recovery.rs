@@ -31,7 +31,8 @@ impl Store {
 
     pub(crate) fn reconcile_project_runner(&self,project:ProjectId)->Result<()> {
         let runners={
-            let db=self.0.read().map_err(|_|StoreError::Internal)?;
+            let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+            let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
             db.prepare("SELECT r.runner_id,r.server_runner,i.no_intents FROM live_automatic_runners r
                 JOIN runner_identities i ON i.id=r.runner_id
                 WHERE NOT i.removed AND r.seen_ms>=$2 AND (

@@ -147,7 +147,8 @@ pub(super) fn intent_activity(
 
 impl Store {
     pub fn excerpt(&self, id: CommandId) -> Result<Option<SessionExcerpt>> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let exists: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM commands WHERE id=$1)",
             [id.to_string()],

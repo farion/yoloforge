@@ -55,7 +55,8 @@ pub(super) struct Turn {
 
 impl Store {
     pub fn list_directs(&self, project: ProjectId) -> Result<Vec<Direct>> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         list(&db, Some(project))
     }
 
@@ -302,7 +303,8 @@ pub(super) fn conversion_seed(tx: &Transaction<'_>, ticket: TicketId) -> Result<
 
 impl Store {
     pub fn pending_direct_discard(&self, runner: RunnerId) -> Result<Option<DirectWorktreeDiscard>> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         let row: Option<(String,String,String,String,bool)>=db.query_row("SELECT j.request_id,j.direct_id,j.prepare_id,j.last_command_id,j.remove_worktree
             FROM direct_worktree_discards j JOIN directs d ON d.id=j.direct_id
             WHERE j.runner_id=$1 AND NOT j.completed AND d.state='archived' AND j.retry_after_ms<=$2
@@ -317,7 +319,8 @@ impl Store {
     }
 
     pub(crate) fn direct_discard_deadline(&self,runner:RunnerId,after:u64)->Result<Option<u64>> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         Ok(db.query_row("SELECT min(j.retry_after_ms) FROM direct_worktree_discards j JOIN directs d ON d.id=j.direct_id
             WHERE j.runner_id=$1 AND NOT j.completed AND d.state='archived' AND j.retry_after_ms>$2
             AND NOT EXISTS(SELECT 1 FROM commands c WHERE c.stream_id=d.stream_id AND c.state IN ('pending','accepted'))",
@@ -334,7 +337,8 @@ impl Store {
         Ok(true)
     }
     pub fn direct_result_intent(&self, id: CommandId) -> Result<Option<TicketId>> {
-        let db = self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_|StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         let ticket: Option<String> = db.query_row("SELECT r.ticket_id FROM direct_result_intents r JOIN tickets t ON t.id=r.ticket_id
             WHERE r.direct_id=$1 ORDER BY t.created_ms DESC, r.ticket_id DESC LIMIT 1",[id.to_string()], |r|r.get(0)).optional()?;
         ticket.map(|key|key.parse().map_err(|_|StoreError::Internal)).transpose()

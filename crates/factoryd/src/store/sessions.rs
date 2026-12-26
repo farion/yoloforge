@@ -141,7 +141,8 @@ impl Store {
         Ok(closure)
     }
     pub fn session_closure(&self, id: CommandId) -> Result<Option<SessionClosure>> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let root:String=db.query_row("SELECT COALESCE(a.continuation_root,c.id) FROM commands c
             LEFT JOIN command_agents a ON a.command_id=c.id WHERE c.id=$1",[id.to_string()],|row|row.get(0))
             .optional()?.ok_or(StoreError::NotFound)?;

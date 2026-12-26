@@ -1,7 +1,8 @@
 // Integration list projections, in the existing Store module context.
 impl Store {
     pub(crate) fn integrations(&self, project: ProjectId, query: wire::IntegrationQuery) -> Result<wire::IntegrationPage> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let boundary=if query.pending_only {"AND i.status<>'integrated' ORDER BY i.sequence ASC LIMIT 1"}
             else {"ORDER BY i.sequence DESC LIMIT 33"};
         let fields=FIELDS.split(',').map(|field|format!("i.{field}")).collect::<Vec<_>>().join(",");

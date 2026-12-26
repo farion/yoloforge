@@ -116,7 +116,8 @@ impl Store {
     }
 
     pub fn pending_draft_reset(&self, runner: RunnerId) -> Result<Option<DraftReset>> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         Ok(super::workflow_storage::query_draft_resets(
             &db,
             "SELECT d.request_id,d.ticket_id,d.command_id,d.root_id,d.stream_id,

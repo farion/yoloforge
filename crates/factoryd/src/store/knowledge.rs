@@ -63,7 +63,8 @@ fn scope(tx: &Transaction<'_>, project: ProjectId, ticket: Option<TicketId>) -> 
 
 impl Store {
     pub fn knowledge_note(&self, id: KnowledgeId) -> Result<KnowledgeNote> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         super::catalog_storage::load_knowledge(&db, id)?.ok_or(StoreError::NotFound)
     }
     pub fn create_knowledge(&self, body: CreateKnowledge) -> Result<KnowledgeNote> {

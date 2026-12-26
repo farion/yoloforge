@@ -285,7 +285,8 @@ impl Store {
     /// Read only the prepared projection, including during initial backfill.
     pub fn statistics(&self, kind: &str, id: &str) -> Result<Statistics> {
         if !matches!(kind,"intent"|"chat") { return Err(StoreError::Invalid("Invalid statistics scope")); }
-        let db = self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_|StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         let updated = db.query_row("SELECT updated_ms FROM statistics_scopes WHERE kind=$1 AND id=$2",
             params![kind,id], |r|r.get(0)).optional()?;
         let rows = db.prepare("SELECT section,metric,dimension,amount::text FROM statistics_totals

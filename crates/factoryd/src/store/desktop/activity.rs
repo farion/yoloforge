@@ -41,7 +41,8 @@ impl Store {
         if roots.len() > factory_protocol::desktop_reads::PAGE_SIZE {
             return Err(StoreError::Invalid("Too many tab activity roots"));
         }
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let mut statement = db.prepare(&format!("SELECT requested.root, EXISTS (
             SELECT 1 FROM (
                 SELECT c.id FROM commands c WHERE c.id=requested.root
@@ -71,7 +72,8 @@ impl Store {
         let projects = tabs.iter().map(|tab| tab.project.to_string()).collect::<Vec<_>>();
         let roots = tabs.iter().map(|tab| tab.root.to_string()).collect::<Vec<_>>();
         let intents = tabs.iter().map(|tab| tab.intent.map(|id| id.to_string())).collect::<Vec<_>>();
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         // The current turn belongs to the session, not to whichever historical phase is displayed.
         // Resolve the explicit Intent even before a RunAgent command has been assigned to it.
         let mut stmt = db.prepare(&format!("SELECT intent.status,intent.awaiting_title,
@@ -205,7 +207,8 @@ impl Store {
     }
 
     pub fn running_agent_count(&self, online: Vec<String>) -> Result<u64> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         Ok(db.query_row(&format!("SELECT count(*) FROM commands c
             LEFT JOIN command_agents a ON a.command_id=c.id
             LEFT JOIN command_progress progress ON progress.command_id=c.id
@@ -223,7 +226,8 @@ impl Store {
         if ids.len() > 1000 || ids.iter().any(|id| *id > i64::MAX as u64) {
             return Err(StoreError::Invalid("Too many or invalid notification IDs"));
         }
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let id_strs: Vec<String> = ids.iter().map(ToString::to_string).collect();
         let mut stmt = db.prepare(
             "SELECT notification_id FROM notification_reads WHERE owner=$1 AND notification_id=ANY($2::bigint[])",

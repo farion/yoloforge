@@ -48,7 +48,8 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/main_delivery/su
 
 impl Store {
     pub(crate) fn main_target(&self,project: ProjectId) -> Result<Option<wire::MainTarget>> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         db.query_row("SELECT runner_id,path,branch,revision FROM project_main_targets WHERE project_id=$1",
             [project.to_string()],|r|Ok(wire::MainTarget {
                 runner:r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,

@@ -13,14 +13,16 @@ factory-opencode.workspace = true
 factory-platform.workspace = true
 factory-protocol.workspace = true
 tokio = { workspace = true, features = ["process", "fs", "io-util"] }
-tokio-util = { version = "0.7", features = ["io"] }
+tokio-util = { version = "0.7", features = ["io", "rt"] }
 sha2 = "0.10"
 subtle = "2"
 moka = { version = "0.12", features = ["sync"], default-features = false }
 serde.workspace = true
 serde_json.workspace = true
-postgres = "0.19"
-r2d2 = "0.8"
+tokio-postgres = "0.7"
+deadpool-postgres = "0.14"
+futures-executor = "0.3"
+pg_bigdecimal = "0.1.5"
 postgres-native-tls = "0.5"
 native-tls = "0.2"
 bytes = "1"
@@ -38,6 +40,7 @@ chrono = { version = "0.4", default-features = false, features = ["std"] }
 chrono-tz = "0.10"
 
 [dev-dependencies]
+deadpool = { version = "0.13", features = ["rt_tokio_1"] }
 png = "0.18"
 factory-protocol = { workspace = true, features = ["client"] }
 serde_json.workspace = true

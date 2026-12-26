@@ -362,7 +362,8 @@ fn valid_external(url: &str) -> bool {
 
 impl Store {
     pub(super) fn verify_git_root(&self, root: &Path) -> anyhow::Result<()> {
-        let db = self.0.read().map_err(|_| anyhow::anyhow!("Cannot verify Factory Git storage"))?;
+        let mut db_lease = self.0.read().map_err(|_| anyhow::anyhow!("Cannot verify Factory Git storage"))?;
+        let db = db_lease.read_transaction()?;
         // A cutover is explicit startup maintenance, not a scheduler query.
         // Read a bounded page and also check the complete object graph in each copied store.
         let mut cursor = String::new();
@@ -502,11 +503,13 @@ impl Store {
 
     pub(crate) fn git_transport_repository(&self, id: ProjectId, format: &str) -> Result<PathBuf> {
         if !matches!(format,"sha1"|"sha256") {return Err(StoreError::Invalid("Ungültiges Git-Objektformat"));}
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         project(&db,id)?;
         let head=state(&db,id)?.and_then(|state|state.head)
             .unwrap_or_else(||"0".repeat(if format=="sha256" {64} else {40}));
         drop(db);
+        drop(db_lease);
         // Only resolves/initializes the normal project object store. Git's own
         // HTTP backend negotiates and streams directly; no exported copy/cache.
         self.sync_repo(id,&head)
@@ -527,7 +530,8 @@ impl Store {
     }
 
     pub(crate) fn sync_projects(&self, runner: RunnerId) -> Result<Vec<wire::Project>> {
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let projects=super::relational::query_projects(&db,"WHERE NOT p.deleted AND (
             EXISTS(SELECT 1 FROM project_setups s WHERE s.project_id=p.id AND s.runner_id=$1)
             OR p.repository='factory:managed' OR p.repository LIKE 'https://%'
@@ -558,7 +562,8 @@ impl Store {
     /// against a read snapshot, then recheck both inputs in a short transaction.
     pub fn refresh_project_sync_step(&self, id: ProjectId) -> Result<()> {
         let input = {
-            let db=self.0.read().map_err(|_|StoreError::Internal)?;
+            let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+            let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
             let projects=super::relational::query_projects(&db,"WHERE NOT p.deleted
                 AND p.id=$1 AND (
                     EXISTS(SELECT 1 FROM project_setups s WHERE s.project_id=p.id)
@@ -612,13 +617,15 @@ impl Store {
         if !valid_git_oid(&input.oid) {
             return Err(StoreError::Invalid("Ungültiger Git-Commit"));
         }
-        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let p = project(&db, id)?;
         let s = state(&db, id)?.unwrap_or_default();
         let key = source_key(&sources(&p, runner, s.clone()))?;
         let previous = s.observed.get(&key).cloned();
         let repo = self.sync_repo(id, &input.oid)?;
         drop(db);
+        drop(db_lease);
         if !git(&repo, &["cat-file", "-e", &format!("{}^{{commit}}", input.oid)])?.0 {
             return Err(StoreError::Invalid("Git-Commit fehlt; zuerst über den Factory-Git-Remote pushen"));
         }

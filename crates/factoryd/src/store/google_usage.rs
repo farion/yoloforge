@@ -5,7 +5,8 @@ fn aad(alias: &str) -> String { format!("google-usage:v1:{alias}") }
 
 impl Store {
     pub(crate) fn google_usage_settings(&self, alias: &str) -> Result<CloudSettings> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         db.query_row("SELECT project_id,client_email FROM google_usage_settings WHERE access_id=$1",
             [alias], |r| Ok(CloudSettings {project_id:r.get(0)?,client_email:r.get(1)?}))
             .optional().map(|settings|settings.unwrap_or_default()).map_err(Into::into)
@@ -40,7 +41,8 @@ impl Store {
 
     /// Only the background quota sampler decrypts these keys.
     pub(crate) fn google_usage_sources(&self) -> Result<Vec<CloudSource>> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         let rows=db.prepare("SELECT access_id,project_id,client_email,private_key_id,ciphertext,generation FROM google_usage_settings")?
             .query_map([], |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,
                 r.get::<_,String>(3)?,r.get::<_,Vec<u8>>(4)?,r.get::<_,String>(5)?)))?

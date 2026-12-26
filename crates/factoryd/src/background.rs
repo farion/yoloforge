@@ -35,7 +35,8 @@ impl Store {
     }
 
     fn ready_background(&self,kind:&str)->Result<(Vec<Work>,Option<u64>),StoreError> {
-        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         let now=crate::unix_ms();
         let work=db.prepare("SELECT project_id,revision FROM background_work
             WHERE kind=$1 AND ready_ms<=$2 ORDER BY ready_ms,project_id LIMIT 32")?
