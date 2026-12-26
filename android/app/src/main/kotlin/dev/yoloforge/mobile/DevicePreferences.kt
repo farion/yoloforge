@@ -1,5 +1,6 @@
 package dev.yoloforge.mobile
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
 
@@ -7,6 +8,9 @@ import android.content.SharedPreferences
 internal object DevicePreferences {
     private val validated = java.util.WeakHashMap<SharedPreferences, Map<String, *>>()
 
+    // KTX edit(commit = true) returns Unit and discards commit failure.
+    // The format marker must only be accepted after a checked synchronous commit.
+    @SuppressLint("UseKtx")
     private fun open(activity: MainActivity): SharedPreferences = synchronized(this) {
         val preferences = activity.getPreferences(Context.MODE_PRIVATE)
         val records = preferences.all

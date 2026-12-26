@@ -25,6 +25,8 @@ import androidx.compose.ui.unit.sp
 internal class IntentHistoryActivityView(context: Context, private val text: String, private val receipt: Boolean = false,
     private val color: Int = if (receipt) FactoryStyle.MUTED else FactoryStyle.PETROL) :
     AbstractComposeView(context) {
+    constructor(context: Context) : this(context, "")
+
     init { setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool) }
 
     @Composable

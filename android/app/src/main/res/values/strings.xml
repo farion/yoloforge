@@ -22,7 +22,6 @@
     <string name="statistics_details_expanded">− Details</string>
     <string name="statistics_details_collapsed">+ Details</string>
     <string name="statistics_section_details">%1$s: Details</string>
-    <string name="infrastructure_ram_tooltip">RAM: Summe des residenten Speichers (RSS) des Dienstprozesses inklusive Kindprozessen (z. B. OpenCode), in MiB. Gemeinsam genutzte Seiten können in der Summe mehrfach enthalten sein. Messung alle 5 Sekunden. Dies sind keine Containerlimits.</string>
     <string name="content_loading">Inhalte werden geladen …</string>
     <string name="engineer_reset_saved">Engineer-Kontext zurückgesetzt. Workspace und bisherige Sessions bleiben erhalten.</string>
     <string name="engineer_reset_failed">Neue Engineer-Session konnte nicht angefordert werden: </string>
@@ -43,8 +42,6 @@
     <string name="chat_intent_draft_saved">Entwurf gespeichert. Öffnen</string>
     <string name="session_mcps" translatable="false">MCPs</string>
     <string name="phase_acceptance">Warten auf Abnahme</string>
-    <string name="intent_history_jump_section">Zu Abschnitt springen</string>
-    <string name="intent_history_open_section">Abschnitt öffnen</string>
     <string name="overview_missing_validation">Kein Validate-Script vorhanden.</string>
     <string name="overview_create_validation">In einem neuen Chat erstellen</string>
     <string name="count_value" translatable="false">%1$d</string>
@@ -180,7 +177,6 @@
     <string name="open_code_file_runner_unavailable">Der Runner hat auf die Vorschau nicht geantwortet.</string>
     <string name="open_code_file_workspace_unavailable">Der Worktree dieser Session ist nicht mehr verfügbar.</string>
     <string name="open_code_file_unavailable">Die Datei ist im Worktree nicht verfügbar.</string>
-    <string name="open_code_file_not_text">Die Vorschau unterstützt nur UTF-8-Textdateien.</string>
     <string name="open_code_file_failed">Dateivorschau konnte nicht von der Factory geladen werden.</string>
     <string name="open_code_compaction_failed">Kontextkomprimierung fehlgeschlagen</string>
     <string name="open_code_compaction_auto">automatisch</string>
