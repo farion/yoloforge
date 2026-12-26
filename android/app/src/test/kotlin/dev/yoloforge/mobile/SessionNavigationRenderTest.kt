@@ -89,6 +89,12 @@ class SessionNavigationRenderTest {
             editor.action("Senden", null, false)
         }
         compose.setContent { AndroidView(factory = { editor.container }) }
+        val agents = compose.onNodeWithTag("session-navigation-agents").fetchSemanticsNode().boundsInRoot
+        val shells = compose.onNodeWithTag("session-navigation-shells").fetchSemanticsNode().boundsInRoot
+        val attachments = compose.onNodeWithContentDescription("Bilder und Dateien hinzufügen").fetchSemanticsNode().boundsInRoot
+        assertTrue(agents.right <= shells.left)
+        assertTrue(shells.right <= attachments.left)
+        assertTrue(kotlin.math.abs(shells.center.y - attachments.center.y) < 1f)
         compose.onNodeWithContentDescription("OpenCode-Prompt").assertIsNotEnabled()
         compose.runOnUiThread { editor.answerMode("Native answer", true, Runnable {}, Consumer {}) }
         compose.onNodeWithContentDescription("OpenCode-Prompt").assertIsEnabled()

@@ -60,6 +60,7 @@ impl SessionPromptFooter {
                     self.pick_attachments = attachments.clicked();
                 }
             }
+            if let Some(root)=self.navigation_root {crate::conversation::navigation_controls(ui,root);}
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 if self.interrupt_hint {
                     ui.label(egui::RichText::new(crate::tr!("esc nochmal drücken für Abbruch"))
@@ -72,7 +73,6 @@ impl SessionPromptFooter {
                     return;
                 }
                 self.indicator = Some(crate::conversation::WorkingIndicator::reserve(ui));
-                if let Some(root)=self.navigation_root {crate::conversation::navigation_controls(ui,root);}
                 if let Some((label, color)) = self.status.as_ref() {
                     let mut details = egui::text::LayoutJob::default();
                     let font_id = egui::TextStyle::Monospace.resolve(ui.style());

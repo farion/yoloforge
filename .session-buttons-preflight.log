@@ -1,0 +1,131 @@
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-preflight.py
+.........................s...................
+----------------------------------------------------------------------
+Ran 45 tests in 0.130s
+
+OK (skipped=1)
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-cleanup-deployment-cache.py
+...
+----------------------------------------------------------------------
+Ran 3 tests in 0.003s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-play-release.py
+.................
+----------------------------------------------------------------------
+Ran 17 tests in 2.353s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-push-github-release.py
+GitHub-Push: Release v1.2.3 → farion/yoloforge (main und Tag)
+....GitHub-Push: Release v1.2.3 → farion/yoloforge (main und Tag)
+.
+----------------------------------------------------------------------
+Ran 5 tests in 0.021s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-release-runner-local.py
+..............
+----------------------------------------------------------------------
+Ran 14 tests in 0.011s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-release-native.py
+.................
+----------------------------------------------------------------------
+Ran 17 tests in 0.022s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-reuse-ci-packages.py
+........
+----------------------------------------------------------------------
+Ran 8 tests in 0.018s
+
+OK
+CI package reuse unavailable (TimeoutExpired); building native packages.
+CI package reuse unavailable (ValueError); building native packages.
+CI package reuse unavailable (ValueError); building native packages.
+CI package reuse unavailable (ValueError); building native packages.
+CI package reuse unavailable (ValueError); building native packages.
+CI package reuse unavailable (ValueError); building native packages.
+CI package reuse unavailable (ValueError); building native packages.
+CI package reuse unavailable (CalledProcessError); building native packages.
+CI native artifacts are missing or expired; building native packages.
+CI native artifacts are missing or expired; building native packages.
+CI native artifacts are missing or expired; building native packages.
+No successful main CI for the release commit; building native packages.
+No successful main CI for the release commit; building native packages.
+CI package reuse unavailable (CalledProcessError); building native packages.
+CI package reuse unavailable (TimeoutExpired); building native packages.
+Reusing verified native packages from main CI run 42 at aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-android-signing.py
+..........
+----------------------------------------------------------------------
+Ran 10 tests in 0.119s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-app-icons.py
+......
+----------------------------------------------------------------------
+Ran 6 tests in 0.019s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 android/tools/check_kotlin_size.py
+Kotlin size check passed (maximum 800 code lines per file, including tests).
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 -m unittest discover -s android/tools -p 'test_*.py'
+.............................................................................
+----------------------------------------------------------------------
+Ran 77 tests in 0.293s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-loc-histogram.py
+.........
+----------------------------------------------------------------------
+Ran 9 tests in 0.004s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-event-replay-rust.py
+.....
+----------------------------------------------------------------------
+Ran 5 tests in 0.037s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/generate-event-replay-storage.py --check
+78 historical domain variants, 222 fixed relations
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-read-boundaries.py
+....................................................
+----------------------------------------------------------------------
+Ran 52 tests in 0.408s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 docs/api/generate.py --check
+factoryd: 278 paths, 343 operations, 433 schemas
+model-gateway: 6 paths, 6 operations, 2 schemas
+factory-gui: 1 paths, 1 operations, 0 schemas
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 -m unittest discover -s docs/api -p 'test_*.py'
+.......................
+----------------------------------------------------------------------
+Ran 23 tests in 0.557s
+
+OK
+
+PREFLIGHT: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/generate-intent-states.py --check
+
+PREFLIGHT PASSED (shared database-free checks; release packaging is separate).

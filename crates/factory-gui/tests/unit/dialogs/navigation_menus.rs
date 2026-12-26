@@ -41,10 +41,11 @@ fn actual_footer_menus_select_native_sessions_and_shells_separately_from_attachm
         assert!(agents.right()<shells.left());
         assert!(shells.right()<attachments.left());
         assert!(agents.width()<100., "{agents:?}");
-        assert!(agents.center().x<width/2.);
+        assert!(agents.center().x>width/2.);
         assert!((agents.center().y-attachments.center().y).abs()<1.);
         assert!((shells.center().y-attachments.center().y).abs()<1.);
         assert!(shells.left()-agents.right()<=13.);
+        assert!(attachments.left()-shells.right()<=13.);
         click(key.with("agents"));
         click(key.with("ses_two"));
         assert!(matches!(ctx.data(|d|d.get_temp::<conversation::NavigationAction>(key.with("action"))),

@@ -165,11 +165,15 @@ internal fun ComposerBody(
 }
 
 @Composable
-internal fun ComposerActions(state: ComposerUiState, send: (String) -> Unit, attach: () -> Unit) {
+internal fun ComposerActions(
+    state: ComposerUiState, send: (String) -> Unit, attach: () -> Unit,
+    navigation: @Composable () -> Unit = {},
+) {
     var menu by remember { mutableStateOf(false) }
     Row(
         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
+        navigation()
         if (state.attachVisible) {
             IconButton(
                 onClick = attach, enabled = state.attachBlocked == null,
