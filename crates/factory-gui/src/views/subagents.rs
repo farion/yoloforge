@@ -23,6 +23,9 @@ impl App {
         let tab=&self.tabs[index];
         let snapshot=self.snapshot.as_deref()?;
         if !server_supports(snapshot,CAPABILITY){return None;}
+        if let Some(direct)=tab.direct_id.and_then(|id|snapshot.directs.iter().find(|d|d.id==id)) {
+            return direct.root_command_id;
+        }
         let current=tab.intent.and_then(|id|snapshot.tickets.iter().find(|t|t.id==id)?.execution_command)
             .and_then(|id|snapshot.commands.iter().find(|c|c.id==id))
             .or_else(||viewed_execution(snapshot,tab.root,tab.selected_execution))?;

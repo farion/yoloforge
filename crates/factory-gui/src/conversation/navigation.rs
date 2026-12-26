@@ -30,6 +30,17 @@ pub(crate) fn native_status(status:Option<&str>)->(&'static str,Color32,&'static
 pub(crate) fn navigation_controls(ui:&mut egui::Ui,root:CommandId) {
     let Some(state)=ui.ctx().data(|d|d.get_temp::<NavigationControls>(navigation_key(root))) else {return;};
     let mut action=None;
+    if ui.layout().main_dir()==egui::Direction::RightToLeft {
+        shell_button(ui,root,&state,&mut action);
+        agents_button(ui,root,&state,&mut action);
+    } else {
+        agents_button(ui,root,&state,&mut action);
+        shell_button(ui,root,&state,&mut action);
+    }
+    if let Some(action)=action {ui.ctx().data_mut(|d|d.insert_temp(navigation_key(root).with("action"),action));}
+}
+
+fn agents_button(ui:&mut egui::Ui,root:CommandId,state:&NavigationControls,action:&mut Option<NavigationAction>) {
     let selected=state.selected.as_ref().and_then(|id|state.page.entries.iter().find(|s|&s.session_id==id));
     let label=format!("{} {}/{}",egui_phosphor::regular::ROBOT,state.page.working,state.page.count);
     let button=ui.add(egui::Button::new(label).min_size(egui::vec2(0.0,design::ICON_BUTTON_SIZE)));
@@ -49,7 +60,7 @@ pub(crate) fn navigation_controls(ui:&mut egui::Ui,root:CommandId) {
         #[cfg(test)]
         ui.data_mut(|d|d.insert_temp(navigation_key(root).with("main"),main.rect));
         if main.clicked() {
-            action=Some(NavigationAction::Select(None));ui.close();
+            *action=Some(NavigationAction::Select(None));ui.close();
         }
         for child in &state.page.entries {
             let (label,color,glyph)=native_status(child.status.as_deref());
@@ -63,14 +74,17 @@ pub(crate) fn navigation_controls(ui:&mut egui::Ui,root:CommandId) {
             #[cfg(test)]
             ui.data_mut(|d|d.insert_temp(navigation_key(root).with(&child.session_id),row.rect));
             if row.on_hover_text(&child.title).clicked() {
-                action=Some(NavigationAction::Select(Some(child.session_id.clone())));ui.close();
+                *action=Some(NavigationAction::Select(Some(child.session_id.clone())));ui.close();
             }
         }
         if let Some(after)=&state.page.next_after {
-            if design::picker_row(ui,crate::tr!("Weitere laden"),false).clicked(){action=Some(NavigationAction::More(after.clone()));}
+            if design::picker_row(ui,crate::tr!("Weitere laden"),false).clicked(){*action=Some(NavigationAction::More(after.clone()));}
         }
     });
     button.on_hover_text(tooltip).on_hover_cursor(egui::CursorIcon::PointingHand);
+}
+
+fn shell_button(ui:&mut egui::Ui,root:CommandId,state:&NavigationControls,action:&mut Option<NavigationAction>) {
     let button=ui.add(egui::Button::new(format!("{} {}",egui_phosphor::regular::TERMINAL_WINDOW,state.page.shells.len()))
         .min_size(egui::vec2(0.0,design::ICON_BUTTON_SIZE)));
     button.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,true,crate::tr!("Shells")));
@@ -91,10 +105,9 @@ pub(crate) fn navigation_controls(ui:&mut egui::Ui,root:CommandId) {
             let response=design::picker_row(ui,&text,false).on_hover_text(&shell.command);
             #[cfg(test)]
             ui.data_mut(|d|d.insert_temp(navigation_key(root).with(&shell.id),response.rect));
-            if response.clicked(){action=Some(NavigationAction::Shell(shell.id.clone()));ui.close();}
+            if response.clicked(){*action=Some(NavigationAction::Shell(shell.id.clone()));ui.close();}
         }
         if state.page.shells.is_empty(){ui.label(crate::tr!("Keine laufenden Shells"));}
     });
     button.on_hover_text(crate::tr!("Shells")).on_hover_cursor(egui::CursorIcon::PointingHand);
-    if let Some(action)=action {ui.ctx().data_mut(|d|d.insert_temp(navigation_key(root).with("action"),action));}
 }

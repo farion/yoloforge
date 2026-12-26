@@ -86,12 +86,11 @@ internal class SessionEditor(
             )
         }, LinearLayout.LayoutParams(-1, -2))
         footer.addView(compose(context) {
-            ComposerActions(ui, ::send) { if (ui.attachBlocked == null) attach.run() }
+            ComposerActions(ui, ::send, attach = { if (ui.attachBlocked == null) attach.run() }, navigation = {
+                navigation?.let { SessionNavigationContent(it, selectSession, openShell, moreSessions) }
+            })
         }, LinearLayout.LayoutParams(-2, -2))
         container.addView(footer, LinearLayout.LayoutParams(-1, -2))
-        container.addView(compose(context) {
-            navigation?.let { SessionNavigationContent(it, selectSession, openShell, moreSessions) }
-        }, LinearLayout.LayoutParams(-1, -2))
         refreshAttachments()
     }
 

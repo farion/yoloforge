@@ -16,6 +16,30 @@ fn window(task:&str)->SubagentWindow {
 }
 
 #[test]
+fn chat_navigation_uses_the_stored_session_root_without_snapshot_command_headers() {
+    let mut app=crate::tests::fixture();
+    let project=app.settings.project.unwrap();
+    let root=CommandId::new();
+    let direct:factory_protocol::directs::Direct=serde_json::from_value(json!({
+        "id":CommandId::new(),"project_id":project,"state":"open","created_unix_ms":1,
+        "root_command_id":root,"current_command_id":root,"selection":null,
+        "stream_id":null,"preparation_failed":false
+    })).unwrap();
+    let snapshot=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.server_capabilities.push(CAPABILITY.into());
+    snapshot.commands.clear();
+    snapshot.directs.push(direct.clone());
+    app.open_direct(&direct);
+    assert_eq!(app.navigation_command(0),Some(root));
+    app.subagents=SubagentView {owner:Some((app.server.to_string(),root)),list:Some(roster()),..Default::default()};
+    let ctx=app.backend.context().clone();
+    let _=ctx.run(egui::RawInput::default(),|ctx|{
+        egui::CentralPanel::default().show(ctx,|ui|{app.session_subagents(ui,0,700.);});
+    });
+    assert!(ctx.data(|d|d.get_temp::<conversation::NavigationControls>(conversation::navigation_key(root))).is_some());
+}
+
+#[test]
 fn yolo_739_rendered_counters_keep_completed_and_repeated_native_sessions() {
     let trace:serde_json::Value=serde_json::from_str(include_str!("../../../../../shared/session-navigation-yolo-739.json")).unwrap();
     let root=CommandId::new();

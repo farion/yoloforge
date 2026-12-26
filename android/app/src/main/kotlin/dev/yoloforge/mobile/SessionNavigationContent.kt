@@ -30,7 +30,7 @@ internal fun SessionNavigationContent(
 ) {
     var agents by remember { mutableStateOf(false) }
     var shells by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(top = 12.dp).testTag("session-navigation"),
+    Row(Modifier.testTag("session-navigation"),
         horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
         Box {
             val title = state.selectedChild?.title
