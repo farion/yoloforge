@@ -16,17 +16,27 @@ pub(crate) fn row_dropdown(
         info.current_text_value = Some(selected.to_owned());
         info
     });
+    let height = rows as f32 * LIST_ROW_HEIGHT
+        + rows.saturating_sub(1) as f32 * ui.spacing().item_spacing.y;
+    row_popup(ui, &response, width, height, contents);
+    response
+}
+
+/// Content-sized menus share the same viewport budget as row dropdowns.
+pub(crate) fn row_popup(
+    ui: &mut egui::Ui, response: &egui::Response, width: f32, height: f32,
+    contents: impl FnOnce(&mut egui::Ui),
+) {
     let frame = egui::Frame::popup(ui.style());
     let margins = frame.total_margin().sum();
     let screen = ui.ctx().content_rect();
-    let height = rows as f32 * LIST_ROW_HEIGHT
-        + rows.saturating_sub(1) as f32 * ui.spacing().item_spacing.y;
+    let width = width.min(screen.width());
     let below = (screen.bottom() - response.rect.bottom() - margins.y).max(0.0);
     let above = (response.rect.top() - screen.top() - margins.y).max(0.0);
     let down = height <= below || below >= above;
     let available = if down { below } else { above };
-    egui::Popup::menu(&response).frame(frame).gap(0.0)
-        .width(response.rect.width())
+    egui::Popup::menu(response).frame(frame).gap(0.0)
+        .width(width)
         .align(if down { egui::RectAlign::BOTTOM_START } else { egui::RectAlign::TOP_START })
         .align_alternatives(&[])
         .show(|ui| {
@@ -44,7 +54,6 @@ pub(crate) fn row_dropdown(
             ui.data_mut(|d| d.insert_temp(
                 egui::Id::new(("test-row-dropdown", response.id)), (height > available, ui.min_rect())));
         });
-    response
 }
 
 /// Same-width, flat navigation rows. Badge space is inside the hit target.

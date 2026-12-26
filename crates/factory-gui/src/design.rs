@@ -645,6 +645,7 @@ pub use attachments::number;
 pub(crate) use navigation::row_dropdown;
 pub use navigation::navigation_row;
 pub use navigation::picker_row;
+pub(crate) use navigation::row_popup;
 pub(crate) use navigation::paint_centered_icon;
 pub(crate) use navigation::navigation_icon;
 pub(crate) use navigation::rail_popup;
