@@ -268,7 +268,7 @@ impl Store {
                 [],|row|row.get(0))?;
             if !pending {return Ok(0);}
         }
-        let Some(mut db)=self.0.try_write().map_err(|_|StoreError::Internal)? else {return Err(StoreError::WorkConflict);};
+        let mut db=self.0.background_write()?;
         let tx=db.transaction()?;
         let notifications=tx.prepare("SELECT scope_kind,scope_id,updated_ms FROM statistics_notifications
             ORDER BY queued_ms,scope_kind,scope_id LIMIT 16 FOR UPDATE SKIP LOCKED")?

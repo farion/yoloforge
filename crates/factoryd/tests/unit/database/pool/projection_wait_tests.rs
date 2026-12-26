@@ -80,11 +80,34 @@ fn stateless_projection_consumers_share_reserved_capacity_without_contention_res
         assert!(!source.contains("try_projection()"));
     }
     let decisions=include_str!("../../../../src/store/direct_decisions.rs");
-    assert!(decisions.find("drop(db)").unwrap()<decisions.find("self.0.try_write()").unwrap(),
+    assert!(decisions.find("drop(db)").unwrap()<decisions.find("self.0.background_write()").unwrap(),
         "Waiting for a workflow writer must not reserve projection capacity");
     let tokens=include_str!("../../../../src/store/usage_totals.rs");
     assert!(tokens.find("drop(db)").unwrap()<tokens.find(".replace(changed_ids,fresh").unwrap(),
         "CPU-only aggregation releases the connection before computing");
     assert!(tokens.contains("command_id=$1 AND revision=$2"));
     assert!(decisions.contains("command_id=$1 AND revision=$2"));
+}
+
+#[test]
+fn stateless_background_writes_use_the_existing_lock_and_reserved_connection_not_error_requeues() {
+    let source=include_str!("../../../../src/database/pool.rs");
+    let background=source.split("pub(crate) fn background_write(").nth(1).unwrap()
+        .split("/// Background maintenance").next().unwrap();
+    assert!(background.contains("Self::writer(acquire_projection(&self.projections)?)"));
+    assert!(!background.contains(".general"));
+    let writer=source.split("fn writer(").nth(1).unwrap().split("/// Background mutations").next().unwrap();
+    assert!(writer.contains("SELECT pg_advisory_lock("));
+    assert!(writer.contains("writer: true"));
+    assert!(source.contains("SELECT pg_advisory_unlock("));
+    for source in [
+        include_str!("../../../../src/store/direct_decisions.rs"),
+        include_str!("../../../../src/store/statistics.rs"),
+        include_str!("../../../../src/store/input_purges.rs"),
+        include_str!("../../../../src/store/scheduler/tick.rs"),
+        include_str!("../../../../src/store/desktop_observations.rs"),
+    ] {
+        assert!(source.contains("self.0.background_write()?"));
+        assert!(!source.contains("self.0.try_write()"));
+    }
 }

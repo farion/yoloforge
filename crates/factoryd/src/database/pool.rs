@@ -196,6 +196,10 @@ impl Pool {
                 "PostgreSQL connection pool unavailable (30-second acquisition limit)".into(),
             )
         })?;
+        Self::writer(connection)
+    }
+
+    fn writer(connection:r2d2::PooledConnection<Manager>)->Result<Lease> {
         // Retain the former critical section for read/modify/write helpers that
         // span multiple statements (including auxiliary-file updates). Readers
         // use their reserved pool and never acquire this writer-only lock.
@@ -209,6 +213,13 @@ impl Pool {
             connection,
             writer: true,
         })
+    }
+
+    /// Background mutations wait on the same PostgreSQL writer lock using the
+    /// reserved background connection, never a foreground pool slot or a retry
+    /// outbox entry. Callers must release their planning lease first.
+    pub(crate) fn background_write(&self)->Result<Lease> {
+        Self::writer(acquire_projection(&self.projections)?)
     }
 
     /// Background maintenance must not occupy a pool slot while queued behind

@@ -591,8 +591,8 @@ impl Store {
         self.advance_input_purges_step().map(|_| ())
     }
 
-    /// True means progress was committed. Busy foreground work gets the idle
-    /// retry interval, not a tight contention loop.
+    /// True means progress was committed. Shared DB capacity waits in the pool;
+    /// changed source revisions remain retryable without applying stale plans.
     pub fn advance_input_purges_step(&self) -> Result<bool> {
         self.advance_input_purges_in(None)
     }
@@ -647,9 +647,9 @@ impl Store {
             (ticket,prepared,revision,boundary,scope,plan)
         };
         let (ticket,prepared,revision,boundary,scope,plan)=planned;
-        // A busy writer or changed source defers maintenance, not user work.
+        // Wait using reserved background capacity, not a foreground pool slot.
         let mut timing = DbTiming::new("input_purge_apply");
-        let Some(mut db) = self.0.try_write()? else { return Err(StoreError::WorkConflict); };
+        let mut db = self.0.background_write()?;
         timing.acquired();
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         // Defense in depth for the bounded mutation, not a budget for history

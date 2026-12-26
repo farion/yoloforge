@@ -110,7 +110,7 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("intent_counts(db,", worker)
         publication = function("crates/factoryd/src/store/desktop_observations.rs", "publish_desktop_observations")
         self.assertIn('"desktop.aggregates"', publication)
-        self.assertIn("try_write()", publication)
+        self.assertIn("background_write()", publication)
         pool = source("crates/factoryd/src/database/pool.rs")
         self.assertIn("desktop_observations.try_get()", pool)
 
@@ -125,7 +125,7 @@ class ReadBoundaries(unittest.TestCase):
         worker = function(path, "scheduler_tick_in")
         before, projects = worker.split("for policy in policies", 1)
         self.assertIn("tx.commit()", before)
-        self.assertIn("try_write()", projects)
+        self.assertIn("background_write()", projects)
         self.assertIn("scheduler_policy::load(&tx,policy.project_id)", projects)
         self.assertNotIn("cache.capacity", projects)
         capacity = function("crates/factoryd/src/store/scheduler/capacity.rs", "refresh_capacity_projects")
@@ -174,7 +174,7 @@ class ReadBoundaries(unittest.TestCase):
         path = "crates/factoryd/src/store/input_purges.rs"
         self.assertIn("advance_input_purges_in(None)", function(path, "advance_input_purges_step"))
         worker = function(path, "advance_input_purges_in")
-        planned, apply = worker.split("self.0.try_write()", 1)
+        planned, apply = worker.split("self.0.background_write()", 1)
         self.assertIn("self.0.projection()?", planned)
         self.assertIn("db.read_transaction()", planned)
         self.assertIn("prepare(&tx,ticket)", planned)

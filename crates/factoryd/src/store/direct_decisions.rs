@@ -28,9 +28,9 @@ impl Store {
         let pending=super::evaluate_decisions(&tx,&current)?;
         tx.commit()?;
         drop(db);
-        // The expensive source query has ended. A busy workflow writer yields
-        // without acknowledging work; a changed source revision rejects the plan.
-        let Some(mut writer)=self.0.try_write().map_err(|_|StoreError::Internal)? else {return Err(StoreError::WorkConflict);};
+        // The source snapshot and its connection are released before the bounded
+        // write waits. A changed source revision still rejects the old plan.
+        let mut writer=self.0.background_write()?;
         let tx=writer.transaction()?;
         let mut applied=0;
         for (id,revision) in work {

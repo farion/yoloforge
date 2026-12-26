@@ -67,7 +67,7 @@ impl Store {
             if cache.desktop_generation==cache.desktop_published_generation {return Ok(());}
             cache.desktop_generation
         };
-        let Some(mut db)=self.0.try_write()? else {return Err(StoreError::WorkConflict);};
+        let mut db=self.0.background_write()?;
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         event(&tx,"desktop.aggregates","desktop".into(),&Revision(generation))?;
         tx.commit()?;

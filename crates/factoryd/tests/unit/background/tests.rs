@@ -85,12 +85,17 @@ fn stateless_background_migration_separates_durable_and_runtime_relations() {
 }
 
 #[test]
-fn stateless_summary_only_statistics_have_a_changed_source_event_and_busy_publication_retries() {
+fn stateless_summary_only_statistics_have_a_changed_source_event_and_publication_waits_for_capacity() {
     let native=include_str!("../../../src/store/statistics_native.rs").split("#[cfg(test)]").next().unwrap();
     assert!(native.contains("if summaries_changed {"));
     assert!(native.contains("if updated>0 {"));
     let statistics=include_str!("../../../src/store/statistics.rs").split("pub fn publish_statistics_updates").nth(1).unwrap()
         .split("pub fn statistics(").next().unwrap();
-    assert!(statistics.contains("else {return Err(StoreError::WorkConflict);}"),
-        "A busy writer must retain a retry deadline, never spin an immediate empty projection");
+    assert!(statistics.contains("let mut db=self.0.background_write()?;"),
+        "Publication waits in reserved background capacity rather than retrying an empty projection");
+    assert!(!statistics.contains("else {return Err(StoreError::WorkConflict);}"));
+    let background=include_str!("../../../src/background.rs");
+    assert!(background.contains("let deadline=if retry {Some(now+1000)}"));
+    assert!(background.contains("store.finish_background(kind,&work,result.is_err())"),
+        "Real acquisition/database failures retain the existing durable retry");
 }
