@@ -4,6 +4,7 @@ import android.view.View
 import android.widget.LinearLayout
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.core.view.isVisible
 import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import org.json.JSONArray
 import org.json.JSONObject
@@ -18,7 +19,7 @@ internal fun ActivityConversation.presentNavigation() {
         readNavigationRemainder()
     }
     val composer = editor
-    if (composer != null && composer.container.visibility == View.VISIBLE) {
+    if (composer != null && composer.container.isVisible) {
         composer.navigation(state, select, shell, more)
         subagents.visibility = View.GONE
     } else {

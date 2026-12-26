@@ -1,5 +1,6 @@
 package dev.yoloforge.mobile
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -56,6 +57,9 @@ internal class Vault(context: Context, private val preferencesName: String = "va
     }
 
     /** Validate every format fence before any deletion, new key or document write. */
+    // KTX edit(commit = true) discards the Boolean commit result; migration must
+    // report failed persistence and must not cache an uncommitted format marker.
+    @SuppressLint("UseKtx")
     private fun prepare(): android.content.SharedPreferences {
         val preferences = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
         val records = preferences.all.mapValues { (name, raw) ->

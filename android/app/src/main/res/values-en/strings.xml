@@ -21,7 +21,6 @@
     <string name="statistics_details_expanded">− Details</string>
     <string name="statistics_details_collapsed">+ Details</string>
     <string name="statistics_section_details">%1$s: Details</string>
-    <string name="infrastructure_ram_tooltip">RAM: total resident memory (RSS) of the service process including child processes (e.g. OpenCode), in MiB. Shared pages may be counted multiple times in the sum. Sampled every 5 seconds. These are not container limits.</string>
     <string name="content_loading">Loading content …</string>
     <string name="engineer_reset_saved">Engineer context reset. Workspace and previous sessions are preserved.</string>
     <string name="engineer_reset_failed">Could not request a new Engineer session: </string>
@@ -41,8 +40,6 @@
     <string name="chat_intent_saved">Intent saved and enqueued. Open</string>
     <string name="chat_intent_draft_saved">Draft saved. Open</string>
     <string name="phase_acceptance">Waiting for acceptance</string>
-    <string name="intent_history_jump_section">Jump to section</string>
-    <string name="intent_history_open_section">Open section</string>
     <string name="overview_missing_validation">No validate script is present.</string>
     <string name="overview_create_validation">Create in a new Chat</string>
     <string name="required_field_title">%1$s *</string>
@@ -176,7 +173,6 @@
     <string name="open_code_file_runner_unavailable">The Runner did not respond to the preview request.</string>
     <string name="open_code_file_workspace_unavailable">This session’s worktree is no longer available.</string>
     <string name="open_code_file_unavailable">The file is not available in the worktree.</string>
-    <string name="open_code_file_not_text">Preview supports UTF-8 text files only.</string>
     <string name="open_code_file_failed">Could not load the file preview from the Factory.</string>
     <string name="open_code_compaction_failed">Context compaction failed</string>
     <string name="open_code_compaction_auto">automatic</string>
