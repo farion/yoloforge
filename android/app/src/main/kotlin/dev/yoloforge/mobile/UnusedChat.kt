@@ -24,7 +24,7 @@ internal fun MainActivity.leaveUnusedChat(live: ActivityConversation) {
     val editor = live.editor
     if (!UnusedChat.discard(live.direct, editor?.normalText().orEmpty(),
             editor?.images?.size ?: 0, editor?.files?.size ?: 0) ||
-        !IntentFlow(snapshot).supports(UnusedChat.CAPABILITY)) return
+        !intentFlow().supports(UnusedChat.CAPABILITY)) return
     try {
         // A pending prompt is already user activity, even before its receipt arrives.
         if (vault.get("pending") != null) return

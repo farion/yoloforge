@@ -65,23 +65,23 @@ internal object IntentSessionContext {
         fresh.put("commands", JSONArray(commands))
         fresh.put("streams", merge(context.optJSONArray("streams"), fresh.optJSONArray("streams")))
         val questions = IntentFlow.records(context.optJSONArray("questions")).filter { !cached || it.optString("state") == "answered" }
-        fresh.put("questions", merge(JSONArray(questions), fresh.optJSONArray("questions")))
+        fresh.put("questions", merge(JSONArray(questions), fresh.optJSONArray("questions"), currentMetadata = true))
         fresh.put("_intent_context", context)
     }
 
-    private fun merge(history: JSONArray?, current: JSONArray?): JSONArray {
+    private fun merge(history: JSONArray?, current: JSONArray?, currentMetadata: Boolean = false): JSONArray {
         val rows = LinkedHashMap<String, JSONObject>()
         for (row in IntentFlow.records(history)) rows[row.optString("id")] = row
         for (row in IntentFlow.records(current)) {
             val id = row.optString("id")
             val stored = rows[id]
             if (stored == null || row.optLong("revision") > stored.optLong("revision") ||
-                row.optLong("revision") == stored.optLong("revision") && (!metadata(row) || metadata(stored))
+                row.optLong("revision") == stored.optLong("revision") &&
+                (!currentMetadata && !ConversationQuestions.metadata(row) || ConversationQuestions.metadata(stored))
             ) rows[id] = row
         }
         return JSONArray(rows.values)
     }
 
-    private fun metadata(row: JSONObject): Boolean = row.optBoolean("_metadata") || ConversationQuestions.metadata(row)
     private fun path(intent: String): String = "/v1/desktop/intents/$intent/context"
 }

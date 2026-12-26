@@ -124,6 +124,7 @@ internal fun MainActivity.array(key: String?): JSONArray {
 }
 
 internal fun MainActivity.find(key: String?, id: String?): JSONObject? {
+    if (key == "tickets") return intentFlow().find(key, id.orEmpty())
     val values = array(key)
     for (i in 0..<values.length()) {
         val v = values.optJSONObject(i)

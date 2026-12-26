@@ -673,7 +673,7 @@ abstract class AppFlowFixture {
         val api = Api(endpoint, key)
         val deadline = System.nanoTime() + 5000000000L
         while (System.nanoTime() < deadline) {
-            if (api.view(JSONObject().put("view", "metadata")).getJSONArray("projects")
+            if (api.view(JSONObject().put("view", "metadata")).snapshot.getJSONArray("projects")
                     .getJSONObject(0).optBoolean("paused") == paused
             ) return
             Thread.sleep(50)

@@ -77,7 +77,8 @@ class MainActivity : ComponentActivity() {
 
     internal var loading: PageLoadingOverlay? = null
 
-    internal var snapshot: JSONObject? = null
+    internal var loadedView: ApiView? = null
+    internal val snapshot: JSONObject? get() = loadedView?.snapshot
 
     internal var activeApi: Api? = null
 
@@ -846,15 +847,7 @@ class MainActivity : ComponentActivity() {
         }
 
         @JvmStatic
-        fun intentPrompt(ticket: JSONObject): String {
-            val prompt = if (ticket.isNull("prompt")) "" else ticket.optString("prompt", "")
-            if (!prompt!!.trim { it <= ' ' }.isEmpty()) return prompt
-            val description = ticket.optString("description", "")
-            return if (description.trim { it <= ' ' }.isEmpty()) ticket.optString(
-                "title",
-                ""
-            ) else description
-        }
+        fun intentPrompt(ticket: JSONObject): String = IntentText.prompt(ticket)
 
         internal val PROJECT_AGENTS = arrayOf<ProjectAgent?>(
             ProjectAgent(
@@ -896,15 +889,7 @@ class MainActivity : ComponentActivity() {
         )
 
         @JvmStatic
-        fun intentTitle(ticket: JSONObject): String {
-            val title = IntentFlow.field(ticket, "intent_title")
-            if (!title.isEmpty()) return title
-            if (ticket.isNull("prompt")) {
-                val technicalTitle = IntentFlow.field(ticket, "title")
-                if (!technicalTitle.isEmpty()) return technicalTitle
-            }
-            return "Intent wird bearbeitet..."
-        }
+        fun intentTitle(ticket: JSONObject): String = IntentText.title(ticket)
 
         @JvmStatic
         fun previewableImage(file: JSONObject): Boolean {

@@ -31,7 +31,7 @@ internal fun MainActivity.intentDetails(ticket: JSONObject?) {
     }
     if (finishedIntent(ticket)) {
         session(
-            IntentFlow(snapshot).currentRun(ticket),
+            intentFlow().currentRun(ticket),
             ticket,
             Runnable { this.showSection() })
         return
@@ -42,7 +42,7 @@ internal fun MainActivity.intentDetails(ticket: JSONObject?) {
             null,
             Runnable { intentDetails(find("tickets", selected)) })
     ) return
-    val flow = IntentFlow(snapshot)
+    val flow = intentFlow()
     val command = flow.command(ticket)
     val run = flow.currentRun(ticket)
     val header = intentScreen(
@@ -267,7 +267,7 @@ internal fun MainActivity.intentActionMenu(
                 "Der Intent wird entfernt. OpenCode-Verlauf und Dateien bleiben erhalten.",
                 "Löschen",
                 Runnable compactConfirmation@{
-                    val blocked = intentDeleteBlocker(IntentFlow(snapshot), ticket)
+                    val blocked = intentDeleteBlocker(intentFlow(), ticket)
                     if (blocked != null) {
                         toast(blocked)
                         return@compactConfirmation
@@ -327,7 +327,7 @@ internal fun MainActivity.intentActionBlocker(
 
 internal fun MainActivity.sendIntentAction(ticket: JSONObject, action: IntentAction) {
     if (intentActionBlocker(
-            IntentFlow(snapshot),
+            intentFlow(),
             ticket,
             action
         ) != null || !compatibleIntentSnapshot(false)
@@ -508,7 +508,7 @@ internal fun MainActivity.draftConflict(
                     toast("Serverstand konnte nicht übernommen werden.")
                 }
             })
-            if (IntentFlow(snapshot).editable(server)) {
+            if (intentFlow().editable(server)) {
                 button("Lokalen Entwurf weiterbearbeiten", Runnable {
                     try {
                         vault.put(

@@ -56,7 +56,7 @@ internal fun ActivityConversation.connectionChanged() {
     with(this@connectionChanged.owner) {
         with(this@connectionChanged) {
             updateOlderLink()
-            update(IntentFlow(snapshot), run, ticket, direct)
+            update(intentFlow(), run, ticket, direct)
             if (online) requestSnapshot()
 
         }

@@ -73,12 +73,12 @@ internal fun ActivityConversation.updateUnifiedComposer() {
             IntentHistoryPolicy.Mode.DISCUSSION -> if (phase.lifecycle == "done") "/v1/tasks/$id/discussion-prompt" else current?.takeIf {
                 IntentFlow.discussion(it) && it.optString("kind") == "run_agent"
             }?.let {
-                if (IntentFlow(snapshot).nativePromptQueue(it)) "/v1/commands/${IntentFlow.root(it)}/queued-prompt"
+                if (intentFlow().nativePromptQueue(it)) "/v1/commands/${IntentFlow.root(it)}/queued-prompt"
                 else "/v1/commands/${IntentFlow.root(it)}/manual-prompt"
             } ?: "/v1/tasks/$id/inputs"
             else -> "/v1/tasks/$id/inputs"
         }
-        val flow = IntentFlow(snapshot)
+        val flow = intentFlow()
         val openQuestions = IntentHistoryProjection.replyQuestions(state.commands.keys, resolvedQuestions(flow))
             .toMutableList()
         val blocked = if (!online) "Keine Verbindung zur Factory."
@@ -169,7 +169,9 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
                     IntentFlow.records(events.optJSONArray("entries")).forEach { state.events[it.optLong("sequence")] = it }
                     state.older = false
                     val fresh = context.getJSONObject("intent")
-                    setSnapshot(IntentHistoryProjection.applyContext(snapshot, context))
+                    setSnapshot(IntentHistoryProjection.applyContext(snapshot, context,
+                        intentFlow().find("tickets", id)))
+                    loadedView?.observeIntent(fresh)
                     ticket = if ((ticket?.optLong("revision") ?: 0L) > fresh.optLong("revision")) ticket else fresh
                     val shownTicket = requireNotNull(ticket)
                     run = commands[shownTicket.optString("execution_command")]
@@ -177,7 +179,7 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
                     displayedQuestions = fullQuestions
                     intentReadError = ""
                     renderUnifiedHistory(anchor)
-                    updateUnifiedHistory(IntentFlow(snapshot), run, shownTicket)
+                    updateUnifiedHistory(intentFlow(), run, shownTicket)
                     historyReady = true
                     hasOlder = page.hasOlder() || state.nextSection > 0 || state.nextInput > 0 || state.nextEvent > 0
                     finish()

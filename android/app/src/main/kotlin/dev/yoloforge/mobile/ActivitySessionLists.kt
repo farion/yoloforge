@@ -130,7 +130,7 @@ internal fun MainActivity.sessionList() {
         }.also { page!!.addView(it.view) }
     }
     val shell = requireNotNull(chatListShell)
-    shell.filters(sessionArchive, snapshot?.optJSONObject("_direct_counts"))
+    shell.filters(sessionArchive, loadedView?.response?.optJSONObject("direct_counts"))
     if (!scopedView(
             "sessions",
             "",
@@ -155,7 +155,7 @@ internal fun MainActivity.sessionList() {
                 "release_agent"
             )
         }.collect(Collectors.toList())
-    val flow = IntentFlow(snapshot)
+    val flow = intentFlow()
     val list = shell.rows
     var empty = true
     for (direct in directs) {

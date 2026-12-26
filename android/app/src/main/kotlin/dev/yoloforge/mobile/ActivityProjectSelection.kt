@@ -15,7 +15,7 @@ import org.json.JSONObject
 internal fun MainActivity.projectChooser(current: JSONObject?, navigation: ScrollView): View {
     val projects = records(array("projects"))
     fun options(): List<ProjectChoice> {
-        val flow = IntentFlow(snapshot)
+        val flow = intentFlow()
         return projects.map { project ->
             ProjectChoice(project.optString("id"), project.optString("name"),
                 attention = if (online) flow.overviewAttention(project.optString("id")) else null,

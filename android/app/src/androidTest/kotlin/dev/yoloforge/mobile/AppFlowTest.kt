@@ -136,7 +136,7 @@ class AppFlowTest : AppFlowFixture() {
             click("Navigation öffnen")
             selectProject("Projekt auswählen", "Android acceptance")
             val api = Api(requireNotNull(endpoint), key)
-            val project = api.view(JSONObject().put("view", "metadata")).getJSONArray("projects")
+            val project = api.view(JSONObject().put("view", "metadata")).snapshot.getJSONArray("projects")
                 .getJSONObject(0).getString("id")
             val releasePath = "/v1/projects/" + project + "/releases"
             val taskPath = "/v1/tasks/" + id
@@ -311,7 +311,8 @@ class AppFlowTest : AppFlowFixture() {
             waitLabel("Intents")
             val credential = requireNotNull(vault.get("credentials"))
             val api = Api(credential.getString("base"), credential.getString("token"))
-            val snapshot = api.view(JSONObject().put("view", "overview"))
+            val view = api.view(JSONObject().put("view", "overview"))
+            val snapshot = view.snapshot
             var answered = false
             var created = false
             for (i in 0..<snapshot.getJSONArray("questions").length()) {
@@ -320,9 +321,8 @@ class AppFlowTest : AppFlowFixture() {
                         .optString("name")
                 ) answered = true
             }
-            for (i in 0..<snapshot.getJSONArray("tickets").length()) {
-                val t = snapshot.getJSONArray("tickets").getJSONObject(i)
-                if ("Prompt from Android UI" == t.optString("prompt")) {
+            for (t in view.flow().list("tickets")) {
+                if ("Prompt from Android UI" == t.optString("preview")) {
                     created = true
                     assertFalse(
                         "Runner choice must survive saved draft",

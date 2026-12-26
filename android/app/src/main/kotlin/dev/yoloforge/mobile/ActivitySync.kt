@@ -15,7 +15,7 @@ internal fun MainActivity.refreshProjectSync() {
     val compare = section == Section.SYNC
     val headerCopies = connectionHeader != null
     val read = syncStatus.begin(snapshot?.optLong("event_cursor") ?: 0, compare, headerCopies) ?: return
-    val loadCopies = (compare || headerCopies) && IntentFlow(snapshot).supports(ProjectSync.TARGETS_CAPABILITY)
+    val loadCopies = (compare || headerCopies) && intentFlow().supports(ProjectSync.TARGETS_CAPABILITY)
     val cursor = if (headerCopies) "" else syncStatus.targetCursor()
     val previousCopies = IntentFlow.child(syncStatus.status(read.scope().project()), "copies")
     background(MainActivity.Work {
@@ -61,7 +61,7 @@ internal fun MainActivity.refreshProjectSync() {
 
 internal fun MainActivity.syncBlocker(sync: ProjectSync): String? {
     if (!online) return "Keine Verbindung zur Factory."
-    if (!IntentFlow(snapshot).supports(ProjectSync.CAPABILITY)) return "Factory für sichere Sync-Reparaturen aktualisieren."
+    if (!intentFlow().supports(ProjectSync.CAPABILITY)) return "Factory für sichere Sync-Reparaturen aktualisieren."
     if (sync.revision() < 0 || sync.head.isEmpty() && !sync.conflict) return "Noch kein gespeicherter Projektstand vorhanden."
     try { if (vault.get("pending") != null) return "Der vorherige Auftrag wird noch abgeglichen." }
     catch (failure: Exception) { return "Der lokale Auftragsstatus ist nicht verfügbar." }
@@ -163,7 +163,7 @@ internal fun MainActivity.renderProjectSync() {
                 write(ProjectSync.runnerCheckoutPath(project, id), newRequest())
             } else null, sync.head.isNotEmpty())
     }
-    val hasCopies = IntentFlow(snapshot).supports(ProjectSync.TARGETS_CAPABILITY)
+    val hasCopies = intentFlow().supports(ProjectSync.TARGETS_CAPABILITY)
     val copiesMessage = if (sync.copiesReadFailed) "Lokale Kopien konnten nicht geladen werden. Der Abruf wird wiederholt."
         else if (sync.copies == null) { if (online) "Lokale Kopien werden geladen …" else "Keine Verbindung zur Factory." }
         else if (copies.isEmpty()) "Keine lokale Kopie registriert." else ""
@@ -199,13 +199,13 @@ internal fun MainActivity.showSyncCopiesAfter(cursor: String) {
 internal fun MainActivity.localCopyDetails(project: String?, copy: JSONObject) {
     val desktop = IntentFlow.field(copy, "desktop")
     val os = IntentFlow.field(copy, "operating_system")
-    val supported = IntentFlow(snapshot).supports(ProjectSync.REMOVE_TARGET_CAPABILITY)
+    val supported = intentFlow().supports(ProjectSync.REMOVE_TARGET_CAPABILITY)
     var message = copy.optString("name", "Client") + " (" + os.ifEmpty { "OS nicht gemeldet" } + ")\n" +
         IntentFlow.field(copy, "path") + "\n\nEntfernt nur die Registrierung dieser lokalen Kopie aus diesem Projekt. Dateien bleiben erhalten. Eine aktive GUI kann die Kopie erneut registrieren."
     if (!supported) message += "\n\nFactory für das Entfernen lokaler Kopien aktualisieren."
     if (!online) message += "\n\nKeine Verbindung zur Factory."
     val dialog = compactConfirmation("Lokale Kopie", message, "Entfernen", Runnable confirm@{
-        if (!online || !IntentFlow(snapshot).supports(ProjectSync.REMOVE_TARGET_CAPABILITY)) return@confirm
+        if (!online || !intentFlow().supports(ProjectSync.REMOVE_TARGET_CAPABILITY)) return@confirm
         try { write("DELETE", ProjectSync.targetRemovalPath(requireNotNull(project), desktop), newRequest()) }
         catch (failure: Exception) {
             Log.w("YoloForge", "Local copy registration removal failed", failure)

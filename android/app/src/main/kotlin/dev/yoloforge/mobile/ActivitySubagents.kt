@@ -70,7 +70,7 @@ internal fun MainActivity.chooseSubagent(
 }
 
 internal fun MainActivity.directReleaseBlocked(): String? {
-    return if (!online) "Keine Verbindung zur Factory." else if (!IntentFlow(snapshot).supports(
+    return if (!online) "Keine Verbindung zur Factory." else if (!intentFlow().supports(
             "project-releases-v1"
         )
     ) "Factory aktualisieren." else null

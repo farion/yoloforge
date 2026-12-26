@@ -37,7 +37,7 @@ internal fun MainActivity.pickQuestionImage(target: Consumer<Uri>) {
 
 internal fun MainActivity.questionImagesSupported(question: JSONObject): Boolean {
     val id = IntentFlow.field(question.optJSONObject("external"), "external_id")
-    return IntentFlow(snapshot).supports("question-answer-images-v1")
+    return intentFlow().supports("question-answer-images-v1")
             && !id.startsWith("intent-clarification-") && !id.startsWith("routing-clarification-")
 }
 

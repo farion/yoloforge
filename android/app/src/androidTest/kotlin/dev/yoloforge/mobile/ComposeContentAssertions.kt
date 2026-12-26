@@ -104,10 +104,12 @@ class ComposeContentAssertions : TestRule {
         return intArrayOf((bounds[0] + bounds[2]) / 2 + offset[0], (bounds[1] + bounds[3]) / 2 + offset[1])
     }
 
-    fun textColor(text: String): Int {
+    fun textColor(text: String): Int =
+        textColor(compose.onNodeWithText(text, useUnmergedTree = true))
+
+    private fun textColor(node: androidx.compose.ui.test.SemanticsNodeInteraction): Int {
         val results = mutableListOf<TextLayoutResult>()
-        compose.onNodeWithText(text, useUnmergedTree = true)
-            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
         return results.single().layoutInput.style.color.toArgb()
     }
 
@@ -198,7 +200,9 @@ class ComposeContentAssertions : TestRule {
 
     fun assertNavigationCount(title: String, count: String) {
         compose.onNodeWithContentDescription(title).assert(androidx.compose.ui.test.hasText(count))
-        assertEquals(android.graphics.Color.WHITE, textColor(count))
+        val counter = compose.onNode(androidx.compose.ui.test.hasText(count) and
+            hasAnyAncestor(androidx.compose.ui.test.hasContentDescription(title)), useUnmergedTree = true)
+        assertEquals(android.graphics.Color.WHITE, textColor(counter))
     }
 
     fun assertTextBelow(first: String, second: String) {
@@ -347,7 +351,10 @@ class ComposeContentAssertions : TestRule {
         for ((index, node) in nodes.withIndex()) {
             assertEquals(index == active, node.config[SemanticsProperties.Selected])
             assertEquals(44f * density, node.boundsInRoot.height, 1f)
-            assertEquals(nodes.first().boundsInRoot.width, node.boundsInRoot.width, 1f)
+            // Equal-weight cells include their trailing gutter; semantics bounds do not.
+            val firstCell = nodes.first().boundsInRoot.width + if (nodes.size > 1) 6f * density else 0f
+            val cell = node.boundsInRoot.width + if (index < nodes.lastIndex) 6f * density else 0f
+            assertEquals(firstCell, cell, 1f)
             assertEquals(if (index == active) FactoryStyle.TEXT else FactoryStyle.MUTED, textColor(labels[index]))
             if (index > 0) assertEquals(6f * density, node.boundsInRoot.left - nodes[index - 1].boundsInRoot.right, 1f)
         }

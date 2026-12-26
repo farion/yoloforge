@@ -374,12 +374,12 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                         live.editor!!.delivered(key, sent)
                         live.normalEditorBlocker = live.reopeningBlocker()
                         if (live.editor!!.answerAction == null) live.showNormalPrompt()
-                        live.update(IntentFlow(snapshot), live.run, live.ticket, live.direct)
+                        live.update(intentFlow(), live.run, live.ticket, live.direct)
                         live.renderMessages()
                         live.request(true)
                         return@ui
                     }
-                    if (path.startsWith("/v1/directs/") && IntentFlow(snapshot).directPromptQueue(
+                    if (path.startsWith("/v1/directs/") && intentFlow().directPromptQueue(
                             result
                         )
                     ) rememberSentPrompt(sent.optString("request_id"), key, sent, false)
@@ -401,7 +401,7 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                             )
                         ) {
                             liveConversation!!.direct = result
-                            liveConversation!!.updateDirect(IntentFlow(snapshot))
+                            liveConversation!!.updateDirect(intentFlow())
                         }
                         liveConversation!!.renderMessages()
                     }
@@ -422,7 +422,7 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                     markSnapshotDirty()
                     val live = liveConversation
                     if (live != null && live.directId == result.optString("id")) {
-                        live.update(IntentFlow(snapshot), live.run, null, result)
+                        live.update(intentFlow(), live.run, null, result)
                         live.requestSnapshot()
                     }
                     toast("Chat archiviert.")
@@ -498,7 +498,7 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                             markSnapshotDirty()
                             if (path == "/v1/directs" && UnusedChat.unused(result) &&
                                 vault.get(sessionDraftKey(client.base, "/v1/directs/${result.optString("id")}/prompt")) == null &&
-                                IntentFlow(snapshot).supports(UnusedChat.CAPABILITY) && vault.get("pending") == null) {
+                                intentFlow().supports(UnusedChat.CAPABILITY) && vault.get("pending") == null) {
                                 Outbox(vault).prepare(client, "DELETE", "/v1/directs/${result.optString("id")}",
                                     newRequest().put("only_if_empty", true))
                                 nextDeliveryAttempt = 0
@@ -527,7 +527,7 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
             if (path.endsWith("/manual") || path.endsWith("/discussion")) {
                 ui(Runnable ui@{
                     if (reconcile && generation != started) return@ui
-                    val flow = IntentFlow(snapshot)
+                    val flow = intentFlow()
                     val run = if (openRun == null) null else find("commands", openRun)
                     if (run != null) {
                         val latest = flow.latestRun(IntentFlow.root(run))
@@ -571,19 +571,7 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                 else if (restoreInterview) vault.put(key, saved)
                 ui(Runnable ui@{
                     if (reconcile && (generation != started || composing)) return@ui
-                    val tickets = array("tickets")
-                    for (i in 0..<tickets.length()) if (id == IntentFlow.field(
-                            tickets.optJSONObject(
-                                i
-                            ), "id"
-                        )
-                    ) {
-                        try {
-                            tickets.put(i, ticket)
-                        } catch (ignored: JSONException) {
-                        }
-                        break
-                    }
+                    loadedView?.fullIntent = ticket
                     compose(ticket, editToken)
                 })
                 return@background

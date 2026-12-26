@@ -42,14 +42,14 @@ internal fun MainActivity.project() {
         return
     }
     val list = shell.rows
-    val flow = IntentFlow(snapshot)
+    val flow = intentFlow()
     val buckets: MutableList<MutableList<JSONObject>?> =
         Arrays.asList<MutableList<JSONObject>?>(
             ArrayList<JSONObject>(),
             ArrayList<JSONObject>(),
             ArrayList<JSONObject>()
         )
-    for (ticket in records(array("tickets"))) {
+    for (ticket in flow.list("tickets")) {
         if (projectId == ticket.optString("project_id")) buckets.get(flow.bucket(ticket))!!
             .add(ticket)
     }
@@ -69,7 +69,7 @@ internal fun MainActivity.project() {
 }
 
 internal fun MainActivity.intentCount(bucket: String?): Int {
-    val counts = if (snapshot == null) null else snapshot!!.optJSONArray("_counts")
+    val counts = loadedView?.response?.optJSONArray("counts")
     if (counts != null) for (i in 0..<counts.length()) {
         val count = counts.optJSONObject(i)
         if (count != null && projectId == count.optString("project_id")) return count.optInt(

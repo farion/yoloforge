@@ -31,10 +31,10 @@ class ModelCatalogTest {
     fun everyViewReceivesCurrentProviderNames() {
         val client = ModelCatalog()
         var reads = 0
-        for (view in arrayOf<String>("metadata", "overview", "intent", "direct")) {
-            val snapshot = JSONObject().put("_query", JSONObject().put("view", view))
-            client.attach(snapshot, ModelCatalog.Reader { reads++; settings("OpenAI Sub") })
-            assertEquals("gpt-6.1-sol / OpenAI Sub", label(snapshot))
+        for (scope in arrayOf<String>("metadata", "overview", "intent", "direct")) {
+            val view = ApiView(JSONObject().put("snapshot", JSONObject()), JSONObject().put("view", scope))
+            client.attach(view.snapshot, ModelCatalog.Reader { reads++; settings("OpenAI Sub") })
+            assertEquals("gpt-6.1-sol / OpenAI Sub", label(view.snapshot))
         }
         val renamed = JSONObject()
         assertEquals(1, reads)

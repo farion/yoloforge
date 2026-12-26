@@ -388,7 +388,7 @@ internal fun ActivityConversation.updateReplyTabs() {
 internal fun ActivityConversation.renderReplyControls() {
     with(this@renderReplyControls.owner) {
         with(this@renderReplyControls) {
-            val directQueue = IntentFlow(snapshot).directPromptQueue(direct)
+            val directQueue = intentFlow().directPromptQueue(direct)
             conversationModel.presentReply(
                 reply,
                 replyLocked(),
@@ -422,7 +422,7 @@ internal fun ActivityConversation.updateReplyComposer() {
     with(this@updateReplyComposer.owner) {
         with(this@updateReplyComposer) {
             if (reply != null && editor != null) editor!!.flushEdit()
-            if (reply == null || directPromptInsteadOfAnswer && IntentFlow(snapshot).directPromptQueue(
+            if (reply == null || directPromptInsteadOfAnswer && intentFlow().directPromptQueue(
                     direct
                 )
             ) {
@@ -527,7 +527,7 @@ internal fun ActivityConversation.submitReply() {
                 Outbox(vault).prepare(api(), "POST", answerPath(current.question), body)
                 submittedAnswers.put(current.question.version(), answer)
                 retry(null)
-                update(IntentFlow(snapshot), run, ticket, direct)
+                update(intentFlow(), run, ticket, direct)
                 scrollToEnd()
             } catch (e: Exception) {
                 Log.w("YoloForge", "Could not prepare question reply", e)

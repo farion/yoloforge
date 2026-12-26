@@ -31,7 +31,15 @@ internal class Api @JvmOverloads @Throws(Exception::class) constructor(
         requestJson(method, path, body) as JSONObject
 
     @Throws(Exception::class)
-    fun view(query: JSONObject): JSONObject = ApiViews.snapshot(this, query, modelCatalog, diagnostic)
+    fun view(query: JSONObject): ApiView {
+        val view = ApiView(readView(query), query)
+        view.validate()
+        view.snapshot.optJSONArray("projects")?.let { projects ->
+            attachPickerArtwork(projects, view.projectPicker) { id -> request("GET", "/v1/projects/$id", null) }
+        }
+        modelCatalog.attach(view.snapshot, { optionalObject("/v1/model-settings") }, diagnostic)
+        return view
+    }
     fun invalidateModelCatalog() = modelCatalog.invalidate()
 
     fun readView(query: JSONObject): JSONObject = sharedDesktopMetadata.read(query) { request ->

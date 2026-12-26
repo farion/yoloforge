@@ -12,7 +12,7 @@ import java.util.function.ToLongFunction
 import java.util.stream.Collectors
 
 /** Mobile projection of the Factory snapshot used by Overview, Intents and OpenCode.  */
-internal class IntentFlow(snapshot: JSONObject?) {
+internal class IntentFlow(snapshot: JSONObject?, internal val view: ApiView? = null) {
     fun intentClarifications(ticket: JSONObject?): MutableList<JSONObject> =
         projectIntentClarifications(ticket)
 
@@ -45,6 +45,7 @@ internal class IntentFlow(snapshot: JSONObject?) {
         IllegalArgumentException("Factory und Android-App aktualisieren: typisierte Intent-Zustände (" + IntentState.CAPABILITY + ") erforderlich.")
 
     fun list(key: String?): MutableList<JSONObject> {
+        if (key == "tickets" && view != null) return view.intents()
         return records(snapshot.optJSONArray(key))
     }
 
@@ -790,7 +791,7 @@ internal class IntentFlow(snapshot: JSONObject?) {
 
         @JvmStatic
         fun analyzing(ticket: JSONObject?): Boolean {
-            if (ticket == null || ticket.isNull("prompt") || !field(
+            if (ticket == null || !IntentText.hasPrompt(ticket) || !field(
                     ticket,
                     "intent_title"
                 ).isEmpty()

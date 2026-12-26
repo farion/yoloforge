@@ -220,9 +220,9 @@ internal fun IntentFlow.projectRunnerWaitDescription(ticket: JSONObject?): Strin
 
 internal fun IntentFlow.projectOverviewAttention(project: String?): OverviewAttention? {
     if (project == null || project.isEmpty()) return null
-    val entry: JSONObject? = child(child(snapshot, "_project_picker"), project)
+    val entry: JSONObject? = child(view?.projectPicker, project)
     if (entry != null) return indexedOverviewAttention(entry)
-    val navigation: JSONObject? = child(snapshot, "_navigation")
+    val navigation: JSONObject? = view?.navigation
     if (navigation != null && project == field(
             navigation,
             "project_id"

@@ -48,7 +48,7 @@ internal fun MainActivity.loadOverviewText(
             val targets = overviewTargets.remove(id)
             if (targets == null) return@ui
             if (source !== snapshot) {
-                val current = IntentFlow(snapshot)
+                val current = intentFlow()
                 val currentRun = current.find("commands", id)
                 if (currentRun != null) for (waiting in targets) loadOverviewText(
                     current,
@@ -98,7 +98,7 @@ internal fun MainActivity.projectMerger(project: String, validationIntegration: 
         find("projects", project)
     )
     val timeline = conversationTranscript()
-    if (!IntentFlow(snapshot).supports(ProjectAutomation.MERGER_CAPABILITY)) {
+    if (!intentFlow().supports(ProjectAutomation.MERGER_CAPABILITY)) {
         val hint = "Diese Factory-Version unterstützt den Integrator noch nicht."
         collectionContent(timeline, listOf(hint)) { IntentLiteralScreen(hint) }
         return
@@ -132,7 +132,7 @@ internal fun MainActivity.projectMerger(project: String, validationIntegration: 
     val actions = iconButton(header, R.drawable.ic_dots_three, "OpenCode-Aktionen", null)
     OverflowMenu.Companion.bind(actions, Consumer { menu ->
         val blocked =
-            if (!online) "Keine Verbindung zur Factory." else if (!IntentFlow(snapshot).supports(
+            if (!online) "Keine Verbindung zur Factory." else if (!intentFlow().supports(
                     "session-options-v1"
                 )
             ) "Factory aktualisieren." else if (active!!.root!!.isEmpty()) "Die OpenCode-Session wurde noch nicht gestartet." else null

@@ -40,7 +40,7 @@ internal fun MainActivity.showEmptyProjectPage(): Boolean {
 }
 
 internal fun MainActivity.separateSyncStatus(): Boolean {
-    return IntentFlow(snapshot).supports(ProjectSync.STATUS_CAPABILITY)
+    return intentFlow().supports(ProjectSync.STATUS_CAPABILITY)
 }
 
 internal fun MainActivity.selectProject(project: String?) {
@@ -59,6 +59,15 @@ internal fun MainActivity.selectProject(project: String?) {
 
 internal fun MainActivity.setSnapshot(fresh: JSONObject?) {
     for (error in changed(snapshot, fresh)) toast(error)
-    snapshot = fresh
+    if (fresh == null) loadedView = null
+    else requireNotNull(loadedView).response.put("snapshot", fresh)
     syncStatus.select(projectId, IntentFlow.field(snapshot, "boot_id"))
 }
+
+internal fun MainActivity.setView(fresh: ApiView) {
+    for (error in changed(snapshot, fresh.snapshot)) toast(error)
+    loadedView = fresh
+    syncStatus.select(projectId, IntentFlow.field(snapshot, "boot_id"))
+}
+
+internal fun MainActivity.intentFlow(): IntentFlow = loadedView?.flow() ?: IntentFlow(null)

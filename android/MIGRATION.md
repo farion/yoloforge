@@ -24,7 +24,7 @@ Zusätzlich zu `DoubleEscape`, `EdgeNavigation`, `PromptDelivery`, `SentDraft`
 und den Verbindungsdetails wurden in der Fortsetzung folgende Bereiche migriert:
 
 - `Api`: Kotlin-Fassade mit getrenntem HTTP-Transport, Seitenzusammenführung,
-  Artwork-Cache, Snapshot-Projektion und Antwortvalidierung. Serverrouten,
+  Artwork-Cache, direkten API-Ansichten und Antwortvalidierung (siehe `API-VIEWS.md`). Serverrouten,
   Header, Grenzen und Kompatibilitätsregeln bleiben erhalten.
 - `Vault`: Kotlin mit identischem Alias und Envelope-Format. Alle Instanzen
   verwenden denselben Klassenmonitor wie die Outbox, auch bei erstmaliger

@@ -37,8 +37,8 @@ internal fun MainActivity.loadDirectSession(
                 ui(Runnable ui@{
                     if (generation != started) return@ui
                     val previous = snapshot
-                    setSnapshot(fresh)
-                    updateSnapshotEvents(fresh, previous)
+                    setView(fresh)
+                    updateSnapshotEvents(fresh.snapshot, previous)
                     val direct = find("directs", id)
                     if (direct != null) directSession(direct, agentActions)
                     else {
@@ -73,7 +73,7 @@ internal fun MainActivity.directRunnerPicker(live: ActivityConversation, direct:
             val client = api()
             val detail = client.request("GET", "/v1/projects/" + project, null)
             val factoryEngineer = DirectOptions.Companion.factoryEngineer(
-                IntentFlow(snapshot),
+                intentFlow(),
                 direct.optBoolean("release_agent")
             )
             val release =
@@ -90,7 +90,7 @@ internal fun MainActivity.directRunnerPicker(live: ActivityConversation, direct:
                 val choices: List<JSONObject>?
                 if (factoryEngineer) choices = DirectOptions.Companion.factoryEngineerRunners()
                 else choices =
-                    DirectOptions.Companion.runners(IntentFlow(snapshot), detail, release)
+                    DirectOptions.Companion.runners(intentFlow(), detail, release)
                 if (choices.isEmpty()) {
                     val actions = live.startOptions()
                     val hint = "Kein geeigneter Runner verfügbar. Projektbindung und OpenCode des Runners prüfen."
@@ -176,5 +176,5 @@ internal fun MainActivity.renderDirectOptions(
             )
         }, null
     )
-    live.updateDirect(IntentFlow(snapshot))
+    live.updateDirect(intentFlow())
 }

@@ -82,7 +82,7 @@ class DirectOptionsTest {
         val unbound = JSONObject(runner.toString()).put("id", "unbound")
         val offline =
             JSONObject(runner.toString()).put("id", "offline").put("connection", "unreachable")
-        val metadata = JSONObject().put("id", "project").put("_metadata", true)
+        val metadata = JSONObject().put("id", "project")
         val view = IntentFlow(
             JSONObject().put("projects", JSONArray().put(metadata))
                 .put("runners", JSONArray().put(runner).put(unbound).put(offline))
@@ -126,4 +126,3 @@ class DirectOptionsTest {
         assertEquals("ready", choices.get(0).getString("id"))
     }
 }
-

@@ -14,7 +14,6 @@ import dev.yoloforge.mobile.IntentSessionContext.refreshIntegration
 import dev.yoloforge.mobile.MainActivity.Work
 import dev.yoloforge.mobile.ProjectUsage.read
 import dev.yoloforge.mobile.TranscriptAnchors.capture
-import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -25,7 +24,7 @@ internal fun MainActivity.refresh() {
     } else refresh(null)
 }
 
-internal fun MainActivity.refresh(verified: JSONObject?, fromEvent: Boolean = false) {
+internal fun MainActivity.refresh(verified: ApiView?, fromEvent: Boolean = false) {
     if (!hasScreen) screen("Verbinden")
     if (verified == null) beginConnectionAttempt()
     if (fromEvent) eventUpdates.started()
@@ -33,17 +32,17 @@ internal fun MainActivity.refresh(verified: JSONObject?, fromEvent: Boolean = fa
     val started = generation
     val requestedView = viewQuery.toString()
     val read = MainActivity.Work {
-        val fresh: JSONObject?
+        val view: ApiView
         val viaInternet: Boolean
         val endpoint: String?
         try {
             val client = api()
             endpoint = client.base
-            fresh = if (verified != null) verified else loadSnapshot(
+            view = if (verified != null) verified else loadSnapshot(
                 client,
                 JSONObject(requestedView)
             )
-            IntentFlow.validate(fresh)
+            view.validate()
             viaInternet = internet(endpoint)
         } catch (failure: Exception) {
             Log.w("YoloForge", "Factory refresh failed: " + failure.javaClass.getSimpleName())
@@ -90,16 +89,18 @@ internal fun MainActivity.refresh(verified: JSONObject?, fromEvent: Boolean = fa
                 if (fromEvent && foreground && ("Anmeldung" != screenTitle)) markSnapshotDirty()
                 return@ui
             }
+            val fresh = view.snapshot
+            val previousQuery = loadedView?.query
             val previousSnapshot = snapshot
             val sameOverview =
                 overviewMotion != null && online && previousSnapshot != null && previousSnapshot.opt(
                     "boot_id"
                 ) == fresh.opt("boot_id")
                         && fresh.optLong("event_cursor") >= previousSnapshot.optLong("event_cursor") && IntentFlow.field(
-                    previousSnapshot.optJSONObject("_query"),
+                    previousQuery,
                     "project"
                 ) == projectId
-            val previousFlow = IntentFlow(previousSnapshot)
+            val previousFlow = intentFlow()
             val previousRun =
                 if (openRun == null) null else previousFlow.find("commands", openRun!!)
             val following = previousRun != null && openRun == IntentFlow.field(
@@ -114,7 +115,7 @@ internal fun MainActivity.refresh(verified: JSONObject?, fromEvent: Boolean = fa
             )
             overviewText.invalidate(previewCommands)
             intentStateIncompatible = false
-            setSnapshot(fresh)
+            setView(view)
             internetRoute = viaInternet
             setOnline(true)
             updateSnapshotEvents(fresh, previousSnapshot)
@@ -188,7 +189,7 @@ internal fun MainActivity.refresh(verified: JSONObject?, fromEvent: Boolean = fa
             val ticket = if (openTicket == null) null else find("tickets", openTicket)
             var run = if (openRun == null) null else find("commands", openRun)
             if (run != null && following) {
-                val newest = IntentFlow(fresh).latestRun(IntentFlow.root(run))
+                val newest = view.flow().latestRun(IntentFlow.root(run))
                 val spec = IntentFlow.spec(newest)
                 if (spec != null && spec.optBoolean("manual_turn")) run = newest
             }
@@ -197,7 +198,7 @@ internal fun MainActivity.refresh(verified: JSONObject?, fromEvent: Boolean = fa
                 val pane = restored.pane
                 val integrator = restored.integrator
                 session(
-                    if (run == null) IntentFlow(fresh).currentRun(ticket) else run,
+                    if (run == null) view.flow().currentRun(ticket) else run,
                     ticket,
                     if (overviewSession) Runnable { this.overview() } else Runnable { this.showSection() },
                     -1,
@@ -208,14 +209,14 @@ internal fun MainActivity.refresh(verified: JSONObject?, fromEvent: Boolean = fa
             }
             if (overviewSession && ticket != null) {
                 session(
-                    if (run == null) IntentFlow(fresh).currentRun(ticket) else run,
+                    if (run == null) view.flow().currentRun(ticket) else run,
                     ticket,
                     Runnable { this.overview() })
                 return@ui
             }
             if (finishedIntent(ticket)) {
                 session(
-                    if (run == null) IntentFlow(fresh).currentRun(ticket) else run,
+                    if (run == null) view.flow().currentRun(ticket) else run,
                     ticket,
                     Runnable { this.showSection() })
                 return@ui
@@ -250,7 +251,7 @@ internal fun MainActivity.reportReadFailure(failure: Exception?, fallback: Strin
 
 internal fun MainActivity.compatibleIntentSnapshot(notice: Boolean): Boolean {
     try {
-        IntentFlow.validate(snapshot)
+        loadedView?.validate() ?: throw IncompatibleServer()
         return !intentStateIncompatible
     } catch (failure: IncompatibleServer) {
         val first = !intentStateIncompatible
@@ -261,7 +262,7 @@ internal fun MainActivity.compatibleIntentSnapshot(notice: Boolean): Boolean {
 }
 
 @Throws(Exception::class)
-internal fun MainActivity.loadSnapshot(client: Api, query: JSONObject): JSONObject {
+internal fun MainActivity.loadSnapshot(client: Api, query: JSONObject): ApiView {
     return loadSnapshot(client, query, true)
 }
 
@@ -270,20 +271,21 @@ internal fun MainActivity.loadSnapshot(
     client: Api,
     query: JSONObject = JSONObject(viewQuery.toString()),
     fullIntent: Boolean = false
-): JSONObject {
+): ApiView {
     if (!query.has("view")) query.put("view", "metadata")
-    val fresh = client.view(query)
+    val view = client.view(query)
+    val fresh = view.snapshot
     val intent = query.optString("intent", "")
     if (!intent.isEmpty()) {
-        val ticket = IntentFlow(fresh).find("tickets", intent)
+        val ticket = view.flow().find("tickets", intent)
         var context =
             if (snapshot == null) null else snapshot!!.optJSONObject("_intent_context")
         val described = IntentFlow.child(context, "intent")
         var cached = described != null && ticket != null && intent == described.optString("id")
                 && described.optLong("revision") == ticket.optLong("revision")
-        var selected = IntentFlow(fresh).latestRun(query.optString("session"))
+        var selected = view.flow().latestRun(query.optString("session"))
         if (selected == null && snapshot != null) selected =
-            IntentFlow(snapshot).latestRun(query.optString("session"))
+            intentFlow().latestRun(query.optString("session"))
         val integrator = selected != null && RunPhase.of(selected) == RunPhase.MERGER
         val integration = IntentFlow.child(IntentFlow.child(context, "integration"), "progress")
         try {
@@ -298,12 +300,10 @@ internal fun MainActivity.loadSnapshot(
             else cached = true
         }
         apply(fresh, context, cached)
-        if (fullIntent && query.isNull("session")) fresh.put(
-            "tickets",
-            JSONArray().put(client.request("GET", "/v1/tasks/" + intent, null))
-        )
+        if (fullIntent && query.isNull("session")) view.fullIntent =
+            client.request("GET", "/v1/tasks/" + intent, null)
     }
-    return fresh
+    return view
 }
 
 @Throws(JSONException::class)
@@ -334,7 +334,7 @@ internal fun MainActivity.scopedView(
             viewKey = key
             viewQuery = wanted
         }
-        val loaded = if (snapshot == null) null else snapshot!!.optJSONObject("_query")
+        val loaded = loadedView?.query
         if (loaded != null && loaded.toString() == viewQuery.toString() && compatibleIntentSnapshot(
                 true
             )
@@ -360,8 +360,8 @@ internal fun MainActivity.scopedView(
                     if (generation != started || request.toString() != viewQuery.toString()) return@ui
                     intentStateIncompatible = false
                     val previous = snapshot
-                    setSnapshot(fresh)
-                    updateSnapshotEvents(fresh, previous)
+                    setView(fresh)
+                    updateSnapshotEvents(fresh.snapshot, previous)
                     render.run()
                 })
             } catch (failure: Exception) {
@@ -389,8 +389,8 @@ internal fun MainActivity.scopedView(
 
 internal fun MainActivity.pageNavigation(render: Runnable, target: android.widget.LinearLayout = page) {
     if (snapshot == null) return
-    val next = snapshot!!.optJSONObject("_page")
-    val sequence = !snapshot!!.isNull("_sequence")
+    val next = loadedView?.next
+    val sequence = loadedView?.nextSequence
     if (viewQuery.has("before_id") || viewQuery.has("before_sequence")) collectionAction(target,
         "Erste Seite",
         Runnable {
@@ -399,12 +399,12 @@ internal fun MainActivity.pageNavigation(render: Runnable, target: android.widge
             viewQuery.remove("before_sequence")
             render.run()
         })
-    if (next != null || sequence) collectionAction(target, "Nächste Seite", Runnable {
+    if (next != null || sequence != null) collectionAction(target, "Nächste Seite", Runnable {
         try {
             if (next != null) {
                 viewQuery.put("before_key", next.getLong("sort_key"))
                 viewQuery.put("before_id", next.getString("id"))
-            } else viewQuery.put("before_sequence", snapshot!!.getLong("_sequence"))
+            } else viewQuery.put("before_sequence", sequence)
             render.run()
         } catch (failure: Exception) {
             toast("Seite konnte nicht geladen werden.")
@@ -435,7 +435,7 @@ internal fun MainActivity.selectedContext(
 ): Boolean {
     try {
         val query = intentSessionQuery(intent, session)
-        val loaded = if (snapshot == null) null else snapshot!!.optJSONObject("_query")
+        val loaded = loadedView?.query
         if (loaded != null && loaded.toString() == query.toString() && compatibleIntentSnapshot(
                 true
             )
@@ -458,8 +458,8 @@ internal fun MainActivity.selectedContext(
                     if (generation != started) return@ui
                     intentStateIncompatible = false
                     val previous = snapshot
-                    setSnapshot(fresh)
-                    updateSnapshotEvents(fresh, previous)
+                    setView(fresh)
+                    updateSnapshotEvents(fresh.snapshot, previous)
                     render.run()
                 })
             } catch (failure: Exception) {

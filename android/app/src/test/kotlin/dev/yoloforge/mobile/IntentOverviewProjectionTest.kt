@@ -222,11 +222,12 @@ class IntentOverviewProjectionTest {
     @Test
     fun projectChooserPlaceholderHasNoOverviewAttention() {
         val snapshot = JSONObject()
-        val flow = IntentFlow(snapshot)
+        val response = JSONObject().put("snapshot", snapshot)
+        val flow = ApiView(response, JSONObject()).flow()
         assertNull(flow.overviewAttention(null))
         assertNull(flow.overviewAttention(""))
         assertNull(flow.overviewAttention("demo"))
-        snapshot.put("_navigation", JSONObject().put("overview_waiting_acceptance", true))
+        response.put("navigation", JSONObject().put("overview_waiting_acceptance", true))
         assertNull(flow.overviewAttention(""))
         assertNull(flow.overviewAttention("demo"))
     }
@@ -239,7 +240,8 @@ class IntentOverviewProjectionTest {
             JSONObject().put("status", "handoff_blocked").put("project_id", "elsewhere")
         val snapshot =
             JSONObject().put("tickets", JSONArray().put(ticket).put(other).put(blockedElsewhere))
-        val flow = IntentFlow(snapshot)
+        val response = JSONObject().put("snapshot", snapshot).put("rows", snapshot.getJSONArray("tickets"))
+        val flow = ApiView(response, JSONObject()).flow()
         assertNull(flow.overviewAttention(null))
         assertEquals(R.drawable.ic_clock.toLong(), requireNotNull(flow.overviewAttention("demo")).icon().toLong())
         assertEquals(AMBER.toLong(), requireNotNull(flow.overviewAttention("demo")).color.toLong())
@@ -279,7 +281,7 @@ class IntentOverviewProjectionTest {
 
         val navigation = JSONObject().put("project_id", "demo")
             .put("overview_attention", "questions").put("overview_waiting_acceptance", true)
-        snapshot.put("_navigation", navigation)
+        response.put("navigation", navigation)
         assertEquals(
             R.drawable.ic_check_circle.toLong(),
             requireNotNull(flow.overviewAttention("demo")).icon().toLong()
@@ -304,9 +306,9 @@ class IntentOverviewProjectionTest {
         navigation.put("overview_wait_yellow_at_ms", 1)
         assertEquals(AMBER.toLong(), requireNotNull(flow.overviewAttention("demo")).color.toLong())
 
-        snapshot.put("tickets", JSONArray())
-        snapshot.put(
-            "_project_picker", JSONObject()
+        response.put("rows", JSONArray())
+        response.put(
+            "project_picker", JSONObject()
                 .put("demo", JSONObject().put("overview_attention", "blocked"))
                 .put(
                     "elsewhere",

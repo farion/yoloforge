@@ -11,7 +11,7 @@ internal data class IntentConversationSupport(val recovery: IntentRecovery?, val
 
 internal fun ActivityConversation.intentSupport(intent: JSONObject): IntentConversationSupport =
     with(owner) {
-        val flow = IntentFlow(snapshot)
+        val flow = intentFlow()
         val recovery = IntentRecovery.resolve(flow, intent, online, Predicate { flow.problemOpen(it) })
         var detail = ""
         if (IntentFlow.intentHasBlocker(intent) && recovery?.problem()?.optString("reason").isNullOrBlank()) {
