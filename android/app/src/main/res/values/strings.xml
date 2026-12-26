@@ -151,6 +151,15 @@
     <string name="open_code_close_tool">Toolcall schließen</string>
     <string name="open_code_tool_truncated">Die erfasste Toolausgabe ist gekürzt.</string>
     <string name="factory_order_prompt">Factory-Auftrag · Prompt</string>
+    <string name="factory_full_request">Vollständiger Factory-Auftrag</string>
+    <string name="factory_purpose_conflict">Merge-Konflikte beheben und Ergebnis prüfen</string>
+    <string name="factory_purpose_repair">Fehlgeschlagene Projektprüfung reparieren</string>
+    <string name="factory_purpose_merge">Änderungen integrieren und prüfen</string>
+    <string name="factory_purpose_review">Umsetzung prüfen und Review erstellen</string>
+    <string name="factory_purpose_supervisor">Session auswerten und nächsten Schritt bestimmen</string>
+    <string name="factory_purpose_memory">Projektwissen aus der Session sichern</string>
+    <string name="factory_purpose_question">Rückfrage zum Intent vorbereiten</string>
+    <string name="factory_purpose_plan">Intent einordnen und nächste Schritte planen</string>
     <string name="factory_order_deterministic">Factory-Auftrag · deterministisch</string>
     <string name="open_code_compacting">Kontext wird komprimiert …</string>
     <string name="open_code_compacted">Kontext komprimiert</string>

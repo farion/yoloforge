@@ -25,7 +25,7 @@ internal data class TranscriptDisclosureState(
     val middleEllipsis: Boolean = false,
     val activityGroup: Boolean = false,
 ) {
-    val color: Int get() = if (caption.text == "Factory Prompt") FactoryStyle.PETROL else FactoryStyle.MUTED
+    val color: Int get() = if (factory) FactoryStyle.PETROL else FactoryStyle.MUTED
     val working: Boolean get() = if (activityGroup) active else result?.let { it == 0 } ?: active
     val icon: Int get() = when {
         activityGroup -> if (open) R.drawable.ic_minus else R.drawable.ic_plus

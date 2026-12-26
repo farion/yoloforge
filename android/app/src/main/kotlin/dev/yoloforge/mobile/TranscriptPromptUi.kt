@@ -66,13 +66,15 @@ internal data class TranscriptPromptUi(
     val markdown: Boolean,
     val literal: String,
     val factoryCode: List<RichTranscriptBlock>,
+    val purpose: Int,
 ) {
     val background: Int get() = if (factoryOrder) FactoryStyle.FACTORY_BACKGROUND else FactoryStyle.CELL
     val empty: Boolean get() = text.isEmpty() && instructions.isEmpty() && submitted == null
 
     companion object {
         @JvmStatic
-        fun create(text: String, instructions: String, factoryOrder: Boolean, marker: Int, submitted: SubmittedPromptContent?): TranscriptPromptUi {
+        fun create(text: String, instructions: String, factoryOrder: Boolean, marker: Int, submitted: SubmittedPromptContent?,
+                   role: String = ""): TranscriptPromptUi {
             val markdown = TranscriptMarkdown.isPromptMarkdown(text)
             return TranscriptPromptUi(
                 text, instructions, factoryOrder, marker, submitted,
@@ -81,7 +83,24 @@ internal data class TranscriptPromptUi(
                 if (instructions.isEmpty()) emptyList() else listOf(
                     RichTranscriptBlock.Code(TranscriptCode.project(instructions, "", false), FactoryStyle.MUTED, false),
                 ),
+                purpose(role, instructions.ifEmpty { text }),
             )
+        }
+
+        fun purpose(role: String, text: String): Int = when (role) {
+            "merger" -> when {
+                text.contains("Resolve the Git conflict for this Factory integration") ||
+                    text.contains("Resolve the integration conflict only.") ||
+                    text.contains("Resolve the reviewed change against the target pin") -> R.string.factory_purpose_conflict
+                text.contains("This is automatic maintenance, not a\nuser conversation.") -> R.string.factory_purpose_repair
+                else -> R.string.factory_purpose_merge
+            }
+            "reviewer" -> R.string.factory_purpose_review
+            "supervisor" -> R.string.factory_purpose_supervisor
+            "memorizer", "orchestrator-memory" -> R.string.factory_purpose_memory
+            "orchestrator-question" -> R.string.factory_purpose_question
+            "orchestrator" -> R.string.factory_purpose_plan
+            else -> 0
         }
     }
 }

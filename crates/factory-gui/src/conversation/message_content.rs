@@ -108,7 +108,11 @@ pub(super) fn message_content(
                 ui.add_space(height);
             }
             if factory_prompt {
-                ui.label(RichText::new(crate::tr!("Factory-Auftrag · Prompt")).monospace().color(PETROL));
+                let text = content.iter().find_map(|part| match part {
+                    Part::Text(text) => Some(*text), _ => None,
+                }).or_else(|| value["text"].as_str()).unwrap_or("");
+                ui.label(RichText::new(factory_prompt::purpose(
+                    agent_spec.map_or("", |spec| spec.role.as_str()), text)).monospace().color(PETROL));
             }
             if user {
                 if let Some(text) = value["text"].as_str() {

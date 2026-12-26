@@ -2,6 +2,7 @@
 mod markdown_table;
 mod markdown_prepare;
 mod native_blocks;
+mod factory_prompt;
 mod navigation;
 pub(crate) use navigation::{NavigationControls,NavigationAction,navigation_key,navigation_controls,native_status};
 #[cfg(test)]
