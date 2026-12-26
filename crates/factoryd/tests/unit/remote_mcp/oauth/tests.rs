@@ -70,7 +70,7 @@ async fn verified_draft_is_only_persisted_by_explicit_commit() {
         client
             .post(format!("{base}/v1/mcp/remote/docs/oauth/{action}"))
             .bearer_auth("fixture-admin-token")
-            .header(VERSION_HEADER, "1")
+            .header(VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
             .json(&body)
     };
     let result: serde_json::Value = post("status", serde_json::json!({"attempt":state}))
@@ -118,7 +118,7 @@ async fn start_generates_browser_pkce_url_and_callback_consumes_state_once() {
     let result = client
         .post(format!("{base}/v1/mcp/remote/docs/oauth/start"))
         .bearer_auth("fixture-admin-token")
-        .header(VERSION_HEADER, "1")
+        .header(VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
         .send()
         .await
         .unwrap();
@@ -143,7 +143,7 @@ async fn start_generates_browser_pkce_url_and_callback_consumes_state_once() {
         client
             .post(format!("{base}/v1/mcp/remote/docs/oauth/status"))
             .bearer_auth("fixture-admin-token")
-            .header(VERSION_HEADER, "1")
+            .header(VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
             .json(&serde_json::json!({"attempt":state}))
     };
     assert_eq!(

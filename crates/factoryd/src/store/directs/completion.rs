@@ -257,7 +257,7 @@ pub(in super::super) fn save_approved_intent(
     }
     let owner = super::super::work::stream(tx, command.stream_id)?;
     let ticket = super::super::tasks::submit_in_transaction(tx, &intent.submission(owner.project_id, request_id),
-        false, None, None, None)?;
+        None, None, None)?;
     tx.execute("INSERT INTO direct_intents(question_id,ticket_id) VALUES($1,$2)",
         params![question.id.to_string(), ticket.id.to_string()])?;
     Ok(ticket)

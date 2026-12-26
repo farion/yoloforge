@@ -43,16 +43,9 @@ internal fun MainActivity.probeConnection() {
             internet = reachable && internet(client.base)
             if (!reachable) failure = "HTTP " + status
             if (reachable && topologyOpen) try {
-                if (IntentFlow(cached).supports("desktop-presence-v1")) {
-                    val presence = client.request("GET", "/v1/desktop/presence", null)
-                    notices =
-                        Infrastructure.observePresence(client, cached, presence, observedRunner)
-                    clients = records(presence.optJSONArray("clients"))
-                } else {
-                    notices =
-                        Infrastructure.observePresence(client, cached, null, observedRunner)
-                    clients = Infrastructure.readClients(client)
-                }
+                val presence = client.request("GET", "/v1/desktop/presence", null)
+                notices = Infrastructure.observePresence(cached, presence, observedRunner)
+                clients = records(presence.optJSONArray("clients"))
             } catch (e: Exception) {
                 Log.d("YoloForge", "Infrastructure clients unavailable", e)
             }

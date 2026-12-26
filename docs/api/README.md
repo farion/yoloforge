@@ -36,7 +36,7 @@ OpenCode verwenden dieselbe HTTP-API; kein zweites Duplikat nötig.
 ## Sicherheit und Ausprobieren
 
 - Factory-Verwaltungsrouten: `Authorization: Bearer …` und
-  **`x-factory-protocol: 1`**, auch für `/v1/health`.
+  **`x-factory-protocol: 2`**, auch für `/v1/health`.
   `/healthz`, `/mcp-oauth/callback` und `/mcp-oauth/client.json` sind öffentlich.
 - Runner-Routen prüfen zusätzlich Gerätebindung, Ownership und gegebenenfalls
   `x-factory-runner-registration` aus der aktuellen Registrierung.
@@ -63,7 +63,7 @@ Beispiel für einen ausdrücklich lesenden Aufruf:
 
 ```sh
 curl -H "Authorization: Bearer $FACTORY_TOKEN" \
-  -H 'x-factory-protocol: 1' http://127.0.0.1:8080/v1/health
+  -H 'x-factory-protocol: 2' http://127.0.0.1:8080/v1/health
 ```
 
 ## Stand, Generierung und Grenzen

@@ -230,7 +230,7 @@ fn runner_header_work_survives_synchronization_without_using_scoped_commands() {
         let details = runners(&app, app.settings.project).next().unwrap();
         assert_eq!(details.icon_color(), GREEN);
         assert_eq!(details.activity.running, 1);
-        assert_eq!(runner_work_lines(&app, runner, None), ["Reviewer · Other project · OTHER-42 · Read me"]);
+        assert_eq!(runner_work_lines(&app, runner), ["Reviewer · Other project · OTHER-42 · Read me"]);
     }
 
     // An authoritative empty map clears activity even if the Overview is stale.
@@ -239,11 +239,11 @@ fn runner_header_work_survives_synchronization_without_using_scoped_commands() {
     app.backend.emit_for_test(Event::Presence(presence));
     app.receive();
     assert_eq!(runners(&app, app.settings.project).next().unwrap().activity.running, 0);
-    assert_eq!(runner_work_lines(&app, runner, None), [crate::tr!("Keine laufenden Tätigkeiten.")]);
+    assert_eq!(runner_work_lines(&app, runner), [crate::tr!("Keine laufenden Tätigkeiten.")]);
 }
 
 #[test]
-fn counts_only_presence_shows_the_selected_runners_running_agents_from_infrastructure() {
+fn runner_work_uses_presence_without_reconstructing_commands() {
     let mut app = crate::tests::fixture();
     let mut infrastructure = (**app.snapshot.as_ref().unwrap()).clone();
     let runner = infrastructure.runners[0].id;
@@ -264,16 +264,9 @@ fn counts_only_presence_shows_the_selected_runners_running_agents_from_infrastru
         activity: Some([(runner, RunnerActivity { running: 1, ..Default::default() })].into()),
     });
     app.snapshot = None; // A Synchronization view need not have command context.
-    assert!(needs_runner_work_fallback(&app, runner));
-    assert_eq!(runner_work_lines(&app, runner, None), [crate::tr!("Laufende Agentenaufträge werden geladen …")]);
-    let work: Vec<_> = legacy_agent_work(&infrastructure, runner).map(|(_, work)| work).collect();
-    assert_eq!(work.len(), 1);
-    assert_eq!(work[0].intent_key.as_deref(), Some("OTHER-42"));
-    assert!(runner_work_lines(&app, runner, Some(&Ok(work)))[0].contains("OTHER-42"));
-    assert_eq!(runner_work_lines(&app, runner, Some(&Ok(vec![]))),
-        [crate::tr!("Für die vollständige Auftragsliste ist ein Factory-Server-Update erforderlich.")]);
+    assert_eq!(runner_work_lines(&app, runner), [crate::tr!("Keine laufenden Tätigkeiten.")]);
     app.header_presence.as_mut().unwrap().work = Some(BTreeMap::new());
-    assert!(!needs_runner_work_fallback(&app, runner));
+    assert_eq!(runner_work_lines(&app, runner), [crate::tr!("Keine laufenden Tätigkeiten.")]);
 }
 
 #[test]
@@ -351,11 +344,11 @@ fn runner_header_keeps_release_activity_separate_from_availability() {
         });
     };
     check(&app, true);
-    assert!(runner_work_lines(&app, assigned, None).iter().any(|line| line == crate::tr!("Release läuft")));
-    assert!(!runner_work_lines(&app, idle, None).iter().any(|line| line == crate::tr!("Release läuft")));
+    assert!(runner_work_lines(&app, assigned).iter().any(|line| line == crate::tr!("Release läuft")));
+    assert!(!runner_work_lines(&app, idle).iter().any(|line| line == crate::tr!("Release läuft")));
     app.online = false;
     check(&app, false);
-    assert_eq!(runner_work_lines(&app, assigned, None), [crate::tr!("Keine Verbindung zur Factory.")]);
+    assert_eq!(runner_work_lines(&app, assigned), [crate::tr!("Keine Verbindung zur Factory.")]);
     app.online = true;
 
     let mut finished = release;
@@ -484,7 +477,7 @@ fn runner_header_delivery_wait_clears_on_fresh_presence_and_preserves_real_failu
         runners: app.snapshot.as_ref().unwrap().runners.clone(), project_sync: None, runner_activity: None,
     };
     presence.runners[0].issues = vec![factory_protocol::RunnerIssue {
-        retrying: None,
+        retrying: Some(true),
         operation: "Result delivery 123".into(), message: "Factory nicht erreichbar".into(),
     }];
     app.backend.emit_for_test(Event::Presence(presence.clone()));
@@ -539,7 +532,7 @@ fn runner_header_marks_a_checkpoint_and_sync_in_another_project() {
     let (color, tooltip) = read(&app);
     assert_eq!(color, GREEN);
     assert!(tooltip.contains(crate::tr!("Sync läuft")));
-    assert!(runner_work_lines(&app, id, None).iter().any(|line| line == crate::tr!("Sync läuft")));
+    assert!(runner_work_lines(&app, id).iter().any(|line| line == crate::tr!("Sync läuft")));
     app.online = false;
     assert_eq!(read(&app).0, MUTED);
 }

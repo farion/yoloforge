@@ -15,7 +15,7 @@ struct Args {
 
 fn main()->Result<()> {
     let args=Args::parse();
-    let store=Store::open_legacy_maintenance(&args.database)?;
+    let store=Store::open_maintenance(&args.database)?;
     for (index,line) in io::stdin().lock().lines().enumerate() {
         let line=line?;
         anyhow::ensure!(line.len()<=16_384,"Proof {} exceeds size limit",index+1);

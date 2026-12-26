@@ -13,7 +13,6 @@ fn approvals_are_sorted_revisioned_and_pinned_at_submission() {
             name: "Example".into(),
             repository: "factory:managed".into(),
             base_branch: "main".into(),
-            runner_mapping: None,
         })
         .unwrap();
     let set = |rev, skills: &[&str]| {

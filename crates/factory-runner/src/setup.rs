@@ -155,11 +155,11 @@ pub async fn prepare(
             }
         }.await;
         if let OpenCodeStatus::Unsupported { version } = &status {
-            anyhow::bail!("OpenCode {version} wird nicht unterstützt; benötigt wird OpenCode V2 ab 2.0.27. Der Dienst wurde nicht verändert.");
+            anyhow::bail!(factory_opencode::upgrade_required(version));
         }
         ensure!(
             matches!(status, OpenCodeStatus::Ready { .. }),
-            "OpenCode nicht erreichbar oder inkompatibel; benötigt wird OpenCode V2 ab 2.0.27"
+            "OpenCode nicht erreichbar; benötigt wird OpenCode V2 ab {}", factory_opencode::distribution::VERSION
         );
         Ok::<_, anyhow::Error>(())
     }

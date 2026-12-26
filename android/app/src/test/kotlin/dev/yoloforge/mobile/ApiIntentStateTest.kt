@@ -58,14 +58,6 @@ class ApiIntentStateTest {
     }
 
     @Test
-    fun missingIntentSettingsRouteIsNotTheSameAsAMissingIntent() {
-        assertTrue(Api.missingIntentSettingsRoute("{\"code\":\"not_found\",\"message\":\"Route not found\"}"))
-        assertFalse(Api.missingIntentSettingsRoute("{\"code\":\"not_found\",\"message\":\"Requested aggregate not found\"}"))
-        assertFalse(Api.missingIntentSettingsRoute("{\"code\":\"unauthorized\",\"message\":\"Route not found\"}"))
-        assertFalse(Api.missingIntentSettingsRoute("<html>404 Not Found</html>"))
-    }
-
-    @Test
     fun modelSubmissionKeepsChoicesAndOnlyTheTaskRequestId() {
         val model = JSONObject().put("access_id", "provider").put("model_id", "model")
         val submission = JSONObject().put("request_id", "request")
@@ -251,4 +243,3 @@ class ApiIntentStateTest {
         }
     }
 }
-

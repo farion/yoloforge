@@ -39,7 +39,7 @@ async fn only_the_assigned_registration_can_take_and_finish_a_probe_once() {
         client
             .request(method, format!("{url}{path}"))
             .bearer_auth("fixture-admin-token")
-            .header(VERSION_HEADER, "1")
+            .header(VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
     };
     let register = |id| {
         ask(Method::POST, "/v1/runners/register").json(&RegisterRunner {

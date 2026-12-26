@@ -584,7 +584,6 @@ impl Store {
             None
         };
         Ok(ArchiveWindow {
-            order_pending:false,
             status,
             entries,
             positions,

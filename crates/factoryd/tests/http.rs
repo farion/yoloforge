@@ -62,7 +62,7 @@ fn request(
     client
         .request(method, format!("{}{path}", server.url))
         .bearer_auth(TOKEN)
-        .header(VERSION_HEADER, "1")
+        .header(VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
 }
 
 #[path = "http/resources.rs"]
@@ -73,4 +73,3 @@ mod presence;
 mod management;
 #[path = "http/authentication.rs"]
 mod authentication;
-

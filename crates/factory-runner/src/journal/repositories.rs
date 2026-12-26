@@ -1,14 +1,10 @@
 //! Managed repository identity, creation progress and directory selection.
-//! Legacy binding.json is read only during migration, never as a live fallback.
 use super::Record;
 use crate::managed::Plan;
 use anyhow::{ensure, Context, Result};
 use factory_core::*;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 pub(super) const DDL: &str = include_str!("repositories.sql");
 
@@ -208,123 +204,5 @@ pub(super) fn bind(tx: &Transaction<'_>, record: &Record) -> Result<()> {
         [path_text(&plan.path)?],
     )?;
     ensure!(written == 1, "Repository plan missing from journal");
-    Ok(())
-}
-
-fn legacy_binding(directory: &Path) -> Result<Option<Plan>> {
-    let file = directory.join("binding.json");
-    match fs::symlink_metadata(&file) {
-        Ok(metadata) => {
-            ensure!(metadata.file_type().is_file() && metadata.len() <= 1_048_576,
-                "Legacy binding is not a bounded regular file at {}; restore the original before retrying", file.display());
-            ensure!(
-                fs::canonicalize(directory)? == directory,
-                "Legacy binding directory was replaced; restore the original path"
-            );
-            let plan = serde_json::from_slice(&fs::read(&file)?).with_context(|| {
-                format!(
-                    "Unsupported binding at {}; add a typed adapter before retrying",
-                    file.display()
-                )
-            })?;
-            Ok(Some(plan))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => {
-            Err(error).with_context(|| format!("Cannot read legacy binding {}", file.display()))
-        }
-    }
-}
-
-pub(super) fn migrate(tx: &Transaction<'_>) -> Result<()> {
-    tx.execute_batch(DDL)?;
-    let mut after = String::new();
-    loop {
-        let mut stmt = tx.prepare("SELECT id FROM commands WHERE id>?1 ORDER BY id LIMIT 16")?;
-        let ids = stmt
-            .query_map([&after], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        if ids.is_empty() {
-            break;
-        }
-        for id in ids {
-            let mut raw =
-                super::storage::load_record_value(tx, &id)?.context("Legacy record missing")?;
-            if let Some(value) = raw.get("repository").filter(|v| !v.is_null()) {
-                let record: Record = serde_json::from_value(raw.clone())?;
-                ensure!(
-                    record.command.id.to_string() == id,
-                    "Repository command identity mismatch: {id}"
-                );
-                let plan = record
-                    .repository
-                    .as_ref()
-                    .context("Repository plan missing")?;
-                // Plan has a closed scalar contract; absent create_local is
-                // the explicitly supported legacy default, not an unknown field.
-                let _: Plan = serde_json::from_value(value.clone()).with_context(|| {
-                    format!("Unsupported repository plan for {id}; add a typed adapter")
-                })?;
-                if let Some(previous) = load_path(tx, &plan.path)? {
-                    ensure!(previous == *plan,
-                        "Conflicting repository copies in command {id}; resolve the original states before retrying");
-                }
-                save(tx, &record)
-                    .with_context(|| format!("Repository migration for command {id}"))?;
-                let directory = directory(&record, plan)?;
-                if let Some(binding) = legacy_binding(&directory)? {
-                    // Other failed attempts may share this directory. They
-                    // never owned the published binding and must be retained.
-                    if binding.path == plan.path {
-                        ensure!(binding == *plan && binding.ready,
-                                "Journal/binding conflict at {}; restore matching originals before retrying", directory.display());
-                        bind(tx, &record)?;
-                    } else {
-                        ensure!(
-                            !plan.ready,
-                            "Competing ready repositories at {}; resolve ownership before retrying",
-                            directory.display()
-                        );
-                    }
-                }
-                ensure!(
-                    load_for_command(tx, record.command.id)?.as_ref() == Some(plan),
-                    "Repository migration round-trip mismatch: {id}"
-                );
-            }
-            if raw
-                .as_object_mut()
-                .context("Invalid record")?
-                .remove("repository")
-                .is_some()
-            {
-                super::storage::replace_record_nodes(tx, &id, &raw)?;
-            }
-            after = id;
-        }
-    }
-    // A failed attempt can share a directory with a successful newer one.
-    // Check after all commands were visited so ordering cannot conceal an
-    // orphan sidecar or make the first encountered attempt the silent winner.
-    let mut after = String::new();
-    loop {
-        let mut stmt = tx.prepare(
-            "SELECT DISTINCT binding_directory FROM repositories WHERE binding_directory>?1 ORDER BY binding_directory LIMIT 16",
-        )?;
-        let directories = stmt
-            .query_map([&after], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        if directories.is_empty() {
-            break;
-        }
-        for directory in directories {
-            if let Some(original) = legacy_binding(Path::new(&directory))? {
-                ensure!(binding(tx, Path::new(&directory))?.as_ref() == Some(&original),
-                    "Unmatched legacy binding at {directory}; restore its original command journal before retrying");
-            }
-            after = directory;
-        }
-    }
-    tx.execute_batch("PRAGMA user_version=14")?;
     Ok(())
 }

@@ -422,7 +422,6 @@ pub async fn execute(client: &FactoryClient, command: Command, before: Option<&s
                     id,
                     &UpdateProject {
                         logo: None,
-                        runner_mapping: None,
                         key: None,
                         request_id: request(request_id),
                         expected_revision: Revision(expected_revision),
@@ -675,7 +674,6 @@ pub async fn execute(client: &FactoryClient, command: Command, before: Option<&s
             &client
                 .create_project(&CreateProject {
                     logo: None,
-                    runner_mapping: None,
                     key: None,
                     request_id: request(request_id),
                     name,

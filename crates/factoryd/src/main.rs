@@ -12,9 +12,6 @@ mod factory_sessions;
     about = "Factory control service with PostgreSQL project and ticket storage"
 )]
 struct Args {
-    /// Read-only preflight of legacy storage contracts; requires DATABASE_URL.
-    #[arg(long)]
-    check_storage_migration: bool,
     #[arg(long, default_value = "127.0.0.1:7432")]
     listen: SocketAddr,
     /// Local state prefix, including bundled PostgreSQL when DATABASE_URL is absent.
@@ -34,18 +31,13 @@ struct Args {
     claude_agent_config_dir: Option<PathBuf>,
 }
 
+#[cfg(test)]
+#[path = "../tests/unit/startup_args.rs"]
+mod startup_args;
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
-    if args.check_storage_migration {
-        let url=env::var("DATABASE_URL").ok().filter(|s|!s.is_empty())
-            .context("--check-storage-migration requires DATABASE_URL; no embedded database is started")?;
-        let report=factoryd::store::migration_check::check_url(url)?;
-        println!("{report}");
-        ensure!(report.failed_records==0,
-            "Storage migration blocked: add the diagnosed closed adapters and rerun the read-only preflight");
-        return Ok(());
-    }
     let trusted_client_proxy = match env::var("YOLOFORGE_TRUSTED_CLIENT_PROXY") {
         Ok(value) if value.is_empty() => None,
         Ok(value) => Some(factoryd::TrustedClientProxy(

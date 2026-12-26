@@ -10,7 +10,7 @@ verfügbar, nicht in Unteragenten oder Factory-Rollen.
 Bestehende und neue Chats bleiben standardmäßig schreibgeschützt. Ein Factory-Admin
 liest `GET /v1/projects/{project}/chat-admin/{root}` und setzt ausdrücklich
 `PUT` auf derselben URL (reguläre Geräteauthentifizierung, Protokollheader
-`x-factory-protocol: 1`). `{root}` ist die Command-ID der Chat-Stammsession,
+`x-factory-protocol: 2`). `{root}` ist die Command-ID der Chat-Stammsession,
 nicht die OpenCode-Session-ID. Der Body ist:
 
 ```json

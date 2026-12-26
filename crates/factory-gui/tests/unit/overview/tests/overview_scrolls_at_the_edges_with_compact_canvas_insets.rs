@@ -549,7 +549,7 @@ fn tile_tooltip_shows_prompt_metadata_and_ten_clipped_log_rows_without_headings(
                 message: serde_json::json!({"id":"response", "type":"assistant",
                     "text": log_text}),
             }],
-            latest_sequence: 1, next_after: 1, next_before: None, more_newer: false, positions: Default::default(),order_pending:false,
+            latest_sequence: 1, next_after: 1, next_before: None, more_newer: false, positions: Default::default(),
         })]));
 
         frame(&mut app, size, vec![]);
@@ -650,7 +650,7 @@ fn session_activity_uses_three_text_rows_and_the_checkbox_restores_compact_cards
             entries: messages.into_iter().enumerate().map(|(index, message)| ArchivedMessage {
                 sequence: index as u64 + 1, sample_revision: revision, captured_unix_ms: index as u64, message,
             }).collect(),
-            latest_sequence: revision, next_after: revision, next_before: None, more_newer: false, positions: Default::default(),order_pending:false,
+            latest_sequence: revision, next_after: revision, next_before: None, more_newer: false, positions: Default::default(),
         })]));
     };
     let long = "Letzte Ausgabe ".repeat(30);
@@ -778,4 +778,3 @@ fn server_rollback_clears_the_preview_and_ignores_an_in_flight_archive() {
 
     assert!(!app.factory_flow.activity.contains_key(&root));
 }
-

@@ -3,12 +3,6 @@ use super::*;
 
 pub(super) fn registration(app: &App, id: RegistrationId) -> Json<Registration> {
     Json(Registration {
-        runner_presence:true,
-        claude_usage: true,
-        runner_health_retrying: true,
-        runner_health: true,
-        resource_telemetry: true,
-        claude_catalog: true,
         registration_id: id,
         boot_id: app.boot_id,
         heartbeat_seconds: HEARTBEAT_INTERVAL.as_secs(),

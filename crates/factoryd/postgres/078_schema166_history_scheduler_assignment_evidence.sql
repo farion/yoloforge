@@ -1,0 +1,28 @@
+-- Frozen schema-166 relation declaration. Generator input only; never executed by bootstrap.
+CREATE TABLE history_scheduler_assignment_evidence (
+    version_id bigserial PRIMARY KEY,
+    event_sequence bigint UNIQUE REFERENCES events(sequence) ON DELETE CASCADE,
+    request_id text COLLATE "C" UNIQUE REFERENCES requests(id) ON DELETE CASCADE,
+    CHECK((event_sequence IS NULL)<>(request_id IS NULL)),
+    history_kind text NOT NULL DEFAULT 'SchedulerAssignmentEvidence' CHECK(history_kind='SchedulerAssignmentEvidence'),
+    FOREIGN KEY(event_sequence,history_kind) REFERENCES events(sequence,history_kind) ON DELETE CASCADE,
+    FOREIGN KEY(request_id,history_kind) REFERENCES requests(id,history_kind) ON DELETE CASCADE,
+    record_root_present boolean,
+    ticket_present boolean,
+    ticket_value bytea,
+    CHECK(ticket_present IS TRUE OR ticket_value IS NULL),
+    CHECK(ticket_present IS NOT TRUE OR ticket_value IS NOT NULL),
+    stream_present boolean,
+    stream_value bytea,
+    CHECK(stream_present IS TRUE OR stream_value IS NULL),
+    CHECK(stream_present IS NOT TRUE OR stream_value IS NOT NULL),
+    runner_present boolean,
+    runner_value bytea,
+    CHECK(runner_present IS TRUE OR runner_value IS NULL),
+    CHECK(runner_present IS NOT TRUE OR runner_value IS NOT NULL),
+    policy_revision_present boolean,
+    policy_revision_value numeric(20,0),
+    CHECK(policy_revision_present IS TRUE OR policy_revision_value IS NULL),
+    CHECK(policy_revision_present IS NOT TRUE OR policy_revision_value IS NOT NULL),
+    CHECK(policy_revision_value BETWEEN 0 AND 18446744073709551615)
+);

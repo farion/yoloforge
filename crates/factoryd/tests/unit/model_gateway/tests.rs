@@ -20,7 +20,7 @@ async fn opencode_free_access_uses_the_native_catalog_without_a_credential() {
     )).await;
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
     let add = |token| client.post(format!("{base}/v1/model-settings/opencode-free")).bearer_auth(token)
-        .header(factory_protocol::VERSION_HEADER, "1").json(&json!({"name":"OpenCode Free"})).send();
+        .header(factory_protocol::VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string()).json(&json!({"name":"OpenCode Free"})).send();
     assert_eq!(add(key).await.unwrap().status(), StatusCode::UNAUTHORIZED);
     let added: Value = add(admin).await.unwrap().error_for_status().unwrap().json().await.unwrap();
     assert_eq!(added["automatic_default"], json!({"access_id":"opencode","model_id":"big-pickle"}));
@@ -30,7 +30,7 @@ async fn opencode_free_access_uses_the_native_catalog_without_a_credential() {
     assert_eq!(accesses[0].id, OPENCODE_FREE_ACCESS);
     assert_eq!(accesses[0].models, ["big-pickle"]);
     let status: Value = client.get(format!("{base}/v1/model-settings/accesses/opencode/status"))
-        .bearer_auth(admin).header(factory_protocol::VERSION_HEADER, "1")
+        .bearer_auth(admin).header(factory_protocol::VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
         .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
     assert_eq!(status["state"], "ready");
     assert_eq!(store.remove_model_access(OPENCODE_FREE_ACCESS).unwrap().1, None);
@@ -100,11 +100,11 @@ async fn copilot_device_login_binds_the_account_and_relays_its_native_protocol()
     let alias = format!("{COPILOT_ACCESS_PREFIX}{}", RequestId::new());
     let oauth = format!("{base}/v1/model-settings/accesses/{alias}/github-copilot/oauth");
     let start = client.post(format!("{oauth}/start")).bearer_auth(admin)
-        .header(factory_protocol::VERSION_HEADER, "1").json(&json!({"name":"Copilot test"}))
+        .header(factory_protocol::VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string()).json(&json!({"name":"Copilot test"}))
         .send().await.unwrap().error_for_status().unwrap().json::<Value>().await.unwrap();
     assert_eq!(start["url"], "https://github.com/login/device");
     let done = client.post(format!("{oauth}/complete")).bearer_auth(admin)
-        .header(factory_protocol::VERSION_HEADER, "1").json(&json!({"attempt_id":start["attemptID"]}))
+        .header(factory_protocol::VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string()).json(&json!({"attempt_id":start["attemptID"]}))
         .send().await.unwrap().error_for_status().unwrap().json::<Value>().await.unwrap();
     assert_eq!(done["connected"], true);
     assert_eq!(store.factory_models().unwrap().accesses[0].transports["gpt-5"], ModelTransport::Responses);
@@ -113,7 +113,7 @@ async fn copilot_device_login_binds_the_account_and_relays_its_native_protocol()
     assert_eq!(infer("chat/completions").await.unwrap().status(), StatusCode::FORBIDDEN);
     assert_eq!(infer("responses").await.unwrap().text().await.unwrap(), "data: copilot\n\n");
     let remove = |token| client.delete(format!("{base}/v1/model-settings/accesses/{alias}"))
-        .bearer_auth(token).header(factory_protocol::VERSION_HEADER, "1").send();
+        .bearer_auth(token).header(factory_protocol::VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string()).send();
     assert_eq!(remove(key).await.unwrap().status(), StatusCode::UNAUTHORIZED);
     let removed = remove(admin).await.unwrap().error_for_status().unwrap().json::<Value>().await.unwrap();
     assert_eq!(removed["credential_removed"], true);
@@ -340,7 +340,7 @@ async fn factory_auth_is_central_and_independent_accesses_stream_without_account
     let control = |path: &str, bearer: &str| {
         http.post(format!("{factory}{path}"))
             .bearer_auth(bearer)
-            .header(factory_protocol::VERSION_HEADER, "1")
+            .header(factory_protocol::VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
     };
     for (alias, id) in [("factory-work", "1"), ("factory-private", "2")] {
         let oath = format!("/v1/model-settings/accesses/{alias}/openai/oauth");
@@ -473,7 +473,7 @@ async fn factory_auth_is_central_and_independent_accesses_stream_without_account
     // receipt without invoking the upstream completion again.
     let attempt = begun["attemptID"].as_str().unwrap();
     let receipt: Value = http.get(format!("{factory}{path}/complete/{attempt}"))
-        .bearer_auth(admin).header(factory_protocol::VERSION_HEADER, "1")
+        .bearer_auth(admin).header(factory_protocol::VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
         .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
     assert_eq!(receipt["access_id"], alias);
     assert_eq!(receipt["attempt_id"], attempt);

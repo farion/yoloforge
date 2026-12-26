@@ -9,14 +9,14 @@ use std::{
     time::Duration,
 };
 
-pub(crate) const SCHEMA_VERSION: u32 = 37;
+pub(crate) const SCHEMA_VERSION: u32 = 38;
 
+mod schema;
 mod storage;
 mod checkpoints;
 mod repositories;
 mod operations;
 mod observations;
-mod harnesses;
 mod executions;
 mod outcomes;
 mod review_evidence;
@@ -28,13 +28,12 @@ mod question_receipts;
 mod archive_outbox;
 pub(crate) mod statistics;
 pub(crate) mod conversation_archive;
-mod plan_bindings;
 #[cfg(test)]
 #[path = "../tests/unit/journal/relational_tests.rs"]
 mod relational_tests;
 #[cfg(test)]
-#[path = "../tests/unit/journal/legacy_fixtures_tests.rs"]
-pub(crate) mod legacy_fixtures_tests;
+#[path = "../tests/unit/journal/schema_tests.rs"]
+mod schema_tests;
 #[cfg(test)]
 #[path = "../tests/unit/journal/harnesses_tests.rs"]
 mod harnesses_tests;
@@ -53,9 +52,6 @@ mod checkpoints_tests;
 #[cfg(test)]
 #[path = "../tests/unit/journal/atomicity_tests.rs"]
 mod atomicity_tests;
-
-#[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/journal/support/remove_harness_schema_for_test.rs"));
 
 pub struct Journal {
     pub(crate) db: Connection,
@@ -248,6 +244,13 @@ pub struct Record {
 
 impl Journal {
     pub fn open(path: &Path, server: &str, runner: RunnerId) -> Result<Self> {
+        // Inspect existing files read-only, before even creating a lock sidecar.
+        // An unsupported journal must remain byte-for-byte unchanged.
+        if path.exists() {
+            let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            predicates::register(&db)?;
+            schema::validate(&db, server, runner)?;
+        }
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)?;
         }
@@ -260,111 +263,19 @@ impl Journal {
         fs2::FileExt::try_lock_exclusive(&lock)?;
         let mut db = Connection::open(path)?;
         predicates::register(&db)?;
+        // Recheck under the process lock before WAL or any persistent mutation.
+        let version = schema::validate(&db, server, runner)?;
         db.busy_timeout(Duration::from_secs(3))?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;")?;
         let tx = db.transaction()?;
-        let version: u32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        ensure!(version <= SCHEMA_VERSION, "runner journal schema is too new");
-        if version == 0 {
-            tx.execute_batch(storage::SCHEMA_DDL)?;
-            tx.execute_batch(harnesses::DDL)?;
-            tx.execute(
-                "INSERT INTO identity VALUES(1,?1,?2)",
-                params![server.trim_end_matches('/'), runner.to_string()],
-            )?;
-            tx.execute_batch(checkpoints::DDL)?;
-            tx.execute_batch(repositories::DDL)?;
-            tx.execute_batch("PRAGMA user_version=18;")?;
-        } else if version < 12 {
-            storage::migrate_v12(&tx)?;
-            checkpoints::migrate(&tx)?;
-        } else if version == 12 {
-            checkpoints::migrate(&tx)?;
-        }
-        if version > 0 && version < 14 {
-            repositories::migrate(&tx)?;
-        }
-        let hosting_locks = if version < 15 {
-            let locks = crate::hosting::receipts::migrate(&tx, path)?;
-            tx.execute_batch("PRAGMA user_version=15;")?;
-            locks
-        } else { Vec::new() };
-        if version < 16 {
-            operations::migrate(&tx)?;
-        }
-        if version < 17 {
-            observations::migrate(&tx)?;
-        }
-        if (12..18).contains(&version) {
-            tx.execute_batch(harnesses::DDL)?;
-        }
-        if version < 18 {tx.execute_batch("PRAGMA user_version=18")?;}
-        if version < 19 {records::migrate(&tx)?;}
-        if version == 19 {tx.execute_batch(executions::LEGACY_PRESENCE_DDL)?;}
-        if version < 20 {tx.execute_batch(include_str!("journal/records_finalize20.sql"))?;}
-        if version < 28 {
-            archive_outbox::migrate_generic_storage(&tx)?;
-            tx.execute_batch("PRAGMA user_version=28")?;
-        }
-        if version < 29 {
-            archive_outbox::migrate_native_payload(&tx)?;
-            tx.execute_batch("PRAGMA user_version=29")?;
-        }
-        if version < 30 {
-            tx.execute_batch("CREATE TABLE failed_inbox_cancellations(
-                command_id TEXT PRIMARY KEY REFERENCES commands(id) ON DELETE CASCADE);
-                PRAGMA user_version=30")?;
-        }
-        if version < 31 {
-            tx.execute_batch("CREATE TABLE session_interrupt_attempts(
-                request_id TEXT PRIMARY KEY,
-                command_id TEXT NOT NULL REFERENCES commands(id) ON DELETE CASCADE);
-                PRAGMA user_version=31")?;
-        }
-        if version < 32 {
-            // Legacy attempts have no turn fence and must never be replayed.
-            tx.execute_batch("ALTER TABLE session_interrupt_attempts ADD COLUMN turn_busy REAL;
-                PRAGMA user_version=32")?;
-        }
-        if version < 33 {
-            tx.execute_batch("CREATE TABLE cancelled_initial_prompts(
-                command_id TEXT PRIMARY KEY REFERENCES commands(id) ON DELETE CASCADE);
-                PRAGMA user_version=33")?;
-        }
-        if version < 34 {
-            tx.execute_batch(statistics::DDL)?;
-            // Existing executions are queued below by normal record saves;
-            // no transcript export or Git operation belongs in this migration.
-            tx.execute_batch("PRAGMA user_version=34")?;
-        }
-        if version < 35 {
-            statistics::migrate_unsigned(&tx)?;
-            tx.execute_batch("PRAGMA user_version=35")?;
-        }
-        if version < 36 {
-            archive_outbox::migrate_metadata_payload(&tx)?;
-            tx.execute_batch("PRAGMA user_version=36")?;
-        }
-        if version < 37 {
-            tx.execute_batch(statistics::MEASUREMENTS_DDL)?;
-            tx.execute_batch("PRAGMA user_version=37")?;
-        }
+        schema::install(&tx, version, server, runner)?;
         let json_artifacts: i64 = tx.query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE sql IS NOT NULL AND sql LIKE '%json_%'",
             [],
             |r| r.get(0),
         )?;
         ensure!(json_artifacts == 0, "runner journal schema must not contain JSON checks or projections");
-        let (saved_server, saved_runner): (String, String) =
-            tx.query_row("SELECT server,runner FROM identity WHERE id=1", [], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })?;
-        ensure!(
-            saved_server == server.trim_end_matches('/') && saved_runner == runner.to_string(),
-            "journal belongs to a different runner or server"
-        );
         tx.commit()?;
-        drop(hosting_locks);
         Ok(Self { db, path: path.canonicalize()?, lock: Arc::new(JournalLock(lock)), work_claims: Default::default(), claims_changed:Default::default(), writes: Default::default(),changed:Default::default() })
     }
 

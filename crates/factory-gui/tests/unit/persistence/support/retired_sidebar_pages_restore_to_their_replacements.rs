@@ -12,7 +12,10 @@ fn retired_sidebar_pages_restore_to_their_replacements() {
         ("Sessions", Page::Sessions),
         ("Releases", Page::Releases),
     ] {
-        let settings: Settings = serde_json::from_value(serde_json::json!({"page": legacy})).unwrap();
+        let mut value = serde_json::to_value(Settings::default()).unwrap();
+        value.as_object_mut().unwrap().remove("bridge_retired_delivery");
+        value["page"] = serde_json::json!(legacy);
+        let settings = bridge::settings(value).unwrap();
         assert_eq!(settings.page, page);
     }
 }

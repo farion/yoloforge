@@ -6,7 +6,7 @@ pub(super) fn failed_review_snapshot_resumes_validation_without_reimplementation
     let path = dir.path().join("factory.state");
     let s = Store::open_test(&path).unwrap();
     let project = s.create_project(CreateProject {
-        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        logo: None, key: None, request_id: RequestId::new(),
         name: "Snapshot recovery".into(), repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap();
     configure_models(&s);
@@ -171,7 +171,7 @@ pub(super) fn saved_publication_requires_the_current_runner_grant_and_does_not_r
     let s = Store::open_test(&dir.path().join("db")).unwrap();
     let runner = RunnerId::new();
     let project = s.create_project(CreateProject {
-        logo: None, runner_mapping: None, key: None,
+        logo: None, key: None,
         request_id: RequestId::new(), name: "Saved result".into(),
         repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap();
@@ -235,7 +235,7 @@ pub(super) fn inactive_delete_accepts_unstarted_and_publication_blocked_intents_
     let dir = tempfile::tempdir().unwrap();
     let s = Store::open_test(&dir.path().join("db")).unwrap();
     let project = s.create_project(CreateProject {
-        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        logo: None, key: None, request_id: RequestId::new(),
         name: "Delete inactive".into(), repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap();
     configure_models(&s);

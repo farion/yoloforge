@@ -1,9 +1,7 @@
 package dev.yoloforge.mobile
 
-import androidx.core.content.edit
 import androidx.core.view.isEmpty
 
-import android.content.Context.MODE_PRIVATE
 import android.os.SystemClock
 import android.util.Log
 import android.view.View
@@ -35,6 +33,9 @@ internal fun ActivityConversation.renderMessages() {
     }
     with(this@renderMessages.owner) {
         with(this@renderMessages) {
+            // Unreadable local action flags disable only those actions, never
+            // the native OpenCode history.
+            val localPreferences = DevicePreferences.read(owner)
             val provisional: MutableList<JSONObject> = ArrayList<JSONObject>()
             val promptMarkers: MutableMap<JSONObject?, Int?> = IdentityHashMap<JSONObject?, Int?>()
             val bluePromptCommands: MutableMap<JSONObject?, String> =
@@ -423,15 +424,14 @@ internal fun ActivityConversation.renderMessages() {
                     anchored,
                     displayedPrompts.get(messageId),
                     action,
-                    if (getPreferences(MODE_PRIVATE).getBoolean(
+                    if (localPreferences == null || localPreferences.getBoolean(
                             actionKey,
                             false
                         )
                     ) null else Runnable {
                         if (!manualDirectActions(direct) || action == null) return@Runnable
                         if (action.kind() == DirectAction.Kind.RELEASE) {
-                            getPreferences(MODE_PRIVATE).edit { putBoolean(actionKey, true) }
-                            directRelease(direct!!)
+                            if (DevicePreferences.confirm(owner, actionKey)) directRelease(direct!!)
                         } else if (online) {
                             openDirectFollowUp(direct!!, "none", action.brief())
                             composeDirectAction = actionKey

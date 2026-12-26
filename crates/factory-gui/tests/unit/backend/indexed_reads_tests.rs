@@ -1,34 +1,6 @@
 use super::*;
 use factory_protocol::desktop_reads::{PageCursor,ViewQuery};
 
-#[test]
-fn legacy_runner_work_reads_older_infrastructure_pages() {
-    let app = crate::tests::fixture();
-    let snapshot = app.snapshot.as_ref().unwrap();
-    let runner = snapshot.runners[0].id;
-    let mut older = crate::scroll_window::tests::page(snapshot, 25);
-    older.snapshot.questions.clear();
-    let command = &mut older.snapshot.commands[0];
-    command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
-    command.intent_key = Some("OTHER-42".into());
-    older.next_sequence = None;
-    let mut latest = older.clone();
-    latest.snapshot.commands[0].runner_id = RunnerId::new();
-    latest.next_sequence = Some(12);
-    let mut pages = [latest, older].into_iter();
-    let mut cursors = Vec::new();
-    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-    let work = runtime.block_on(read_legacy_runner_work(runner, |query| {
-        assert_eq!(query.view, "infrastructure");
-        assert_eq!(query.project, None);
-        cursors.push(query.before_sequence);
-        std::future::ready(Ok(pages.next().unwrap()))
-    })).unwrap();
-    assert_eq!(cursors, [None, Some(12)]);
-    assert_eq!(work.len(), 1);
-    assert_eq!(work[0].intent_key.as_deref(), Some("OTHER-42"));
-}
-
 #[tokio::test]
 async fn overview_collects_every_transport_page_from_the_head() {
     let snapshot = crate::scroll_window::tests::snapshot();

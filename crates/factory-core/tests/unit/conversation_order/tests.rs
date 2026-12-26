@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeMap;
 #[test]
 fn conversation_order_survives_live_first_revisions_late_history_and_bad_clocks() {
     let native = [("old",0),("answer",8),("tool",17),("new",47),("reply",49)];

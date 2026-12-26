@@ -9,10 +9,14 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
+mod format;
+mod bridge;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    /// Historical delivery journal imported by the bridge, never an executable outbox.
+    pub bridge_retired_delivery: Option<serde_json::Value>,
     pub local_copies: Vec<LocalCopy>,
     pub local_copy_migrations: std::collections::BTreeSet<(String,ProjectId)>,
     pub merger_drafts: Vec<MergerDraft>,
@@ -29,12 +33,10 @@ pub struct Settings {
     pub offline_tasks: Vec<OfflineTask>,
     pub session_prompts: Vec<SessionPromptDraft>,
     pub pending_chat_prompts: std::collections::BTreeMap<u64, String>,
-    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub archived_orchestrator_failures: std::collections::BTreeSet<CommandId>,
     pub server: String,
     pub credential_file: Option<PathBuf>,
     pub project: Option<ProjectId>,
-    #[serde(deserialize_with = "desktop_page")]
     pub page: crate::model::Page,
     pub desktop_notifications: bool,
     pub task_drafts: Vec<TaskDraft>,
@@ -75,15 +77,6 @@ pub struct MergerSubmission {
     pub prompt: String,
     pub command: Option<CommandId>,
 }
-fn desktop_page<'de, D: serde::Deserializer<'de>>(d: D) -> Result<crate::model::Page, D::Error> {
-    use crate::model::Page;
-    Ok(match Page::deserialize(d)? {
-        Page::Orchestrator | Page::Reviewer | Page::Merger => Page::Tasks,
-        Page::Supervisor | Page::Memorizer => Page::ProjectActivity,
-        page => page,
-    })
-}
-
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/persistence/support/retired_sidebar_pages_restore_to_their_replacements.rs"));
 impl Settings {
@@ -139,10 +132,10 @@ pub struct QuestionDraft {
     pub server: String,
     pub question: QuestionId,
     pub values: std::collections::BTreeMap<String, serde_json::Value>,
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[serde(default)]
     pub custom_answers: std::collections::BTreeMap<String, CustomQuestionAnswer>,
     pub decision: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub images: Vec<PromptImage>,
 }
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,7 +147,7 @@ pub struct CustomQuestionAnswer {
 pub struct PendingWrite {
     #[serde(default)]
     pub import_existing: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub local_copy_path: Option<String>,
     pub id: u64,
     pub server: String,
@@ -165,11 +158,11 @@ pub struct PendingWrite {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct TaskDraft {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub base: Option<TaskDraftBase>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub queue_resolution: Option<DraftQueueResolution>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub edit_token: Option<RequestId>,
     pub server: String,
     pub project: ProjectId,
@@ -179,15 +172,15 @@ pub struct TaskDraft {
     pub images: Vec<PromptImage>,
     pub files: Vec<PromptFile>,
     pub requested_session: Option<CommandId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub requested_runner: Option<factory_core::RunnerId>,
     #[serde(default)]
     pub include_project_knowledge: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub grill_me: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub implementer: Option<factory_protocol::models::ModelSelection>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub local_mcps: Option<Vec<String>>,
     #[serde(default)]
     pub model_loaded: bool,
@@ -227,42 +220,31 @@ impl TaskDraft {
 }
 
 pub fn data_dir() -> Result<PathBuf> {
+    #[cfg(test)]
+    return test_data_dir();
+    #[cfg(not(test))]
+    {
     let dirs = directories::ProjectDirs::from("de", "yoloforge", "YoloForge")
         .context(crate::tr!("Kein Benutzerverzeichnis verfügbar"))?;
     let path = dirs.data_local_dir().to_path_buf();
     if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
     factory_platform::private_dir(&path)?;
     Ok(path)
+    }
 }
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/persistence/support/test_data_dir.rs"));
 pub fn load_settings() -> Result<Settings> {
-    let path = data_dir()?.join("desktop.json");
-    if !path.exists() {
-        return Ok(Settings::default());
-    }
-    let mut settings: Settings = serde_json::from_slice(&fs::read(path)?)?;
-    for pending in &mut settings.pending {
-        preserve_pending_knowledge(pending);
-    }
-    Ok(settings)
-}
-
-fn preserve_pending_knowledge(pending: &mut PendingWrite) {
-    let submission = match pending.path.as_str() {
-        "/v1/tasks/submit" => Some(&mut pending.body),
-        path if path == "/v1/tasks/submit-with-model" || path.starts_with("/v1/directs/") => pending.body.get_mut("submission"),
-        _ => None,
-    };
-    if let Some(submission) = submission.and_then(serde_json::Value::as_object_mut) {
-        submission.entry("include_project_knowledge").or_insert(serde_json::Value::Bool(false));
-    }
+    format::load_settings_in(&data_dir()?)
 }
 
 /// Connection preferences are independent of window state and drafts.
-/// An explicit disconnect must also override legacy desktop credentials.
+/// An explicit disconnect overrides the saved desktop connection.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct RememberedFactory {
-    /// Missing in legacy profiles, where the built-in address meant local.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Set explicitly in the current on-disk format.
+    #[serde(default)]
     pub local: Option<bool>,
     pub server: String,
     pub credential_file: PathBuf,
@@ -270,7 +252,7 @@ pub(crate) struct RememberedFactory {
 
 impl RememberedFactory {
     pub(crate) fn starts_local(&self) -> bool {
-        self.local.unwrap_or_else(|| self.server.trim_end_matches('/') == LOCAL_FACTORY_URL)
+        self.local == Some(true)
     }
 }
 
@@ -292,11 +274,7 @@ pub(crate) fn load_remembered_factory() -> Result<Option<RememberedConnection>> 
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/persistence/support/stateless_disconnect_overrides_legacy_credentials_and_reconnect_restores_them.rs"));
 
 fn read_remembered_factory(directory: &Path) -> Result<Option<RememberedConnection>> {
-    match fs::read(directory.join("last-factory.json")) {
-        Ok(data) => Ok(Some(serde_json::from_slice(&data)?)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
-    }
+    format::load_connection_in(directory)
 }
 
 pub(crate) fn save_remembered_factory(connection: &RememberedFactory) -> Result<()> {
@@ -319,12 +297,7 @@ pub(crate) fn save_disconnected_factory() -> Result<()> {
 }
 
 fn write_remembered_factory(directory: &Path, connection: &RememberedConnection) -> Result<()> {
-    let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
-    factory_platform::private_file(temporary.path())?;
-    serde_json::to_writer(temporary.as_file_mut(), connection)?;
-    temporary.as_file().sync_all()?;
-    temporary.persist(directory.join("last-factory.json"))?;
-    factory_platform::sync_dir(directory)
+    format::save_connection_in(directory, connection)
 }
 
 impl Settings {
@@ -361,6 +334,7 @@ fn desktop_client_id_in(directory: &Path) -> Result<RequestId> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error).context(crate::tr!("Desktop-ID konnte nicht gelesen werden")),
     }
+    format::validate_before_identity_or_token_write(directory)?;
     let id = RequestId::new();
     let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
     temporary.write_all(id.to_string().as_bytes())?;
@@ -375,15 +349,12 @@ fn desktop_client_id_in(directory: &Path) -> Result<RequestId> {
     }
 }
 pub fn save_settings(settings: &Settings) -> Result<()> {
-    let path = data_dir()?.join("desktop.json");
-    let temporary = path.with_extension(format!("{}.tmp", RequestId::new()));
-    write_new(&temporary, &serde_json::to_vec_pretty(settings)?)?;
-    fs::rename(temporary, path)?;
-    Ok(())
+    format::save_settings_in(&data_dir()?, settings)
 }
 
 /// Credentials are separate from desktop drafts and readable only by their owner.
 pub fn save_connection_token(server: &str, token: &str) -> Result<PathBuf> {
+    format::validate_before_identity_or_token_write(&data_dir()?)?;
     let dirs = directories::ProjectDirs::from("de", "yoloforge", "YoloForge")
         .context(crate::tr!("Kein Benutzerverzeichnis verfügbar"))?;
     save_connection_token_in(dirs.config_dir(), server, token)
@@ -654,6 +625,9 @@ fn factoryd_arguments(root: &Path, claude_login: Option<&Path>) -> Vec<String> {
 pub async fn start_local(progress: impl Fn(crate::local_startup::Step)) -> Result<LocalConnection> {
     use crate::local_startup::Step;
     progress(Step::Environment);
+    // Reject unsupported local documents before creating tokens, identities or
+    // service files, rather than discovering the fence after startup writes.
+    let settings = load_settings()?;
     let root = data_dir()?.join("local");
     // Older installations used ordinary mkdir permissions. This directory is
     // application-owned; tighten only its own permissions, never its contents.
@@ -713,7 +687,6 @@ pub async fn start_local(progress: impl Fn(crate::local_startup::Step)) -> Resul
         // Do not adopt a standalone server or leave it running on GUI exit.
         std::net::TcpListener::bind(("127.0.0.1", 17433)).context(
             crate::tr!("Port 17433 ist bereits belegt. Eine ältere lokale Factory bitte gezielt beenden; fremde Prozesse werden nicht verändert."))?;
-        let settings = load_settings()?;
         start("factoryd", &factoryd_arguments(&root, settings.local_factory_claude_login.as_deref()))?;
         startup.0 = true;
         let mut ready = false;

@@ -8,7 +8,7 @@ use factory_core::*;
 use factory_protocol::*;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub(crate) const ABOUT_GITHUB: &str = "https://github.com/farion/yoloforge";
 
@@ -24,9 +24,6 @@ pub struct RunnerEditor {
     saving: Option<u64>,
     registered: bool,
     confirm_remove: bool,
-    work_lookup: Option<tokio::sync::oneshot::Receiver<Result<Vec<RunnerWork>, String>>>,
-    work_result: Option<Result<Vec<RunnerWork>, String>>,
-    work_refresh: Instant,
 }
 
 pub enum Dialog {

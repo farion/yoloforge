@@ -34,37 +34,13 @@ internal object ProviderUsage {
     }
 
     @JvmStatic fun read(reader: Reader): Read {
-        var error: String? = null
-        try {
+        return try {
             val rows = reader.read("/v1/models/usage")
             require(rows is JSONArray) { "quota response" }
-            if (rows.length() > 0) return Read(rows, null)
+            Read(rows, null)
         } catch (failure: Exception) {
-            error = if (failure is Api.HttpFailure && failure.status == 404)
-                "Diese Factory unterstützt die Kontingentabfrage noch nicht."
-            else "Kontingente konnten nicht geladen werden. Wird automatisch erneut versucht."
+            Read(null, "Kontingente konnten nicht geladen werden: ${failure.message ?: failure.javaClass.simpleName}")
         }
-        val rows = JSONArray()
-        var incomplete = false
-        try {
-            val settings = reader.read("/v1/model-settings") as JSONObject
-            val accesses = settings.getJSONArray("accesses")
-            for (i in 0 until accesses.length()) {
-                val access = accesses.getJSONObject(i)
-                try {
-                    val id = access.getString("id")
-                    val status = reader.read("/v1/model-settings/accesses/$id/status") as JSONObject
-                    val state = status.getString("state")
-                    if (state != "ready" && state != "local_only" && state != "checking") continue
-                    rows.put(JSONObject().put("access_id", id).put("name", access.getString("name"))
-                        .put("provider_id", id).put("windows", JSONArray()).put("plan", JSONObject.NULL)
-                        .put("checked_unix_ms", JSONObject.NULL)
-                        .put("issue", if (error == null) JSONObject.NULL else "request_failed"))
-                } catch (_: Exception) { incomplete = true }
-            }
-        } catch (_: Exception) { incomplete = true }
-        if (incomplete && error == null) error = "Provider konnten nicht geladen werden. Wird automatisch erneut versucht."
-        return Read(if (incomplete && rows.length() == 0) null else rows, error)
     }
 
     @JvmStatic fun remaining(row: JSONObject, now: Long, online: Boolean): Double? {

@@ -46,17 +46,11 @@ pub(crate) fn journal_reconcilable(method: &str, path: &str, body: &Value) -> bo
 }
 
 pub(super) async fn oauth_completion_status(client: &FactoryClient, path: &str, body: &Value) -> Result<Value, Failure> {
-    use serde_json::json;
     let malformed = || Failure { message: "Invalid OAuth completion receipt".into(), uncertain: true };
     let attempt = body["attempt_id"].as_str().filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
         .ok_or_else(malformed)?;
-    let value = match client.management_request_detailed("GET", &format!("{path}/{attempt}"), &Value::Null).await {
-        Ok(value) => value,
-        Err(error) if matches!(&error.error, ClientError::Http { status, .. } if status.as_u16() == 404) => {
-            return Ok(json!({"state":"status_unsupported"}));
-        }
-        Err(error) => return Err(error.into()),
-    };
+    let value = client.management_request_detailed("GET", &format!("{path}/{attempt}"), &Value::Null)
+        .await.map_err(Failure::from)?;
     let access = path.strip_prefix("/v1/model-settings/accesses/").and_then(|rest| rest.split('/').next()).ok_or_else(malformed)?;
     if value["attempt_id"] != attempt || value["access_id"] != access { return Err(malformed()); }
     let outcome = &value["outcome"];
@@ -72,21 +66,9 @@ pub(super) fn decode_integration<T: serde::de::DeserializeOwned>(value: Value) -
     serde_json::from_value(value).map_err(|error| Failure { message: error.to_string(), uncertain: true })
 }
 
-pub(super) fn missing_intent_settings_route(method: &str, path: &str, failure: &factory_protocol::client::RequestFailure) -> bool {
-    method == "GET"
-        && path.strip_prefix("/v1/tasks/").and_then(|path| path.strip_suffix("/settings"))
-            .is_some_and(|id| id.parse::<TicketId>().is_ok())
-        && matches!(&failure.error, ClientError::Http { status, code: Some(ErrorCode::NotFound), .. } if status.as_u16() == 404)
-        && failure.message.as_deref() == Some("Route not found")
-}
-
 pub(super) async fn read_provider_usage(client: &FactoryClient) -> Result<Vec<factory_protocol::provider_usage::ProviderUsage>,Failure> {
     let response=client.management_request_detailed("GET","/v1/models/usage",&Value::Null).await
-        .map_err(|error| {
-            if matches!(&error.error,ClientError::Http {status,..} if status.as_u16()==404) {
-                local_failure(crate::tr!("Diese Factory unterstützt die Kontingentabfrage noch nicht."))
-            } else {Failure::from(error)}
-        })?;
+        .map_err(Failure::from)?;
     serde_json::from_value(response)
         .map_err(|_|local_failure(crate::tr!("Die Factory hat ungültige Kontingentdaten geliefert.")))
 }
@@ -106,10 +88,6 @@ pub(super) async fn perform_request(
         let result = client
             .management_request_detailed(method, path, body)
             .await;
-        if result.as_ref().is_err_and(|error| missing_intent_settings_route(method, path, error)) {
-            // Older factories can still serve the prompt and runner assignment.
-            return Ok(Value::Null);
-        }
         let result = result
             .map_err(|error| {
                 if path.starts_with("/v1/model-settings/accesses/") && path.contains("/oauth") {
@@ -118,12 +96,7 @@ pub(super) async fn perform_request(
                     failure.message = message;
                     return failure;
                 }
-                let missing=matches!(&error.error,ClientError::Http {status,..} if status.as_u16()==404);
-                let mut failure=Failure::from(error);
-                if missing && path.starts_with("/v1/tasks/") && path.ends_with("/edit") {
-                    failure.message=crate::tr!("Bearbeitungsreservierung nicht verfügbar. Aktuellen Serverstand prüfen; bei einem älteren Server factoryd aktualisieren und neu starten (Schema 33). Ohne bestätigte Reservierung wird die Aufgabe nicht zum Bearbeiten geöffnet.").into();
-                }
-                failure
+                Failure::from(error)
             });
         if oauth_completion_path(method, path) && !result.as_ref().is_ok_and(|v| v["connected"] == true || v["cancelled"] == true) {
             // A non-success response can have raced a completion that the

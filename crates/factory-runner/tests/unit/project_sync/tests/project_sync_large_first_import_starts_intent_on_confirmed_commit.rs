@@ -32,7 +32,7 @@ async fn project_sync_large_first_import_starts_intent_on_confirmed_commit() {
     let store = factoryd::store::Store::open_test(&root.join("server.db")).unwrap();
     let p = store.create_project(CreateProject {
         request_id: RequestId::new(), name: "Large bundle".into(), key: None, logo: None,
-        repository: "factory:managed".into(), base_branch: "main".into(), runner_mapping: None,
+        repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap();
     store.update_profile(p.id, UpdateProfile {
         request_id: RequestId::new(), expected_revision: p.revision,

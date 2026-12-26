@@ -6,7 +6,7 @@ pub(super) async fn runner_resource_telemetry_is_live_optional_and_registration_
     let client = factory_protocol::client::FactoryClient::new(&server.url, TOKEN).unwrap();
     let runner = runner();
     let registration = client.register(&runner).await.unwrap();
-    assert!(registration.resource_telemetry);
+    assert_eq!(serde_json::to_value(&registration).unwrap().as_object().unwrap().len(), 3);
     let usage = factory_core::resources::ResourceUsage {
         logical_cpus: Some(12),
         workspace_error: None,
@@ -38,7 +38,7 @@ pub(super) async fn runner_resource_telemetry_is_live_optional_and_registration_
     assert_eq!(read().await.host_memory_used_bytes, 100, "Invalid telemetry must not replace a valid sample");
     heartbeat.resources = None;
     client.heartbeat(runner.id, &heartbeat).await.unwrap();
-    assert_eq!(read().await.captured_unix_ms, first.captured_unix_ms, "Legacy keepalives must not refresh old samples");
+    assert_eq!(read().await.captured_unix_ms, first.captured_unix_ms, "Heartbeats without a sample must not refresh old telemetry");
     heartbeat.registration_id = RegistrationId::new();
     assert!(client.heartbeat(runner.id, &heartbeat).await.is_err());
 }
@@ -56,7 +56,7 @@ pub(super) async fn releases_dispatch_only_to_registered_waiting_runner() {
     // Retained legacy checkout: new HTTP projects must be Factory-managed.
     let project = http.store.create_project(serde_json::from_value(json!({
         "request_id": RequestId::new(), "name": "Release fixture", "repository": dir.path().join("repo").to_str().unwrap(),
-        "base_branch": "main", "runner_mapping": ProjectRunnerMapping::Runner(runner.id)
+        "base_branch": "main"
     })).unwrap()).unwrap();
     let [checkout] = client.release_checkouts(runner.id, registration).await.unwrap().try_into().unwrap();
     let script = "a".repeat(40);
@@ -100,7 +100,7 @@ pub(super) async fn desktop_versions_and_server_features_are_reported_without_in
     assert!(snapshot.server_capabilities.iter().any(|c| c == TARGET_GIT_CAPABILITY));
     let legacy = RequestId::new();
     let response = Client::new().get(format!("{}/v1/desktop/view?view=metadata",server.url))
-        .bearer_auth(TOKEN).header(VERSION_HEADER,"1")
+        .bearer_auth(TOKEN).header(VERSION_HEADER,PROTOCOL_VERSION.to_string())
         .header("x-factory-client-id",legacy.to_string()).header("x-factory-client-kind","desktop")
         .send().await.unwrap();
     assert!(response.status().is_success());
@@ -153,7 +153,7 @@ pub(super) async fn desktop_intent_archive_is_opt_in_authenticated_and_searchabl
     assert!(page.next_before.is_none());
     assert_eq!(client.task_payload(ticket.id).await.unwrap().description, "Historical confirmation");
     let unauthenticated = Client::new().get(format!("{}/v1/desktop/projects/{}/intent-archive", server.url, project.id))
-        .header(VERSION_HEADER, "1").send().await.unwrap();
+        .header(VERSION_HEADER, PROTOCOL_VERSION.to_string()).send().await.unwrap();
     assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
 }
 

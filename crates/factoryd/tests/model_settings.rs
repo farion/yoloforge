@@ -1,3 +1,6 @@
+#[path = "support/task_submission.rs"]
+mod task_submission_support;
+use task_submission_support::task_submission;
 use factory_core::*;
 use factory_protocol::{models::*, *};
 use factoryd::store::{Store, StoreError};
@@ -48,7 +51,6 @@ fn project(store: &Store) -> Project {
         .create_project(CreateProject {
             logo: None,
             request_id: RequestId::new(),
-            runner_mapping: None,
             key: None,
             name: "Models".into(),
             repository: "factory:managed".into(),
@@ -300,12 +302,12 @@ fn format_migration_backfills_old_queue_once_and_missing_default_blocks_new_rele
     let store = Store::open_test(&dir.path().join("factory.db")).unwrap();
     let p = project(&store);
     let old = store
-        .save_task(submit(p.id, "Enqueued before a model existed"))
+        .submit_task(task_submission(submit(p.id, "Enqueued before a model existed")))
         .unwrap();
     assert_eq!(store.task_models(old.id).unwrap(), None);
     store.enable_model_settings().unwrap();
     assert!(matches!(
-        store.save_task(submit(p.id, "Must wait for setup")),
+        store.submit_task(task_submission(submit(p.id, "Must wait for setup"))),
         Err(StoreError::Invalid(_))
     ));
     set(&store, settings(0, Some(selection("a"))));
@@ -315,7 +317,7 @@ fn format_migration_backfills_old_queue_once_and_missing_default_blocks_new_rele
     assert_eq!(pin.orchestrator, Some(selection("a")));
     assert_eq!(pin.memorizer, Some(selection("a")));
     assert_eq!(pin.reviewer, Some(selection("a")));
-    let new = store.save_task(submit(p.id, "Uses new default")).unwrap();
+    let new = store.submit_task(task_submission(submit(p.id, "Uses new default"))).unwrap();
     assert_eq!(store.task_models(new.id).unwrap().unwrap().memorizer, Some(selection("b")));
     assert_eq!(store.task_models(new.id).unwrap().unwrap().reviewer, Some(selection("c")));
     assert_eq!(

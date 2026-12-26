@@ -30,7 +30,6 @@ fn concurrent_ticks_respect_parallelism_and_resume_without_a_legacy_start_budget
     let p = s
         .create_project(CreateProject {
             logo: None,
-            runner_mapping: None,
             key: None,
             request_id: RequestId::new(),
             name: "Scheduled".into(),

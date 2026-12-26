@@ -1,14 +1,9 @@
 use super::*;
 
 #[test]
-fn old_servers_do_not_receive_new_heartbeat_fields() {
-    let registration: Registration = serde_json::from_value(serde_json::json!({
-        "registration_id": RegistrationId::new(), "boot_id": BootId::new(),
-        "heartbeat_seconds": 10
-    })).unwrap();
-    assert!(!registration.resource_telemetry);
+fn telemetry_samples_remain_optional_when_no_sample_is_available() {
     let heartbeat: Heartbeat = serde_json::from_value(serde_json::json!({
-        "registration_id": registration.registration_id,
+        "registration_id": RegistrationId::new(),
         "opencode": {"status": "not_configured"}
     })).unwrap();
     assert!(heartbeat.resources.is_none());

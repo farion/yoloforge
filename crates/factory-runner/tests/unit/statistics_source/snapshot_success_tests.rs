@@ -1,6 +1,7 @@
 use super::*;
 use crate::workspace::git;
 use axum::extract::Query;
+use axum::response::sse::{Event,Sse};
 use std::collections::BTreeMap;
 
 #[tokio::test]
@@ -67,7 +68,10 @@ async fn unfinished_final_page_is_rescheduled_before_an_absent_native_source_can
     let app=Router::new().route("/v1/runners/{runner}/commands/{id}/statistics-source",
         get(move || {
             count.fetch_add(1,Ordering::SeqCst);
-            async {Json(json!({"ready":true,"paths":(0..64).map(|i|format!("/dev/shm/file{i:03}")).collect::<Vec<_>>()}))}
+            async {Sse::new(futures_util::stream::once(std::future::ready(
+                Ok::<_,std::convert::Infallible>(Event::default().event("queue").json_data(
+                    json!({"ready":true,"paths":(0..64).map(|i|format!("/dev/shm/file{i:03}")).collect::<Vec<_>>()})).unwrap())
+            )))}
         }));
     let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint=format!("http://{}",listener.local_addr().unwrap());
@@ -118,7 +122,10 @@ async fn final_snapshot_ignores_external_paths_and_reads_literal_git_paths_at_it
     let app=Router::new().route("/v1/runners/{runner}/commands/{id}/statistics-source",
         get(|Query(query):Query<BTreeMap<String,String>>|async move {
             assert_eq!(query["through"],"12345","A later continuation must not change this final event's paths");
-            Json(json!({"ready":true,"paths":["/dev/shm/external","deleted.rs","file [1].rs"]}))
+            Sse::new(futures_util::stream::once(std::future::ready(
+                Ok::<_,std::convert::Infallible>(Event::default().event("queue").json_data(
+                    json!({"ready":true,"paths":["/dev/shm/external","deleted.rs","file [1].rs"]})).unwrap())
+            )))
         }).put(move |Json(body):Json<ReportNativeStatistics>| {
             let captured=captured.clone();
             async move {captured.lock().unwrap().push(body);Json(true)}
@@ -143,6 +150,15 @@ async fn final_snapshot_ignores_external_paths_and_reads_literal_git_paths_at_it
     assert_eq!(bodies.len(),1);
     assert_eq!(bodies[0].events.iter().flat_map(|event|event.files.iter().map(|file|file.path.as_str())).collect::<Vec<_>>(),
         ["deleted.rs","file [1].rs"]);
+    assert_eq!(bodies[0].events.len(),2,"One measured part per file, without external captures");
+    for (part,event) in bodies[0].events.iter().enumerate() {
+        assert_eq!(event.sequence,session.final_page+1);
+        assert_eq!(event.part,part as u32);
+        assert_eq!(event.files.len(),1);
+        assert_eq!(event.kind,"intent.final");
+        assert_eq!(event.at_ms,12345);
+        assert_eq!(event.origin,command.id.to_string());
+    }
     assert!(!bodies[0].events[0].files[0].after_exists);
     assert_eq!(bodies[0].events[1].files[0].added,2);
     let done:bool=journal.db.query_row("SELECT final_done FROM statistics_sessions WHERE session_id=?1",

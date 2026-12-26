@@ -1,3 +1,6 @@
+#[path = "../../../support/task_submission.rs"]
+mod task_submission_support;
+use task_submission_support::task_submission;
 use super::*;
 
 #[test]
@@ -137,7 +140,7 @@ fn sync_summary_distinguishes_local_commits_from_unavailable_copies() {
     let store = Store::open_test(&directory.path().join("targets.db")).unwrap();
     let project = store.create_project(CreateProject {
         request_id: RequestId::new(), name: "Targets".into(), key: None, logo: None,
-        repository: "factory:managed".into(), base_branch: "main".into(), runner_mapping: None,
+        repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap().id;
     save_fixture(&store, project, &wire::State { head: Some("a".repeat(40)), ..Default::default() });
     let report = |phase, commit| wire::TargetReport {auto_submit_at_ms:None,
@@ -373,7 +376,7 @@ fn stale_proposal_approval_requeues_original_commit_after_an_unrelated_entry_adv
     let store = Store::open_test(&directory.path().join("queue.db")).unwrap();
     let project = store.create_project(CreateProject {
         request_id: RequestId::new(), name: "Queue".into(), key: None, logo: None,
-        repository: "factory:managed".into(), base_branch: "main".into(), runner_mapping: None,
+        repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap().id;
     let repo = store.sync_repo(project, &root).unwrap();
     let runner = RunnerId::new();
@@ -431,7 +434,7 @@ fn bundle_offer_and_readiness_are_scoped_to_exact_confirmed_commit() {
     let store = Store::open_test(&dir.path().join("state.db")).unwrap();
     let project = store.create_project(CreateProject {
         request_id: RequestId::new(), name: "Sync".into(), key: None, logo: None,
-        repository: "factory:managed".into(), base_branch: "main".into(), runner_mapping: None,
+        repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap();
     let a = RunnerId::new();
     let b = RunnerId::new();
@@ -512,7 +515,7 @@ fn explicit_repairs_keep_factory_head_survive_restart_and_require_the_exact_rece
     let store = Store::open_test(&database).unwrap();
     let project = store.create_project(CreateProject {
         request_id: RequestId::new(), name: "Repair all".into(), key: None, logo: None,
-        repository: "factory:managed".into(), base_branch: "main".into(), runner_mapping: None,
+        repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap();
     let runners = [RunnerId::new(), RunnerId::new()];
     for runner in runners { store.observe_automatic_runner_location(runner, true, false, false, false).unwrap(); }
@@ -579,16 +582,16 @@ fn sync_changes_preserve_assigned_work_but_fence_conflicting_checkout_state() {
             let runner = RunnerId::new();
             let project = store.create_project(CreateProject {
                 request_id: RequestId::new(), name: "Sync recovery".into(), key: None, logo: None,
-                repository: "factory:managed".into(), base_branch: "main".into(), runner_mapping: None,
+                repository: "factory:managed".into(), base_branch: "main".into(),
             }).unwrap();
             store.update_profile(project.id, UpdateProfile {
                 request_id: RequestId::new(), expected_revision: project.revision,
                 profile: ExecutionProfile { provider_id: "test".into(), model_id: "test".into(), ..Default::default() },
             }).unwrap();
-            let ticket = store.save_task(SaveTask {
+            let ticket = store.submit_task(task_submission(SaveTask {
                 request_id: RequestId::new(), id: None, expected_revision: Revision(0),
                 project_id: project.id, requested_session: None, prompt: "Keep my work".into(), images: vec![],
-            }).unwrap();
+            })).unwrap();
             let owner = store.create_stream(CreateStream {
                 request_id: RequestId::new(), project_id: project.id, runner_id: runner,
                 goal: ticket.title.clone(), ticket_ids: vec![ticket.id],

@@ -5,7 +5,7 @@ use serde_json::json;
 
 fn project(store: &Store) -> Project {
     let p = store.create_project(CreateProject { request_id: RequestId::new(), key: None, logo: None,
-        runner_mapping: None, name: "Input purge".into(), repository: "/repo".into(), base_branch: "main".into() }).unwrap();
+        name: "Input purge".into(), repository: "/repo".into(), base_branch: "main".into() }).unwrap();
     store.update_profile(p.id, UpdateProfile { request_id: RequestId::new(), expected_revision: p.revision,
         profile: ExecutionProfile { provider_id: "openai".into(), model_id: "test".into(), ..Default::default() } }).unwrap()
 }
@@ -160,44 +160,6 @@ fn retired_routing_reference_does_not_lose_the_originals_owner() {
     assert!(jobs[0].commands.iter().any(|entry| entry.id == command.id));
 }
 
-#[test]
-fn migration_seeds_existing_deleted_intents_without_restoring_their_bytes() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("purge.state");
-    let db = factoryd::database::Connection::open_test(&path).unwrap();
-    db.execute_batch(include_str!("../postgres/001_initial.sql")).unwrap();
-    db.execute_batch(include_str!("../postgres/061_read_indexes.sql")).unwrap();
-    db.execute_batch(include_str!("../postgres/062_scheduler_indexes.sql")).unwrap();
-    db.execute_batch(include_str!("../postgres/063_snapshot_metadata.sql")).unwrap();
-    db.execute_batch(include_str!("../postgres/064_snapshot_reads.sql")).unwrap();
-    db.execute_batch(include_str!("../postgres/065_idle_memory_index.sql")).unwrap();
-    let pid = ProjectId::new();
-    let tid = TicketId::new();
-    let proj = Project {
-        id: pid, revision: Revision(1), key: "PRJ".into(), name: "Input purge".into(),
-        repository: "/repo".into(), base_branch: "main".into(), created_unix_ms: 1,
-        profile: ExecutionProfile::default(), deleted: false, max_sessions: 2, paused: false,
-        logo: None, runner_mapping: None, setup: None, runner_bindings: Default::default(), mirrors: Default::default(),
-    };
-    let mut t: Ticket = serde_json::from_value(json!({
-        "id": tid, "project_id": pid, "revision": 1, "key": "PRJ-1",
-        "draft": true, "status": "cancelled", "title": "Deleted", "description": "",
-        "acceptance_criteria": "", "priority": 1, "created_unix_ms": 1, "updated_unix_ms": 1,
-        "files": [{"name": "private.mkv", "mime": "video/x-matroska", "data": "eA=="}]
-    })).unwrap();
-    db.execute("INSERT INTO projects(id,data) VALUES($1,$2)",
-        factoryd::database::params![pid.to_string(), serde_json::to_string(&proj).unwrap()]).unwrap();
-    t.files.clear();
-    db.execute("INSERT INTO tickets(id,project_id,revision,data) VALUES($1,$2,1,$3)",
-        factoryd::database::params![tid.to_string(), pid.to_string(), serde_json::to_string(&t).unwrap()]).unwrap();
-    db.execute("INSERT INTO deleted_intents(ticket_id) VALUES($1)", [tid.to_string()]).unwrap();
-    drop(db);
-    let store = Store::open_test(&path).unwrap();
-    assert!(!store.input_purge_status(tid).unwrap().complete);
-    store.advance_input_purges().unwrap();
-    complete_cleanup(&store, tid);
-    assert!(store.input_purge_status(tid).unwrap().complete);
-}
 
 #[test]
 fn ambiguous_legacy_copy_needs_explicit_attribution_before_a_native_session_can_be_deleted() {

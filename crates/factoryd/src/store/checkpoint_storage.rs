@@ -128,49 +128,5 @@ pub(super) fn save(tx: &Transaction<'_>,value: &CheckpointSpec) -> Result<()> {
     Ok(())
 }
 
-fn legacy(raw: &str) -> anyhow::Result<CheckpointSpec> {
-    let value:serde_json::Value=serde_json::from_str(raw)?;
-    fields(&value,&["command_id","committed_only","project_result","source_commands","stopped_runtimes","context"])?;
-    if let Some(origin)=value.get("project_result").filter(|v|!v.is_null()) {
-        fields(origin,&["runner_id","repository","repository_path","base_branch"])?;
-    }
-    for proof in value["stopped_runtimes"].as_array().ok_or_else(||anyhow::anyhow!("Invalid checkpoint proof list"))? {
-        fields(proof,&["runtime","daemon_id","observed_unix_ms"])?;
-        fields(&proof["runtime"],&["container_id","started_at"])?;
-    }
-    let result:CheckpointSpec=serde_json::from_value(value)?;
-    context(&result.context)?;
-    Ok(result)
-}
 
 // Activated only with the complete central Command conversion.
-pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
-    tx.execute_batch(include_str!("../../postgres/071_relational_checkpoints.sql"))?;
-    tx.execute_batch("SET CONSTRAINTS ALL IMMEDIATE")?;
-    let mut after=0u64;
-    loop {
-        let mut statement=tx.prepare("SELECT rowid,command_id,data FROM checkpoints WHERE rowid>$1 ORDER BY rowid LIMIT 16")?;
-        let records=statement.query_map([after],|row|Ok((row.get::<_,u64>(0)?,row.get::<_,String>(1)?,
-            row.get::<_,String>(2)?)))?.collect::<pg::Result<Vec<_>>>()?;
-        if records.is_empty() {break;}
-        for (rowid,id,raw) in records {
-            let value=legacy(&raw)?;
-            anyhow::ensure!(value.command_id.to_string()==id,"Checkpoint identity mismatch at row {rowid}");
-            save(tx,&value).map_err(|e|anyhow::anyhow!("Checkpoint write at row {rowid}: {e:?}"))?;
-            anyhow::ensure!(load(tx,value.command_id).map_err(|e|anyhow::anyhow!("{e:?}"))?==Some(value),
-                "Checkpoint relational round-trip mismatch at row {rowid}");
-            after=rowid;
-        }
-    }
-    tx.execute_batch("ALTER TABLE checkpoints DROP COLUMN data,
-        ALTER COLUMN committed_only SET NOT NULL,ALTER COLUMN project_id SET NOT NULL,
-        ALTER COLUMN stream_id SET NOT NULL,ALTER COLUMN goal_utf8 SET NOT NULL,ALTER COLUMN branch SET NOT NULL,
-        ALTER COLUMN toolchain SET NOT NULL,ALTER COLUMN start_command SET NOT NULL,ALTER COLUMN test_command SET NOT NULL,
-        ALTER COLUMN provider_id SET NOT NULL,ALTER COLUMN model_id SET NOT NULL,
-        ALTER COLUMN knowledge_utf8 SET NOT NULL,ALTER COLUMN archives_may_be_incomplete SET NOT NULL")?;
-    Ok(())
-}
-
-#[cfg(test)]
-#[path = "../../tests/unit/store/checkpoint_storage/tests.rs"]
-mod tests;

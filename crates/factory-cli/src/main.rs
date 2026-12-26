@@ -5,7 +5,7 @@ use factory_protocol::client::FactoryClient;
 mod commands;
 
 #[derive(Parser)]
-#[command(version, about = "YoloForge command-line client")]
+#[command(name = "yoloforge", version, about = "YoloForge command-line client")]
 struct Args {
     #[arg(long, global = true, default_value = "http://127.0.0.1:7432")]
     server: String,
@@ -18,6 +18,10 @@ struct Args {
     #[command(subcommand)]
     command: Option<commands::Command>,
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/args.rs"]
+mod args_tests;
 
 #[tokio::main]
 async fn main() -> Result<()> {

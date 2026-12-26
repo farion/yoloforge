@@ -34,6 +34,7 @@ class ProjectConfigurationTest {
         assertEquals("release", body.getString("base_branch"))
         assertEquals("request", body.getString("request_id"))
         assertEquals(42, body.getLong("expected_revision"))
+        assertFalse(body.has("runner_mapping"))
         text(state.identity.key, "")
         assertFalse(requireNotNull(state.body("next", 43)).has("key"))
     }
@@ -86,6 +87,7 @@ class ProjectConfigurationTest {
         assertEquals("main", body.getString("base_branch"))
         assertFalse(body.has("key"))
         assertEquals("logo", body.getJSONObject("logo").getString("png_base64"))
+        assertFalse(body.has("runner_mapping"))
         text(state.identity.name, "Neuer Name")
         model.created("factory", "request")
         assertSame(state, model.create("factory"))
@@ -94,6 +96,17 @@ class ProjectConfigurationTest {
         assertSame(state, model.create("factory"))
         model.created("factory", "new-request")
         assertNull(model.creation)
+    }
+
+    @Test fun historicalProjectMappingIsNotForwardedAsAnUpdateField() {
+        val historical = project().put("runner_mapping", JSONObject().put("runner", "old-runner"))
+        val state = ProjectEditorState(historical)
+        val body = requireNotNull(state.body("request", 7))
+        assertFalse(body.has("runner_mapping"))
+        assertEquals("Name", body.getString("name"))
+        assertEquals("repo", body.getString("repository"))
+        assertEquals("main", body.getString("base_branch"))
+        assertEquals("old-runner", historical.getJSONObject("runner_mapping").getString("runner"))
     }
 
     @Test fun switchingFactoriesDoesNotReuseAnotherFactoriesCreationDraft() {

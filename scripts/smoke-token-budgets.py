@@ -24,7 +24,7 @@ def start(address):
 process,url=start('127.0.0.1:0')
 try:
     def api(method,path,body=None,registration=None,status=200):
-        headers={'Authorization':'Bearer '+env['FACTORY_TOKEN'],'x-factory-protocol':'1','Content-Type':'application/json'}
+        headers={'Authorization':'Bearer '+env['FACTORY_TOKEN'],'x-factory-protocol':'2','Content-Type':'application/json'}
         if registration:headers['x-factory-runner-registration']=registration
         request=urllib.request.Request(url+path,method=method,headers=headers,data=None if body is None else json.dumps(body).encode())
         try:

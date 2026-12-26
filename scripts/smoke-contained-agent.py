@@ -40,7 +40,7 @@ def private_json(path, body):
 
 def http(url, auth, method, path, body=None):
     req = urllib.request.Request(url + path, method=method,
-                                 headers={"Authorization": auth, "Content-Type": "application/json", "x-factory-protocol": "1"},
+                                 headers={"Authorization": auth, "Content-Type": "application/json", "x-factory-protocol": "2"},
                                  data=None if body is None else json.dumps(body).encode())
     with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=10) as response:
         data = response.read()

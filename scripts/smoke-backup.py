@@ -43,7 +43,7 @@ def main():
         process, url = start(source)
         try:
             request = urllib.request.Request(url + "/v1/projects", data=json.dumps({"request_id": str(uuid.uuid4()), "name": "backup-proof", "repository": "/repo", "base_branch": "main"}).encode(),
-                headers={"Authorization": "Bearer " + token, "x-factory-protocol": "1", "Content-Type": "application/json"})
+                headers={"Authorization": "Bearer " + token, "x-factory-protocol": "2", "Content-Type": "application/json"})
             with urllib.request.urlopen(request) as response:
                 project = json.load(response)
             assert source.with_name(source.name + "-wal").exists()
@@ -58,7 +58,7 @@ def main():
         assert restored.read_bytes() == before
         process, url = start(restored)
         try:
-            request = urllib.request.Request(url + "/v1/snapshot", headers={"Authorization": "Bearer " + token, "x-factory-protocol": "1"})
+            request = urllib.request.Request(url + "/v1/snapshot", headers={"Authorization": "Bearer " + token, "x-factory-protocol": "2"})
             with urllib.request.urlopen(request) as response:
                 assert json.load(response)["projects"][0]["id"] == project["id"]
             with sqlite3.connect(restored) as db:

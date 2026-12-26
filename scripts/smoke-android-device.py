@@ -36,7 +36,7 @@ def tap(label,seconds=30):
 def enter(label,value):
     tap(label);shell('input','text',value.replace(' ','%s'));shell('input','keyevent','4')
 def api(method,path,body=None,registration=None):
-    headers={'Authorization':'Bearer '+env['FACTORY_TOKEN'],'x-factory-protocol':'1','Content-Type':'application/json'}
+    headers={'Authorization':'Bearer '+env['FACTORY_TOKEN'],'x-factory-protocol':'2','Content-Type':'application/json'}
     if registration:headers['x-factory-runner-registration']=registration
     request=urllib.request.Request(url+path,headers=headers,method=method,data=None if body is None else json.dumps(body).encode())
     with urllib.request.urlopen(request,timeout=10) as response:return json.load(response)

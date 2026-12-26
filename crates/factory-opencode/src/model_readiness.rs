@@ -6,10 +6,7 @@ impl OpenCodeClient {
         &self,
         directory: &Path,
     ) -> Result<std::process::Command> {
-        ensure!(
-            matches!(self.status().await, OpenCodeStatus::Ready { .. }),
-            "OpenCode-Service nicht erreichbar oder inkompatibel"
-        );
+        self.require_supported_service().await?;
         let directory = fs::canonicalize(directory)?;
         ensure!(directory.is_dir(), "Projektarbeitsordner fehlt");
         let mut command = std::process::Command::new("opencode");
@@ -25,10 +22,7 @@ impl OpenCodeClient {
 
     /// Read-only status, deliberately not a paid model probe or credential export.
     pub async fn readiness(&self, directory: &str, provider: &str, model: &str) -> Result<String> {
-        ensure!(
-            matches!(self.status().await, OpenCodeStatus::Ready { .. }),
-            "OpenCode-Service nicht erreichbar oder inkompatibel"
-        );
+        self.require_supported_service().await?;
         let mut lines = vec!["OpenCode-V2-Service erreichbar".to_string()];
         if provider.is_empty() || model.is_empty() {
             lines.push("Projektmodell fehlt: Provider-ID und Modell-ID explizit konfigurieren. Kein automatisches Ersatzmodell.".into());

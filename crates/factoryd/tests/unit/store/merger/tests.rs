@@ -42,7 +42,6 @@ fn check_merger_recovery(success: bool, block: MergerBlock) {
             name: "Merger test".into(),
             repository: "factory:managed".into(),
             base_branch: "main".into(),
-            runner_mapping: Some(ProjectRunnerMapping::Runner(runner)),
         })
         .unwrap();
     let selection = |name: &str| ModelSelection {

@@ -14,10 +14,9 @@ pub(super) async fn factory(State(app): State<App>) -> Response {
 }
 
 #[derive(Default,serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct CatalogCursor {
     after:Option<RequestId>,
-    #[serde(default)]
-    state:bool,
 }
 
 pub(super) async fn catalog_changes(
@@ -34,7 +33,7 @@ pub(super) async fn catalog_changes(
 }
 
 async fn receive_catalog(app:App,runner:RunnerId,headers:HeaderMap,principal:Principal,
-    cursor:CatalogCursor,streaming:bool)->Result<serde_json::Value,Response> {
+    cursor:CatalogCursor,streaming:bool)->Result<CatalogState,Response> {
     let mut changes=app.store.0.work_wakeups.models.subscribe();
     let deadline=tokio::time::Instant::now()+std::time::Duration::from_secs(if streaming {3600} else {55});
     loop {
@@ -66,8 +65,7 @@ async fn receive_catalog(app:App,runner:RunnerId,headers:HeaderMap,principal:Pri
         store.claude_catalog_enabled()
     }).await.map_err(|_|db_error(StoreError::Internal,RequestId::new()))?
         .map_err(|error|db_error(error,RequestId::new()))?;
-    Ok(if cursor.state {serde_json::json!(CatalogState {revision,claude_enabled:enabled})}
-        else {serde_json::json!(revision)})
+    Ok(CatalogState {revision,claude_enabled:enabled})
 }
 
 pub(super) async fn setup(

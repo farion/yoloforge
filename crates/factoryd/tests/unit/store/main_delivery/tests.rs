@@ -31,10 +31,10 @@ fn stateless_main_completion_requires_durable_destination_identity_not_cache_rea
         assert!(CONFIRMED_SQL.contains(field),"{field}");
     }
     assert!(!CONFIRMED_SQL.contains("project_sync_ready"));
-    let schema=include_str!("../../../../postgres/084_target_main_delivery.sql");
+    let schema=include_str!("../../../../postgres/current/main_targets.sql");
     for forbidden in ["json","payload","CREATE VIEW","CREATE TRIGGER"] {assert!(!schema.contains(forbidden));}
     assert!(schema.contains("UNIQUE(integration_sequence,target_revision)"));
-    assert!(schema.contains("tickets_legacy_factory_completion"));
+    assert!(!schema.contains("UPDATE tickets"));
     assert!(WORK.contains("d.runner_id=$1"));
 }
 

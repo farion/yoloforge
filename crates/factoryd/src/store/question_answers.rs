@@ -119,33 +119,3 @@ pub(super) fn load(db:&Connection,ids:Vec<String>)->Result<BTreeMap<String,Nativ
     }
     Ok(result)
 }
-
-pub(super) fn migrate(tx:&Transaction<'_>)->anyhow::Result<()> {
-    tx.execute_batch(include_str!("../../postgres/075_question_answers.sql"))?;
-    let mut after=String::new();
-    loop {
-        let mut statement=tx.prepare("SELECT q.id FROM questions q WHERE q.id>$1
-            AND EXISTS(SELECT 1 FROM question_answer_nodes a WHERE a.question_id=q.id)
-            ORDER BY q.id LIMIT 32")?;
-        let ids=statement.query_map([&after],|r|r.get::<_,String>(0))?.collect::<pg::Result<Vec<_>>>()?;
-        if ids.is_empty() {break;}
-        let originals=super::structured_storage::legacy_question_answers(tx,ids.clone())
-            .map_err(|e|anyhow::anyhow!("Read original question answers: {e:?}"))?;
-        for id in &ids {
-            let raw=originals.get(id).ok_or_else(||anyhow::anyhow!("Question {id}: original answer missing"))?;
-            let answer=parse(Some(raw)).map_err(|e|anyhow::anyhow!("Question {id}: {e:?}; original answer retained"))?;
-            save(tx,id.parse()?,answer.as_ref())
-                .map_err(|e|anyhow::anyhow!("Question {id}: save typed answer: {e:?}"))?;
-        }
-        let restored=load(tx,ids.clone())
-            .map_err(|e|anyhow::anyhow!("Verify typed question answers: {e:?}"))?;
-        for id in &ids {
-            anyhow::ensure!(native_value_exact_eq(&serde_json::to_value(restored.get(id))?,originals.get(id).unwrap()),
-                "Question {id}: typed answer round-trip differs; original answer retained");
-        }
-        after=ids.last().unwrap().clone();
-    }
-    tx.execute_batch("DROP TABLE question_answer_nodes;
-        ALTER TABLE questions DROP COLUMN clarification_answer,DROP COLUMN answer_decision")?;
-    Ok(())
-}

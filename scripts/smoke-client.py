@@ -23,7 +23,7 @@ def main():
         import resource
         resource.setrlimit(resource.RLIMIT_STACK,(args.stack_limit_mib*1024*1024,resource.getrlimit(resource.RLIMIT_STACK)[1]))
     token = secrets.token_hex(32)
-    snapshot = {"protocol_version": 1, "server_version": "fixture", "boot_id": str(uuid.uuid4()),
+    snapshot = {"protocol_version": 2, "server_version": "fixture", "boot_id": str(uuid.uuid4()),
                 "revision": 0, "runners": [], "projects": [], "tickets": [], "event_cursor": 0}
     requests = []
     command_id = str(uuid.uuid4())
@@ -38,7 +38,7 @@ def main():
             if self.headers.get("Authorization") != "Bearer " + token:
                 self.send_response(401)
                 body = b'{"code":"unauthorized","message":"credential required"}'
-            elif self.headers.get("x-factory-protocol") != "1":
+            elif self.headers.get("x-factory-protocol") != "2":
                 self.send_response(426)
                 body = b'{}'
             elif self.path == "/v1/snapshot":

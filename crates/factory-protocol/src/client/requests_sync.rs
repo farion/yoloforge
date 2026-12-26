@@ -6,7 +6,7 @@ impl FactoryClient {
         ->Result<models::CatalogState,ClientError> {
         let mut request=self.http.get(format!("{}/v1/runners/{runner}/model-catalog/events",self.base))
             .header(RUNNER_HEADER,registration.to_string()).header(reqwest::header::ACCEPT,"text/event-stream")
-            .query(&[("state",true)]).timeout(Duration::from_secs(3605));
+            .timeout(Duration::from_secs(3605));
         if let Some(after)=after {request=request.query(&[("after",after)]);}
         let response=request.send().await;
         if response.as_ref().is_ok_and(|response|response.status().is_success()
@@ -14,21 +14,8 @@ impl FactoryClient {
                 .is_some_and(|v|v.split(';').next()==Some("text/event-stream"))) {
             return live::queue_value(response.map_err(|_|ClientError::Transport)?).await;
         }
-        let value:serde_json::Value=Self::decode(response).await?;
-        if let Ok(state)=serde_json::from_value(value.clone()) {return Ok(state);}
-        // An older factory has no enabled-state contract. Do not probe a
-        // native provider merely because its transport advertises support.
-        let revision=serde_json::from_value(value).map_err(|_|ClientError::Transport)?;
-        Ok(models::CatalogState {revision,claude_enabled:false})
+        Self::decode(response).await
     }
-    pub async fn model_catalog_event(&self,runner:RunnerId,registration:RegistrationId,after:Option<RequestId>)
-        ->Result<RequestId,ClientError> {
-        let mut request=self.http.get(format!("{}/v1/runners/{runner}/model-catalog/events",self.base))
-            .header(RUNNER_HEADER,registration.to_string()).timeout(Duration::from_secs(65));
-        if let Some(after)=after {request=request.query(&[("after",after)]);}
-        Self::decode(request.send().await).await
-    }
-
     pub async fn poll_runner_diagnostics(&self, runner: RunnerId, registration: RegistrationId) -> Result<Option<runner_diagnostics::Job>, ClientError> {
         Self::decode(self.http.get(format!("{}/v1/runners/{runner}/diagnostics", self.base))
             .header(RUNNER_HEADER, registration.to_string()).timeout(Duration::from_secs(25)).send().await).await
@@ -55,7 +42,7 @@ impl FactoryClient {
     }
 
     pub async fn pending_direct_discard(&self, runner: RunnerId, registration: RegistrationId) -> Result<Option<crate::directs::DirectWorktreeDiscard>, ClientError> {
-        self.queue(format!("/v1/runners/{runner}/direct-discard"),registration,Option::is_some).await
+        self.queue(format!("/v1/runners/{runner}/direct-discard"),registration).await
     }
 
     pub async fn report_direct_discard(&self, runner: RunnerId, registration: RegistrationId, request: RequestId, complete: bool) -> Result<bool, ClientError> {
@@ -161,7 +148,7 @@ impl FactoryClient {
     }
 
     pub async fn next_project_check(&self, runner: RunnerId, registration: RegistrationId) -> Result<Option<crate::project_checks::Job>,ClientError> {
-        self.queue_post(format!("/v1/runners/{runner}/validations/next"),registration,Option::is_some).await
+        self.queue_post(format!("/v1/runners/{runner}/validations/next"),registration).await
     }
 
     pub async fn project_check_runs(&self,project:ProjectId) -> Result<Vec<crate::project_checks::Run>,ClientError> {
@@ -211,7 +198,7 @@ impl FactoryClient {
     pub async fn listen_for_release(&self, runner: RunnerId, registration: RegistrationId, observations: &[releases::Observation]) -> Result<Option<releases::Job>, ClientError> {
         self.waiting_for_work(20).queue_request(
             self.http.post(format!("{}/v1/runners/{runner}/releases/listen",self.base)).json(observations),
-            registration,Option::is_some).await
+            registration).await
     }
 
     pub async fn update_release(&self, runner: RunnerId, registration: RegistrationId, id: RequestId, update: &releases::Update) -> Result<releases::Directive, ClientError> {
@@ -226,7 +213,7 @@ impl FactoryClient {
     /// unchanged main. Never fetch an external remote or modify working files.
     pub async fn sync_git_tags(&self, project: ProjectId,
         runner: Option<(RunnerId, RegistrationId)>, repo: &std::path::Path,
-        git: factory_platform::git_tags::Git) -> Result<project_sync::TagSync> {
+        git: factory_platform::git_tags::Git) -> Result<()> {
         use factory_platform::git_tags as tags;
         let endpoint=match runner {
             Some((runner,_))=>format!("{}/v1/runners/{runner}/sync/{project}/git-tags",self.base),
@@ -236,12 +223,7 @@ impl FactoryClient {
             let request=self.bundles.request(method,&endpoint);
             match runner {Some((_,reg))=>request.header(RUNNER_HEADER,reg.to_string()),None=>request}
         };
-        let mut remote:project_sync::TagState=match Self::decode(request(reqwest::Method::GET).send().await).await {
-            Ok(state)=>state,
-            Err(ClientError::Http {status:StatusCode::NOT_FOUND,code:None|Some(ErrorCode::NotFound),..})=>
-                return Ok(project_sync::TagSync::Unsupported),
-            Err(error)=>return Err(error.into()),
-        };
+        let mut remote:project_sync::TagState=Self::decode(request(reqwest::Method::GET).send().await).await?;
         let path=repo.to_path_buf();
         let local=tokio::task::spawn_blocking(move ||tags::list(&path,git)).await??;
         let outgoing=tags::additions(&local,&remote.tags)?;
@@ -266,24 +248,19 @@ impl FactoryClient {
         let incoming=tags::additions(&remote.tags,&local)?;
         let incoming=tags::additions(&incoming,&known)?;
         self.fetch_git_tags(project,runner,repo,&incoming).await?;
-        Ok(project_sync::TagSync::Complete)
+        Ok(())
     }
 
     /// One-way release-result transport. A retained release checkout must never
     /// import newer project tags or return unrelated inherited/partial tags.
     pub async fn return_git_tags(&self,project:ProjectId,runner:RunnerId,registration:RegistrationId,
         repo:&std::path::Path,selected:factory_platform::git_tags::Tags,
-        _git:factory_platform::git_tags::Git)->Result<project_sync::TagSync> {
+        _git:factory_platform::git_tags::Git)->Result<()> {
         use factory_platform::git_tags as tags;
-        if selected.is_empty() {return Ok(project_sync::TagSync::Complete);}
+        if selected.is_empty() {return Ok(());}
         let endpoint=format!("{}/v1/runners/{runner}/sync/{project}/git-tags",self.base);
         let request=|method|self.bundles.request(method,&endpoint).header(RUNNER_HEADER,registration.to_string());
-        let remote:project_sync::TagState=match Self::decode(request(reqwest::Method::GET).send().await).await {
-            Ok(state)=>state,
-            Err(ClientError::Http {status:StatusCode::NOT_FOUND,code:None|Some(ErrorCode::NotFound),..})=>
-                return Ok(project_sync::TagSync::Unsupported),
-            Err(error)=>return Err(error.into()),
-        };
+        let remote:project_sync::TagState=Self::decode(request(reqwest::Method::GET).send().await).await?;
         let outgoing=tags::additions(&selected,&remote.tags)?;
         if !outgoing.is_empty() {
             let missing:tags::Tags=Self::decode(request(reqwest::Method::PATCH).json(&outgoing).send().await).await?;
@@ -298,13 +275,12 @@ impl FactoryClient {
                     "Factory release tag receipt missing");
             }
         }
-        Ok(project_sync::TagSync::Complete)
+        Ok(())
     }
 
     pub async fn pending_release_returns(&self, runner: RunnerId, registration: RegistrationId)
         -> Result<Vec<releases::ReturnJob>, ClientError> {
-        self.queue(format!("/v1/runners/{runner}/releases/returns"),registration,
-            |jobs:&Vec<releases::ReturnJob>|!jobs.is_empty()).await
+        self.queue(format!("/v1/runners/{runner}/releases/returns"),registration).await
     }
 
     pub async fn return_release(&self, runner: RunnerId, registration: RegistrationId, release: RequestId,
@@ -348,7 +324,7 @@ impl FactoryClient {
     pub async fn take_local_mcp_probe(
         &self, runner: RunnerId, registration: RegistrationId,
     ) -> Result<Option<mcp::LocalMcpProbe>, ClientError> {
-        self.queue_post(format!("/v1/runners/{runner}/mcp-tests/take"),registration,Option::is_some).await
+        self.queue_post(format!("/v1/runners/{runner}/mcp-tests/take"),registration).await
     }
 
     pub async fn finish_local_mcp_probe(

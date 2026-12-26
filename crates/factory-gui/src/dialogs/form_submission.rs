@@ -53,7 +53,7 @@ impl FormDialog {
             }) {
                 self.request = Some(pending.id);
                 if self.is_project_editor() {
-                    for key in ["request_id", "expected_revision", "name", "key", "repository", "runner_mapping", "logo"] {
+                    for key in ["request_id", "expected_revision", "name", "key", "repository", "logo"] {
                         if let Some(value) = pending.body.get(key).filter(|value| key == "logo" || !value.is_null()) {
                             self.body[key] = value.clone();
                         }

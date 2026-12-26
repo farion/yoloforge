@@ -50,7 +50,7 @@ async fn command_receive_preserves_the_existing_wakeup_and_optional_revision_hea
 
 #[tokio::test]
 async fn native_wakeups_do_not_cancel_and_recreate_the_factory_long_poll() {
-    use axum::{routing::get,Json,Router};
+    use axum::{routing::get,response::sse::{Event,Sse},Router};
     use std::sync::atomic::{AtomicUsize,Ordering};
     let calls=Arc::new(AtomicUsize::new(0));
     let entered=Arc::new(tokio::sync::Notify::new());
@@ -63,7 +63,10 @@ async fn native_wakeups_do_not_cancel_and_recreate_the_factory_long_poll() {
                 calls.fetch_add(1,Ordering::SeqCst);
                 entered.notify_one();
                 release.notified().await;
-                ([("x-factory-command-wakeup","1"),("x-factory-command-revision","2")],Json(Vec::<RunnerCommand>::new()))
+                Sse::new(futures_util::stream::once(async {
+                    Ok::<_, std::convert::Infallible>(Event::default().event("commands")
+                        .json_data((Vec::<RunnerCommand>::new(), 2_u64)).unwrap())
+                }))
             }
         }
     }));

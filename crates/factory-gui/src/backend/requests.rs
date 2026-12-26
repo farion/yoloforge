@@ -40,26 +40,6 @@ impl Backend {
         Some(rx)
     }
 
-    pub(crate) fn legacy_runner_work(&self, runner: RunnerId)
-        -> Option<tokio::sync::oneshot::Receiver<Result<Vec<RunnerWork>, String>>>
-    {
-        let client = self.client.clone()?;
-        let ctx = self.ctx.clone();
-        let (mut tx, rx) = tokio::sync::oneshot::channel();
-        self.runtime.spawn(async move {
-            let result = tokio::select! {
-                result = read_legacy_runner_work(runner, |query| {
-                    let client = &client;
-                    async move { client.desktop_view(&query).await.map(|(view, _)| view) }
-                }) => result,
-                _ = tx.closed() => return,
-            };
-            let _ = tx.send(result.map_err(|error| error.to_string()));
-            ctx.request_repaint();
-        });
-        Some(rx)
-    }
-
     pub(crate) fn tab_status(&self, tabs: Vec<desktop_reads::TabStatusTarget>, request: u64) {
         #[cfg(test)]
         if self.manual_snapshots {return;}

@@ -4,18 +4,17 @@
 
 #[test]
 fn stateless_divergent_schema_169_upgrade_converges() {
-    let source = include_str!("../../src/store/bootstrap.rs");
-    let upgrade = source.split_once("if version == 169 {").unwrap().1
-        .split_once("anyhow::ensure!(version == SCHEMA_VERSION").unwrap().0;
+    let source = include_str!("../../src/store/bootstrap/bridge.rs");
+    let upgrade = source.split_once("(169,").unwrap().1.split_once("(170,").unwrap().0;
     for migration in [
-        "168_chat_admin.sql",
+        "current/chat_admin.sql",
         "168_statistics_activity_lookup.sql",
         "169_token_assignment_event_lookup.sql",
     ] {
         assert!(upgrade.contains(migration), "Missing convergent migration: {migration}");
     }
-    assert!(upgrade.contains("UPDATE factory_schema SET version=170"));
-    assert!(crate::store::SCHEMA_VERSION >= 170,
+    assert!(source.contains("version += 1"));
+    assert!(crate::store::SCHEMA_VERSION >= 188,
         "The divergent 169 upgrade must still converge when later migrations are added");
 }
 

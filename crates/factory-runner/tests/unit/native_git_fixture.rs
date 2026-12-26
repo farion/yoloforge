@@ -10,7 +10,7 @@ pub(crate) fn routes(app:Router,repository:PathBuf)->Router {
             async move {
                 assert!(headers.get("authorization").is_some());
                 assert!(headers.get(factory_protocol::RUNNER_HEADER).is_some());
-                assert_eq!(headers[factory_protocol::VERSION_HEADER],"1");
+                assert_eq!(headers[factory_protocol::VERSION_HEADER].to_str().unwrap(),factory_protocol::PROTOCOL_VERSION.to_string());
                 factoryd::git_http::backend(repository,path,uri,method,headers,body).await.unwrap()
             }
         }))

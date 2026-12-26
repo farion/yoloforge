@@ -208,10 +208,6 @@ mod models;
 mod skills;
 #[path = "catalog_storage/mcps.rs"]
 mod mcps;
-#[path = "catalog_storage/migration.rs"]
-mod migration;
-use releases::release_status_str;
-use releases::write_release_attributes;
 pub(super) use releases::query_releases;
 pub(super) use releases::release_metadata;
 pub(super) use releases::insert_release;
@@ -246,4 +242,3 @@ pub(super) use mcps::load_remote_mcp;
 pub(super) use mcps::remote_mcp_revision;
 pub(super) use mcps::save_remote_mcp_row;
 pub(super) use mcps::tombstone_remote_mcp;
-pub(super) use migration::migrate;

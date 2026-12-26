@@ -146,7 +146,7 @@ Entwurf für die eigene Factory-API, keine Beschreibung bestehender OpenCode-Rou
 
 `factory-protocol` implementiert Snapshot, Runner-Registrierung, Heartbeat,
 Projekt-/Ticket-Mutationen, Eventseiten und typisierte Fehler. Header
-`x-factory-protocol: 1` plus gemeinsamer Entwicklungs-Bearer-Token sind erforderlich.
+`x-factory-protocol: 2` plus gemeinsamer Entwicklungs-Bearer-Token sind erforderlich.
 `/v1/snapshot` enthält Boot-ID, Live-Revision, Runner sowie persistente Projekte,
 Tickets und `event_cursor`. Die drei letzten Felder stammen aus einer SQLite-
 Lesetransaktion. Runner-Revision und dauerhafter Event-Cursor sind unabhängig.

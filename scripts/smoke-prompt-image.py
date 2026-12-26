@@ -36,7 +36,7 @@ def inside(binaries, provider, model, registration=None, followup=False, memory=
         req = urllib.request.Request(url, method=method,
             data=None if body is None else json.dumps(body).encode(),
             headers={"Authorization": auth or "Bearer " + env["FACTORY_TOKEN"],
-                     "Content-Type": "application/json", "x-factory-protocol": "1"})
+                     "Content-Type": "application/json", "x-factory-protocol": "2"})
         with opener.open(req, timeout=15) as response:
             value = response.read()
             return json.loads(value) if value else None

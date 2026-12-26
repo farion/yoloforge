@@ -54,7 +54,7 @@ fn stateless_chat_admin_adapters_share_business_mutations_and_atomic_writer_tran
     let mutation=store.split("fn mutate_guarded<").nth(1).unwrap().split("pub fn create_project").next().unwrap();
     assert!(mutation.find("transaction_with_behavior").unwrap()<mutation.find("mutation::apply").unwrap());
     assert!(mutation.find("mutation::apply").unwrap()<mutation.find("tx.commit()").unwrap());
-    let migration=include_str!("../../../../postgres/168_chat_admin.sql");
+    let migration=include_str!("../../../../postgres/current/chat_admin.sql");
     assert!(!migration.contains("INSERT INTO"));
     assert!(!migration.contains("jsonb"));
     assert!(migration.contains("ON DELETE CASCADE"));

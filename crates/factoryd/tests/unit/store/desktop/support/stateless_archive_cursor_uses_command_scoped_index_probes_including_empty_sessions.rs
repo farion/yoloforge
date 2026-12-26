@@ -17,6 +17,6 @@ fn stateless_archive_cursor_uses_command_scoped_index_probes_including_empty_ses
         assert_eq!(sql.matches("LIMIT 33").count(),2,"bound both each source and the combined page");
         assert!(!sql.contains("command_id=ANY"));
     }
-    let index=include_str!("../../../../../postgres/160_archive_root_sequence.sql");
+    let index=include_str!("../../../../../postgres/current/indexes.sql");
     assert!(index.contains("ON archive_messages(command_id,sequence) WHERE child_session_id IS NULL"));
 }

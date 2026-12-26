@@ -68,37 +68,19 @@ impl Store {
             Ok(p)
     }
 
-    pub fn save_task(&self, b: SaveTask) -> Result<Ticket> {
-        self.submit_task_in(
-            SubmitTask {
-                runner_selection: None,
-                include_project_knowledge: None,
-                grill_me: None,
-                edit_token: None,
-                task: b,
-                draft: false,
-                files: vec![],
-            },
-            true,
-            None,
-            None,
-            None,
-        )
-    }
-
     pub fn submit_task(&self, submission: SubmitTask) -> Result<Ticket> {
-        self.submit_task_in(submission, false, None, None, None)
+        self.submit_task_in(submission, None, None, None)
     }
 
     pub fn submit_task_with_model(&self, body: SubmitTaskWithModel) -> Result<Ticket> {
-        self.submit_task_in(body.submission, false, Some(&body.implementer), body.local_mcps.as_deref(), None)
+        self.submit_task_in(body.submission, Some(&body.implementer), body.local_mcps.as_deref(), None)
     }
 
     pub fn submit_direct_conversion(&self, direct: CommandId, source: Option<CommandId>, with_changes: bool, body: SubmitTaskWithModel) -> Result<Ticket> {
         if body.submission.task.id.is_some() || body.submission.task.requested_session.is_some() {
             return Err(StoreError::Invalid("Ein Chat muss einen neuen Intent erzeugen"));
         }
-        self.submit_task_in(body.submission, false, Some(&body.implementer), body.local_mcps.as_deref(), Some((direct,source,with_changes)))
+        self.submit_task_in(body.submission, Some(&body.implementer), body.local_mcps.as_deref(), Some((direct,source,with_changes)))
     }
 
     pub fn prompt_session(&self, root: CommandId, body: PromptSession) -> Result<Ticket> {
@@ -131,25 +113,21 @@ impl Store {
         })
     }
 
-    pub(super) fn submit_task_in(&self, submission: SubmitTask, legacy: bool, implementer: Option<&Option<ModelSelection>>, requested_mcps: Option<&[String]>, direct: Option<(CommandId,Option<CommandId>,bool)>) -> Result<Ticket> {
+    pub(super) fn submit_task_in(&self, submission: SubmitTask, implementer: Option<&Option<ModelSelection>>, requested_mcps: Option<&[String]>, direct: Option<(CommandId,Option<CommandId>,bool)>) -> Result<Ticket> {
         let b = &submission.task;
-        // Preserve the legacy fingerprint so a previously accepted SaveTask is replayable.
         #[derive(serde::Serialize)]
         #[serde(untagged)]
         enum Fingerprint<'a> {
-            Legacy(&'a SaveTask),
             Extended(&'a SubmitTask),
             WithModel { submission: &'a SubmitTask, implementer: &'a Option<ModelSelection>,
                 #[serde(skip_serializing_if = "Option::is_none")] local_mcps: Option<&'a [String]> },
         }
-        let fingerprint = if legacy {
-            Fingerprint::Legacy(b)
-        } else if let Some(implementer) = implementer {
+        let fingerprint = if let Some(implementer) = implementer {
             Fingerprint::WithModel { submission: &submission, implementer, local_mcps: requested_mcps }
         } else {
             Fingerprint::Extended(&submission)
         };
-        let legacy_submission = (!legacy && submission.include_project_knowledge == Some(false)).then(|| {
+        let legacy_submission = (submission.include_project_knowledge == Some(false)).then(|| {
             let mut previous = submission.clone();
             previous.include_project_knowledge = None;
             previous
@@ -159,9 +137,9 @@ impl Store {
             None => Fingerprint::Extended(submission),
         });
          let operation = direct.map(|(id,source,with_changes)|format!("direct.convert/{id}/{}/{with_changes}",source.map_or_else(||"none".into(), |id|id.to_string())));
-          let result = self.mutate_with_legacy(b.request_id,operation.as_deref().unwrap_or(if legacy { "task.save" } else if implementer.is_some() { "task.submit_with_model" } else { "task.submit" }),&fingerprint,legacy_fingerprint.as_ref(),|tx|
+          let result = self.mutate_with_legacy(b.request_id,operation.as_deref().unwrap_or(if implementer.is_some() { "task.submit_with_model" } else { "task.submit" }),&fingerprint,legacy_fingerprint.as_ref(),|tx|
               {
-                  let ticket=submit_in_transaction(tx, &submission, legacy, implementer, requested_mcps, direct)?;
+                  let ticket=submit_in_transaction(tx, &submission, implementer, requested_mcps, direct)?;
                   if !ticket.draft {
                       super::super::statistics::user_prompt(tx,b.request_id,"intent",&ticket.id.to_string())?;
                   }
@@ -175,7 +153,7 @@ impl Store {
 }
 
 pub(in super::super) fn submit_in_transaction(
-    tx: &Transaction<'_>, submission: &SubmitTask, legacy: bool,
+    tx: &Transaction<'_>, submission: &SubmitTask,
     implementer: Option<&Option<ModelSelection>>, requested_mcps: Option<&[String]>,
     direct: Option<(CommandId, Option<CommandId>, bool)>,
 ) -> Result<Ticket> {
@@ -198,7 +176,6 @@ pub(in super::super) fn submit_in_transaction(
             let mut t=if let Some(id)=b.id {
                 let t=super::super::relational::load_ticket(tx,id)?;
                 if t.project_id!=b.project_id{return Err(StoreError::WorkConflict);}
-                if legacy && !t.files.is_empty() { return Err(StoreError::Invalid("Dieser Client kann Datei-Anhänge nicht bearbeiten; Desktop-Aufgabendialog verwenden")); }
                 if t.revision!=b.expected_revision{return Err(StoreError::RevisionConflict(t.revision));}
                 if !editable(tx,&t)? {return Err(StoreError::Invalid("Aufgabe bereits verarbeitet; neuen Prompt als Folgeaufgabe speichern"));}
                 let held:Option<String>=tx.query_row("SELECT token FROM task_edits WHERE ticket_id=$1 AND expires_ms>$2",params![id.to_string(),now],|r|r.get(0)).optional()?;
@@ -277,7 +254,6 @@ pub(in super::super) fn submit_in_transaction(
                  super::super::models::save_ticket(tx, t.id, &models)?;
              }
             tx.execute("DELETE FROM task_edits WHERE ticket_id=$1",[t.id.to_string()])?;
-            if !t.draft && legacy { super::super::scheduler::activate_prompts(tx,t.project_id)?; }
              let saved_event = append_event(tx, "task.saved", &t.id.to_string(), &t)?;
              if request_title {
                  tx.execute("UPDATE tickets SET title_input_event=$2 WHERE id=$1",

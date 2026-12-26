@@ -54,11 +54,12 @@ impl App {
         } else {
             crate::persistence::load_settings()
         };
+        let settings_load_failed = loaded.is_err();
         let mut settings = loaded.as_ref().cloned().unwrap_or_default();
         // Navigation is session-local; start in Overview even with older saved state.
         settings.page = Page::default();
         let mut remembered_local = None;
-        let connection_load_failed = if cfg!(test) || source.is_some() {
+        let connection_load_failed = if settings_load_failed || cfg!(test) || source.is_some() {
             false
         } else {
             match crate::persistence::load_remembered_factory() {
@@ -69,7 +70,7 @@ impl App {
                     settings.apply_remembered_factory(connection);
                     false
                 }
-                Ok(None) => false, // Existing installations still read the old settings.
+                Ok(None) => false,
                 Err(_) => true,
             }
         };
@@ -223,6 +224,11 @@ impl App {
             app.access = source.access.clone();
             app.local_runners = source.local_runners.clone();
             app.next_request = source.next_request;
+            return app;
+        }
+        // Keep the actual format/read error on the usable UI, but do not
+        // restore services, credentials or automatic connections from defaults.
+        if settings_load_failed {
             return app;
         }
         if connection_load_failed {

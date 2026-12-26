@@ -7,7 +7,6 @@ fn factory_projects_register_independent_revision_guarded_runner_mirrors() {
     let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project = store.create_project(CreateProject {
         logo: None,
-        runner_mapping: Some(ProjectRunnerMapping::Automatic),
         key: None,
         request_id: RequestId::new(),
         name: "Remote truth".into(),
@@ -38,7 +37,7 @@ fn factory_projects_register_independent_revision_guarded_runner_mirrors() {
     assert!(project.mirrors.contains_key(&second));
 
     let local = store.create_project(CreateProject {
-        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        logo: None, key: None, request_id: RequestId::new(),
         name: "Local".into(), repository: "/local/project".into(), base_branch: "main".into(),
     }).unwrap();
     assert!(matches!(store.set_project_mirror(local.id, SetProjectMirror {

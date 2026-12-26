@@ -8,7 +8,6 @@ fn proxy_requires_accepted_command_owner_current_revision_and_live_project_grant
     let p = store
         .create_project(CreateProject {
             logo: None,
-            runner_mapping: None,
             request_id: RequestId::new(),
             key: None,
             name: "Docs".into(),

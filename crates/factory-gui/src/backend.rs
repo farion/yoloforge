@@ -8,29 +8,6 @@ use factory_protocol::{
 use serde_json::Value;
 use std::{path::PathBuf, sync::mpsc, time::Duration};
 
-async fn read_legacy_runner_work<F>(runner: RunnerId, mut read: impl FnMut(desktop_reads::ViewQuery) -> F)
-    -> Result<Vec<RunnerWork>, ClientError>
-where F: std::future::Future<Output = Result<desktop_reads::ViewResponse, ClientError>>,
-{
-    let mut query = desktop_reads::ViewQuery { view: "infrastructure".into(), independent_sync_status: true, ..Default::default() };
-    let mut work = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-    let mut boot = None;
-    loop {
-        let view = read(query.clone()).await?;
-        if *boot.get_or_insert(view.snapshot.boot_id) != view.snapshot.boot_id {
-            return Err(ClientError::InvalidResponse);
-        }
-        work.extend(crate::connection_info::legacy_agent_work(&view.snapshot, runner)
-            .filter_map(|(id, work)| seen.insert(id).then_some(work)));
-        let Some(next) = view.next_sequence else { return Ok(work); };
-        if next == 0 || query.before_sequence.is_some_and(|before| next >= before) {
-            return Err(ClientError::InvalidResponse);
-        }
-        query.before_sequence = Some(next);
-    }
-}
-
 fn selected_project_for_view(query: &desktop_reads::ViewQuery, projects: &[Project]) -> Option<ProjectId> {
     if query.direct.is_some() && query.project.is_some() { return query.project; }
     query.navigation_project.or(query.project).or_else(||projects.first().map(|p|p.id))
@@ -539,12 +516,13 @@ mod local_sync_tests;
 
 struct AbortTask(tokio::task::JoinHandle<()>);
 
-#[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/backend/support/missing_settings_route_is_distinct_from_a_missing_intent.rs"));
 
 #[cfg(test)]
 #[path = "../tests/unit/backend/provider_usage_tests.rs"]
 mod provider_usage_tests;
+#[cfg(test)]
+#[path = "../tests/unit/backend/retired_routes_tests.rs"]
+mod retired_routes_tests;
 
 struct RuntimeGuard(Option<tokio::runtime::Runtime>);
 impl std::ops::Deref for RuntimeGuard {
@@ -602,8 +580,6 @@ pub(crate) use request_transport::oauth_completion_path;
 pub(crate) use request_transport::journal_reconcilable;
 use request_transport::oauth_completion_status;
 use request_transport::decode_integration;
-#[cfg(test)]
-use request_transport::missing_intent_settings_route;
 use request_transport::read_provider_usage;
 use request_transport::perform_request;
 use attachment_decode::clipboard_attachment;

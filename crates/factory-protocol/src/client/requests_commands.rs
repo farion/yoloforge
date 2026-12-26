@@ -57,7 +57,6 @@ impl FactoryClient {
 
     /// The revision belongs to the existing runner wakeup channel. It also
     /// covers inputs outside RunnerCommand, such as a resume or queued answer.
-    /// None means an older server: retain its reconciliation semantics.
     pub async fn pending_channel_update(
         &self, runner: RunnerId, registration: RegistrationId, seconds:u8,
         known:&[CommandId],
@@ -69,7 +68,6 @@ impl FactoryClient {
         &self,runner:RunnerId,registration:RegistrationId,seconds:u8,
         known:&[CommandId],after:Option<u64>,
     )->Result<(Vec<RunnerCommand>,Option<u64>),ClientError> {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(seconds.into());
         let ids = known.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
         let request = self.http
                 .get(format!("{}/v1/runners/{runner}/commands", self.base))
@@ -90,15 +88,12 @@ impl FactoryClient {
             self.command_changes.publish(runner,registration,Some(revision));
             return Ok((commands,Some(revision)));
         }
-        let legacy = response.as_ref().is_ok_and(|r| !r.headers().contains_key("x-factory-command-wakeup"));
-        let commands: Vec<RunnerCommand> = Self::decode(response).await?;
-        // A JSON-only factory may expose command revisions but still rely on
-        // periodic reconciliation for older non-command inputs.
-        if seconds>0 {self.command_changes.publish(runner,registration,None);}
-        if legacy && commands.iter().all(|c| known.contains(&c.id)) {
-            tokio::time::sleep_until(deadline).await;
+        if seconds>0 && response.as_ref().is_ok_and(|response|response.status().is_success()) {
+            return Err(ClientError::InvalidResponse);
         }
-        Ok((commands,revision))
+        let commands: Vec<RunnerCommand> = Self::decode(response).await?;
+        let revision=revision.ok_or(ClientError::InvalidResponse)?;
+        Ok((commands,Some(revision)))
     }
 
     pub async fn acknowledge(
@@ -146,8 +141,7 @@ impl FactoryClient {
     pub async fn pending_publication_recoveries(
         &self, runner: RunnerId, registration: RegistrationId,
     ) -> Result<Vec<CommandId>, ClientError> {
-        self.queue(format!("/v1/runners/{runner}/publication-recovery"),registration,
-            |ids:&Vec<CommandId>|!ids.is_empty()).await
+        self.queue(format!("/v1/runners/{runner}/publication-recovery"),registration).await
     }
 
     pub async fn publication_recovery(
@@ -160,8 +154,7 @@ impl FactoryClient {
     pub async fn pending_review_snapshot_recoveries(
         &self, runner: RunnerId, registration: RegistrationId,
     ) -> Result<Vec<CommandId>, ClientError> {
-        self.queue(format!("/v1/runners/{runner}/review-snapshot-recovery"),registration,
-            |ids:&Vec<CommandId>|!ids.is_empty()).await
+        self.queue(format!("/v1/runners/{runner}/review-snapshot-recovery"),registration).await
     }
 
     pub async fn review_snapshot_recovery(
@@ -180,7 +173,7 @@ impl FactoryClient {
     }
 
     pub async fn pending_draft_reset(&self, runner: RunnerId, registration: RegistrationId) -> Result<Option<DraftReset>, ClientError> {
-        self.queue(format!("/v1/runners/{runner}/draft-reset"),registration,Option::is_some).await
+        self.queue(format!("/v1/runners/{runner}/draft-reset"),registration).await
     }
 
     pub async fn confirm_draft_reset(&self, runner: RunnerId, registration: RegistrationId, request: RequestId) -> Result<(), ClientError> {

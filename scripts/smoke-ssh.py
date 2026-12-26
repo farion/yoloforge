@@ -55,10 +55,10 @@ def main():
             env = {**os.environ, "FACTORY_TOKEN_FILE": str(token)}
             env.pop("FACTORY_TOKEN", None)
             command = ["python3", str(ROOT / "scripts/factory-connect.py"), "--host", "factory-test", "--ssh-config", str(config),
-                       "--local-port", str(local_port), "--", str(profile_dir() / "factory"), "--snapshot"]
+                       "--local-port", str(local_port), "--", str(profile_dir() / "yoloforge"), "--snapshot"]
             result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=40)
             assert result.returncode == 0, result.stderr
-            assert json.loads(result.stdout)["protocol_version"] == 1
+            assert json.loads(result.stdout)["protocol_version"] == 2
             known.write_text(f"[127.0.0.1]:{port} " + (directory / "wrong.pub").read_text())
             rejected = subprocess.run(command, env=env, capture_output=True, text=True, timeout=40)
             assert rejected.returncode != 0 and "HOST IDENTIFICATION HAS CHANGED" in rejected.stderr

@@ -1,3 +1,6 @@
+#[path = "../../../support/task_submission.rs"]
+mod task_submission_support;
+use task_submission_support::task_submission;
 use super::*;
 
 #[test]
@@ -11,7 +14,7 @@ fn model_removal_clears_project_roles_but_protects_open_intents() {
     let model = store.add_connected_model_access(access.clone(), "test-credential").unwrap().unwrap();
     let project = store.create_project(CreateProject {
         logo: None,
-        request_id: RequestId::new(), runner_mapping: None, key: None,
+        request_id: RequestId::new(), key: None,
         name: "Models".into(), repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap();
     store.set_project_models(project.id, SetProjectModels {
@@ -21,11 +24,11 @@ fn model_removal_clears_project_roles_but_protects_open_intents() {
             roles: RoleModels { implementer: Some(model), ..Default::default() },
         },
     }).unwrap();
-    let task = store.save_task(SaveTask {
+    let task = store.submit_task(task_submission(SaveTask {
         request_id: RequestId::new(), id: None, expected_revision: Revision(0),
         project_id: project.id, prompt: "Test access pin".into(),
         requested_session: None, images: vec![],
-    }).unwrap();
+    })).unwrap();
     assert!(matches!(store.remove_model_access(&access.id), Err(StoreError::Invalid(_))));
     {
         let db = store.0.get().unwrap();

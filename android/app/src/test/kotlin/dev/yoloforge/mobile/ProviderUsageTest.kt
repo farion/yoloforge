@@ -149,29 +149,26 @@ class ProviderUsageTest {
     }
 
     @Test
-    fun connectedOpenaiSurvivesMissingOrEmptyQuotaEndpoint() {
+    fun quotaReadsNeverFallBackToPerProviderStatusQueries() {
         for (missing in booleanArrayOf(false, true)) {
+            val paths = mutableListOf<String?>()
             val result = ProviderUsage.read(ProviderUsage.Reader { path: String? ->
+                paths.add(path)
                 if (path == "/v1/models/usage") {
                     if (missing) throw Api.HttpFailure(404)
                     return@Reader JSONArray()
                 }
-                if (path == "/v1/model-settings") return@Reader JSONObject().put(
-                    "accesses", JSONArray()
-                        .put(JSONObject().put("id", "factory-openai-legacy").put("name", "OpenAI"))
-                        .put(JSONObject().put("id", "disconnected").put("name", "Disconnected"))
-                )
-                JSONObject().put(
-                    "state",
-                    if (requireNotNull(path).contains("disconnected")) "not_connected" else "ready"
-                )
+                fail("Unexpected additional request: $path")
+                JSONArray()
             })
-            assertNotNull(result.rows())
-            assertEquals(1, requireNotNull(result.rows()).length().toLong())
-            val row = requireNotNull(result.rows()).getJSONObject(0)
-            assertEquals("OpenAI", row.getString("name"))
-            assertNull(ProviderUsage.remaining(row, 100, true))
-            if (missing) assertTrue(requireNotNull(result.error()).contains("noch nicht"))
+            assertEquals(listOf("/v1/models/usage"), paths)
+            if (missing) {
+                assertNull(result.rows())
+                assertNotNull(result.error())
+            } else {
+                assertEquals(0, requireNotNull(result.rows()).length())
+                assertNull(result.error())
+            }
         }
     }
 
@@ -193,15 +190,14 @@ class ProviderUsageTest {
     }
 
     @Test
-    fun checkingProviderStaysVisibleWithoutInventingAQuotaFailure() {
+    fun currentQuotaRowsRemainUnchanged() {
+        val rows = JSONArray().put(JSONObject().put("access_id", "factory-test")
+            .put("name", "Work").put("issue", JSONObject.NULL))
         val result = ProviderUsage.read(ProviderUsage.Reader { path: String? ->
-            if (path == "/v1/models/usage") return@Reader JSONArray()
-            if (path == "/v1/model-settings") return@Reader JSONObject().put(
-                "accesses", JSONArray()
-                    .put(JSONObject().put("id", "factory-test").put("name", "Work"))
-            )
-            JSONObject().put("state", "checking")
+            assertEquals("/v1/models/usage", path)
+            rows
         })
+        assertSame(rows, result.rows())
         assertNull(result.error())
         assertEquals(1, requireNotNull(result.rows()).length().toLong())
         assertEquals("Work", requireNotNull(result.rows()).getJSONObject(0).getString("name"))

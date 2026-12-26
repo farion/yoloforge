@@ -52,7 +52,7 @@ def inside(bin_dir, provider, model):
     endpoint = None
 
     def request(url, method, body, authorization):
-        headers = {"Authorization": authorization, "Content-Type": "application/json", "x-factory-protocol": "1"}
+        headers = {"Authorization": authorization, "Content-Type": "application/json", "x-factory-protocol": "2"}
         req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(), headers=headers, method=method)
         with opener.open(req, timeout=10) as response:
             data = response.read()
@@ -65,7 +65,7 @@ def inside(bin_dir, provider, model):
         return request(endpoint + path, method, body, "Bearer " + token)
 
     def cli(*args):
-        result = subprocess.run([str(bin_dir / "factory"), "--server", endpoint, *args], env=env, capture_output=True, text=True, timeout=15)
+        result = subprocess.run([str(bin_dir / "yoloforge"), "--server", endpoint, *args], env=env, capture_output=True, text=True, timeout=15)
         check(result.returncode == 0, "Factory CLI failed")
         return json.loads(result.stdout)
 
@@ -309,7 +309,7 @@ def main():
     directory = "/tmp/factory-agent-binaries-" + secrets.token_hex(8)
     subprocess.run(["docker", "exec", container, "mkdir", directory], check=True, capture_output=True)
     try:
-        for name in ["factoryd", "factory-runner", "factory"]:
+        for name in ["factoryd", "factory-runner", "yoloforge"]:
             subprocess.run(["docker", "cp", str(profile_dir() / name), container + ":" + directory + "/" + name], check=True, capture_output=True)
         subprocess.run(["docker", "cp", str(Path(__file__).resolve()), container + ":" + directory + "/smoke-agent.py"], check=True, capture_output=True)
         subprocess.run(["docker", "cp", str(ROOT / "scripts/cargo_paths.py"), container + ":" + directory + "/cargo_paths.py"], check=True, capture_output=True)

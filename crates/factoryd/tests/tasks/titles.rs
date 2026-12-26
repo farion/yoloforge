@@ -1,3 +1,6 @@
+#[path = "../support/task_submission.rs"]
+mod task_submission_support;
+use task_submission_support::task_submission;
 use super::*;
 
 #[test]
@@ -6,15 +9,15 @@ pub(super) fn intent_stays_in_orchestrator_until_streamed_title_is_valid() {
     let path=dir.path().join("title");
     let store = Store::open_test(&path).unwrap();
     let project = store.create_project(CreateProject {
-        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        logo: None, key: None, request_id: RequestId::new(),
         name: "Title streaming".into(), repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap();
     configure_models(&store);
     let runner = RunnerId::new();
-    let ticket = store.save_task(SaveTask {
+    let ticket = store.submit_task(task_submission(SaveTask {
         request_id: RequestId::new(), id: None, expected_revision: Revision(0),
         project_id: project.id, requested_session: None, prompt: "Bitte die Suche schneller machen".into(), images: vec![],
-    }).unwrap();
+    })).unwrap();
     store.autostart_runner(runner).unwrap();
     let routing = title_request(&store, runner);
     store.acknowledge(runner, routing.id, AckCommand {
@@ -82,7 +85,7 @@ pub(super) fn queued_intents_get_a_title_on_the_first_tick_without_an_implementa
         let path = dir.path().join("early-titles");
         let store = Store::open_test(&path).unwrap();
         let project = store.create_project(CreateProject {
-            logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+            logo: None, key: None, request_id: RequestId::new(),
             name: "Early titles".into(), repository: "factory:managed".into(), base_branch: "main".into(),
         }).unwrap();
         configure_models(&store);
@@ -135,7 +138,7 @@ pub(super) fn draft_title_uses_first_saved_input_and_only_changes_on_changed_sub
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open_test(&dir.path().join("draft-title")).unwrap();
         let project = store.create_project(CreateProject {
-            logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+            logo: None, key: None, request_id: RequestId::new(),
             name: "Draft title".into(), repository: "factory:managed".into(), base_branch: "main".into(),
         }).unwrap();
         configure_models(&store);
@@ -186,14 +189,14 @@ pub(super) fn missing_intent_title_is_retried_before_implementation() {
     let path = dir.path().join("db");
     let store = Store::open_test(&path).unwrap();
     let project = store.create_project(CreateProject {
-        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        logo: None, key: None, request_id: RequestId::new(),
         name: "Title backfill".into(), repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap();
     configure_models(&store);
-    let ticket = store.save_task(SaveTask {
+    let ticket = store.submit_task(task_submission(SaveTask {
         request_id: RequestId::new(), id: None, expected_revision: Revision(0),
         project_id: project.id, requested_session: None, prompt: "Bitte die Suche schneller machen".into(), images: vec![],
-    }).unwrap();
+    })).unwrap();
     let runner = RunnerId::new();
     store.autostart_runner(runner).unwrap();
     let db = factoryd::database::Connection::open_test(&path).unwrap();
@@ -230,16 +233,16 @@ pub(super) fn missing_intent_title_is_retried_before_implementation() {
 pub(super) fn long_prompt_reaches_its_own_worker_without_truncation_or_routing() {
     let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project = store.create_project(CreateProject {
-        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        logo: None, key: None, request_id: RequestId::new(),
         name: "Long prompt".into(), repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap();
     configure_models(&store);
     let runner = RunnerId::new();
     let prompt = format!("Implement changes\n{}Do not push.", "Details: ä, ö, ü.\n".repeat(3_000));
-    let ticket = store.save_task(SaveTask {
+    let ticket = store.submit_task(task_submission(SaveTask {
         request_id: RequestId::new(), id: None, expected_revision: Revision(0),
         project_id: project.id, requested_session: None, prompt: prompt.clone(), images: vec![],
-    }).unwrap();
+    })).unwrap();
     assert_eq!(ticket.prompt.as_deref(), Some(prompt.as_str()));
     store.autostart_runner(runner).unwrap();
     route_new(&store, ticket.id);

@@ -572,7 +572,7 @@ fn factory_reuses_one_native_service_without_runner_processes_or_sidecars() {
         assert!(!compose.contains("FACTORY_MERGER_EXTERNAL"));
         assert!(!compose.contains("merger-access"));
     }
-    let schema=include_str!("../../../postgres/083_factory_merger.sql");
+    let schema=include_str!("../../../postgres/current/factory_merger.sql");
     for forbidden in ["json","payload","CREATE VIEW","CREATE TRIGGER"] {assert!(!schema.contains(forbidden));}
 }
 

@@ -1,7 +1,7 @@
 //! Closed native-action receipts. Inputs and later observations are distinct
 //! facts; an uncertain attempt cannot be forgotten and submitted a second time.
 use super::Record;
-use anyhow::{ensure, Context, Result};
+use anyhow::{ensure, Result};
 use factory_core::*;
 use rusqlite::{params, Connection, Transaction};
 use std::collections::BTreeMap;
@@ -128,32 +128,5 @@ pub(super) fn save(tx: &Transaction<'_>,record: &Record) -> Result<()> {
                     state(r.state),r.summary,value.attempted,state(value.state)])?;
         }
     }
-    Ok(())
-}
-
-pub(super) fn migrate(tx: &Transaction<'_>) -> Result<()> {
-    tx.execute_batch(DDL)?;
-    let mut after=String::new();
-    loop {
-        let mut statement=tx.prepare("SELECT id FROM commands WHERE id>?1 ORDER BY id LIMIT 16")?;
-        let ids=statement.query_map([&after],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        if ids.is_empty() {break;}
-        for id in ids {
-            let mut raw=super::storage::load_record_value(tx,&id)?.context("Legacy command record missing")?;
-            let record:Record=serde_json::from_value(raw.clone()).with_context(||format!(
-                "Unsupported operation receipt in command {id}; add a typed adapter before migration"))?;
-            ensure!(record.command.id.to_string()==id,"Operation command identity mismatch: {id}");
-            save(tx,&record)?;
-            let restored=load(tx,record.command.id)?;
-            ensure!(restored.controls==record.container_actions && restored.removals==record.removals
-                && restored.compactions==record.compactions,"Operation receipt round-trip differs for command {id}");
-            for name in ["container_actions","removals","compactions"] {
-                raw.as_object_mut().context("Invalid record")?.remove(name);
-            }
-            super::storage::replace_record_nodes(tx,&id,&raw)?;
-            after=id;
-        }
-    }
-    tx.execute_batch("PRAGMA user_version=16")?;
     Ok(())
 }

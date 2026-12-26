@@ -47,17 +47,6 @@ impl FactoryClient {
         .await
     }
 
-    pub async fn save_task(&self, b: &SaveTask) -> Result<Ticket, ClientError> {
-        Self::decode(
-            self.http
-                .post(format!("{}/v1/tasks", self.base))
-                .json(b)
-                .send()
-                .await,
-        )
-        .await
-    }
-
     pub async fn setup_project(&self, b: &SetupProject) -> Result<ProjectSetupResult, ClientError> {
         Self::decode(
             self.http
@@ -190,12 +179,12 @@ impl FactoryClient {
     pub async fn pending_input_purges(
         &self, runner: RunnerId, registration: RegistrationId,
     ) -> Result<Vec<input_purges::InputPurgeJob>, ClientError> {
-        self.queue(format!("/v1/runners/{runner}/input-purges"),registration,|jobs:&Vec<input_purges::InputPurgeJob>|!jobs.is_empty()).await
+        self.queue(format!("/v1/runners/{runner}/input-purges"),registration).await
     }
 
     pub async fn agent_session_deletion(&self, runner: RunnerId, registration: RegistrationId)
         -> Result<Option<project_agents::SessionDeletion>, ClientError> {
-        self.queue(format!("/v1/runners/{runner}/agent-session-deletions"),registration,Option::is_some).await
+        self.queue(format!("/v1/runners/{runner}/agent-session-deletions"),registration).await
     }
 
     pub async fn report_agent_session_deletion(&self, runner: RunnerId, registration: RegistrationId,
@@ -223,8 +212,7 @@ impl FactoryClient {
         runner: RunnerId,
         registration: RegistrationId,
     ) -> Result<Vec<RunnerCommand>, ClientError> {
-        self.queue(format!("/v1/runners/{runner}/runtime-cleanups"),registration,
-            |commands:&Vec<RunnerCommand>|!commands.is_empty()).await
+        self.queue(format!("/v1/runners/{runner}/runtime-cleanups"),registration).await
     }
 
     pub async fn worktree_cleanup_allowed(&self, runner: RunnerId, registration: RegistrationId,
@@ -238,14 +226,6 @@ impl FactoryClient {
         if candidates.is_empty() {return Ok(Vec::new());}
         let response=self.http.post(format!("{}/v1/runners/{runner}/worktree-cleanups/check",self.base))
             .header(RUNNER_HEADER,registration.to_string()).json(candidates).send().await;
-        if response.as_ref().is_ok_and(|response|matches!(response.status(),
-            StatusCode::BAD_REQUEST|StatusCode::UNPROCESSABLE_ENTITY)) {
-            let mut allowed=Vec::with_capacity(candidates.len());
-            for candidate in candidates {
-                allowed.push(self.worktree_cleanup_allowed(runner,registration,candidate).await?);
-            }
-            return Ok(allowed);
-        }
         Self::decode(response).await
     }
 

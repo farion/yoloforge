@@ -670,7 +670,3 @@ pub(super) use completion::completed;
 pub(super) use completion::intent_request;
 pub(super) use completion::save_approved_intent;
 use completion::validate_intent;
-
-pub(super) use completion::record_queue_retry;
-
-pub(super) use completion::queue_changed;

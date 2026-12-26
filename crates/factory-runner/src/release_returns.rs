@@ -107,9 +107,7 @@ async fn return_one(client: &FactoryClient, runner: RunnerId, registration: Regi
             }
             factory_platform::git_tags::release_tags(&directory,&work.base,&result,git_bulk)
         }).await??;
-        ensure!(client.return_git_tags(job.project,runner,registration,&path,selected,git_bulk).await?
-            ==factory_protocol::project_sync::TagSync::Complete,
-            "Factory-Server unterstützt die Tag-Rückführung noch nicht; Main-Ergebnis bleibt bereits eingereicht");
+        client.return_git_tags(job.project,runner,registration,&path,selected,git_bulk).await?;
     }
     input.tags_returned=true;
     client.return_release(runner,registration,job.release,&input).await?;

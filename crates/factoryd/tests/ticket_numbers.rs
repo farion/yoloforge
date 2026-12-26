@@ -1,3 +1,6 @@
+#[path = "support/task_submission.rs"]
+mod task_submission_support;
+use task_submission_support::task_submission;
 use factory_core::*;
 use factory_protocol::*;
 use factoryd::store::{Store,StoreError};
@@ -5,7 +8,6 @@ use factoryd::store::{Store,StoreError};
 fn project(store:&Store,key:Option<&str>)->Project {
     store.create_project(CreateProject {
         logo: None,
-        runner_mapping: None,
         key:key.map(str::to_string),request_id:RequestId::new(),name:"WorldOfAI".into(),
         repository:"factory:managed".into(),base_branch:"main".into(),
     }).unwrap()
@@ -43,15 +45,15 @@ fn numbers_are_project_scoped_stable_for_edits_drafts_and_request_replays() {
     let second=technical(&store,p.id);
     assert_eq!(second.key,"WOAI-2");
     let p2=project(&store,Some("TEST"));
-    assert_eq!(store.save_task(task(p2.id)).unwrap().key,"TEST-1");
+    assert_eq!(store.submit_task(task_submission(task(p2.id))).unwrap().key,"TEST-1");
     drop(store);
     let store=Store::open_test(&path).unwrap();
     assert_eq!(store.submit_task(submission).unwrap().key,"WOAI-1");
-    assert_eq!(store.save_task(task(p.id)).unwrap().key,"WOAI-3");
+    assert_eq!(store.submit_task(task_submission(task(p.id))).unwrap().key,"WOAI-3");
     let mut invalid=task(p.id);
     invalid.prompt.clear();
-    assert!(store.save_task(invalid).is_err());
-    assert_eq!(store.save_task(task(p.id)).unwrap().key,"WOAI-4","Failed writes must not consume numbers");
+    assert!(store.submit_task(task_submission(invalid)).is_err());
+    assert_eq!(store.submit_task(task_submission(task(p.id))).unwrap().key,"WOAI-4","Failed writes must not consume numbers");
 }
 
 #[test]
@@ -65,7 +67,6 @@ fn automatic_keys_are_unique_and_explicit_keys_are_validated() {
     for key in ["WOAI","woai","bad-key","1BAD","ä","TOOLONGPROJECTKEY"] {
         assert!(matches!(store.create_project(CreateProject {
             logo: None,
-            runner_mapping: None,
             key:Some(key.into()),request_id:RequestId::new(),name:"Other".into(),
             repository:"factory:managed".into(),base_branch:"main".into(),
         }),Err(StoreError::Invalid(_))),"{key}");
@@ -80,12 +81,12 @@ fn a_failed_event_rolls_back_the_ticket_and_counter_together() {
     let p=project(&store,Some("TEST"));
     let db=factoryd::database::Connection::open_test(path).unwrap();
     db.execute_batch("CREATE FUNCTION numbering_failure_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE TRIGGER numbering_failure BEFORE INSERT ON events FOR EACH ROW WHEN (NEW.kind IN ('task.saved','ticket.created')) EXECUTE FUNCTION numbering_failure_fn();").unwrap();
-    assert!(store.save_task(task(p.id)).is_err());
+    assert!(store.submit_task(task_submission(task(p.id))).is_err());
     assert!(store.create_ticket(CreateTicket {request_id:RequestId::new(),project_id:p.id,
         title:"Rollback".into(),description:"Text".into(),acceptance_criteria:"Test".into(),priority:1}).is_err());
     assert!(store.snapshot().unwrap().tickets.is_empty());
     db.execute_batch("DROP TRIGGER numbering_failure ON events;").unwrap();
-    assert_eq!(store.save_task(task(p.id)).unwrap().key,"TEST-1");
+    assert_eq!(store.submit_task(task_submission(task(p.id))).unwrap().key,"TEST-1");
 }
 
 #[test]
@@ -93,9 +94,9 @@ fn prefix_changes_keep_sequence_and_reserve_old_keys_without_touching_prompts() 
     let dir=tempfile::tempdir().unwrap();
     let store=Store::open_test(&dir.path().join("rename.state")).unwrap();
     let p=project(&store,Some("OLD"));
-    let first=store.save_task(task(p.id)).unwrap();
+    let first=store.submit_task(task_submission(task(p.id))).unwrap();
     assert_eq!(technical(&store,p.id).key,"OLD-2");
-    let body=UpdateProject {logo:None,runner_mapping:None,key:Some("WOAI".into()),request_id:RequestId::new(),
+    let body=UpdateProject {logo:None,key:Some("WOAI".into()),request_id:RequestId::new(),
         expected_revision:p.revision,name:None,repository:None,base_branch:None};
     let renamed=store.update_project(p.id,body.clone()).unwrap();
     assert_eq!(renamed.key,"WOAI");
@@ -104,8 +105,8 @@ fn prefix_changes_keep_sequence_and_reserve_old_keys_without_touching_prompts() 
     let changed=snapshot.tickets.iter().find(|ticket|ticket.id==first.id).unwrap();
     assert_eq!(changed.key,"WOAI-1");
     assert_eq!(changed.prompt,first.prompt);
-    assert_eq!(store.save_task(task(p.id)).unwrap().key,"WOAI-3");
-    assert!(store.create_project(CreateProject {logo:None,runner_mapping:None,key:Some("OLD".into()),request_id:RequestId::new(),
+    assert_eq!(store.submit_task(task_submission(task(p.id))).unwrap().key,"WOAI-3");
+    assert!(store.create_project(CreateProject {logo:None,key:Some("OLD".into()),request_id:RequestId::new(),
         name:"Other".into(),repository:"factory:managed".into(),base_branch:"main".into()}).is_err());
 }
 
@@ -120,7 +121,7 @@ fn concurrent_connections_never_allocate_the_same_number_and_replay_once() {
     for index in 0..12 {
         let path=path.clone();
         let body=if index<4 {shared.clone()}else{task(p.id)};
-        threads.push(std::thread::spawn(move||Store::open_test(&path).unwrap().save_task(body).unwrap()));
+        threads.push(std::thread::spawn(move||Store::open_test(&path).unwrap().submit_task(task_submission(body)).unwrap()));
     }
     let tickets:Vec<_>=threads.into_iter().map(|thread|thread.join().unwrap()).collect();
     assert!(tickets[..4].iter().all(|ticket|ticket==&tickets[0]));

@@ -1,3 +1,6 @@
+#[path = "../support/task_submission.rs"]
+mod task_submission_support;
+use task_submission_support::task_submission;
 use super::*;
 
 #[test]
@@ -7,17 +10,17 @@ pub(super) fn fresh_git_requests_preserve_the_whole_prompt_without_model_authori
         let db = dir.path().join("store");
         let store = Store::open_test(&db).unwrap();
         let project = store.create_project(CreateProject {
-            key: None, logo: None, runner_mapping: None, request_id: RequestId::new(),
+            key: None, logo: None, request_id: RequestId::new(),
             name: "Release routing".into(), repository: dir.path().join("project").display().to_string(),
             base_branch: "main".into(),
         }).unwrap();
         configure_models(&store);
         let runner = RunnerId::new();
         let original = if mixed { "Implement X, then commit, tag, push" } else { "commit, tag, push" };
-        let task = store.save_task(SaveTask {
+        let task = store.submit_task(task_submission(SaveTask {
             request_id: RequestId::new(), id: None, expected_revision: Revision(0),
             project_id: project.id, requested_session: None, prompt: original.into(), images: vec![],
-        }).unwrap();
+        })).unwrap();
         store.autostart_runner(runner).unwrap();
         route_new(&store, task.id);
         prepare(&store, &store.pending(runner).unwrap()[0]);
@@ -47,7 +50,7 @@ pub(super) fn committed_intent_wakes_scheduler_and_remapping_moves_future_intent
     use futures_util::FutureExt;
     let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project = store.create_project(CreateProject {
-        key: None, logo: None, runner_mapping: None, request_id: RequestId::new(),
+        key: None, logo: None, request_id: RequestId::new(),
         name: "Wakeup".into(), repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap();
     let old = RunnerId::new();
@@ -66,9 +69,9 @@ pub(super) fn committed_intent_wakes_scheduler_and_remapping_moves_future_intent
     }).unwrap();
     assert!(wakeup.notified().now_or_never().is_some(),
         "Saving a draft wakes the independent title generator, not implementation");
-    assert!(store.save_task(submission("")).is_err());
+    assert!(store.submit_task(task_submission(submission(""))).is_err());
     assert!(wakeup.notified().now_or_never().is_none());
-    let task = store.save_task(submission("Route this intent")).unwrap();
+    let task = store.submit_task(task_submission(submission("Route this intent"))).unwrap();
     assert!(wakeup.notified().now_or_never().is_some());
     assert!(store.snapshot().unwrap().tickets.iter().any(|ticket| ticket.id == task.id));
     store.autostart_runner(old).unwrap();
@@ -79,13 +82,13 @@ pub(super) fn committed_intent_wakes_scheduler_and_remapping_moves_future_intent
     let project = store.snapshot().unwrap().projects.into_iter().find(|p| p.id == project.id).unwrap();
     store.update_project(project.id, UpdateProject {
         request_id: RequestId::new(), expected_revision: project.revision,
-        runner_mapping: Some(ProjectRunnerMapping::Runner(new)), name: None, key: None,
+        name: None, key: None,
         repository: None, base_branch: None, logo: None,
     }).unwrap();
     store.scheduler_tick().unwrap();
     let existing=store.task_payload(task.id).unwrap();
     assert!(store.pending(old).unwrap().iter().any(|c|Some(c.id)==existing.execution_command));
-    let next=store.save_task(submission("Use the new runner")).unwrap();
+    let next=store.submit_task(task_submission(submission("Use the new runner"))).unwrap();
     route_new(&store, next.id);
     let prep = store.pending(new).unwrap().into_iter()
         .find(|c| c.kind == CommandKind::PrepareWorkspace).unwrap();
@@ -99,7 +102,7 @@ pub(super) fn committed_intent_wakes_scheduler_and_remapping_moves_future_intent
 pub(super) fn manual_prompt_reopens_a_normally_closed_worker_only_after_valid_admission() {
     let s = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project = s.create_project(CreateProject {
-        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        logo: None, key: None, request_id: RequestId::new(),
         name: "Closed worker chat".into(), repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap();
     configure_models(&s);
@@ -142,15 +145,15 @@ pub(super) fn published_session_cannot_be_reused_even_after_reopening_it() {
     let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project = store.create_project(CreateProject {
         logo: None,
-        runner_mapping: None, key: None, request_id: RequestId::new(),
+        key: None, request_id: RequestId::new(),
         name: "Archived".into(), repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap();
     configure_models(&store);
     let runner = RunnerId::new();
-    let first = store.save_task(SaveTask {
+    let first = store.submit_task(task_submission(SaveTask {
         request_id: RequestId::new(), id: None, expected_revision: Revision(0),
         project_id: project.id, prompt: "Initial request".into(), images: vec![], requested_session: None,
-    }).unwrap();
+    })).unwrap();
     configure_models(&store);
     store.autostart_runner(runner).unwrap();
     route_new(&store, first.id);
@@ -198,7 +201,6 @@ pub(super) async fn direct_session_prompt_remains_pinned_but_new_intent_does_not
     let p = s
         .create_project(CreateProject {
             logo: None,
-            runner_mapping: None,
             key: None,
             request_id: RequestId::new(),
             name: "Fixed".into(),
@@ -218,7 +220,7 @@ pub(super) async fn direct_session_prompt_remains_pinned_but_new_intent_does_not
         images: vec![],
         requested_session: session,
     };
-    let first = s.save_task(task("Build calculator", None)).unwrap();
+    let first = s.submit_task(task_submission(task("Build calculator", None))).unwrap();
     configure_models(&s);
     s.autostart_runner(runner).unwrap();
     route_new(&s, first.id);
@@ -254,7 +256,7 @@ pub(super) async fn direct_session_prompt_remains_pinned_but_new_intent_does_not
     s.scheduler_tick().unwrap();
     assert!(s.desktop_snapshot().unwrap().intent_problems.iter().all(|problem| problem.ticket_id != follow.id),
         "Waiting for an active session is not an Intent problem");
-    let orphan = s.save_task(task("A formerly fixed follow-up", Some(c.id))).unwrap();
+    let orphan = s.submit_task(task_submission(task("A formerly fixed follow-up", Some(c.id)))).unwrap();
     let missing = CommandId::new();
     let historical = s.create_stream(CreateStream {request_id:RequestId::new(),project_id:p.id,
         runner_id:runner,goal:"Historical missing context".into(),ticket_ids:vec![]}).unwrap();
@@ -312,7 +314,7 @@ pub(super) async fn direct_session_prompt_remains_pinned_but_new_intent_does_not
     assert_eq!(continuing.stream_id, c.stream_id);
     assert_eq!(continuing.agent_spec.as_ref().unwrap().files, direct.files);
     assert_eq!(s.task_payload(first.id).unwrap().execution_command, Some(continuing.id));
-    let automatic = s.save_task(task("Add division", None)).unwrap();
+    let automatic = s.submit_task(task_submission(task("Add division", None))).unwrap();
     route_new(&s, automatic.id);
     let automatic_command = s.task_payload(automatic.id).unwrap().execution_command;
     let preparation = s.pending(runner).unwrap().into_iter().find(|c| Some(c.id) == automatic_command).unwrap();

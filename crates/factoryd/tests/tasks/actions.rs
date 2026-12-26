@@ -6,7 +6,7 @@ pub(super) async fn explicit_intent_actions_requeue_prioritize_and_review_the_se
     let path=dir.path().join("db");
     let s = Store::open_test(&path).unwrap();
     let project = s.create_project(CreateProject {
-        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        logo: None, key: None, request_id: RequestId::new(),
         name: "Explicit actions".into(), repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap();
     configure_models(&s);
@@ -108,7 +108,7 @@ pub(super) fn explicit_merge_uses_only_the_confirmed_snapshot_and_does_not_requi
     let path=dir.path().join("db");
     let s = Store::open_test(&path).unwrap();
     let project = s.create_project(CreateProject {
-        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        logo: None, key: None, request_id: RequestId::new(),
         name: "Manual approval".into(), repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap();
     configure_models(&s);
@@ -159,7 +159,7 @@ pub(super) fn explicit_merge_uses_only_the_confirmed_snapshot_and_does_not_requi
 pub(super) async fn long_http_prompt_reaches_its_own_worker_without_truncation_or_routing() {
     let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project = store.create_project(CreateProject {
-        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        logo: None, key: None, request_id: RequestId::new(),
         name: "Long prompt".into(), repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap();
     configure_models(&store);

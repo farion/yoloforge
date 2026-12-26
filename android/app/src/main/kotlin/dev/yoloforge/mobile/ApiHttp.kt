@@ -55,15 +55,6 @@ internal class ApiHttp(private val base: String, private val token: String?) {
             }
             val status = connection.responseCode
             if (status !in 200..299) {
-                if (status == 404 && method == "GET" && path.matches(Regex("/v1/tasks/[^/?]+/settings"))) {
-                    try {
-                        connection.errorStream?.use {
-                            if (Api.missingIntentSettingsRoute(String(read(it, 4096), Charsets.UTF_8))) return JSONObject.NULL
-                        }
-                    } catch (_: Exception) {
-                        // Keep the original HTTP failure.
-                    }
-                }
                 val projectUsage = method == "GET" && path.matches(Regex("/v1/projects/[^/?]+/usage"))
                 if (showServerDetail(method, path, status, projectUsage)) {
                     var detail = ""

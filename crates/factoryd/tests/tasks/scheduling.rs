@@ -1,3 +1,6 @@
+#[path = "../support/task_submission.rs"]
+mod task_submission_support;
+use task_submission_support::task_submission;
 use super::*;
 
 #[test]
@@ -16,7 +19,6 @@ pub(super) fn independent_title_replies_cannot_wait_discard_or_reassign_an_inten
         let p = s
             .create_project(CreateProject {
                 logo: None,
-                runner_mapping: None,
                 key: None,
                 request_id: RequestId::new(),
                 name: "Waiting".into(),
@@ -28,7 +30,7 @@ pub(super) fn independent_title_replies_cannot_wait_discard_or_reassign_an_inten
         configure_models(&s);
         s.autostart_runner(runner).unwrap();
         let t = s
-            .save_task(SaveTask {
+            .submit_task(task_submission(SaveTask {
                 request_id: RequestId::new(),
                 id: None,
                 expected_revision: Revision(0),
@@ -36,7 +38,7 @@ pub(super) fn independent_title_replies_cannot_wait_discard_or_reassign_an_inten
                 prompt: "Follow up".into(),
                 images: vec![],
                 requested_session: None,
-            })
+            }))
             .unwrap();
         configure_models(&s);
         s.autostart_runner(runner).unwrap();
@@ -70,7 +72,6 @@ pub(super) fn legacy_missing_folder_failure_gets_one_fenced_replacement_and_sche
     let p = s
         .create_project(CreateProject {
             logo: None,
-            runner_mapping: None,
             key: None,
             request_id: RequestId::new(),
             name: "Legacy".into(),
@@ -208,7 +209,7 @@ pub(super) fn legacy_missing_folder_failure_gets_one_fenced_replacement_and_sche
     )
     .unwrap();
     let next = s
-        .save_task(SaveTask {
+        .submit_task(task_submission(SaveTask {
             requested_session: None,
             request_id: RequestId::new(),
             id: None,
@@ -216,7 +217,7 @@ pub(super) fn legacy_missing_folder_failure_gets_one_fenced_replacement_and_sche
             project_id: p.id,
             prompt: "Follow-up".into(),
             images: vec![],
-        })
+        }))
         .unwrap();
     s.scheduler_tick().unwrap();
     route_new(&s, next.id);

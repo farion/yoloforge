@@ -259,8 +259,7 @@ pub(super) fn save(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
     super::intent_state::observe(tx,value.id)
 }
 
-// Migration writes original records before all canonical-state tables exist.
-// Only live business writes may derive new intent transitions.
+// Persist the record before observing its current canonical transition.
 fn save_record(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
     let changed=tx.execute("UPDATE commands SET stream_id=$2,runner_id=$3,ownership_epoch=$4,kind=$5,state=$6,
         intent_key=$7,created_ms=$8 WHERE id=$1",values(value))?;
@@ -268,111 +267,8 @@ fn save_record(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
     children(tx,value)
 }
 
-fn fields(value: &serde_json::Value,allowed: &[&str]) -> anyhow::Result<()> {
-    let object=value.as_object().ok_or_else(||anyhow::anyhow!("Expected a legacy command object"))?;
-    anyhow::ensure!(object.keys().all(|key|allowed.contains(&key.as_str())),
-        "Legacy command contains unmodeled attributes; migration would lose data");
-    Ok(())
-}
 
-fn removal(value: &serde_json::Value) -> anyhow::Result<()> {
-    fields(value,&["runtime","daemon_id","observed_unix_ms"])?;
-    fields(&value["runtime"],&["container_id","started_at"])
-}
 
-fn legacy(raw: &str) -> anyhow::Result<RunnerCommand> {
-    let value:serde_json::Value=serde_json::from_str(raw)?;
-    fields(&value,&["id","intent_key","stream_id","runner_id","ownership_epoch","kind","state","result",
-        "workspace_spec","agent_spec","agent_progress","created_unix_ms"])?;
-    if let Some(workspace)=value.get("workspace_spec").filter(|v|!v.is_null()) {
-        fields(workspace,&["target_git","setup","checkpoint","project_id","branch","base_branch"])?;
-        if let Some(setup)=workspace.get("setup").filter(|v|!v.is_null()) {
-            fields(setup,&["repository_source","runner_id","repository_path","service_registration","harness"])?;
-        }
-        if let Some(checkpoint)=workspace.get("checkpoint").filter(|v|!v.is_null()) {
-            fields(checkpoint,&["command_id","commit","bundle_sha256","bundle_bytes"])?;
-        }
-    }
-    if let Some(agent)=value.get("agent_spec").filter(|v|!v.is_null()) {
-        fields(agent,&["factory_handoff","user_prompt","discussion","manual_turn","defer_publication","repo_skills",
-            "factory_skills","local_mcps","remote_mcps","files","role","review_of","review_source","images","read_only",
-            "continuation","prompt","profile"])?;
-        if let Some(continuation)=agent.get("continuation").filter(|v|!v.is_null()) {
-            fields(continuation,&["root_command_id","previous_command_id"])?;
-        }
-        for kind in ["images","files","remote_mcps"] {
-            if let Some(array)=agent.get(kind) {
-                for item in array.as_array().ok_or_else(||anyhow::anyhow!("Invalid command input array"))? {
-                    fields(item,if kind=="remote_mcps" {&["id","name","revision"]} else {&["name","mime","data"]})?;
-                }
-            }
-        }
-    }
-    if let Some(progress)=value.get("agent_progress").filter(|v|!v.is_null()) {
-        fields(progress,&["session_id","message_id","phase","summary"])?;
-    }
-    if let Some(result)=value.get("result").filter(|v|!v.is_null()) {
-        validate_output(result)?;
-    }
-    Ok(serde_json::from_value(value)?)
-}
-
-pub(super) fn validate_output(result: &serde_json::Value) -> anyhow::Result<()> {
-        let object=result.as_object().ok_or_else(||anyhow::anyhow!("Invalid command output"))?;
-        let variant=["git_summary","review","integration","review_error","checkpoint","checkpoint_error",
-            "status","workspace","workspace_error","agent"].into_iter().find(|key|object.contains_key(*key))
-            .ok_or_else(||anyhow::anyhow!("Unknown command output variant"))?;
-        fields(result,match variant {
-            "git_summary"=>&["git_summary","git_succeeded"],
-            "status"=>if matches!(result["status"].as_str(),Some("ready"|"unsupported")) {&["status","version"]} else {&["status"]},
-            "review"=>&["review"],"integration"=>&["integration"],"review_error"=>&["review_error"],
-            "checkpoint"=>&["checkpoint"],"checkpoint_error"=>&["checkpoint_error"],
-            "workspace"=>&["workspace"],"workspace_error"=>&["workspace_error"],_=>&["agent"],
-        })?;
-        match variant {
-            "review"=>{
-                fields(&result["review"],&["checkpoint","target_commit","candidate_commit","tree","image","test_exit_code","removal","log_path"])?;
-                removal(&result["review"]["removal"])?;
-            }
-            "integration"=>fields(&result["integration"],&["review_command","target_branch","previous_commit","commit"])?,
-            "checkpoint"=>fields(&result["checkpoint"],&["commit","parent","tree","bundle_path","bundle_sha256","bundle_bytes","manifest_path"])?,
-            "workspace"=>fields(&result["workspace"],&["path","branch","base_commit"])?,
-            "agent"=>fields(&result["agent"],&["session_id","message_id","phase","summary"])?,
-            _=>{},
-        }
-    Ok(())
-}
-
-/// Do not register until all callers/views/purge paths agree on this schema.
-pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
-    tx.execute_batch(include_str!("../../postgres/071_relational_commands.sql"))?;
-    tx.execute_batch(include_str!("../../postgres/074_command_harness.sql"))?;
-    tx.execute_batch("SET CONSTRAINTS ALL IMMEDIATE")?;
-    let mut after=0u64;
-    loop {
-        let mut statement=tx.prepare("SELECT rowid,id,stream_id,runner_id,state,data FROM commands
-            WHERE rowid>$1 ORDER BY rowid LIMIT 16")?;
-        let rows=statement.query_map([after],|row|Ok((row.get::<_,u64>(0)?,row.get::<_,String>(1)?,
-            row.get::<_,String>(2)?,row.get::<_,String>(3)?,row.get::<_,String>(4)?,row.get::<_,String>(5)?)))?
-            .collect::<pg::Result<Vec<_>>>()?;
-        if rows.is_empty() {break;}
-        for (rowid,id,stream,runner,state,raw) in rows {
-            let value=legacy(&raw).map_err(|error|anyhow::anyhow!("Command migration blocked at row {rowid}: {error}"))?;
-            anyhow::ensure!(value.id.to_string()==id && value.stream_id.to_string()==stream
-                && value.runner_id.to_string()==runner && state_name(value.state)==state,
-                "Command migration blocked: identity/state mismatch at row {rowid}");
-            save_record(tx,&value).map_err(|error|anyhow::anyhow!("Command migration write failed at row {rowid}: {error:?}"))?;
-            anyhow::ensure!(load(tx,value.id).map_err(|e|anyhow::anyhow!("{e:?}"))?==value,
-                "Command migration blocked: relational round-trip differs at row {rowid}");
-            after=rowid;
-        }
-    }
-    tx.execute_batch("ALTER TABLE commands ALTER COLUMN ownership_epoch SET NOT NULL,
-        ALTER COLUMN kind SET NOT NULL,ALTER COLUMN created_ms SET NOT NULL,
-        DROP COLUMN IF EXISTS desktop_metadata,DROP COLUMN IF EXISTS archive_metadata,
-        DROP COLUMN IF EXISTS input_hashes,DROP COLUMN data")?;
-    Ok(())
-}
 
 #[cfg(test)]
 #[path = "../../tests/unit/store/command_storage/tests.rs"]

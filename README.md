@@ -4,9 +4,9 @@
 
 Repository: https://github.com/farion/yoloforge
 
-Der CLI-Einstieg heißt `yoloforge`. `factory` bleibt als kompatibler Alias
-verfügbar; interne `factory-*`-Crates, Protokollkennungen und vorhandene Datenpfade
-bleiben kompatibel. Veröffentlichung: Commit → Tag → Push → GitHub Release.
+Der CLI-Einstieg heißt `yoloforge`. Interne `factory-*`-Crates,
+Protokollkennungen und vorhandene Datenpfade bleiben unverändert.
+Veröffentlichung: Commit → Tag → Push → GitHub Release.
 Die Installation auf dem Server erfolgt ausschließlich durch das Ansible des
 Betreibers. Siehe [Deployment](docs/deployment.md).
 
@@ -17,6 +17,8 @@ Desktop-Oberfläche und die Android-App bedienen denselben Zustand.
 
 Die [HTTP-API-Dokumentation mit OpenAPI und lokaler Swagger UI](docs/api/README.md)
 liegt unter `docs/api/`.
+Der [Upgradeweg über die einmalige Brückenversion](docs/bridge-upgrade.md)
+beschreibt die Mindest-Ausgangsversion 0.2.142 und die spätere Quellcode-Bereinigung.
 Die [schreibende Chat-Verwaltung](docs/chat-administration.md) beschreibt Werkzeuge,
 explizite Freigaben, sichere Reparaturen und die ausgeschlossenen Release-/Deployment-Aktionen.
 Die [Datenbank-ER-Modelle für Factory und Runner](docs/database/README.md)

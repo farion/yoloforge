@@ -115,21 +115,6 @@ fn http_failure_detail(path: &str, error: Option<&ApiError>) -> String {
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/client/support/http_rejection_preserves_the_operation_and_server_reason_without_request_secrets.rs"));
 
-fn runner_error_code(path: &str, error: ApiError) -> ErrorCode {
-    // Older factories used the resource-not-found code for an absent runner
-    // lease. Preserve that wire compatibility without treating missing commands
-    // or routes as registration loss.
-    if path.starts_with("/v1/runners/") && error.code == ErrorCode::NotFound
-        && error.message == "Runner must register" {
-        ErrorCode::RegistrationExpired
-    } else {
-        error.code
-    }
-}
-
-#[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/client/support/missing_runner_lease_is_distinct_from_missing_commands_and_routes.rs"));
-
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/client/support/management_timeout_is_not_reported_as_an_unreachable_factory.rs"));
 
@@ -164,28 +149,26 @@ impl FactoryClient {
     }
 
     async fn queue<T:serde::de::DeserializeOwned>(
-        &self,path:String,registration:RegistrationId,ready:impl FnOnce(&T)->bool,
+        &self,path:String,registration:RegistrationId,
     )->Result<T,ClientError> {
-        self.queue_request(self.http.get(format!("{}{path}",self.base)),registration,ready).await
+        self.queue_request(self.http.get(format!("{}{path}",self.base)),registration).await
     }
 
     async fn queue_post<T:serde::de::DeserializeOwned>(
-        &self,path:String,registration:RegistrationId,ready:impl FnOnce(&T)->bool,
+        &self,path:String,registration:RegistrationId,
     )->Result<T,ClientError> {
-        self.queue_request(self.http.post(format!("{}{path}",self.base)),registration,ready).await
+        self.queue_request(self.http.post(format!("{}{path}",self.base)),registration).await
     }
 
     async fn queue_request<T:serde::de::DeserializeOwned>(
-        &self,request:reqwest::RequestBuilder,registration:RegistrationId,ready:impl FnOnce(&T)->bool,
+        &self,request:reqwest::RequestBuilder,registration:RegistrationId,
     )->Result<T,ClientError> {
-        let started=tokio::time::Instant::now();
         let streaming=self.queue_wait_seconds>0;
         let request=if streaming {request.header(reqwest::header::ACCEPT,"text/event-stream")} else {request};
         let response=request
             .header(RUNNER_HEADER,registration.to_string())
             .query(&[("wait_seconds",self.queue_wait_seconds)])
             .timeout(Duration::from_secs(if streaming {3605} else {5})).send().await;
-        let legacy=response.as_ref().is_ok_and(|r|!r.headers().contains_key("x-factory-queue-wakeup"));
         if response.as_ref().is_ok_and(|r|r.status().is_success()
             && r.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v|v.to_str().ok())
                 .is_some_and(|v|v.split(';').next()==Some("text/event-stream"))) {
@@ -194,13 +177,12 @@ impl FactoryClient {
             self.observe_queue(QueueObservation::Received);
             return Ok(value);
         }
+        if streaming && response.as_ref().is_ok_and(|response| response.status().is_success()) {
+            return Err(ClientError::InvalidResponse);
+        }
         let value=Self::decode(response).await?;
         self.observe_queue(QueueObservation::Connected);
         self.observe_queue(QueueObservation::Received);
-        if self.queue_wait_seconds>0 && legacy && !ready(&value) {
-            // Older factories do not understand queue long polls.
-            tokio::time::sleep_until(started+Duration::from_secs(1)).await;
-        }
         Ok(value)
     }
 
@@ -313,7 +295,7 @@ impl FactoryClient {
         let mut auth = header::HeaderValue::from_str(&format!("Bearer {token}"))?;
         auth.set_sensitive(true);
         headers.insert(header::AUTHORIZATION, auth);
-        headers.insert(VERSION_HEADER, header::HeaderValue::from_static("1"));
+        headers.insert(VERSION_HEADER, header::HeaderValue::from_str(&PROTOCOL_VERSION.to_string())?);
         headers.insert(
             "x-factory-client-id",
             header::HeaderValue::from_str(&desktop_id.unwrap_or_default().to_string())?,
@@ -377,7 +359,7 @@ impl FactoryClient {
             let error = response.json::<ApiError>().await.ok();
             let current_revision = error.as_ref().and_then(|e| e.current_revision);
             let detail = Some(http_failure_detail(&path, error.as_ref()));
-            let code = error.map(|e| runner_error_code(&path, e));
+            let code = error.map(|e| e.code);
             return Err(ClientError::Http {
                 status,
                 code,
@@ -513,8 +495,7 @@ impl FactoryClient {
         if let Some(boot) = native_boot {
             request = request.header(NATIVE_RUNNER_BOOT_HEADER, format!("{}:{}", boot.machine, boot.boot));
         }
-        // An optional header keeps the strict registration JSON compatible
-        // with older Factory versions. Quote the path to escape control bytes.
+        // Quote the workspace path to escape control bytes in the header.
         if let Some(path) = workspace.and_then(|path| path.to_str()).filter(|path| path.len() <= 2048) {
             if let Ok(value) = serde_json::to_string(path) {
                 request = request.header(RUNNER_WORKSPACE_HEADER, value);
@@ -522,7 +503,7 @@ impl FactoryClient {
         }
         Self::decode(request.send().await).await
     }
-    /// Releases this instance's registration on shutdown. Older servers answer 404/405.
+    /// Releases this instance's registration on shutdown.
     pub async fn depart(&self, id: RunnerId, registration: RegistrationId) -> Result<(), ClientError> {
         let response = self.http.delete(format!("{}/v1/runners/{id}/registrations/{registration}", self.base))
             .timeout(Duration::from_secs(2)).send().await.map_err(|_| ClientError::Transport)?;
@@ -543,15 +524,7 @@ impl FactoryClient {
                 .send()
                 .await,
         )
-        .await.map_err(|error| match error {
-            // Legacy heartbeat endpoints may omit the structured lease error.
-            // Keep this compatibility local: a bare 404 from a command, bundle
-            // or event route must never restart registration and cancel sync.
-            ClientError::Http { status: StatusCode::NOT_FOUND, code: None, current_revision, detail } =>
-                ClientError::Http { status: StatusCode::NOT_FOUND,
-                    code: Some(ErrorCode::RegistrationExpired), current_revision, detail },
-            error => error,
-        });
+        .await;
         if result.is_ok() { self.record_ping(started); }
         result
     }

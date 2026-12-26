@@ -5,7 +5,7 @@ use factory_protocol::statistics::MeasuredEvent;
 #[path="statistics_reduction.rs"]
 mod reduction;
 
-pub(super) const MEASUREMENTS_DDL:&str="CREATE TABLE statistics_local_states(
+pub(super) const LOCAL_MEASUREMENTS_DDL:&str="CREATE TABLE statistics_local_states(
     hash TEXT PRIMARY KEY,binary INTEGER NOT NULL,lines BLOB NOT NULL);
     CREATE TABLE statistics_local_files(
     scope TEXT NOT NULL,path TEXT NOT NULL,initial_order TEXT,initial_exists INTEGER,
@@ -15,13 +15,8 @@ pub(super) const MEASUREMENTS_DDL:&str="CREATE TABLE statistics_local_states(
     PRIMARY KEY(scope,path));
     CREATE INDEX statistics_local_initial ON statistics_local_files(initial_hash);
     CREATE INDEX statistics_local_latest ON statistics_local_files(latest_hash);
-    ALTER TABLE statistics_sessions ADD COLUMN import_error TEXT NOT NULL DEFAULT '';
-    ALTER TABLE statistics_sessions ADD COLUMN import_registration TEXT NOT NULL DEFAULT '';
     CREATE TABLE statistics_discovery(singleton INTEGER PRIMARY KEY CHECK(singleton=1),after_rowid INTEGER NOT NULL);
-    INSERT INTO statistics_discovery VALUES(1,0);
-    UPDATE statistics_sessions SET after_sequence='00000000000000000000',
-        next_read_ms='00000000000000000000',caught_up_ms='00000000000000000000',
-        final_after_path='',final_page='00000000000000000000',final_done=0;";
+    INSERT INTO statistics_discovery VALUES(1,0);";
 
 fn packed(state:&FileState)->Result<Vec<u8>> {
     let mut hashes=Vec::new();
@@ -56,14 +51,16 @@ pub(crate) const DDL:&str="CREATE TABLE statistics_sessions(
     session_id TEXT PRIMARY KEY,
     command_id TEXT NOT NULL REFERENCES commands(id) ON DELETE CASCADE,
     parent_session_id TEXT,
-    source_order INTEGER NOT NULL,
-    after_sequence INTEGER NOT NULL DEFAULT 0,
-    next_read_ms INTEGER NOT NULL DEFAULT 0,
+    source_order TEXT NOT NULL,
+    after_sequence TEXT NOT NULL DEFAULT '00000000000000000000',
+    next_read_ms TEXT NOT NULL DEFAULT '00000000000000000000',
     children_cursor TEXT,
-    caught_up_ms INTEGER NOT NULL DEFAULT 0,
+    caught_up_ms TEXT NOT NULL DEFAULT '00000000000000000000',
     final_after_path TEXT NOT NULL DEFAULT '',
-    final_page INTEGER NOT NULL DEFAULT 0,
-    final_done INTEGER NOT NULL DEFAULT 0
+    final_page TEXT NOT NULL DEFAULT '00000000000000000000',
+    final_done INTEGER NOT NULL DEFAULT 0,
+    import_error TEXT NOT NULL DEFAULT '',
+    import_registration TEXT NOT NULL DEFAULT ''
 );";
 
 pub(crate) struct Session {
@@ -81,32 +78,6 @@ pub(crate) struct Session {
 }
 
 pub(crate) const PARKED:u64=u64::MAX-1;
-
-// Match the journal's existing exact, sortable representation of u64 values.
-// Rebuild transactionally so already queued statistics keep their cursors.
-pub(super) fn migrate_unsigned(tx:&rusqlite::Transaction<'_>)->Result<()> {
-    tx.execute_batch("ALTER TABLE statistics_sessions RENAME TO statistics_sessions_v34;
-        CREATE TABLE statistics_sessions(
-            session_id TEXT PRIMARY KEY,
-            command_id TEXT NOT NULL REFERENCES commands(id) ON DELETE CASCADE,
-            parent_session_id TEXT,
-            source_order TEXT NOT NULL,
-            after_sequence TEXT NOT NULL DEFAULT '00000000000000000000',
-            next_read_ms TEXT NOT NULL DEFAULT '00000000000000000000',
-            children_cursor TEXT,
-            caught_up_ms TEXT NOT NULL DEFAULT '00000000000000000000',
-            final_after_path TEXT NOT NULL DEFAULT '',
-            final_page TEXT NOT NULL DEFAULT '00000000000000000000',
-            final_done INTEGER NOT NULL DEFAULT 0
-        );
-        INSERT INTO statistics_sessions
-        SELECT session_id,command_id,parent_session_id,printf('%020d',source_order),
-            printf('%020d',after_sequence),printf('%020d',next_read_ms),children_cursor,
-            printf('%020d',caught_up_ms),final_after_path,printf('%020d',final_page),final_done
-        FROM statistics_sessions_v34;
-        DROP TABLE statistics_sessions_v34;")?;
-    Ok(())
-}
 
 pub(super) fn enqueue(tx:&rusqlite::Transaction<'_>,record:&Record)->Result<()> {
     if record.inputs_purged || !record.agent.as_ref().is_some_and(|a|a.prompt_attempted) {return Ok(());}

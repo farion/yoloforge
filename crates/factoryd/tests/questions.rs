@@ -10,7 +10,6 @@ fn setup(store: &Store) -> (RunnerId, RunnerCommand) {
     let p = store
         .create_project(CreateProject {
             logo: None,
-            runner_mapping: None,
             key: None,
             request_id: RequestId::new(),
             name: "questions".into(),
@@ -204,4 +203,3 @@ mod freezer;
 mod control_recovery;
 #[path = "questions/answers.rs"]
 mod answers;
-

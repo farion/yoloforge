@@ -68,7 +68,7 @@ def main():
         url = "http://" + address
         def snapshot():
             request = urllib.request.Request(url + "/v1/snapshot", headers={
-                "Authorization": "Bearer " + env["FACTORY_TOKEN"], "x-factory-protocol": "1"})
+                "Authorization": "Bearer " + env["FACTORY_TOKEN"], "x-factory-protocol": "2"})
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             with opener.open(request, timeout=2) as response:
                 return json.load(response)
@@ -82,7 +82,7 @@ def main():
         wait_for(lambda: len(snapshot()["runners"]) == 2)
         before = snapshot()
         def cli(*args):
-            result = subprocess.run([str(profile_dir() / "factory"), "--server", url, *args],
+            result = subprocess.run([str(profile_dir() / "yoloforge"), "--server", url, *args],
                                     env=env, capture_output=True, text=True, timeout=10)
             check(result.returncode == 0, f"CLI mutation failed: {result.stderr}")
             return json.loads(result.stdout)
@@ -146,7 +146,7 @@ def main():
         if args.opencode_registration:
             check(next(r for r in before["runners"] if r["name"] == "smoke-local")["opencode"]["status"] == "ready", "OpenCode adapter did not report ready")
             print("PASS actual OpenCode registration read and version checked")
-        clients = [subprocess.Popen([str(profile_dir() / "factory"), "--server", url, "--snapshot"],
+        clients = [subprocess.Popen([str(profile_dir() / "yoloforge"), "--server", url, "--snapshot"],
                                    env=env, stdout=subprocess.PIPE, text=True) for _ in range(2)]
         for client in clients:
             output, _ = client.communicate(timeout=10)

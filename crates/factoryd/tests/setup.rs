@@ -2,30 +2,6 @@ use factory_core::*;
 use factory_protocol::*;
 use factoryd::store::Store;
 
-#[test]
-fn schema_73_harness_upgrade_retains_empty_marker_and_pinned_command() {
-    let dir=tempfile::tempdir().unwrap();
-    let path=dir.path().join("harness-upgrade");
-    let setup=ProjectSetup {
-        runner_id:RunnerId::new(),repository_source:"/repo".into(),repository_path:"/repo".into(),
-        service_registration:"".into(),harness:Some(serde_json::json!({})),
-    };
-    let mut db=factoryd::database::Connection::open_test(&path).unwrap();
-    let (project,command)=factoryd::store::migration_fixture::legacy_project_command(&mut db,73,Some(setup.clone()));
-    let store=Store::open_test(&path).unwrap();
-    let snapshot=store.snapshot().unwrap();
-    assert_eq!(snapshot.projects,vec![project.clone()]);
-    assert_eq!(snapshot.commands.iter().find(|c|c.id==command.id).unwrap(),&command);
-    assert_eq!(snapshot.projects[0].setup,Some(setup.clone()));
-    assert_eq!(snapshot.commands.iter().find(|c|c.id==command.id)
-        .unwrap().workspace_spec.as_ref().unwrap().setup,Some(setup));
-    assert_eq!(db.query_row("SELECT version FROM factory_schema",[],|r|r.get::<_,u32>(0)).unwrap(),
-        factoryd::store::SCHEMA_VERSION);
-    drop(store);
-    let reopened=Store::open_test(&path).unwrap().snapshot().unwrap();
-    assert_eq!(reopened.projects,vec![project]);
-    assert_eq!(reopened.commands.iter().find(|c|c.id==command.id).unwrap(),&command);
-}
 
 #[test]
 fn project_setup_is_atomic_replayable_and_pins_host_and_harness() {

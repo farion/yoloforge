@@ -212,7 +212,7 @@ pub(super) async fn legacy_runner_cannot_poll_or_ack_new_lifecycle_payloads() {
         let register = || {
             http.post(format!("{base}/v1/runners/register"))
                 .bearer_auth(token)
-                .header(VERSION_HEADER, "1")
+                .header(VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
         };
         let registration: Registration = register()
             .json(&input)
@@ -227,7 +227,7 @@ pub(super) async fn legacy_runner_cannot_poll_or_ack_new_lifecycle_payloads() {
         let poll = || {
             http.get(format!("{base}/v1/runners/{}/commands", first.runner_id))
                 .bearer_auth(token)
-                .header(VERSION_HEADER, "1")
+                .header(VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
                 .header(RUNNER_HEADER, registration.registration_id.to_string())
         };
         let pending: Vec<RunnerCommand> = poll()
@@ -246,7 +246,7 @@ pub(super) async fn legacy_runner_cannot_poll_or_ack_new_lifecycle_payloads() {
                 first.runner_id, follow.id
             ))
             .bearer_auth(token)
-            .header(VERSION_HEADER, "1")
+            .header(VERSION_HEADER, factory_protocol::PROTOCOL_VERSION.to_string())
             .header(RUNNER_HEADER, registration.registration_id.to_string())
             .json(&AckCommand {
                 request_id: RequestId::new(),

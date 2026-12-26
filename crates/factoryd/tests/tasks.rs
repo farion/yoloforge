@@ -58,7 +58,7 @@ fn handoff_fixture() -> (tempfile::TempDir, Store, Ticket, RunnerCommand) {
     let dir = tempfile::tempdir().unwrap();
     let s = Store::open_test(&dir.path().join("db")).unwrap();
     let project = s.create_project(CreateProject {
-        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        logo: None, key: None, request_id: RequestId::new(),
         name: "Tool handoff".into(), repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap();
     configure_models(&s);

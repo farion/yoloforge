@@ -1,3 +1,6 @@
+#[path = "../support/task_submission.rs"]
+mod task_submission_support;
+use task_submission_support::task_submission;
 use super::*;
 
 #[test]
@@ -6,7 +9,6 @@ pub(super) fn skills_reach_the_implementer_and_are_pinned_before_dispatch() {
     let store = Store::open_test(&dir.path().join("db")).unwrap();
     let project = store.create_project(CreateProject {
         logo: None,
-        runner_mapping: None,
         key: None,
         request_id: RequestId::new(),
         name: "Skills".into(),
@@ -30,7 +32,7 @@ pub(super) fn skills_reach_the_implementer_and_are_pinned_before_dispatch() {
         request_id: RequestId::new(), id: None, expected_revision: Revision(0),
         project_id: project.id, prompt: "Work".into(), images: vec![], requested_session,
     };
-    let ticket = store.save_task(task(None)).unwrap();
+    let ticket = store.submit_task(task_submission(task(None))).unwrap();
     change(1, "docs");
     let runner = RunnerId::new();
     store.autostart_runner(runner).unwrap();
@@ -46,7 +48,7 @@ pub(super) fn skills_reach_the_implementer_and_are_pinned_before_dispatch() {
     assert!(store.snapshot().unwrap().tickets.iter().any(|t| {
         t.id == ticket.id && t.execution_command == Some(implementer.id)
     }));
-    let fresh=store.save_task(task(Some(implementer.id))).unwrap();
+    let fresh=store.submit_task(task_submission(task(Some(implementer.id)))).unwrap();
     assert!(fresh.requested_session.is_none(),"A new intent must not reuse a session with older skills");
     assert!(store.factory_skill_for_command(runner,implementer.id,package.reference.clone()).is_err());
     store.acknowledge(runner,implementer.id,AckCommand {request_id:RequestId::new(),
@@ -75,7 +77,6 @@ pub(super) fn check_preparation_retry(error: &str, access_denied: bool) {
     let s = Store::open_test(&path).unwrap();
     let p = s.create_project(CreateProject {
         logo: None,
-        runner_mapping: None,
         key: None,
         request_id: RequestId::new(),
         name: "Recover".into(),
@@ -83,7 +84,7 @@ pub(super) fn check_preparation_retry(error: &str, access_denied: bool) {
         base_branch: "main".into(),
     }).unwrap();
     configure_models(&s);
-    let ticket = s.save_task(SaveTask {
+    let ticket = s.submit_task(task_submission(SaveTask {
         request_id: RequestId::new(),
         id: None,
         expected_revision: Revision(0),
@@ -91,7 +92,7 @@ pub(super) fn check_preparation_retry(error: &str, access_denied: bool) {
         prompt: "Do work".into(),
         images: vec![],
         requested_session: None,
-    }).unwrap();
+    })).unwrap();
     let runner = RunnerId::new();
     s.autostart_runner(runner).unwrap();
     s.scheduler_tick().unwrap();
@@ -159,7 +160,6 @@ pub(super) fn automatic_setup_preserves_user_model_and_missing_model_blocks_agen
         let p = s
             .create_project(CreateProject {
                 logo: None,
-                runner_mapping: None,
                 key: None,
                 request_id: RequestId::new(),
                 name: "Pinned".into(),

@@ -15,7 +15,7 @@ pub(super) fn reviewer_requeues_remaining_work(interrupted: bool) {
     let path = dir.path().join("db");
     let s = Store::open_test(&path).unwrap();
     let project = s.create_project(CreateProject {
-        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        logo: None, key: None, request_id: RequestId::new(),
         name: "Validation".into(), repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap();
     s.set_session_limit(project.id, SetSessionLimit {

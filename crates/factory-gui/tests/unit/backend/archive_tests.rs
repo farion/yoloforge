@@ -7,7 +7,7 @@ fn page(sequences: std::ops::RangeInclusive<u64>, cursor: u64, before: Option<u6
             sequence, sample_revision: 1, captured_unix_ms: sequence,
             message: serde_json::json!({"id": sequence.to_string()}),
         }).collect(),
-        latest_sequence: cursor, next_after: cursor, next_before: before, positions: Default::default(),order_pending:false,
+        latest_sequence: cursor, next_after: cursor, next_before: before, positions: Default::default(),
         more_newer: false, status: None,
     }
 }

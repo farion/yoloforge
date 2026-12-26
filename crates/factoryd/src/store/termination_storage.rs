@@ -113,59 +113,6 @@ pub(super) fn save(tx: &Transaction<'_>,value: &RuntimeTermination) -> Result<()
     super::command_storage::save_termination_result(tx,value.command_id,value.result.as_ref())
 }
 
-fn fields(value: &serde_json::Value,allowed: &[&str]) -> anyhow::Result<()> {
-    let object=value.as_object().ok_or_else(||anyhow::anyhow!("Expected a termination object"))?;
-    anyhow::ensure!(object.keys().all(|key|allowed.contains(&key.as_str())),"Unmodeled termination attribute; migration would lose data");
-    Ok(())
-}
 
-fn legacy(raw: &str) -> anyhow::Result<RuntimeTermination> {
-    let value:serde_json::Value=serde_json::from_str(raw)?;
-    fields(&value,&["binding","request_id","command_id","stream_id","runner_id","ownership_epoch","runtime",
-        "previous_request","reason","state","summary","proof","result","archive_may_be_incomplete","automatic_failover"])?;
-    fields(&value["runtime"],&["container_id","started_at"])?;
-    if let Some(binding)=value.get("binding").filter(|v|!v.is_null()) {
-        fields(binding,&["command_id","stream_id","runner_id","ownership_epoch","runtime","daemon_id","endpoint","workspace"])?;
-        fields(&binding["runtime"],&["container_id","started_at"])?;
-    }
-    if let Some(proof)=value.get("proof").filter(|v|!v.is_null()) {
-        fields(proof,&["runtime","daemon_id","observed_unix_ms"])?;
-        fields(&proof["runtime"],&["container_id","started_at"])?;
-    }
-    if let Some(result)=value.get("result").filter(|v|!v.is_null()) {super::command_storage::validate_output(result)?;}
-    Ok(serde_json::from_value(value)?)
-}
 
 // Deliberately not registered before the central Command conversion is complete.
-pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
-    tx.execute_batch(include_str!("../../postgres/071_relational_terminations.sql"))?;
-    tx.execute_batch("SET CONSTRAINTS ALL IMMEDIATE")?;
-    let mut after=0u64;
-    loop {
-        let mut statement=tx.prepare("SELECT rowid,command_id,stream_id,state,data FROM runtime_terminations
-            WHERE rowid>$1 ORDER BY rowid LIMIT 16")?;
-        let records=statement.query_map([after],|row|Ok((row.get::<_,u64>(0)?,row.get::<_,String>(1)?,
-            row.get::<_,String>(2)?,row.get::<_,String>(3)?,row.get::<_,String>(4)?)))?.collect::<pg::Result<Vec<_>>>()?;
-        if records.is_empty() {break;}
-        for (rowid,command,stream,state,raw) in records {
-            let value=legacy(&raw)?;
-            anyhow::ensure!(value.command_id.to_string()==command && value.stream_id.to_string()==stream
-                && state_name(value.state)==state,"Termination identity/state mismatch at row {rowid}");
-            save(tx,&value).map_err(|e|anyhow::anyhow!("Termination write at row {rowid}: {e:?}"))?;
-            anyhow::ensure!(load(tx,value.command_id).map_err(|e|anyhow::anyhow!("{e:?}"))?==Some(value),
-                "Termination round-trip mismatch at row {rowid}");
-            after=rowid;
-        }
-    }
-    tx.execute_batch("ALTER TABLE runtime_terminations DROP COLUMN data,
-        ALTER COLUMN request_id SET NOT NULL,ALTER COLUMN runner_id SET NOT NULL,
-        ALTER COLUMN ownership_epoch SET NOT NULL,ALTER COLUMN container_id SET NOT NULL,
-        ALTER COLUMN started_at SET NOT NULL,ALTER COLUMN reason_utf8 SET NOT NULL,
-        ALTER COLUMN summary_utf8 SET NOT NULL,ALTER COLUMN automatic_failover SET NOT NULL,
-        ALTER COLUMN archive_may_be_incomplete SET NOT NULL")?;
-    Ok(())
-}
-
-#[cfg(test)]
-#[path = "../../tests/unit/store/termination_storage/tests.rs"]
-mod tests;

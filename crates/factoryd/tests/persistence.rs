@@ -3,126 +3,11 @@ use factory_protocol::*;
 use factoryd::store::{Store, StoreError};
 use std::sync::{Arc, Barrier};
 
-#[test]
-fn schema_61_to_71_upgrades_all_legacy_json_records_losslessly_to_zero_json() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("scheduler-upgrade");
-    for existing_online_index in [false, true] {
-        let subpath = path.with_extension(if existing_online_index { "online" } else { "fresh" });
-        let db = factoryd::database::Connection::open_test(&subpath).unwrap();
-        db.execute_batch(include_str!("../postgres/001_initial.sql")).unwrap();
-        db.execute_batch(include_str!("../postgres/061_read_indexes.sql")).unwrap();
-        if existing_online_index {
-            db.execute_batch(include_str!("../postgres/062_scheduler_indexes.sql")).unwrap();
-            db.execute_batch("UPDATE factory_schema SET version=61").unwrap();
-        }
-        let pid = ProjectId::new();
-        let p = Project {
-            id: pid, revision: Revision(1), key: "FAC".into(), name: "Factory".into(),
-            repository: "git@github.com:example/factory.git".into(), base_branch: "main".into(),
-            created_unix_ms: 1, profile: ExecutionProfile::default(), deleted: false,
-            max_sessions: 2, paused: false, logo: None, runner_mapping: None,
-            setup: Some(ProjectSetup {
-                runner_id:RunnerId::new(),repository_source:"/repo".into(),repository_path:"/repo".into(),
-                service_registration:"".into(),
-                // Schema 61's JSONB checks reject NUL before migration can run.
-                // Exact NUL scalars in the new writer are covered in setup.rs.
-                harness:Some(serde_json::json!({"instructions":["AGENTS.md","原始路径","AGENTS.md"],"mcp":{"servers":{}}})),
-            }),
-            runner_bindings: Default::default(), mirrors: Default::default(),
-        };
-        db.execute("INSERT INTO projects(id,data) VALUES($1,$2)",
-            factoryd::database::params![pid.to_string(), serde_json::to_string(&p).unwrap()]).unwrap();
-        let store = Store::open_test(&subpath).unwrap();
-        assert_eq!(store.snapshot().unwrap().projects, vec![p]);
-        let version: u32 = db.query_row("SELECT version FROM factory_schema", [], |row| row.get(0)).unwrap();
-        assert_eq!(version, factoryd::store::SCHEMA_VERSION);
-        let json_cols: i64 = db.query_row(
-            "SELECT count(*) FROM information_schema.columns WHERE table_schema=current_schema() AND data_type IN ('json','jsonb')",
-            [], |row| row.get(0),
-        ).unwrap();
-        assert_eq!(json_cols, 0);
-    }
-}
 
-#[test]
-fn schema_70_archive_messages_with_native_nuls_migrate_losslessly_without_json_columns() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("archive-unicode-upgrade");
-    let db = factoryd::database::Connection::open_test(&path).unwrap();
-    for sql in [
-        include_str!("../postgres/001_initial.sql"),
-        include_str!("../postgres/061_read_indexes.sql"),
-        include_str!("../postgres/062_scheduler_indexes.sql"),
-        include_str!("../postgres/063_snapshot_metadata.sql"),
-        include_str!("../postgres/064_snapshot_reads.sql"),
-        include_str!("../postgres/065_idle_memory_index.sql"),
-        include_str!("../postgres/066_input_purges.sql"),
-        include_str!("../postgres/067_intent_titles.sql"),
-        include_str!("../postgres/068_intent_archive.sql"),
-        include_str!("../postgres/069_archive_unicode.sql"),
-        include_str!("../postgres/070_hot_path_metadata.sql"),
-    ] {
-        db.execute_batch(sql).unwrap();
-    }
-    let pid = ProjectId::new();
-    let sid = StreamId::new();
-    let cid = CommandId::new();
-    let rid = RunnerId::new();
-    let p = Project {
-        id: pid, revision: Revision(1), key: "FAC".into(), name: "Factory".into(),
-        repository: "factory:managed".into(), base_branch: "main".into(),
-        created_unix_ms: 1, profile: ExecutionProfile::default(), deleted: false,
-        max_sessions: 2, paused: false, logo: None, runner_mapping: None, setup: None,
-        runner_bindings: Default::default(), mirrors: Default::default(),
-    };
-    let s = Workstream {
-        id: sid, project_id: pid, revision: Revision(1), goal: "Test".into(),
-        runner_id: rid, ownership_epoch: 1, branch: "factory/test".into(),
-        status: StreamState::Running, created_unix_ms: 1, checkpoint: None, ticket_ids: vec![],
-    };
-    let c = RunnerCommand {
-        id: cid, stream_id: sid, runner_id: rid, intent_key: None, ownership_epoch: 1,
-        kind: CommandKind::RunAgent, state: CommandState::Accepted, result: None,
-        workspace_spec: None, agent_spec: None, agent_progress: None, created_unix_ms: 1,
-    };
-    let msg = serde_json::json!({
-        "id": "msg_nul",
-        "type": "assistant",
-        "tokens": {"input": 42, "output": 7, "reasoning": 0, "cache": {"read": 0, "write": 0}},
-        "time": {"created": 123, "completed": 456},
-        "model": {"providerID": r"literal\u0000", "id": "\\\u{0000}"},
-        "content": [{"text": "U\u{0000}T\u{0000}F\u{0000}-16 Windows output 🦀"}],
-    });
-    db.execute("INSERT INTO projects(id,data) VALUES($1,$2)",
-        factoryd::database::params![pid.to_string(), serde_json::to_string(&p).unwrap()]).unwrap();
-    db.execute("INSERT INTO streams(id,project_id,data) VALUES($1,$2,$3)",
-        factoryd::database::params![sid.to_string(), pid.to_string(), serde_json::to_string(&s).unwrap()]).unwrap();
-    db.execute("INSERT INTO commands(id,stream_id,runner_id,state,data) VALUES($1,$2,$3,'accepted',$4)",
-        factoryd::database::params![cid.to_string(), sid.to_string(), rid.to_string(), serde_json::to_string(&c).unwrap()]).unwrap();
-    db.execute("INSERT INTO archive_messages(sequence,command_id,message_id,fingerprint,sample_revision,captured_unix_ms,data)
-        VALUES(1,$1,'msg_nul','hash',1,456,$2)",
-        factoryd::database::params![cid.to_string(), msg.to_string()]).unwrap();
-    let status = ArchiveStatus { session_id: c.session_id(), revision: 1, captured_unix_ms: 456, final_scan_complete: true };
-    db.execute("INSERT INTO archive_status(command_id,fingerprint,data) VALUES($1,'fp',$2)",
-        factoryd::database::params![cid.to_string(), serde_json::to_string(&status).unwrap()]).unwrap();
-    drop(db);
-
-    let store = Store::open_test(&path).unwrap();
-    let page = store.archive(cid, 0, None).unwrap();
-    assert_eq!(page.entries.len(), 1);
-    assert_eq!(page.entries[0].message, msg);
-    let usage = store.project_usage(pid).unwrap();
-    assert_eq!(usage.groups.len(), 1);
-    assert_eq!(usage.groups[0].tokens.input, 42);
-    assert_eq!(usage.groups[0].tokens.output, 7);
-    assert_eq!(usage.groups[0].model_id.as_deref(), Some("\\\u{0000}"));
-}
 
 fn project() -> CreateProject {
     CreateProject {
         logo: None,
-        runner_mapping: None,
         key: None,
         request_id: RequestId::new(),
         name: "Factory".into(),
@@ -131,27 +16,6 @@ fn project() -> CreateProject {
     }
 }
 
-#[test]
-fn schema_72_native_model_identifiers_migrate_as_exact_utf8_scalars() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("model-identifiers");
-    let mut db = factoryd::database::Connection::open_test(&path).unwrap();
-    let (p,command)=factoryd::store::migration_fixture::legacy_project_command(&mut db,72,None);
-    let provider = "provider-ä";
-    let model = "模型\\u0000";
-    let original=serde_json::json!({"id":"original","type":"assistant",
-        "model":{"providerID":provider,"id":model},"content":[{"text":"Original model identity"}]});
-    factoryd::store::migration_fixture::archive_message(&mut db,command.id,&original);
-    assert_eq!(db.query_row("SELECT data_type FROM information_schema.columns
-        WHERE table_schema=current_schema() AND table_name='archive_messages' AND column_name='provider_id'",
-        [],|r|r.get::<_,String>(0)).unwrap(),"text");
-    let store = Store::open_test(&path).unwrap();
-    assert_eq!(store.snapshot().unwrap().projects,vec![p]);
-    assert!(native_value_exact_eq(&store.archive(command.id,0,None).unwrap().entries[0].message,&original));
-    drop(store);
-    let store=Store::open_test(&path).unwrap();
-    assert!(native_value_exact_eq(&store.archive(command.id,0,None).unwrap().entries[0].message,&original));
-}
 fn ticket(project_id: ProjectId) -> CreateTicket {
     CreateTicket {
         request_id: RequestId::new(),
@@ -183,7 +47,6 @@ fn project_metadata_is_durable_validated_and_cannot_retarget_existing_streams() 
     assert_eq!(p.max_sessions, 2);
     let body = UpdateProject {
         logo: None,
-        runner_mapping: None,
         key: None,
         request_id: RequestId::new(),
         expected_revision: p.revision,
@@ -213,7 +76,6 @@ fn project_metadata_is_durable_validated_and_cannot_retarget_existing_streams() 
                 p.id,
                 UpdateProject {
                     logo: None,
-                    runner_mapping: None,
                     key: None,
                     request_id: RequestId::new(),
                     expected_revision: edited.revision,
@@ -231,7 +93,6 @@ fn project_metadata_is_durable_validated_and_cannot_retarget_existing_streams() 
             p.id,
             UpdateProject {
                 logo: None,
-                runner_mapping: None,
                 key: None,
                 request_id: RequestId::new(),
                 expected_revision: edited.revision,
@@ -260,7 +121,6 @@ fn project_metadata_is_durable_validated_and_cannot_retarget_existing_streams() 
                 other.id,
                 UpdateProject {
                     logo: None,
-                    runner_mapping: None,
                     key: None,
                     request_id: RequestId::new(),
                     expected_revision: other.revision,
@@ -299,48 +159,7 @@ fn a_local_project_gets_a_runner_only_when_automatic_setup_is_needed() {
     assert!(snapshot.streams.is_empty());
 }
 
-#[test]
-fn legacy_project_runner_selection_is_ignored_on_create_and_update() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("mapping.db");
-    let store = Store::open_test(&path).unwrap();
-    let manual = RunnerId::new();
-    let automatic = RunnerId::new();
-    let mut body = project();
-    body.repository = "/local/repo".into();
-    body.runner_mapping = Some(ProjectRunnerMapping::Runner(manual));
-    let project = store.create_project(body).unwrap();
-    store.create_ticket(ticket(project.id)).unwrap();
-    store.autostart_runner(automatic).unwrap();
-    assert_eq!(store.scheduler_policy(project.id).unwrap().unwrap().runner_ids, [automatic]);
-    store.autostart_runner(manual).unwrap();
-    assert_eq!(store.scheduler_policy(project.id).unwrap().unwrap().runner_ids, [automatic]);
-    drop(store);
 
-    let store = Store::open_test(&path).unwrap();
-    let restored = store.snapshot().unwrap().projects[0].clone();
-    assert_eq!(restored.runner_mapping, Some(ProjectRunnerMapping::Automatic));
-    let change = UpdateProject {
-        logo: None,
-        runner_mapping: Some(ProjectRunnerMapping::Runner(manual)),
-        key: None,
-        request_id: RequestId::new(),
-        expected_revision: restored.revision,
-        name: None,
-        repository: None,
-        base_branch: None,
-    };
-    let edited = store.update_project(project.id, change.clone()).unwrap();
-    assert_eq!(edited.runner_mapping, Some(ProjectRunnerMapping::Automatic));
-    let policy = store.scheduler_policy(project.id).unwrap().unwrap();
-    assert_eq!(policy.runner_ids, [automatic]);
-    let snapshot = store.snapshot().unwrap();
-    let configured = &snapshot.projects[0];
-    assert_eq!(configured.setup.as_ref().unwrap().runner_id, automatic);
-    assert!(!configured.runner_bindings.contains_key(&manual));
-    assert!(snapshot.streams.is_empty());
-    assert_eq!(store.update_project(project.id, change).unwrap(), edited);
-}
 
 #[test]
 fn profile_and_metadata_share_one_project_revision() {
@@ -358,7 +177,6 @@ fn profile_and_metadata_share_one_project_revision() {
             id,
             UpdateProject {
                 logo: None,
-                runner_mapping: None,
                 key: None,
                 request_id: RequestId::new(),
                 expected_revision: Revision(1),

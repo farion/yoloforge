@@ -41,10 +41,6 @@ pub fn client_operating_system() -> &'static str {
 mod client_presence_tests;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ArchiveWindow {
-    /// Deprecated compatibility field, always false. Positions arrive with
-    /// message content; completed archives never need order-repair polling.
-    #[serde(default)]
-    pub order_pending: bool,
     pub status: Option<ArchiveStatus>,
     pub entries: Vec<ArchivedMessage>,
     /// Content revision sequence to stored conversation position. Legacy rows

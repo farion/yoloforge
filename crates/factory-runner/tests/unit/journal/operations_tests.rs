@@ -1,7 +1,4 @@
-use super::legacy_fixtures_tests::{legacy_journal, typed_domain_rows};
 use super::*;
-use serde_json::{json,Value};
-
 const SERVER: &str="http://operations.invalid";
 
 fn example(journal: &Journal,runner: RunnerId) -> Record {
@@ -28,32 +25,20 @@ fn example(journal: &Journal,runner: RunnerId) -> Record {
     record
 }
 
-fn example_record(runner: RunnerId) -> Record {
-    let dir = tempfile::tempdir().unwrap();
-    let journal = Journal::open(&dir.path().join("seed.db"), SERVER, runner).unwrap();
-    example(&journal, runner)
-}
-
-fn legacy(path: &Path,record: &Record,raw: Value) -> Value {
-    legacy_journal(path,15,SERVER,record,&raw).unwrap();
-    raw
-}
-
 #[test]
-fn migration_preserves_all_variants_original_scalars_and_recovery_evidence() {
+fn current_operations_preserve_all_variants_original_scalars_and_recovery_evidence() {
     let temp=tempfile::tempdir().unwrap();
     let path=temp.path().join("runner.db");
     let runner=RunnerId::new();
-    let record=example_record(runner);
-    let raw=serde_json::to_value(&record).unwrap();
-    legacy(&path,&record,raw);
+    let journal=Journal::open(&path,SERVER,runner).unwrap();
+    let record=example(&journal,runner);
+    journal.save(&record).unwrap();
+    drop(journal);
     let journal=Journal::open(&path,SERVER,runner).unwrap();
     let restored=journal.record(record.command.id).unwrap().unwrap();
     assert_eq!(restored.container_actions,record.container_actions);
     assert_eq!(restored.removals,record.removals);
     assert_eq!(restored.compactions,record.compactions);
-    let nodes:i64=journal.db.query_row("SELECT count(*) FROM sqlite_master WHERE name='command_nodes'",[],|r|r.get(0)).unwrap();
-    assert_eq!(nodes,0);
     journal.save(&restored).unwrap();
     drop(journal);
     let journal=Journal::open(&path,SERVER,runner).unwrap();
@@ -62,58 +47,6 @@ fn migration_preserves_all_variants_original_scalars_and_recovery_evidence() {
     let detail:String=journal.db.query_row("EXPLAIN QUERY PLAN SELECT request_id FROM operation_receipts WHERE command_id=?1",
         [record.command.id.to_string()],|r|r.get(3)).unwrap();
     assert!(detail.contains("operation_receipts_command"),"{detail}");
-}
-
-#[test]
-fn unrelated_record_attributes_are_refused_instead_of_dropped_after_operation_migration() {
-    let temp=tempfile::tempdir().unwrap();
-    let path=temp.path().join("runner.db");
-    let runner=RunnerId::new();
-    let record=example_record(runner);
-    let mut raw=serde_json::to_value(&record).unwrap();
-    raw["unrelated_future"]=json!({"ordered":["a",null,"b"]});
-    legacy(&path,&record,raw);
-    let baseline={
-        let db=Connection::open(&path).unwrap();
-        (storage::load_record_value(&db,&record.command.id.to_string()).unwrap().unwrap(),typed_domain_rows(&db))
-    };
-    assert!(Journal::open(&path,SERVER,runner).is_err());
-    let db=Connection::open(&path).unwrap();
-    assert_eq!(db.query_row("PRAGMA user_version",[],|r|r.get::<_,u32>(0)).unwrap(),15);
-    assert_eq!(storage::load_record_value(&db,&record.command.id.to_string()).unwrap().unwrap(),baseline.0);
-    assert_eq!(typed_domain_rows(&db),baseline.1);
-    assert_eq!(db.query_row("SELECT count(*) FROM sqlite_master WHERE name='operation_receipts'",[],|r|r.get::<_,u32>(0)).unwrap(),0);
-}
-
-#[test]
-fn unknown_fields_and_conflicting_runtime_or_request_identities_leave_originals_intact() {
-    for mode in ["unknown","runtime","command","request","kind_collision"] {
-        let temp=tempfile::tempdir().unwrap();
-        let path=temp.path().join("runner.db");
-        let runner=RunnerId::new();
-        let record=example_record(runner);
-        let removal=record.removals.keys().next().unwrap().to_string();
-        let compaction=record.compactions.keys().next().unwrap().to_string();
-        let mut raw=serde_json::to_value(&record).unwrap();
-        match mode {
-            "unknown"=>raw["compactions"][&compaction]["request"]["unmodeled"]=json!({"retain":true}),
-            "runtime"=>raw["removals"][&removal]["proof"]["runtime"]["container_id"]=json!("different"),
-            "command"=>raw["compactions"][&compaction]["request"]["command_id"]=json!(CommandId::new()),
-            "request"=>raw["compactions"][&compaction]["request"]["request_id"]=json!(RequestId::new()),
-            _=>raw["container_actions"][&removal]=json!({"action":"resume"}),
-        }
-        legacy(&path,&record,raw);
-        let baseline={
-            let db=Connection::open(&path).unwrap();
-            (storage::load_record_value(&db,&record.command.id.to_string()).unwrap().unwrap(),typed_domain_rows(&db))
-        };
-        assert!(Journal::open(&path,SERVER,runner).is_err(),"{mode}");
-        let db=Connection::open(&path).unwrap();
-        assert_eq!(db.query_row("PRAGMA user_version",[],|r|r.get::<_,u32>(0)).unwrap(),15);
-        assert_eq!(storage::load_record_value(&db,&record.command.id.to_string()).unwrap().unwrap(),baseline.0);
-        assert_eq!(typed_domain_rows(&db),baseline.1);
-        assert_eq!(db.query_row("SELECT count(*) FROM sqlite_master WHERE name='operation_receipts'",[],|r|r.get::<_,u32>(0)).unwrap(),0);
-    }
 }
 
 #[test]

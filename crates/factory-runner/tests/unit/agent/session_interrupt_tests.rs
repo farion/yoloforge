@@ -39,7 +39,11 @@ async fn api(State(state): State<Arc<Mutex<Native>>>, request: Request) -> axum:
     }
     if path.ends_with("/session-interrupts") {
         let native = state.lock().unwrap();
-        return Json(json!(if native.stop.is_some() {vec![native.command.id]} else {vec![]})).into_response();
+        let queue = if native.stop.is_some() {vec![native.command.id]} else {vec![]};
+        return axum::response::sse::Sse::new(futures_util::stream::once(std::future::ready(
+            Ok::<_,std::convert::Infallible>(axum::response::sse::Event::default()
+                .event("queue").json_data(queue).unwrap())
+        ))).into_response();
     }
     if path.ends_with("/prompt-queue") {
         let native = state.lock().unwrap();
@@ -58,7 +62,7 @@ async fn api(State(state): State<Arc<Mutex<Native>>>, request: Request) -> axum:
             } else { false }
         };
         if slow { return std::future::pending().await; }
-        return Json(json!({"version":"2.0.27"})).into_response();
+        return Json(json!({"version":factory_opencode::distribution::VERSION})).into_response();
     }
     let session = state.lock().unwrap().command.session_id();
     if path == format!("/api/session/{session}/prompt") {

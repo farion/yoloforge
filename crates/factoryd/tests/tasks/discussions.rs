@@ -1,10 +1,13 @@
+#[path = "../support/task_submission.rs"]
+mod task_submission_support;
+use task_submission_support::task_submission;
 use super::*;
 
 #[test]
 pub(super) fn workspace_identity_failure_requeues_once_without_duplicating_the_intent() {
     let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project = store.create_project(CreateProject {
-        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        logo: None, key: None, request_id: RequestId::new(),
         name: "Workspace guard".into(), repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap();
     configure_models(&store);
@@ -58,16 +61,16 @@ pub(super) fn run_discussion_handoff(from_chat: bool) {
     let path=dir.path().join("discussion");
     let store = Store::open_test(&path).unwrap();
     let project = store.create_project(CreateProject {
-        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        logo: None, key: None, request_id: RequestId::new(),
         name: "Discussion".into(), repository: "factory:managed".into(), base_branch: "main".into(),
     }).unwrap();
     configure_models(&store);
     let runner = RunnerId::new();
     let original = "Grill me about the import format";
-    let ticket = store.save_task(SaveTask {
+    let ticket = store.submit_task(task_submission(SaveTask {
         request_id: RequestId::new(), id: None, expected_revision: Revision(0),
         project_id: project.id, requested_session: None, prompt: original.into(), images: vec![],
-    }).unwrap();
+    })).unwrap();
     // Retained discussion queued before the new-intent session cutover.
     let db=factoryd::database::Connection::open_test(&path).unwrap();
     db.execute("UPDATE tickets SET status='discussion_queued',routing_note=$2 WHERE id=$1",

@@ -98,8 +98,8 @@ pub(super) async fn apply_session_interrupt(journal: &Journal, record: &mut Reco
             if let Some(pinned) = pinned {
                 client.interrupt_turn_if_current(&session_id, pinned).await?;
             } else {
-                // Idle/pre-delivery and native versions without time.busy must
-                // not turn a requested stop into a successful no-op.
+                // Idle/pre-delivery must not turn a requested stop into a
+                // successful no-op; time.busy is absent before the first turn.
                 client.interrupt_turn(&session_id).await?;
             }
         }
@@ -193,8 +193,8 @@ pub(super) async fn advance_with_startup(journal: &Journal, record: &mut Record,
             OpenCodeStatus::Ready { .. } => *checked = Some(client),
             OpenCodeStatus::Unavailable => return Err(factory_opencode::ObservationReadFailed(
                 "OpenCode-Erreichbarkeitstest fehlgeschlagen; Beobachtung wird erneut versucht, letzter bestätigter Ausführungszustand bleibt erhalten".into()).into()),
-            OpenCodeStatus::Unsupported { version } if startup.enabled() && record.agent.as_ref().is_none_or(|a| !a.prompt_attempted) =>
-                return Ok(progress(&command, AgentPhase::Failed, format!("OpenCode {version} wird nicht unterstützt; benötigt wird OpenCode V2 ab 2.0.27"))),
+            OpenCodeStatus::Unsupported { version } =>
+                return Ok(progress(&command, AgentPhase::Failed, factory_opencode::upgrade_required(&version))),
             status => return Err(factory_opencode::ObservationReadFailed(format!("OpenCode-Service derzeit nicht nutzbar ({status:?}); letzter bestätigter Ausführungszustand bleibt erhalten")).into()),
         }
     }

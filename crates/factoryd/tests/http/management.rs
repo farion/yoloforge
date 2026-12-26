@@ -11,7 +11,6 @@ pub(super) async fn project_deletion_management_client_is_confirmed_and_replayed
                 "/v1/projects",
                 &serde_json::to_value(CreateProject {
                     logo: None,
-                    runner_mapping: None,
                     key: None,
                     request_id: RequestId::new(),
                     name: "Löschen bestätigen".into(),
@@ -170,7 +169,6 @@ pub(super) async fn project_ticket_routes_expose_revision_conflicts_and_durable_
     let project = request(&client, &server, reqwest::Method::POST, "/v1/projects")
         .json(&CreateProject {
             logo: None,
-            runner_mapping: None,
             key: None,
             request_id: RequestId::new(),
             name: "api-test".into(),

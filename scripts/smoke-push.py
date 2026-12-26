@@ -42,7 +42,7 @@ def rid():return str(uuid.uuid4())
 server,endpoint=start()
 try:
     def api(method,path,body=None,registration=None):
-        headers={"Authorization":"Bearer "+env["FACTORY_TOKEN"],"x-factory-protocol":"1","Content-Type":"application/json"}
+        headers={"Authorization":"Bearer "+env["FACTORY_TOKEN"],"x-factory-protocol":"2","Content-Type":"application/json"}
         if registration:headers["x-factory-runner-registration"]=registration
         request=urllib.request.Request(endpoint+path,method=method,headers=headers,data=None if body is None else json.dumps(body).encode())
         return json.load(urllib.request.urlopen(request,timeout=10))

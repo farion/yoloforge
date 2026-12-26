@@ -209,7 +209,6 @@ pub(super) fn completion_next_step(value: &Value) -> &'static str {
         Some("wrong_account") => crate::tr!("Starte die Anmeldung mit dem bisher für diesen Modellzugang verwendeten Konto."),
         Some("not_imported") => crate::tr!("Der Anbieter hat die Anmeldung abgeschlossen. Prüfe den Zugang und den Modellkatalog in der Factory, bevor du neu anmeldest."),
         Some("expired") => crate::tr!("Die Factory hat keinen Abschluss für diesen Versuch gespeichert. Prüfe den Modellzugang, bevor du die Anmeldung neu startest."),
-        Some("status_unsupported") => crate::tr!("Diese Factory kann den OAuth-Abschluss nicht abfragen. Aktualisiere die Factory und prüfe den Modellzugang, bevor du neu anmeldest."),
         _ => crate::tr!("Prüfe zuerst den Modellzugang beim Anbieter und in der Factory. Starte die Anmeldung nur neu, wenn der Zugang nicht verbunden ist."),
     }
 }

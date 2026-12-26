@@ -9,7 +9,7 @@ fn stateless_preparation_waits_for_changed_inputs_not_the_age_of_a_blocker() {
         .split("\"statistics\"=>").next().unwrap();
     assert!(deadlines.contains("p.prepared=0 AND p.checked_ms=0"));
     assert!(!deadlines.contains("checked_ms+"));
-    let migration=include_str!("../../../../postgres/180_purge_input_events.sql");
+    let migration=include_str!("../../../../postgres/current/purge_sources.sql");
     assert!(migration.contains("AND p.complete=0 AND p.prepared=0"));
     assert!(migration.contains("AND NOT (NEW.checked_ms=0 AND OLD.checked_ms<>0) THEN RETURN NEW"));
     assert!(migration.contains("'statistics.updated','desktop.aggregates','attachments.purge_blocked'"));
@@ -30,7 +30,7 @@ fn stateless_preparation_rejects_an_input_change_during_its_snapshot() {
         .split("pub fn input_purge_status(").next().unwrap();
     assert!(worker.find("let revision=input_revision(").unwrap()<worker.find("prepare(&tx,ticket)").unwrap());
     assert!(worker.find("input_revision(&tx,ticket)?!=revision").unwrap()<worker.find("apply_preparation(").unwrap());
-    let migration=include_str!("../../../../postgres/180_purge_input_events.sql");
+    let migration=include_str!("../../../../postgres/current/purge_sources.sql");
     let dirty=migration.split("CREATE OR REPLACE FUNCTION").next().unwrap();
     assert!(dirty.contains("PERFORM factory_background_enqueue('purges',project)"),
         "Even changes to an already-dirty input must fence an in-flight plan");

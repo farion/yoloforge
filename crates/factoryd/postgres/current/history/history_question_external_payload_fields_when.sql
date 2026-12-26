@@ -1,0 +1,27 @@
+CREATE TABLE history_question_external_payload_fields_when (
+    version_id bigint NOT NULL,
+    ordinal_0 bigint NOT NULL CHECK(ordinal_0>=0),
+    ordinal_1 bigint NOT NULL CHECK(ordinal_1>=0),
+    PRIMARY KEY(version_id,ordinal_0,ordinal_1),
+    FOREIGN KEY(version_id,ordinal_0) REFERENCES history_question_external_payload_fields(version_id,ordinal_0) ON DELETE CASCADE,
+    record_root_present boolean,
+    key_present boolean,
+    key_value bytea,
+    CHECK(key_present IS TRUE OR key_value IS NULL),
+    CHECK(key_present IS NOT TRUE OR key_value IS NOT NULL),
+    op_present boolean,
+    op_value bytea,
+    CHECK(op_present IS TRUE OR op_value IS NULL),
+    CHECK(op_present IS NOT TRUE OR op_value IS NOT NULL),
+    value_present boolean,
+    value_text bytea,
+    value_boolean boolean,
+    value_signed bigint,
+    value_unsigned numeric(20,0),
+    value_real double precision,
+    value_selections boolean,
+    CHECK(num_nonnulls(value_text,value_boolean,value_signed,value_unsigned,value_real,value_selections)=CASE WHEN value_present IS TRUE THEN 1 ELSE 0 END),
+    CHECK(value_unsigned BETWEEN 0 AND 18446744073709551615),
+    CHECK(value_selections IS NULL OR value_selections)
+);
+

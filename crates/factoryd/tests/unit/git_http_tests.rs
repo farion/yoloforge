@@ -63,7 +63,7 @@ async fn native_roundtrip(format:&str) {
             let bytes=bytes.clone();
             async move {
                 if headers.get("authorization").and_then(|value|value.to_str().ok())!=Some(&format!("Bearer {TOKEN}"))
-                    || headers.get(VERSION_HEADER).and_then(|value|value.to_str().ok())!=Some("1") {
+                    || headers.get(VERSION_HEADER).and_then(|value|value.to_str().ok())!=Some(factory_protocol::PROTOCOL_VERSION.to_string().as_str()) {
                     return StatusCode::FORBIDDEN.into_response();
                 }
                 let response=backend(repo,path,uri,method,headers,body).await.unwrap();
@@ -108,7 +108,7 @@ async fn native_roundtrip(format:&str) {
     // client bypassing our helper. These are fixture credentials, not user keys.
     let output=tokio::process::Command::new("git").arg("-C").arg(&destination)
         .args(["-c",&format!("http.extraHeader=Authorization: Bearer {TOKEN}"),
-            "-c",&format!("http.extraHeader={VERSION_HEADER}: 1"),
+            "-c",&format!("http.extraHeader={VERSION_HEADER}: {}",factory_protocol::PROTOCOL_VERSION),
             "push",&client.git_remote_url(project,None),&format!("{next}:refs/heads/main")])
         .output().await.unwrap();
     assert!(!output.status.success());

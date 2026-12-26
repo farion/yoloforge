@@ -11,7 +11,6 @@ CREATE TABLE repositories (
 -- Failed attempts remain independently addressable. Only a confirmed selection
 -- owns the directory; a second successful attempt must not replace it.
 CREATE UNIQUE INDEX repository_bound_directory ON repositories(binding_directory) WHERE bound=1;
-ALTER TABLE commands ADD COLUMN repository_path TEXT REFERENCES repositories(path);
 
 -- Integrity guards only: no synchronization, projections or duplicate data.
 CREATE TRIGGER repository_identity_guard BEFORE UPDATE ON repositories
