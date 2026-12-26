@@ -42,7 +42,7 @@ fn stateless_totals_incremental_replacement_handles_corrections_deletion_and_rep
 #[test]
 fn stateless_totals_refresh_uses_dirty_commands_and_reserved_background_capacity() {
     let source=include_str!("../../../../src/store/usage_totals.rs").split("#[cfg(test)]").next().unwrap();
-    assert!(source.contains("self.0.try_projection()"));
+    assert!(source.contains("self.0.projection()?"));
     assert!(!source.contains("self.0.read()"));
     assert!(source.contains("m.command_id=ANY($1::text[])"));
     assert!(source.contains("previous_cursor.is_none() || !changed.is_empty()"));

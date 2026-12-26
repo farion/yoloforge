@@ -605,7 +605,7 @@ impl Store {
         // Historical discovery and payload transformations are read-only and
         // share the single reserved background slot, never a foreground pool.
         let planned = {
-            let Some(mut db)=self.0.try_projection() else {return Err(StoreError::WorkConflict);};
+            let mut db=self.0.projection()?;
             let tx=db.read_transaction()?;
             let query=NEXT_PURGE_SQL.replacen("WHERE complete=0",&format!("WHERE {} AND complete=0",
                 project.map_or_else(||"TRUE".into(),|id|format!("EXISTS(SELECT 1 FROM tickets t WHERE t.id=p.ticket_id AND t.project_id='{id}')"))),1);

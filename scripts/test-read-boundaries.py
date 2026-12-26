@@ -175,7 +175,7 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("advance_input_purges_in(None)", function(path, "advance_input_purges_step"))
         worker = function(path, "advance_input_purges_in")
         planned, apply = worker.split("self.0.try_write()", 1)
-        self.assertIn("self.0.try_projection()", planned)
+        self.assertIn("self.0.projection()?", planned)
         self.assertIn("db.read_transaction()", planned)
         self.assertIn("prepare(&tx,ticket)", planned)
         self.assertIn("finish(&tx,ticket)", planned)

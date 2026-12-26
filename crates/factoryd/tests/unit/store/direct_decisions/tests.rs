@@ -5,7 +5,7 @@ fn stateless_decisions_are_background_only_and_revision_checked_before_publish()
     assert!(reads.contains("FROM direct_decision_cache"));
     assert!(!reads.contains("DECISION_FACTS_SQL"));
     let worker=include_str!("../../../../src/store/direct_decisions.rs").split("#[cfg(test)]").next().unwrap();
-    assert!(worker.find("tx.commit()?;\n        // The expensive").unwrap()<worker.find("self.0.try_write()").unwrap());
+    assert!(worker.find("tx.commit()?;\n        drop(db);").unwrap()<worker.find("self.0.try_write()").unwrap());
     assert!(worker.contains("LIMIT 16"));
     assert!(worker.contains("WHERE command_id=$1 AND revision=$2"));
     assert!(worker.contains("if old!=next"));

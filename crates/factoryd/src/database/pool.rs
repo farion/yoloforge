@@ -9,6 +9,15 @@ fn pool_builder<M:r2d2::ManageConnection>()->r2d2::Builder<M> {
     r2d2::Pool::builder().test_on_check_out(false)
 }
 
+fn acquire_projection<M:r2d2::ManageConnection>(
+    pool:&r2d2::Pool<M>,
+)->Result<r2d2::PooledConnection<M>> {
+    // Let the existing pool wait for its reserved connection. Ordinary capacity
+    // contention is not failed work and must not feed the durable retry outbox.
+    pool.get().map_err(|error|Error::Configuration(
+        format!("PostgreSQL projection connection acquisition failed: {error}")))
+}
+
 struct Runtime {
     url: String,
     schema: String,
@@ -237,8 +246,8 @@ impl Pool {
 
     /// Reserved capacity for rebuildable projections. Source decoding must not
     /// occupy a foreground writer slot or acquire its advisory lock.
-    pub(crate) fn try_projection(&self)->Option<Lease> {
-        self.projections.try_get().map(|connection|Lease {connection,writer:false})
+    pub(crate) fn projection(&self)->Result<Lease> {
+        acquire_projection(&self.projections).map(|connection|Lease {connection,writer:false})
     }
 
     pub(crate) fn observation(&self) -> Result<Lease> {
@@ -255,3 +264,7 @@ impl Pool {
 #[cfg(test)]
 #[path = "../../tests/unit/database/pool/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/database/pool/projection_wait_tests.rs"]
+mod projection_wait_tests;

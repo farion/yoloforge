@@ -109,7 +109,7 @@ impl Store {
     /// Dedicated background consumer. Bounded source pages, no external calls,
     /// no request-time computation. Queue removal and projection commit together.
     pub fn refresh_statistics_step(&self) -> Result<usize> {
-        let Some(mut db) = self.0.try_projection() else {return Err(StoreError::WorkConflict);};
+        let mut db = self.0.projection()?;
         let tx = db.projection_transaction()?;
         let locked: bool = tx.query_row("SELECT pg_try_advisory_xact_lock(74320152)", [], |r|r.get(0))?;
         if !locked { return Err(StoreError::WorkConflict); }
@@ -263,7 +263,7 @@ impl Store {
         // An empty outbox is the common case. Do not acquire the global workflow
         // writer every statistics tick just to discover there is nothing to send.
         {
-            let Some(db)=self.0.try_projection() else {return Err(StoreError::WorkConflict);};
+            let db=self.0.projection()?;
             let pending:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM statistics_notifications)",
                 [],|row|row.get(0))?;
             if !pending {return Ok(0);}

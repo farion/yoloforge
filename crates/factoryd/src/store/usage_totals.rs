@@ -145,7 +145,7 @@ impl Store {
         let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Tokens);
         // Share reserved background capacity with the other projections, never
         // occupy a foreground read slot while decoding historical measurements.
-        let Some(mut db)=self.0.try_projection() else {return Err(StoreError::WorkConflict);};
+        let mut db=self.0.projection()?;
         let tx=db.read_transaction()?;
         let cursor=tx.query_row("SELECT COALESCE((SELECT MAX(sequence) FROM events),0),
             COALESCE((SELECT MAX(sequence) FROM archive_messages),0)",[],|r|Ok((r.get(0)?,r.get(1)?)))?;
@@ -232,6 +232,7 @@ impl Store {
         }
         }
         tx.commit()?;
+        drop(db);
         // CPU-heavy indexing/aggregation does not hold a DB snapshot or the
         // published totals lock used by frontend readers.
         let changes=projection.lock().map_err(|_|StoreError::Internal)?
@@ -245,6 +246,7 @@ impl Store {
             cache.assignments=Some(assignments);
         }
         if !dirty.is_empty() {
+            let mut db=self.0.projection()?;
             let ack=db.projection_ack_transaction()?;
             for (id,revision) in dirty {
                 ack.execute("DELETE FROM token_projection_work WHERE command_id=$1 AND revision=$2",

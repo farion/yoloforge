@@ -33,7 +33,7 @@ fn stateless_statistics_source_processing_does_not_hold_the_foreground_writer() 
     let source=include_str!("../../../../src/store/statistics.rs").split("#[cfg(test)]").next().unwrap();
     let worker=source.split("pub fn refresh_statistics_step(").nth(1).unwrap()
         .split("pub fn statistics(").next().unwrap();
-    assert!(worker.contains("try_projection()"));
+    assert!(worker.contains("self.0.projection()?"));
     assert!(worker.contains("projection_transaction()"));
     assert!(!worker.contains("self.0.get()"));
     assert!(!worker.contains("transaction_with_behavior"));
@@ -54,7 +54,7 @@ fn stateless_empty_statistics_outbox_never_acquires_workflow_writer() {
     let body=include_str!("../../../../src/store/statistics.rs").split("pub fn publish_statistics_updates(").nth(1).unwrap()
         .split("/// Read only").next().unwrap();
     let (probe,write)=body.split_once("self.0.try_write()").unwrap();
-    assert!(probe.contains("self.0.try_projection()"));
+    assert!(probe.contains("self.0.projection()?"));
     assert!(probe.contains("SELECT EXISTS(SELECT 1 FROM statistics_notifications)"));
     assert!(probe.contains("if !pending {return Ok(0);}"));
     assert!(!probe.contains("event("));
