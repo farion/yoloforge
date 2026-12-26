@@ -14,6 +14,7 @@
     <string name="prompt_delivery_queue">Send after completion</string>
     <string name="prompt_delivery_steer">Send at next step</string>
     <string name="prompt_delivery_interrupt">Interrupt and send</string>
+    <string name="prompt_delivery_interrupt_now">Interrupt and send immediately</string>
     <string name="prompt_delivery_cancel">Withdraw prompt</string>
     <string name="prompt_mode_queue">After completion</string>
     <string name="prompt_mode_steer">At next step</string>
