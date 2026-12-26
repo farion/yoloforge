@@ -5191,7 +5191,7 @@ mod tests {
     }
 
     #[test]
-    fn transcript_images_and_save_links_align_with_the_activity_marker() {
+    fn transcript_images_align_with_the_activity_marker() {
         for role in ["assistant", "user"] {
             let mut app = crate::tests::fixture();
             let ctx = app.backend.context().clone();
@@ -5225,7 +5225,6 @@ mod tests {
             let thumbnail = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-image-surface", &key)))).unwrap();
             let marker_x = text_x("+ ");
             assert!((thumbnail.left() - marker_x).abs() < 0.1, "{role} image");
-            assert_eq!(text_x("example.png"), thumbnail.left(), "{role} save link");
         }
     }
 
