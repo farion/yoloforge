@@ -1,6 +1,46 @@
 use super::*;
 
 #[test]
+fn archive_change_during_initial_child_read_reloads_after_the_stale_response() {
+    let mut app=crate::tests::fixture();
+    let snapshot=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.server_capabilities.push(factory_protocol::subagents::CAPABILITY.into());
+    let (command,project)=(snapshot.commands[0].id,snapshot.projects[0].id);
+    app.open_session(project,command);
+    let path=format!("/v1/commands/{command}/subagents/child");
+    app.subagents=SubagentView {
+        owner:Some((app.server.to_string(),command)),
+        list:Some(factory_protocol::subagents::SubagentPage {count:1,entries:vec![],next_after:None}),
+        selected:Some("child".into()),request:Some((900,true,path.clone())),
+        ..Default::default()
+    };
+    subagents_changed(&mut app,Some(&factory_protocol::FactoryEvent {
+        sequence:1,kind:"archive.file".into(),aggregate_id:command.to_string(),
+        created_unix_ms:1,payload:serde_json::Value::Null,
+    }));
+    assert!(app.subagents.page_dirty,"The initial child window is still in flight");
+    app.responses.insert(900,Ok(json!({
+        "entries":[],"next_after":0,"latest_sequence":0,"more_newer":false
+    })));
+    let ctx=app.backend.context().clone();
+    let draw=|app:&mut App| {
+        let _=ctx.run(egui::RawInput::default(),|ctx| {
+            egui::CentralPanel::default().show(ctx,|ui| {app.session_subagents(ui,0,400.0);});
+        });
+    };
+    draw(&mut app);
+    let (next,child,actual)=app.subagents.request.clone().expect("Reload after the stale response");
+    assert_ne!(next,900);
+    assert!(child);
+    assert_eq!(actual,path);
+    app.responses.insert(next,Ok(json!({
+        "entries":[],"next_after":0,"latest_sequence":0,"more_newer":false
+    })));
+    draw(&mut app);
+    assert!(app.subagents.request.is_none(),"A successful refresh does not restart polling");
+}
+
+#[test]
 fn an_empty_subagent_list_is_cached_until_an_archive_event_or_reconnect() {
     let mut app=crate::tests::fixture();
     let snapshot=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());

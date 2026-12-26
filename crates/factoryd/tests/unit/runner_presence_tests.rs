@@ -1,6 +1,49 @@
 use super::*;
 
 #[tokio::test]
+async fn stateless_presence_reconnect_accepts_current_offline_registration_but_not_stale_or_departed_ones() {
+    let runner=RunnerId::new();
+    let registration=RegistrationId::new();
+    let mut transport=Transport::default();
+    transport.connect(1);
+    transport.disconnect(1);
+    let mut registry=Registry::default();
+    registry.entries.insert(runner,Entry {
+        presence:transport,input:RegisterRunner {
+            id:runner,instance_id:InstanceId::new(),name:"Laptop".into(),
+            location:RunnerLocation::Local,version:"test".into(),
+            opencode:OpenCodeStatus::NotConfigured,capabilities:vec![],
+        },
+        registration,seen:Instant::now(),departed:false,unix_ms:0,registered_unix_ms:0,
+        issues:vec![],resources:None,claude_usage:None,ip:None,ping_ms:None,
+        sync_activity:Default::default(),checkout_verification:Default::default(),
+        sync_storage:Default::default(),
+    });
+    let registry=tokio::sync::RwLock::new(registry);
+    let mut headers=HeaderMap::new();
+    headers.insert(RUNNER_HEADER,registration.to_string().parse().unwrap());
+    let guard=current_runner_registration(&registry,runner,&headers).await.unwrap_or_else(|_|panic!("Presence must reconnect while offline"));
+    assert_eq!(guard.entries[&runner].connection(),ConnectionState::Unreachable);
+    drop(guard);
+    registry.write().await.entries.get_mut(&runner).unwrap().presence.connect(2);
+    let guard=current_runner_registration(&registry,runner,&headers).await.unwrap_or_else(|_|panic!("Current connection"));
+    assert_eq!(guard.entries[&runner].connection(),ConnectionState::Online);
+    drop(guard);
+    headers.insert(RUNNER_HEADER,RegistrationId::new().to_string().parse().unwrap());
+    assert!(current_runner_registration(&registry,runner,&headers).await.is_err());
+    headers.remove(RUNNER_HEADER);
+    assert!(current_runner_registration(&registry,runner,&headers).await.is_err());
+    headers.insert(RUNNER_HEADER,registration.to_string().parse().unwrap());
+    registry.write().await.entries.get_mut(&runner).unwrap().departed=true;
+    assert!(current_runner_registration(&registry,runner,&headers).await.is_err());
+    let route=include_str!("../../src/runner_presence.rs");
+    assert!(route.contains("current_runner_registration(&app.registry,runner,&headers)"));
+    let work=include_str!("../../src/work_routes.rs").split("pub(super) async fn current_runner_registration").next().unwrap();
+    assert!(work.contains("guard.entries[&id].connection()==ConnectionState::Unreachable"),
+        "Offline work delivery remains forbidden");
+}
+
+#[tokio::test]
 async fn stateless_presence_body_keeps_its_lease_until_closed_or_dropped() {
     use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
     struct Guard(Arc<AtomicUsize>);

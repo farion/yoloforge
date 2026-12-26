@@ -49,7 +49,7 @@ impl Drop for Connected {
 
 pub(super) async fn connect(State(app):State<App>,Path(runner):Path<RunnerId>,
     headers:HeaderMap,axum::Extension(principal):axum::Extension<Principal>)->Response {
-    let guard=match runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
+    let guard=match current_runner_registration(&app.registry,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
     let registration=guard.entries[&runner].registration;
     drop(guard);
     let mut changes=app.store.sync_events();

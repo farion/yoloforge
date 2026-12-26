@@ -403,7 +403,7 @@ def document(gateway=False):
         if not gateway and not public and not relay and not knowledge_runtime and not values_runtime:
             parameters.append({"name": "x-factory-protocol", "in": "header", "required": True, "schema": {"type": "string", "enum": ["1"], "default": "1"}})
         if any(marker in body for marker in (
-            "runner_access(", "runner_queue::receive(", "receive_commands(",
+            "runner_access(", "current_runner_registration(", "runner_queue::receive(", "receive_commands(",
             "receive_catalog(", "receive_session_interrupts(",
         )):
             parameters.append({"name": "x-factory-runner-registration", "in": "header", "required": True, "schema": {"type": "string", "format": "uuid"}, "description": "Current registration ID from runner registration; invalidated by re-registration."})
