@@ -2,7 +2,9 @@
 
 This is sdl3-sys 0.6.8+SDL-3.4.14, vendored from crates.io (original VCS commit
 `42857dd9f189db290039460a8887f4fcaa43041f`). Upstream license notices are retained.
-The Rust bindings are unchanged. Only build.rs and build-common.rs are altered.
+The Rust binding API and ABI are unchanged; their source layout is partitioned
+as described below. The functional SDL fix is confined to build.rs and
+build-common.rs.
 
 The SDL3 Wayland receiver first accepts `text/uri-list`, but then overwrites
 the chosen MIME with `text/plain` if both are offered. It keeps `has_mime_file`
@@ -19,3 +21,17 @@ expected source fragment does not match exactly once during a future upgrade.
 offering both file URIs and plain text; `--uri-only` checks the baseline and
 `--thunar` uses an isolated real file-manager instance. No Factory services run.
 Remove this override once the pinned SDL release contains the upstream fix.
+
+## Rust source layout
+
+The large generated binding modules are partitioned at complete Rust-item
+boundaries. `include!` retains their original public module paths, C ABI,
+attributes and type identities. Large keycode/scancode metadata value lists use
+constant groups without changing value order or metadata.
+
+When updating the vendored bindings, retain these source partitions. Verify with:
+
+```sh
+python3 scripts/loc-histogram.py --languages Rust --check-limit
+cargo rustc --locked -p sdl3-sys --lib -- --cfg 'feature="metadata"' --cfg 'feature="debug-impls"'
+```

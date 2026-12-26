@@ -121,7 +121,7 @@ async fn orchestrator_resumes_accepted_input_without_replaying_or_interrupting_w
             server.abort();
         }
     }
-    let source=include_str!("../../../src/factory_sessions.rs");
+    let source=include_str!("../../../src/factory_sessions/orchestrator.rs");
     let runtime=source.split("async fn run_orchestrator(").nth(1).unwrap()
         .split("#[derive(Default)]").next().unwrap();
     assert!(runtime.contains("orchestrator_turn(client,&session,&message)"));
@@ -142,7 +142,7 @@ fn orchestrator_retains_model_answer_or_concrete_native_error_without_git() {
     ]);
     assert_eq!(super::orchestrator_result(error.as_array().unwrap(),false),
         "Provider rejected the selected model");
-    let source=include_str!("../../../src/factory_sessions.rs");
+    let source=include_str!("../../../src/factory_sessions/orchestrator.rs");
     let runtime=source.split("async fn run_orchestrator(").nth(1).unwrap()
         .split("#[derive(Default)]").next().unwrap();
     for forbidden in ["prepare(", "git(", "configure(store", "sync_questions(", "mcp_gateway"] {

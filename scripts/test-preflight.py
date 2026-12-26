@@ -232,6 +232,8 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual([cmd[1] for cmd in fast], [
             "android/tools/check_kotlin_size.py", "-m",
             "scripts/test-loc-histogram.py",
+            "scripts/test-event-replay-rust.py",
+            "scripts/generate-event-replay-storage.py",
             "scripts/test-read-boundaries.py", "docs/api/generate.py", "-m", "scripts/generate-intent-states.py",
         ])
         self.assertIn("android/tools", fast[1])

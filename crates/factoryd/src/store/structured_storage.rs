@@ -12,6 +12,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "event_replay.rs"]
 pub(super) mod event_replay;
+#[path = "event_replay/history_migration.rs"]
+mod event_replay_history_migration;
+
+pub(super) fn migrate_event_replay_contracts(tx: &Transaction<'_>) -> anyhow::Result<()> {
+    tx.execute_batch(event_replay_history_migration::SQL)?;
+    Ok(())
+}
 
 pub(super) fn migrate_event_replay(tx: &Transaction<'_>) -> anyhow::Result<()> {
     event_replay::migrate(tx)
@@ -341,242 +348,13 @@ fn collect_scope_ids(value: &serde_json::Value, out: &mut BTreeSet<String>) {
 // 1. Questions
 // ============================================================================
 
-pub(super) fn question_state_str(state: QuestionState) -> &'static str {
-    match state {
-        QuestionState::Pending => "pending",
-        QuestionState::AnswerQueued => "answer_queued",
-        QuestionState::Answered => "answered",
-        QuestionState::Rejected => "rejected",
-        QuestionState::Unknown => "unknown",
-    }
-}
-
-pub(super) fn read_question_state(raw: &str) -> pg::Result<QuestionState> {
-    match raw {
-        "pending" => Ok(QuestionState::Pending),
-        "answer_queued" => Ok(QuestionState::AnswerQueued),
-        "answered" => Ok(QuestionState::Answered),
-        "rejected" => Ok(QuestionState::Rejected),
-        "unknown" => Ok(QuestionState::Unknown),
-        _ => Err(pg::Error::Conversion),
-    }
-}
-
-fn question_kind_str(kind: QuestionKind) -> &'static str {
-    match kind {
-        QuestionKind::Form => "form",
-        QuestionKind::Permission => "permission",
-    }
-}
-
-fn read_question_kind(raw: &str) -> pg::Result<QuestionKind> {
-    match raw {
-        "form" => Ok(QuestionKind::Form),
-        "permission" => Ok(QuestionKind::Permission),
-        _ => Err(pg::Error::Conversion),
-    }
-}
-
-pub(super) fn save_question(tx: &Transaction<'_>, q: &Question) -> Result<()> {
-    // The created Intent link is projected from the FK relation, never copied
-    // into the native payload storage.
-    let mut native = q.clone();
-    native.external = factory_protocol::directs::DirectIntent::native_request(&native.external);
-    let q = &native;
-    let answer=super::question_answers::parse(q.answer.as_ref())?;
-    NativeQuestionPayload::from_wire(&q.external.payload).map_err(|error| {
-        eprintln!("Question {}: {error}",q.id);
-        StoreError::Invalid("Unsupported native question; add the typed adapter before retrying")
-    })?;
-    super::question_payloads::validate_identity(&q.external.payload,&q.external.external_id,&q.session_id)
-        .map_err(|error| {
-            eprintln!("Question {}: {error}",q.id);
-            StoreError::Invalid("Native question identity differs; reconcile the original identities before retrying")
-        })?;
-    let key = q.id.to_string();
-
-    let written=tx.execute(
-        "INSERT INTO questions(id,command_id,kind,external_id,session_id,revision,state,answer_request,
-            orchestration_note)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
-         ON CONFLICT(id) DO UPDATE SET session_id=EXCLUDED.session_id,revision=EXCLUDED.revision,
-             state=EXCLUDED.state,answer_request=EXCLUDED.answer_request,
-             orchestration_note=EXCLUDED.orchestration_note
-         WHERE questions.command_id=EXCLUDED.command_id AND questions.kind=EXCLUDED.kind
-             AND questions.external_id=EXCLUDED.external_id AND questions.session_id=EXCLUDED.session_id",
-        params![
-            key,
-            q.command_id.to_string(),
-            question_kind_str(q.external.kind),
-            q.external.external_id,
-            q.session_id,
-            q.update_seq.0,
-            question_state_str(q.state),
-            q.answer_request.map(|r| r.to_string()),
-            q.orchestration_note,
-        ],
-    )?;
-    if written!=1 {return Err(StoreError::Invalid("Question identity cannot change"));}
-    super::question_payloads::save(tx,q.id,&q.external.payload,&q.external.external_id,&q.session_id)?;
-
-    super::question_answers::save(tx,q.id,answer.as_ref())?;
-    super::intent_state::observe(tx,q.command_id)?;
-    Ok(())
-}
-
-pub(super) fn query_questions(db: &Connection, sql: &str, values: impl pg::Params) -> Result<Vec<Question>> {
-    let mut stmt = db.prepare(sql)?;
-    let mut items = stmt.query_map(values, |r| {
-        let rev: String = r.get("revision")?;
-        Ok(Question {
-            observed_unix_ms: None,
-            id: r.get::<_, String>("id")?.parse().map_err(|_| pg::Error::Conversion)?,
-            command_id: r.get::<_, String>("command_id")?.parse().map_err(|_| pg::Error::Conversion)?,
-            session_id: r.get("session_id")?,
-            update_seq: Revision(rev.parse().map_err(|_| pg::Error::Conversion)?),
-            external: ExternalQuestion {
-                external_id: r.get("external_id")?,
-                kind: read_question_kind(&r.get::<_, String>("kind")?)?,
-                payload: serde_json::Value::Null,
-            },
-            state: read_question_state(&r.get::<_, String>("state")?)?,
-            answer: None,
-            answer_request: r.get::<_, Option<String>>("answer_request")?
-                .map(|s| s.parse().map_err(|_| pg::Error::Conversion)).transpose()?,
-            orchestration_note: r.get("orchestration_note")?,
-        })
-    })?.collect::<pg::Result<Vec<_>>>()?;
-    if items.is_empty() {
-        return Ok(items);
-    }
-    let ids = items.iter().map(|q| q.id.to_string()).collect::<Vec<_>>();
-    let mut idx = BTreeMap::new();
-    for (i, q) in items.iter().enumerate() { idx.insert(q.id.to_string(), i); }
-
-    let payloads=super::question_payloads::load(db,ids.clone())?;
-    for (qid,payload) in payloads {
-        let i=*idx.get(&qid).ok_or(StoreError::Internal)?;
-        items[i].external.payload=payload;
-    }
-
-    for (qid,answer) in super::question_answers::load(db,ids)? {
-        let i=*idx.get(&qid).ok_or(StoreError::Internal)?;
-        items[i].answer=Some(serde_json::to_value(answer)?);
-    }
-    attach_created_intents(db, &mut items)?;
-    Ok(items)
-}
-
-fn attach_created_intents(db: &Connection, items: &mut [Question]) -> Result<()> {
-    if items.is_empty() { return Ok(()); }
-    let ids = items.iter().map(|q| q.id.to_string()).collect::<Vec<_>>();
-    for row in db.prepare("SELECT d.question_id,d.ticket_id,t.draft FROM direct_intents d
-        JOIN tickets t ON t.id=d.ticket_id WHERE d.question_id=ANY($1)")?
-        .query_map([ids], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(2)?)))? {
-        let (qid, ticket, draft) = row?;
-        if let Some(q) = items.iter_mut().find(|q| q.id.to_string() == qid) {
-            q.external.payload["ticket_id"] = ticket.into();
-            q.external.payload["stage"] = if draft { "draft" } else { "queued" }.into();
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn legacy_question_payloads(db:&Connection,ids:Vec<String>)->Result<BTreeMap<String,serde_json::Value>> {
-    let mut payloads: BTreeMap<String, Vec<FlatNode>> = BTreeMap::new();
-    let mut stmt = db.prepare(&format!(
-        "SELECT question_id,{NODE_SELECT} FROM question_payload_nodes
-         WHERE question_id=ANY($1::text[]) ORDER BY question_id,node_id"
-    ))?;
-    for row in stmt.query_map([ids.clone()], |r| Ok((r.get::<_, String>(0)?, read_node(r, 1)?)))? {
-        let (qid, node) = row?;
-        payloads.entry(qid).or_default().push(node);
-    }
-    payloads.into_iter().map(|(id,nodes)|Ok((id,unflatten_nodes(&nodes)?))).collect()
-}
-
 // Only the one-time schema-74 migration may read the former answer tree.
-pub(super) fn legacy_question_answers(db:&Connection,ids:Vec<String>)->Result<BTreeMap<String,serde_json::Value>> {
-    let mut answers: BTreeMap<String, Vec<FlatNode>> = BTreeMap::new();
-    let mut stmt = db.prepare(&format!(
-        "SELECT question_id,{NODE_SELECT} FROM question_answer_nodes
-         WHERE question_id=ANY($1::text[]) ORDER BY question_id,node_id"
-    ))?;
-    for row in stmt.query_map([ids], |r| Ok((r.get::<_, String>(0)?, read_node(r, 1)?)))? {
-        let (qid, node) = row?;
-        answers.entry(qid).or_default().push(node);
-    }
-    answers.into_iter().map(|(id,nodes)|Ok((id,unflatten_nodes(&nodes)?))).collect()
-}
 
 pub(super) const QUESTION_HEADER_COLS: &str = "q.id,q.command_id,q.session_id,q.revision::text AS revision,
     q.kind,q.external_id,q.state,q.answer_request,q.orchestration_note";
 
-pub(super) fn load_question(db: &Connection, id: QuestionId) -> Result<Question> {
-    query_questions(
-        db,
-        &format!("SELECT {QUESTION_HEADER_COLS} FROM questions q WHERE q.id=$1"),
-        [id.to_string()],
-    )?.pop().ok_or(StoreError::NotFound)
-}
-
-pub(super) fn list_questions_metadata(db: &Connection, sql: &str, values: impl pg::Params) -> Result<Vec<Question>> {
-    let mut stmt = db.prepare(sql)?;
-    let mut items = stmt.query_map(values, |r| {
-        let rev: String = r.get("revision")?;
-        let note: String = r.get("orchestration_note")?;
-        let header: String = r.get::<_, Option<String>>("first_header")?.unwrap_or_default();
-        let question: String = r.get::<_, Option<String>>("first_question")?.unwrap_or_default();
-        Ok(Question {
-            observed_unix_ms: None,
-            id: r.get::<_, String>("id")?.parse().map_err(|_| pg::Error::Conversion)?,
-            command_id: r.get::<_, String>("command_id")?.parse().map_err(|_| pg::Error::Conversion)?,
-            session_id: r.get("session_id")?,
-            update_seq: Revision(rev.parse().map_err(|_| pg::Error::Conversion)?),
-            state: read_question_state(&r.get::<_, String>("state")?)?,
-            answer: None,
-            answer_request: r.get::<_, Option<String>>("answer_request")?
-                .map(|s| s.parse().map_err(|_| pg::Error::Conversion)).transpose()?,
-            orchestration_note: metadata_preview(&note,160),
-            external: ExternalQuestion {
-                external_id: r.get("external_id")?,
-                kind: read_question_kind(&r.get::<_, String>("kind")?)?,
-                payload: serde_json::json!({
-                    "_factory_metadata_only": true,
-                    "questions": [{
-                        "header": metadata_preview(&header,160),
-                        "question": metadata_preview(&question,320),
-                    }]
-                }),
-            },
-        })
-    })?.collect::<pg::Result<Vec<_>>>()?;
-    attach_created_intents(db, &mut items)?;
-    Ok(items)
-}
-
-fn metadata_preview(text:&str,limit:usize) -> String {
-    let mut chars=text.chars();
-    let prefix=chars.by_ref().take(limit).collect::<String>();
-    if chars.next().is_none() {return prefix;}
-    prefix.chars().take(limit.saturating_sub(1)).chain(std::iter::once('…')).collect()
-}
-
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/structured_storage/support/stateless_question_metadata_bounds_unicode_without_changing_originals.rs"));
-
-pub(super) fn attach_question_receipt_times(db: &Connection, questions: &mut [Question]) -> Result<()> {
-    if questions.is_empty() { return Ok(()); }
-    let ids = questions.iter().map(|question| question.id.to_string()).collect::<Vec<_>>();
-    let mut statement = db.prepare("SELECT DISTINCT ON (aggregate_id) aggregate_id, created_unix_ms FROM events
-        WHERE kind='question.created' AND aggregate_id=ANY($1::text[]) ORDER BY aggregate_id, sequence")?;
-    let times = statement.query_map([ids], |row| Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?)))?
-        .collect::<pg::Result<BTreeMap<_, _>>>()?;
-    for question in questions {
-        question.observed_unix_ms = times.get(&question.id.to_string()).copied();
-    }
-    Ok(())
-}
 
 // ============================================================================
 // 2. Native Archive Messages
@@ -730,167 +508,6 @@ struct EventMeta<'a> {
     boot_id: Option<&'a str>,
     has_attachment: bool,
     input_hashes: BTreeSet<String>,
-}
-
-fn extract_event_meta<'a>(kind: &str, value: &'a serde_json::Value) -> EventMeta<'a> {
-    let project_id = value.get("project_id").or_else(|| value.get("project")).and_then(|v| v.as_str());
-    let ticket_id = value
-        .get("ticket_id")
-        .and_then(|v| v.as_str())
-        .or_else(|| value.get("project_id").and_then(|_| value.get("id")).and_then(|v| v.as_str()));
-    let command_id = if matches!(kind, "command.created" | "command.updated") {
-        value.get("id").and_then(|v| v.as_str())
-    } else {
-        value.get("command_id").or_else(|| value.get("execution_command")).and_then(|v| v.as_str())
-    };
-    let source_command_id = value
-        .get("source_command_id")
-        .or_else(|| value.get("target_command_id"))
-        .and_then(|v| v.as_str());
-    let reviewer_id = value.get("reviewer_id").and_then(|v| v.as_str());
-    let previous_command_id = value.get("previous_command").and_then(|v| v.as_str());
-    let previous_root_id = value.get("previous_root").and_then(|v| v.as_str());
-    let retry_of_command_id = value.get("retry_of").and_then(|v| v.as_str());
-    let requested_session_id = value.get("requested_session").and_then(|v| v.as_str());
-    let entity_key = value.get("key").and_then(|v| v.as_str());
-    let entity_state = value.get("state").or_else(|| value.get("status")).and_then(|v| v.as_str());
-    let command_kind = value.get("kind").and_then(|v| v.as_str());
-    let agent_role = value.pointer("/agent_spec/role").and_then(|v| v.as_str());
-    let agent_phase = value.pointer("/agent_progress/phase").and_then(|v| v.as_str());
-    let direct_merge = match agent_role {
-        Some(role) if role == MERGER_ROLE => Some(
-            value
-                .pointer("/agent_spec/prompt")
-                .and_then(|v| v.as_str())
-                .and_then(|p| p.strip_prefix(DIRECT_MERGE_PREFIX))
-                .is_some_and(|s| s.parse::<CommandId>().is_ok()),
-        ),
-        _ => None,
-    };
-    let action = value.get("action").and_then(|v| v.as_str());
-    let outcome = value.get("outcome").and_then(|v| v.as_str());
-    let reason = match kind {
-        "publication.recovery_failed" => value.as_str(),
-        "task.routing" => value.get("routing_note").and_then(|v| v.as_str()),
-        "command.created" | "command.updated" => value
-            .pointer("/result/workspace_error")
-            .or_else(|| value.pointer("/result/git_summary"))
-            .and_then(|v| v.as_str()),
-        _ => value.get("reason").or_else(|| value.get("blocker")).and_then(|v| v.as_str()),
-    };
-    let solution = value.get("solution").and_then(|v| v.as_str());
-    let mcp_blocker_id = value.pointer("/mcp/id").and_then(|v| v.as_str());
-    let mcp_blocker_optional = value.pointer("/mcp/optional").and_then(|v| v.as_bool());
-    let bool_flag = match kind {
-        "task.saved" => value.get("draft").and_then(|v| v.as_bool()),
-        "task.retried" => value.get("fresh_session").and_then(|v| v.as_bool()),
-        "publication.retry_queued" => value.get("merger").and_then(|v| v.as_bool()),
-        "supervisor.evaluation" => value.get("resolved").and_then(|v| v.as_bool()),
-        "scheduler.blocked" => value.get("missing_model").and_then(|v| v.as_bool()),
-        _ => None,
-    };
-    let boot_machine = value.get("machine").and_then(|v| v.as_str());
-    let boot_id = value.get("boot").and_then(|v| v.as_str());
-    let has_attachment = value_has_attachment(value);
-    let mut input_hashes = BTreeSet::new();
-    collect_input_hashes(value, &mut input_hashes);
-    EventMeta {
-        project_id, ticket_id, command_id, source_command_id, reviewer_id, previous_command_id,
-        previous_root_id, retry_of_command_id, requested_session_id, entity_key, entity_state,
-        command_kind, agent_role, agent_phase, direct_merge, action, outcome, reason, solution,
-        mcp_blocker_id, mcp_blocker_optional, bool_flag, boot_machine, boot_id, has_attachment, input_hashes,
-    }
-}
-
-pub(super) fn insert_event(tx: &Connection, kind: &str, aggregate_id: &str, payload: &serde_json::Value) -> Result<u64> {
-    event_replay::validate_event_identity(kind, aggregate_id, payload)?;
-    let history_kind = event_replay::event_variant(kind, payload)?;
-    tx.atomic_journal_write(|tx| insert_event_in(tx, kind, aggregate_id, payload, history_kind))
-}
-
-fn insert_event_in(tx: &Connection, kind: &str, aggregate_id: &str, payload: &serde_json::Value, history_kind: &str) -> Result<u64> {
-    let m = extract_event_meta(kind, payload);
-    let seq: u64 = tx.query_row(
-        "INSERT INTO events(kind,aggregate_id,created_unix_ms,history_kind,has_attachment,project_id,command_id)
-         VALUES($1,$2,$3,$4,$5,$6,$7)
-         RETURNING sequence",
-        params![
-            kind, aggregate_id, crate::unix_ms(), history_kind, m.has_attachment,m.project_id,m.command_id,
-        ],
-        |r| r.get(0),
-    )?;
-    if !m.input_hashes.is_empty() {
-        tx.execute(
-            "INSERT INTO event_input_hashes(sequence,digest) SELECT $1,digest FROM unnest($2::text[]) AS u(digest)",
-            params![seq, m.input_hashes.into_iter().collect::<Vec<_>>()],
-        )?;
-    }
-    event_replay::save_event(tx, seq, kind, payload)?;
-    if crate::sync_work::project_event(kind) {
-        tx.sync_project_on_commit(aggregate_id.parse().map_err(|_| StoreError::Internal)?);
-    }
-    Ok(seq)
-}
-
-pub(super) fn event_payloads_by_sequences(
-    db: &Connection,
-    sequences: &[u64],
-) -> Result<BTreeMap<u64, serde_json::Value>> {
-    event_replay::event_payloads(db, sequences)
-}
-
-pub(super) fn query_events(db: &Connection, sql: &str, values: impl pg::Params) -> Result<Vec<FactoryEvent>> {
-    let mut stmt = db.prepare(sql)?;
-    let headers = stmt.query_map(values, |r| {
-        Ok((
-            r.get::<_, u64>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, u64>(3)?,
-        ))
-    })?.collect::<pg::Result<Vec<_>>>()?;
-    let seqs: Vec<u64> = headers.iter().map(|(s, _, _, _)| *s).collect();
-    let mut payloads = event_payloads_by_sequences(db, &seqs)?;
-    headers
-        .into_iter()
-        .map(|(sequence, kind, aggregate_id, created_unix_ms)| {
-            Ok(FactoryEvent {
-                sequence,
-                kind,
-                aggregate_id,
-                created_unix_ms,
-                payload: payloads.remove(&sequence).ok_or(StoreError::Internal)?,
-            })
-        })
-        .collect()
-}
-
-pub(super) fn update_event_payload(tx: &Transaction<'_>, sequence: u64, kind: &str, payload: &serde_json::Value) -> Result<()> {
-    tx.atomic_journal_write(|tx|event_replay::replace_event(tx, sequence, kind, payload))
-}
-
-pub(super) fn problem_from_event_row(row: &pg::Row) -> pg::Result<IntentProblem> {
-    let solution = match row.get::<_, Option<String>>("solution")?.as_deref() {
-        None => None,
-        Some("reassign_session") => Some(IntentSolution::ReassignSession),
-        Some("retry_workspace") => Some(IntentSolution::RetryWorkspace),
-        Some(other) => Some(serde_json::from_value(serde_json::Value::String(other.to_owned())).map_err(|_| pg::Error::Conversion)?),
-    };
-    let mcp = match row.get::<_, Option<String>>("mcp_blocker_id")? {
-        Some(id) => Some(McpBlocker {
-            id,
-            optional: row.get::<_, Option<bool>>("mcp_blocker_optional")?.unwrap_or(false),
-        }),
-        None => None,
-    };
-    Ok(IntentProblem {
-        ticket_id: row.get::<_, String>("ticket_id")?.parse().map_err(|_| pg::Error::Conversion)?,
-        command_id: row.get::<_, String>("command_id")?.parse().map_err(|_| pg::Error::Conversion)?,
-        reason: String::from_utf8(row.get::<_, Option<Vec<u8>>>("reason")?.unwrap_or_default())
-            .map_err(|_|pg::Error::Conversion)?,
-        solution,
-        mcp,
-    })
 }
 
 // ============================================================================
@@ -1108,3 +725,26 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
 #[cfg(test)]
 #[path = "../../tests/unit/store/structured_storage/tests.rs"]
 mod tests;
+
+#[path = "structured_storage/questions.rs"]
+mod questions;
+#[path = "structured_storage/events.rs"]
+mod events;
+pub(super) use questions::read_question_state;
+pub(super) use questions::save_question;
+pub(super) use questions::query_questions;
+pub(super) use questions::legacy_question_payloads;
+pub(super) use questions::legacy_question_answers;
+pub(super) use questions::load_question;
+pub(super) use questions::list_questions_metadata;
+#[cfg(test)]
+use questions::metadata_preview;
+pub(super) use questions::attach_question_receipt_times;
+use events::extract_event_meta;
+pub(super) use events::insert_event;
+pub(super) use events::event_payloads_by_sequences;
+pub(super) use events::query_events;
+pub(super) use events::update_event_payload;
+pub(super) use events::problem_from_event_row;
+
+pub(super) use questions::question_state_str;

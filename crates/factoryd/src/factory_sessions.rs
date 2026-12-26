@@ -175,255 +175,6 @@ fn prepare_with(spec: &WorkspaceSpec, repository: &Path, directory: &Path,
     Ok(Workspace {path:directory.to_str().context("Workspace path encoding")?.into(),branch,base_commit:base})
 }
 
-fn model_configuration(profile: &ExecutionProfile, api: &str, claude: Option<&Path>) -> Result<serde_json::Value> {
-    let provider=&profile.provider_id;
-    if provider==factory_protocol::models::CLAUDE_AGENT_ACCESS {
-        let directory=claude.context("Claude Agent als Merger: factoryd mit --claude-agent-config-dir starten")?;
-        return Ok(serde_json::json!({"$schema":"https://opencode.ai/config.json","policies":[
-            {"action":"provider.use","resource":"*","effect":"deny"},
-            {"action":"provider.use","resource":provider,"effect":"allow"},
-            {"action":"integration.connect","resource":provider,"effect":"allow"},
-            {"action":"integration.use","resource":"claude-agent#*","effect":"allow"}
-        ],"providers":{provider:{"settings":{"configDir":directory}}}}));
-    }
-    if provider==factory_protocol::models::OPENCODE_FREE_ACCESS {
-        return Ok(serde_json::json!({"$schema":"https://opencode.ai/config.json","policies":[
-            {"action":"provider.use","resource":"*","effect":"deny"},
-            {"action":"provider.use","resource":"opencode","effect":"allow"},
-            {"action":"integration.connect","resource":"opencode","effect":"deny"},
-            {"action":"integration.use","resource":"opencode#*","effect":"deny"}
-        ]}));
-    }
-    ensure!(provider.starts_with("factory-")
-        && provider.bytes().all(|c|c.is_ascii_lowercase() || c.is_ascii_digit() || c==b'-'),
-        "Merger requires a Factory provider");
-    if factory_opencode::native_access::integration(provider).is_some() {
-        return Ok(serde_json::json!({
-            "$schema":"https://opencode.ai/config.json",
-            "providers":{provider:factory_opencode::native_access::provider_for_access(provider,provider,[profile.model_id.clone()])}
-        }));
-    }
-    let package=factory_protocol::models::KeyModelProvider::from_access_id(provider)
-        .map_or("@opencode/ai/providers/openai-compatible/responses",|provider|provider.runtime_package());
-    // Technical native-service configuration, outside the Git checkout. The
-    // credential stays in the existing Factory runtime, never in the checkout.
-    Ok(serde_json::json!({
-        "$schema":"https://opencode.ai/config.json",
-        "providers":{provider:{
-            "package":package,
-            "settings":{"baseURL":format!("{api}/v1/model-gateway/{provider}"),
-                "apiKey":"{env:FACTORY_MODEL_KEY}"},
-            "models":{&profile.model_id:{"capabilities":{"tools":true}}}
-        }}
-    }))
-}
-
-fn configure(store: &Store, execution: &Execution, api: &str, claude: Option<&Path>, config_directory: &Path) -> Result<()> {
-    let spec=execution.command.agent_spec.as_ref().context("Merger agent missing")?;
-    let mut config=model_configuration(&spec.profile,api,claude)?;
-    let parent=execution.directory.parent().context("Merger config directory missing")?;
-    factory_platform::private_dir(parent)?;
-    let plugin=parent.join("yoloforge-project-knowledge");
-    let grants=plugin.join("knowledge-grants");
-    let value_grants=plugin.join("values-grants");
-    factory_platform::private_dir(&plugin)?;
-    factory_platform::private_dir(&grants)?;
-    factory_platform::private_dir(&value_grants)?;
-    write_config_file(&plugin.join("package.json"), br#"{"name":"yoloforge-project-knowledge","type":"module","exports":"./index.js"}"#)?;
-    write_config_file(&plugin.join("index.js"), b"import { Plugin } from '@opencode/plugin';\nimport { registerProjectKnowledge, registerFactoryValues } from './project-knowledge.js';\nexport default Plugin.define({id:'yoloforge.project-knowledge',async setup(ctx){await registerProjectKnowledge(ctx);await registerFactoryValues(ctx);}});\n")?;
-    write_config_file(&plugin.join("project-knowledge.js"), factory_opencode::PROJECT_KNOWLEDGE_PLUGIN)?;
-    let command=&execution.command;
-    let file=grants.join(format!("{}.json",command.session_id()));
-    let key=command.id.to_string();
-    let current=std::fs::read(&file).ok().and_then(|bytes|serde_json::from_slice::<serde_json::Value>(&bytes).ok());
-    if !current.is_some_and(|value|value["command"]==key) {
-        let value=match store.factory_merger_knowledge_grant(command.id).map_err(store_error)? {
-            Some(grant)=>{
-                ensure!(grant.session_root==command.session_root(),"Merger knowledge session differs");
-                serde_json::json!({"command":key,"token":grant.token,
-                    "endpoint":format!("{api}/project-knowledge-runtime/{}/{}",command.runner_id,command.id)})
-            },
-            None=>serde_json::json!({"command":key}),
-        };
-        write_config_file(&file,&serde_json::to_vec(&value)?)?;
-    }
-    let file=value_grants.join(format!("{}.json",command.session_id()));
-    let current=std::fs::read(&file).ok().and_then(|bytes|serde_json::from_slice::<serde_json::Value>(&bytes).ok());
-    if !current.is_some_and(|value|value["command"]==key && value["analysis"].as_bool()==Some(false)) {
-        let value=match store.factory_merger_value_grant(command.id).map_err(store_error)? {
-            Some(grant)=>{
-                ensure!(grant.session_root==command.session_root(),"Merger values session differs");
-                serde_json::json!({"command":key,"token":grant.token,"publish":false,"analysis":false,
-                    "endpoint":format!("{api}/values-runtime/{}/{}",command.runner_id,command.id)})
-            },
-            None=>serde_json::json!({"command":key,"analysis":false}),
-        };
-        write_config_file(&file,&serde_json::to_vec(&value)?)?;
-    }
-    config["plugins"]=serde_json::json!([plugin]);
-    factory_opencode::token_saving::configure(&mut config,parent,None)?;
-    write_location_config(config_directory,&execution.directory,&config)
-}
-
-fn write_location_config(config_directory: &Path, workspace: &Path, config: &serde_json::Value) -> Result<()> {
-    let file=factory_opencode::isolated_runtime::location_config_file(config_directory,workspace)?;
-    factory_platform::private_dir(file.parent().context("Missing location configuration directory")?)?;
-    write_config_file(&file, &serde_json::to_vec(&config)?)
-}
-
-fn write_config_file(path: &Path, bytes: &[u8]) -> Result<()> {
-    if std::fs::read(path).is_ok_and(|previous|previous==bytes) {return Ok(());}
-    let parent=path.parent().context("Missing configuration directory")?;
-    let mut file=tempfile::NamedTempFile::new_in(parent)?;
-    factory_platform::private_file(file.path())?;
-    use std::io::Write;
-    file.write_all(bytes)?;file.as_file().sync_all()?;file.persist(path)?;
-    factory_platform::sync_dir(parent)?;
-    Ok(())
-}
-
-fn orchestrator_directories(directory: &Path) -> Result<(std::path::PathBuf,std::path::PathBuf)> {
-    let parent = directory.parent().context("Factory control configuration missing")?;
-    // private_dir intentionally creates only one level. Initialize the owned
-    // hierarchy in order on first deployment, not just its deepest children.
-    factory_platform::private_dir(parent)?;
-    factory_platform::private_dir(directory)?;
-    let plugin = parent.join("orchestration-tools");
-    factory_platform::private_dir(&plugin)?;
-    let grants = plugin.join("values-grants");
-    factory_platform::private_dir(&grants)?;
-    Ok((plugin,grants))
-}
-
-fn configure_orchestrator(store: &Store, execution: &Execution, api: &str,
-    claude: Option<&Path>, config_directory: &Path) -> Result<()> {
-    let command = &execution.command;
-    let agent = command.agent_spec.as_ref().context("Orchestrator agent missing")?;
-    ensure!(command.workspace_spec.is_none() && agent.local_mcps.is_empty()
-        && agent.remote_mcps.is_empty(), "Orchestrator must not have a workspace or MCP profile");
-    // This empty OpenCode location carries only runtime configuration. It is
-    // outside every project repository and is shared by the same model profile.
-    let (plugin,grants) = orchestrator_directories(&execution.directory)?;
-    write_config_file(&plugin.join("package.json"),
-        br#"{"name":"yoloforge-orchestration-tools","type":"module","exports":"./index.js"}"#)?;
-    write_config_file(&plugin.join("index.js"), b"import { Plugin } from '@opencode/plugin';\nimport { registerFactoryValues } from './project-knowledge.js';\nimport { registerOrchestratorTools } from './orchestrator.js';\nexport default Plugin.define({id:'yoloforge.orchestrator',setup:ctx=>registerOrchestratorTools(ctx,registerFactoryValues)});\n")?;
-    write_config_file(&plugin.join("project-knowledge.js"), factory_opencode::PROJECT_KNOWLEDGE_PLUGIN)?;
-    write_config_file(&plugin.join("orchestrator.js"), include_bytes!("factory_orchestrator_tools.js"))?;
-    let file = grants.join(format!("{}.json",command.session_id()));
-    let key = command.id.to_string();
-    let current = std::fs::read(&file).ok()
-        .and_then(|bytes|serde_json::from_slice::<serde_json::Value>(&bytes).ok());
-    if !current.is_some_and(|value|value["command"]==key) {
-        let grant = store.factory_merger_value_grant(command.id).map_err(store_error)?
-            .context("Orchestrator Factory tool grant missing")?;
-        ensure!(grant.session_root==command.id,"Orchestrator tool scope differs");
-        write_config_file(&file,&serde_json::to_vec(&serde_json::json!({
-            "command":key,"token":grant.token,"publish":false,"analysis":false,
-            "endpoint":format!("{api}/values-runtime/{}/{}",command.runner_id,command.id)
-        }))?)?;
-    }
-    let mut config = model_configuration(&agent.profile,api,claude)?;
-    config["plugins"] = serde_json::json!([plugin]);
-    write_location_config(config_directory,&execution.directory,&config)
-}
-
-fn orchestrator_result(messages: &[serde_json::Value], success: bool) -> String {
-    if success {
-        messages.iter().rev().find_map(assistant_text)
-            .unwrap_or_else(||"Orchestrator returned no answer".into())
-    } else {
-        messages.iter().rev().find_map(|message|message.pointer("/error/message")
-            .and_then(serde_json::Value::as_str).map(str::to_owned))
-            .unwrap_or_else(||"Factory-Orchestrator: OpenCode-Ausführung fehlgeschlagen.".into())
-    }
-}
-
-async fn orchestrator_turn(client: &OpenCodeClient, session: &str, message: &str)
-    -> Result<factory_opencode::InteractiveTurn> {
-    // Admission transfers custody to the durable inbox; it does not guarantee
-    // execution. Recover idle accepted input just like the other Factory roles.
-    // The shared helper preserves its ID and checks activity and native questions
-    // before waking it; delivered prompts are never submitted again.
-    client.resume_interactive_inbox(session,0,|id|id==message).await?;
-    client.observe_interactive_turn(session,message).await
-}
-
-async fn run_orchestrator(store: &Store, client: &OpenCodeClient, execution: &Execution,
-    api: &str, claude: Option<&Path>, gateway: &factoryd::model_gateway::Gateway,
-    config_directory: &Path) -> Result<()> {
-    let command = &execution.command;
-    if matches!(command.state,CommandState::Succeeded|CommandState::Failed) {
-        return archive_execution(store,client,execution,true,None).await;
-    }
-    if !store.factory_agent_start_permitted(command.id).map_err(store_error)? { return Ok(()); }
-    let path = execution.directory.to_str().context("Factory control path encoding")?;
-    if command.state==CommandState::Pending {
-        store.factory_merger_started(command.id,path).map_err(store_error)?;
-    }
-    configure_orchestrator(store,execution,api,claude,config_directory)?;
-    let agent = command.agent_spec.as_ref().context("Orchestrator agent missing")?;
-    if factory_opencode::native_access::integration(&agent.profile.provider_id).is_some() {
-        gateway.prepare_native_merger(store.clone(),&agent.profile.provider_id,path).await?;
-    }
-    if agent.profile.provider_id==factory_protocol::models::CLAUDE_AGENT_ACCESS {
-        connect_claude_agent(client,path,&agent.profile.model_id,command.id).await?;
-    }
-    let session = command.session_id();
-    let message = agent_message_id(command.id);
-    if let Some(native) = client.session(&session).await? {
-        ensure!(native["metadata"]["factory_command"]==command.id.to_string(),
-            "Orchestrator native session identity differs");
-    } else {
-        ensure!(!execution.prompt_admitted && !execution.prompt_attempted,
-            "Factory-Orchestrator: bestehende OpenCode-Session nicht erreichbar");
-        client.create_session(&session,path,&command.id.to_string(),&agent.profile.provider_id,
-            &agent.profile.model_id,Some(serde_json::json!([
-                {"action":"*","resource":"*","effect":"deny"},
-                {"action":"factory_list_runners","resource":"*","effect":"allow"}
-            ])),false).await?;
-    }
-    let projected = client.message(&session,&message).await?;
-    let inbox = client.session_items(&session,"inbox").await?;
-    let queued = inbox.as_array().context("Invalid Orchestrator inbox")?
-        .iter().find(|item|item["id"]==message);
-    if let Some(value) = projected.as_ref().or_else(||queued.map(|item|&item["payload"])) {
-        validate_input(value,&agent.prompt,&[],&[])?;
-        if !execution.prompt_admitted {
-            store.factory_merger_receipt(command.id,true,execution.archive_cursor.as_deref(),None)
-                .map_err(store_error)?;
-        }
-    } else {
-        ensure!(!execution.prompt_admitted,"Factory-Orchestrator: bestätigte Nachricht fehlt in OpenCode");
-        store.factory_merger_prompt_attempt(command.id).map_err(store_error)?;
-        let admitted = deliver_missing_input(client,&session,&message,&agent.prompt,false,&[],&[]).await?;
-        store.factory_merger_receipt(command.id,admitted,execution.archive_cursor.as_deref(),
-            (!admitted).then_some("prompt_unconfirmed")).map_err(store_error)?;
-        return Ok(());
-    }
-    use factory_opencode::InteractiveTurn;
-    let turn = orchestrator_turn(client,&session,&message).await?;
-    if turn==InteractiveTurn::Stopped && !execution.settlement_ready {
-        archive_execution(store,client,execution,false,Some("execution_idle")).await?;
-        store.factory_merger_progress(command.id,AgentPhase::Finalizing,
-            "Factory-Orchestrator gleicht das OpenCode-Ergebnis ab.").map_err(store_error)?;
-        return Ok(());
-    }
-    if !turn.terminal(execution.settlement_ready) {
-        archive_execution(store,client,execution,false,None).await?;
-        store.factory_merger_progress(command.id,AgentPhase::Running,
-            "Factory-Orchestrator wertet den Auftrag aus.").map_err(store_error)?;
-        return Ok(());
-    }
-    let success = turn==InteractiveTurn::Succeeded;
-    let messages = client.live_archive_page(&session).await?;
-    store.factory_merger_finished(command.id,CommandOutput::Agent {agent:AgentProgress {
-        session_id:session,message_id:message,
-        phase:if success {AgentPhase::Succeeded} else {AgentPhase::Failed},
-        summary:orchestrator_result(&messages,success),
-    }},None).map_err(store_error)?;
-    Ok(())
-}
-
 #[derive(Default)]
 struct PromptAdmission {
     staging: std::sync::atomic::AtomicBool,
@@ -906,10 +657,10 @@ async fn run_lane(store: &Store, client: &OpenCodeClient, api: &str, stopping: &
 
 #[derive(Debug)]
 struct ClaudeAgentUnavailable;
+impl std::error::Error for ClaudeAgentUnavailable {}
 impl std::fmt::Display for ClaudeAgentUnavailable {
     fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result { f.write_str("Claude Agent meldet das Merger-Modell nicht") }
 }
-impl std::error::Error for ClaudeAgentUnavailable {}
 
 /// Every successful connect adds a global OpenCode credential, so connect only while OpenCode
 /// holds none. A fresh OpenCode answers 404 until the integration has loaded, and a new
@@ -941,3 +692,21 @@ async fn connect_claude_agent(client:&OpenCodeClient,directory:&str,model:&str,c
 #[cfg(test)]
 #[path = "../tests/unit/factory_sessions/tests.rs"]
 mod tests;
+
+#[path = "factory_sessions/configuration.rs"]
+mod configuration;
+#[path = "factory_sessions/orchestrator.rs"]
+mod orchestrator;
+#[cfg(test)]
+use configuration::model_configuration;
+use configuration::configure;
+#[cfg(test)]
+use configuration::write_location_config;
+#[cfg(test)]
+use configuration::orchestrator_directories;
+use configuration::configure_orchestrator;
+#[cfg(test)]
+use orchestrator::orchestrator_result;
+#[cfg(test)]
+use orchestrator::orchestrator_turn;
+use orchestrator::run_orchestrator;

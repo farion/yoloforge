@@ -1,7 +1,34 @@
 //! Administration is an adapter over domain mutations, not a second scheduler.
 use super::*;
 use factory_protocol::chat_admin::{Capability, ChatAdminGrant, Manage, Operation, Permission, SetGrant};
+use serde::Deserialize;
 use serde_json::{json, Value};
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct ChatAdminGrantEvent {
+    root: CommandId,
+    device: Option<DeviceId>,
+    request_id: RequestId,
+    reason: String,
+    grant: ChatAdminGrant,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct ChatAdminMutationEvent {
+    chat_root: CommandId,
+    command: CommandId,
+    runner: RunnerId,
+    registration: RegistrationId,
+    request_id: RequestId,
+    reason: String,
+    operation: Operation,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct ChatAdminMutationReceipt {
+    request_id: RequestId,
+    result: Value,
+}
 
 fn allows(permissions: &[Permission], wanted: &Permission) -> bool {
     permissions.iter().any(|p| p.capability == wanted.capability &&
@@ -325,10 +352,10 @@ impl Store {
                     "chat_root":root,"command":command,"runner":runner,"registration":registration,
                     "request_id":request.operation.request_id(),"reason":request.reason,"operation":request.operation,
                 }))?;
-                Ok(json!({"request_id":request.operation.request_id(),"result":value}))
+                Ok(ChatAdminMutationReceipt {request_id:request.operation.request_id(),result:value})
             });
         if result.is_ok() {self.wake_scheduler();}
-        result
+        result.map(|receipt|json!(receipt))
     }
 }
 

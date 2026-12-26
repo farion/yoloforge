@@ -51,6 +51,8 @@ def source_checks():
         [python, "android/tools/check_kotlin_size.py"],
         [python, "-m", "unittest", "discover", "-s", "android/tools", "-p", "test_*.py"],
         [python, "scripts/test-loc-histogram.py"],
+        [python, "scripts/test-event-replay-rust.py"],
+        [python, "scripts/generate-event-replay-storage.py", "--check"],
         [python, "scripts/test-read-boundaries.py"],
         [python, "docs/api/generate.py", "--check"],
         [python, "-m", "unittest", "discover", "-s", "docs/api", "-p", "test_*.py"],

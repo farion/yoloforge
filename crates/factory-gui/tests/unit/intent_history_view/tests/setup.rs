@@ -358,7 +358,7 @@ fn unified_generic_form_uses_one_inline_submit_and_queued_answers_do_not_block_t
     let submit=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new(("test-inline-question-submit",generic.id))))
         .expect("generic forms need an inline answer action");
     let text=draw(&mut app,vec![]);
-    assert_eq!(text.iter().filter(|text|text.as_str()=="Confirm saved form").count(),1,
+    assert_eq!(text.iter().filter(|text|text.as_str()=="Confirm saved form *").count(),1,
         "the archived question must not create a second form: {text:?}");
     draw(&mut app,crate::tests::click_events(submit.center()));
     assert_eq!(app.settings.pending.len(),1);
@@ -775,4 +775,3 @@ fn original_order_and_settings_do_not_require_loading_all_native_history() {
     assert!(text.iter().any(|t|t=="Complete original order with older sessions still unloaded"),"{text:?}");
     assert!(text.iter().any(|t|t=="Settings"),"{text:?}");
 }
-

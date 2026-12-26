@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Service-free checks for the historical schema's modular source layout."""
+import hashlib
+from pathlib import Path
+import re
+import unittest
+
+from event_replay_rust import schema_files
+from event_replay_evolution import existing_columns, migration_files
+
+ROOT = Path(__file__).resolve().parents[1]
+SCHEMA = ROOT / "crates/factoryd/src/store/event_replay"
+
+
+def original_lines():
+    """Reassemble the generator input using the declared table order."""
+    main = (SCHEMA / "schema.rs").read_text().splitlines()
+    start = main.index("pub(super) const TABLES: &[Table] = &[")
+    end = main.index("];", start)
+    lines = main[:start + 1]
+    for reference in main[start + 1:end]:
+        module, constant = reference.removesuffix(",").split("::")
+        domain = (SCHEMA / "schema" / f"{module}.rs").read_text().splitlines()
+        prefix = f"pub(super) const {constant}: Table = "
+        first = next(i for i, line in enumerate(domain) if line.startswith(prefix))
+        last = domain.index("]};", first)
+        lines += [domain[first].removeprefix(prefix), *domain[first + 1:last], "]},"]
+    schemas = main.index("pub(super) const SCHEMAS: &[Schema] = &[")
+    lines += ["];", *main[schemas:main.index("];", schemas) + 1]]
+    return lines
+
+
+class HistoricalSchemaLayoutTests(unittest.TestCase):
+    def test_domain_split_preserves_every_historical_column_and_table_index(self):
+        lines = original_lines()
+        start = lines.index("pub(super) const TABLES: &[Table] = &[")
+        schemas = lines.index("pub(super) const SCHEMAS: &[Schema] = &[")
+        tables = []
+        for line in lines[start + 1:schemas - 1]:
+            if line.startswith("Table {"):
+                tables.append([])
+            tables[-1].append(line)
+        legacy = lines[:start + 1]
+        for table in tables[:194]:
+            name = re.search(r'name:"([^"]+)"', table[0])[1]
+            for line in table:
+                # Schema 187 only adds these live projection fields.
+                if name == "history_question" and 'path:&["observed_unix_ms"]' in line:
+                    continue
+                if name == "history_release" and 'path:&["tag"]' in line:
+                    continue
+                if name == "history_project_sync_state" and re.search(
+                    r'path:&\["(?:integration|integrator|local_targets)"', line
+                ):
+                    continue
+                legacy.append(line)
+        legacy += ["];", lines[schemas], *lines[schemas + 1:schemas + 75], "];"]
+        self.assertEqual(
+            "db8c0e4bf4c223bcc7a92f5a5f789ebe35e9b36e17860af7d4a25cf914d5527e",
+            hashlib.sha256(("\n".join(legacy) + "\n").encode()).hexdigest(),
+        )
+        self.assertEqual(222, len(tables))
+
+    def test_checked_in_layout_is_exactly_the_generator_layout_and_under_limit(self):
+        outputs = schema_files(original_lines())
+        self.assertEqual(79, len(outputs))
+        for filename, contents in outputs.items():
+            with self.subTest(filename=filename):
+                self.assertEqual(contents, (SCHEMA / filename).read_text())
+                code = sum(bool(line.strip()) and not line.lstrip().startswith("//")
+                           for line in contents.splitlines())
+                self.assertLessEqual(code, 800)
+        actual = {f"schema/{path.name}" for path in (SCHEMA / "schema").glob("*.rs")}
+        self.assertEqual(set(outputs) - {"schema.rs"}, actual)
+
+    def test_domain_ranges_must_cover_all_tables_without_gaps_or_overlap(self):
+        lines = original_lines()
+        index = next(i for i, line in enumerate(lines) if line.startswith('Schema {name:"Ticket"'))
+        for changed in (
+            lines[index].replace("start:4", "start:5"),
+            lines[index].replace("start:4", "start:3"),
+        ):
+            with self.subTest(changed=changed):
+                invalid = lines.copy()
+                invalid[index] = changed
+                with self.assertRaises(AssertionError):
+                    schema_files(invalid)
+
+    def test_additive_migration_recognizes_existing_optional_table_additions(self):
+        columns = existing_columns(ROOT / "crates/factoryd/postgres", 187)
+        self.assertIn("state_changed_unix_ms_value", columns["history_ticket"])
+        self.assertIn("ticket_state_changed_unix_ms_present", columns["history_task_edit"])
+        # Do not recreate deployed relations or their state-time columns.
+        ddl = ["version_id bigserial PRIMARY KEY", "state_changed_unix_ms_value numeric(20,0)",
+               "new_fact_value text", "CHECK(new_fact_value IS NULL OR length(new_fact_value)>0)"]
+        outputs, manifest = migration_files(
+            ROOT / "crates/factoryd/postgres", {"history_ticket": ddl}, {},
+            "CREATE FUNCTION factory_guard_event_sources() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$;",
+        )
+        sql = "".join(outputs.values())
+        self.assertNotIn("CREATE TABLE", sql)
+        self.assertNotIn("ADD COLUMN state_changed", sql)
+        self.assertIn("ADD COLUMN IF NOT EXISTS new_fact_value text", sql)
+        self.assertIn("CHECK(new_fact_value", sql)
+        self.assertIn("FROM pg_constraint", sql)
+        self.assertIn("CREATE OR REPLACE FUNCTION", sql)
+        self.assertIn("187_history_ticket.sql", manifest)
+
+    def test_generated_history_migration_is_registered_and_uses_no_json_columns(self):
+        manifest = (SCHEMA / "history_migration.rs").read_text()
+        files = re.findall(r'"/postgres/([^"]+)"', manifest)
+        self.assertTrue(files)
+        actual = {str(p.relative_to(ROOT / "crates/factoryd/postgres"))
+                  for p in (ROOT / "crates/factoryd/postgres/event_replay_history").glob("187_*.sql")}
+        self.assertEqual(set(files), actual)
+        sql = "".join((ROOT / "crates/factoryd/postgres" / p).read_text() for p in files)
+        self.assertNotRegex(sql, r"\b(?:json|jsonb)\b")
+        self.assertNotIn("DROP TABLE", sql)
+        self.assertIn("history_chat_admin_grant", sql)
+        self.assertIn("history_chat_admin_mutation_receipt", sql)
+        self.assertIn("migrate_event_replay_contracts(&tx)?",
+                      (ROOT / "crates/factoryd/src/store/bootstrap.rs").read_text())
+        adapter = (SCHEMA.parent / "event_replay.rs").read_text()
+        self.assertLess(adapter.index("super::migrate_event_replay_contracts(tx)?"),
+                        adapter.index("let negative:Option<String>"))
+
+
+if __name__ == "__main__":
+    unittest.main()

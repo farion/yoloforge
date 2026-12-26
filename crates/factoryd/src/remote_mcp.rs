@@ -187,66 +187,6 @@ fn bad() -> Response {
     )
 }
 
-fn reserved(name: &str) -> bool {
-    matches!(
-        name,
-        "host"
-            | "connection"
-            | "content-type"
-            | "content-length"
-            | "transfer-encoding"
-            | "cookie"
-            | "accept"
-            | "last-event-id"
-            | "te"
-            | "trailer"
-            | "upgrade"
-            | "expect"
-    ) || name.starts_with("proxy-")
-        || name.starts_with("mcp-")
-}
-
-fn permitted_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => {
-            !ip.is_loopback()
-                && !ip.is_link_local()
-                && !ip.is_multicast()
-                && !ip.is_unspecified()
-                && !ip.is_broadcast()
-                && ip.octets()[0] != 0
-                && ip.octets() != [100, 100, 100, 200]
-        }
-        IpAddr::V6(ip) => {
-            if let Some(mapped) = ip.to_ipv4() {
-                return permitted_ip(mapped.into());
-            }
-            !ip.is_loopback()
-                && !ip.is_unspecified()
-                && !ip.is_unicast_link_local()
-                && !ip.is_multicast()
-        }
-    }
-}
-
-fn valid_url(raw: &str) -> Option<url::Url> {
-    let url = url::Url::parse(raw).ok()?;
-    (raw.len() <= 1024
-        && url.scheme() == "https"
-        && url.username().is_empty()
-        && url.password().is_none()
-        && url.fragment().is_none()
-        && url.query().is_none()
-        && match url.host()? {
-            url::Host::Domain(name) => {
-                !name.trim_end_matches('.').eq_ignore_ascii_case("localhost")
-            }
-            url::Host::Ipv4(ip) => permitted_ip(ip.into()),
-            url::Host::Ipv6(ip) => permitted_ip(ip.into()),
-        })
-    .then_some(url)
-}
-
 pub(super) async fn list(
     State(app): State<App>,
     Extension(principal): Extension<Principal>,
@@ -398,144 +338,6 @@ pub(super) async fn lease(
         Json(RemoteMcpLease { path, token }),
     )
         .into_response()
-}
-
-async fn upstream(url: &url::Url) -> Option<reqwest::Client> {
-    upstream_with_policy(url, false).await
-}
-
-async fn upstream_with_policy(url: &url::Url, public_only: bool) -> Option<reqwest::Client> {
-    let mut builder = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(5))
-        .read_timeout(Duration::from_secs(310));
-    let allowed = |ip| permitted_ip(ip) && (!public_only || discovery::public_address(ip));
-    if let url::Host::Domain(host) = url.host()? {
-        let port = url.port_or_known_default()?;
-        let addrs: Vec<SocketAddr> = tokio::time::timeout(
-            Duration::from_secs(5),
-            tokio::net::lookup_host((host, port)),
-        )
-        .await
-        .ok()?
-        .ok()?
-        .take(32)
-        .collect();
-        if addrs.is_empty() || addrs.iter().any(|a| !allowed(a.ip())) {
-            return None;
-        }
-        builder = builder.resolve_to_addrs(host, &addrs);
-    } else if !url
-        .host_str()?
-        .trim_matches(['[', ']'])
-        .parse()
-        .is_ok_and(allowed)
-    {
-        return None;
-    }
-    builder.build().ok()
-}
-
-fn upstream_auth(
-    gateway: &Gateway,
-    request: reqwest::RequestBuilder,
-    meta: &RemoteMcp,
-    sealed: Option<Vec<u8>>,
-) -> Option<reqwest::RequestBuilder> {
-    match &meta.auth {
-        RemoteMcpAuth::None => Some(request),
-        RemoteMcpAuth::Header { name, .. } => {
-            Some(request.header(name, gateway.open_secret(&meta.reference.id, sealed?)?))
-        }
-        RemoteMcpAuth::OAuth { .. } => {
-            let mut value = HeaderValue::from_bytes(&sealed?).ok()?;
-            value.set_sensitive(true);
-            Some(request.header(header::AUTHORIZATION, value))
-        }
-    }
-}
-
-pub(super) async fn relay(
-    State(app): State<App>,
-    gateway: Option<Extension<Gateway>>,
-    Path((runner, command, id)): Path<(RunnerId, CommandId, String)>,
-    method: Method,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Response {
-    if !matches!(method, Method::GET | Method::POST | Method::DELETE) {
-        return StatusCode::METHOD_NOT_ALLOWED.into_response();
-    }
-    let Some(Extension(gateway)) = gateway else {
-        return missing();
-    };
-    if !valid_repo_skill_id(&id) {
-        return denied();
-    }
-    let path = path_for(runner, command, &id);
-    let Some(token) = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .filter(|t| t.len() == 64)
-    else {
-        return denied();
-    };
-    let active = if runner==store::factory_merger::actor() {
-        Some(RegistrationId(runner.0))
-    } else { app
-        .registry
-        .read()
-        .await
-        .entries
-        .get(&runner)
-        .filter(|e| e.connection() != ConnectionState::Unreachable)
-        .map(|e| e.registration) };
-    if !active.is_some_and(|registration| {
-        bool::from(
-            token
-                .as_bytes()
-                .ct_eq(gateway.token(&path, registration).as_bytes()),
-        )
-    }) {
-        return denied();
-    }
-    let store = app.store.clone();
-    let check_id = id.clone();
-    let Ok(Ok((meta, sealed))) =
-        tokio::task::spawn_blocking(move || store.remote_for_command(runner, command, &check_id))
-            .await
-    else {
-        return denied();
-    };
-    let Some(url) = valid_url(&meta.url) else {
-        return StatusCode::BAD_GATEWAY.into_response();
-    };
-    let Some(client) = upstream(&url).await else {
-        return StatusCode::BAD_GATEWAY.into_response();
-    };
-    let sealed = if matches!(meta.auth, RemoteMcpAuth::OAuth { .. }) {
-        let token = oauth::header(&gateway, &app.store, &meta, sealed).await;
-        if token.is_none() {
-            return StatusCode::UNAUTHORIZED.into_response();
-        }
-        let current = meta.reference.clone();
-        if !tokio::task::spawn_blocking(move || {
-            app.store
-                .remote_for_command(runner, command, &id)
-                .is_ok_and(|(entry, _)| entry.reference == current)
-        })
-        .await
-        .unwrap_or(false)
-        {
-            return denied();
-        }
-        token
-    } else {
-        sealed
-    };
-    forward(&gateway, &meta, sealed, client, url, method, headers, body).await
 }
 
 async fn forward(
@@ -898,3 +700,15 @@ async fn rpc_reply(mut response: reqwest::Response, id: u64) -> Option<serde_jso
 #[cfg(test)]
 #[path = "../tests/unit/remote_mcp/tests.rs"]
 mod tests;
+
+#[path = "remote_mcp/url_policy.rs"]
+mod url_policy;
+#[path = "remote_mcp/proxy.rs"]
+mod proxy;
+use url_policy::reserved;
+use url_policy::permitted_ip;
+use url_policy::valid_url;
+use proxy::upstream;
+use proxy::upstream_with_policy;
+use proxy::upstream_auth;
+pub(super) use proxy::relay;

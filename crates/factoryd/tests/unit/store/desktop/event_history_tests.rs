@@ -2,8 +2,8 @@ use super::*;
 
 #[test]
 fn stateless_tab_activity_resolves_logical_owners_without_live_or_archive_reads() {
-    let source=include_str!("../../../../src/store/desktop.rs");
-    let status=source.split("pub(crate) fn tab_status(").nth(1).unwrap()
+    let source=include_str!("../../../../src/store/desktop/activity.rs");
+    let status=source.split("fn tab_status(").nth(1).unwrap()
         .split("pub fn running_agent_count").next().unwrap();
     assert!(status.contains("requested_intent.execution_command"),
         "Intent activity must resolve the assignment on the server, not from a viewed phase");

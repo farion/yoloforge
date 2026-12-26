@@ -136,7 +136,7 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
             if slot.contains(t.pos) && [ARROWS_CLOCKWISE, CLOCK, GEAR_SIX, WARNING].contains(&t.galley.job.text.as_str()))));
     };
     // Both Runners can execute Intents: role icons do not encode location.
-    assert_icon(&output, local, CPU, crate::connection_info::pulse_color(&ctx, BLUE));
+    assert_icon(&output, local, CPU, GREEN);
     assert_icon(&output, cloud, CPU, MUTED);
     for label in ["Cloud Build", "v0.2.12"] {
         assert_eq!(text(&output, cloud, |s| s == label).galley.job.sections[0].format.color, MUTED);
@@ -182,19 +182,19 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
     assert!(matches!(app.dialog.take(), Some(Dialog::LocalCopy { project: id, confirm_remove: false }) if id == project));
     assert_eq!(app.page(), previous_page);
 
-    // Test the base status colors independently of the online work pulse.
-    // The runner icon animation has its own test; the sync bar pulse was checked above.
+    // Transport availability alone colors the icon; work, diagnostics and the
+    // independently pulsing sync bar must not overwrite that signal.
     ctx.style_mut(|style| style.animation_time = 0.0);
     let ready = OpenCodeStatus::Ready { version: "test".into() };
     for (connection, service, command, color) in [
-        (ConnectionState::Online, ready.clone(), CommandState::Accepted, BLUE),
+        (ConnectionState::Online, ready.clone(), CommandState::Accepted, GREEN),
         (ConnectionState::Online, ready.clone(), CommandState::Failed, GREEN),
-        (ConnectionState::Online, OpenCodeStatus::Unavailable, CommandState::Accepted, BLUE),
-        (ConnectionState::Online, OpenCodeStatus::Unsupported { version: "old".into() }, CommandState::Accepted, BLUE),
-        (ConnectionState::Online, OpenCodeStatus::Unavailable, CommandState::Failed, AMBER),
-        (ConnectionState::Online, OpenCodeStatus::Unsupported { version: "old".into() }, CommandState::Failed, RED),
-        (ConnectionState::Online, OpenCodeStatus::NotConfigured, CommandState::Failed, AMBER),
-        (ConnectionState::Suspect, ready, CommandState::Accepted, AMBER),
+        (ConnectionState::Online, OpenCodeStatus::Unavailable, CommandState::Accepted, GREEN),
+        (ConnectionState::Online, OpenCodeStatus::Unsupported { version: "old".into() }, CommandState::Accepted, GREEN),
+        (ConnectionState::Online, OpenCodeStatus::Unavailable, CommandState::Failed, GREEN),
+        (ConnectionState::Online, OpenCodeStatus::Unsupported { version: "old".into() }, CommandState::Failed, GREEN),
+        (ConnectionState::Online, OpenCodeStatus::NotConfigured, CommandState::Failed, GREEN),
+        (ConnectionState::Suspect, ready, CommandState::Accepted, MUTED),
         (ConnectionState::Unreachable, OpenCodeStatus::Unavailable, CommandState::Accepted, MUTED),
     ] {
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -725,4 +725,3 @@ fn advanced_intent_composer_does_not_offer_existing_sessions() {
     }
     assert!(app.settings.pending.is_empty());
 }
-

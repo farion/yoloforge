@@ -6,7 +6,7 @@ fn stateless_result_delivery_does_not_reenter_deleted_chat_lifecycle() {
     // Both initial completion and receipt replay use the same active-only
     // lookup. Neither may turn a retained tombstone into a visible chat.
     for (source, marker) in [
-        (include_str!("../../../../../src/store/directs.rs"), "pub(super) fn completed("),
+        (include_str!("../../../../../src/store/directs/completion.rs"), "fn completed("),
         (include_str!("../../../../../src/store/work.rs"), "pub fn complete("),
     ] {
         let completion = source.split(marker).nth(1).expect("completion handler");

@@ -69,6 +69,7 @@ pub enum Outcome {
 
 #[derive(Debug)]
 struct ConfirmationPending(String);
+impl std::error::Error for ConfirmationPending {}
 
 impl std::fmt::Display for ConfirmationPending {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -76,10 +77,9 @@ impl std::fmt::Display for ConfirmationPending {
     }
 }
 
-impl std::error::Error for ConfirmationPending {}
-
 #[derive(Debug)]
 struct CatalogBusy;
+impl std::error::Error for CatalogBusy {}
 
 impl std::fmt::Display for CatalogBusy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -87,18 +87,15 @@ impl std::fmt::Display for CatalogBusy {
     }
 }
 
-impl std::error::Error for CatalogBusy {}
-
 #[derive(Debug)]
 struct RestoreDeferred;
+impl std::error::Error for RestoreDeferred {}
 
 impl std::fmt::Display for RestoreDeferred {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Local runner restore will retry after the Factory becomes available")
     }
 }
-
-impl std::error::Error for RestoreDeferred {}
 
 pub(crate) fn builtin_start_error(error: anyhow::Error) -> Option<String> {
     // The catalog will be reconciled after connecting to the healthy local Factory.
@@ -200,389 +197,6 @@ struct Process {
     boot: String,
     started: String,
     executable: PathBuf,
-}
-#[cfg(target_os = "linux")]
-fn process(pid: u32) -> Result<Process> {
-    let root = PathBuf::from(format!("/proc/{pid}"));
-    let stat = fs::read_to_string(root.join("stat"))?;
-    Ok(Process {
-        pid,
-        boot: fs::read_to_string("/proc/sys/kernel/random/boot_id")?,
-        started: start_ticks(&stat)?.into(),
-        executable: {
-            let path = fs::read_link(root.join("exe"))?;
-            // A replaced on-disk binary does not change ownership of a surviving child.
-            path.to_str()
-                .and_then(|s| s.strip_suffix(" (deleted)"))
-                .map(PathBuf::from)
-                .unwrap_or(path)
-        },
-    })
-}
-#[cfg(target_os = "linux")]
-fn start_ticks(stat: &str) -> Result<&str> {
-    // comm may contain spaces and parentheses. Field 22 is starttime.
-    stat.rsplit_once(") ")
-        .and_then(|(_, fields)| fields.split_whitespace().nth(19))
-        .context(crate::tr!("Prozessidentität ist unvollständig"))
-}
-#[cfg(any(target_os = "linux", test))]
-fn arguments_match(arguments: &[String], runner: &LocalRunner, journal: &Path) -> bool {
-    [
-        ("--server", runner.server.clone()),
-        ("--id", runner.id.to_string()),
-        ("--journal", journal.display().to_string()),
-    ]
-    .iter()
-    .all(|(key, value)| {
-        arguments
-            .windows(2)
-            .any(|pair| pair[0] == *key && pair[1] == *value)
-    })
-}
-#[cfg(target_os = "linux")]
-fn owns_process(identity: &Process, runner: &LocalRunner, journal: &Path) -> bool {
-    if process(identity.pid).ok().as_ref() != Some(identity) {
-        return false;
-    }
-    let Ok(bytes) = fs::read(format!("/proc/{}/cmdline", identity.pid)) else {
-        return false;
-    };
-    let args: Vec<_> = bytes
-        .split(|b| *b == 0)
-        .filter(|b| !b.is_empty())
-        .map(|b| String::from_utf8_lossy(b).into_owned())
-        .collect();
-    arguments_match(&args, runner, journal)
-}
-fn runner_executable() -> Result<PathBuf> {
-    let path = crate::persistence::companion_binary("factory-runner")?;
-    ensure!(
-        path.is_file(),
-        crate::tr!("factory-runner fehlt neben der GUI")
-    );
-    Ok(fs::canonicalize(path)?)
-}
-fn find_process(runner: &LocalRunner, root: &Path) -> Result<Option<Process>> {
-    if let Some(endpoint) = control_endpoint(runner, root)? {
-        if endpoint.request("ping").is_ok() {
-            return Ok(Some(Process {
-                pid: endpoint.pid,
-                boot: "control".into(),
-                started: endpoint.secret,
-                executable: runner_executable()?,
-            }));
-        }
-    }
-    #[cfg(target_os = "linux")]
-    return legacy_find_process(runner, root);
-    #[cfg(not(target_os = "linux"))]
-    Ok(None)
-}
-
-fn control_endpoint(
-    runner: &LocalRunner,
-    root: &Path,
-) -> Result<Option<factory_platform::runner_control::Endpoint>> {
-    let path = root.join("runner-control.json");
-    let bytes = match fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.into()),
-    };
-    factory_platform::ensure_private(&path)?;
-    let endpoint: factory_platform::runner_control::Endpoint = serde_json::from_slice(&bytes)?;
-    ensure!(
-        endpoint.runner == runner.id.to_string()
-            && endpoint.server == runner.server
-            && endpoint.journal == root.join("runner.sqlite3"),
-        crate::tr!("Prozessidentität hat sich geändert; kein Prozess beendet")
-    );
-    Ok(Some(endpoint))
-}
-
-#[cfg(target_os = "linux")]
-fn legacy_find_process(runner: &LocalRunner, root: &Path) -> Result<Option<Process>> {
-    let journal = root.join("runner.sqlite3");
-    let record = root.join("runner-process.json");
-    if record.exists() {
-        let identity: Process = serde_json::from_slice(&fs::read(record)?)?;
-        if owns_process(&identity, runner, &journal) {
-            return Ok(Some(identity));
-        }
-    }
-    // Also adopt surviving children after a crash between spawn and record write,
-    // and the original built-in local runner from earlier GUI versions.
-    let executable = runner_executable()?;
-    let mut found = None;
-    for entry in fs::read_dir("/proc")?.flatten() {
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|s| s.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        let Ok(identity) = process(pid) else {
-            continue;
-        };
-        if identity.executable == executable && owns_process(&identity, runner, &journal) {
-            ensure!(
-                found.is_none(),
-                crate::tr!("Mehrere Prozesse für denselben lokalen Runner gefunden; keine Prozesse verändert")
-            );
-            found = Some(identity);
-        }
-    }
-    if let Some(identity) = &found {
-        atomic_json(&root.join("runner-process.json"), identity)?;
-    }
-    Ok(found)
-}
-
-fn start(runner: &LocalRunner) -> Result<()> {
-    start_instance(runner, None)
-}
-
-fn start_instance(runner: &LocalRunner, instance: Option<InstanceId>) -> Result<()> {
-    let root = runner.root()?;
-    private_dir(&root)?;
-    let owned_factory = runner.server == crate::persistence::LOCAL_FACTORY_URL;
-    if let Some(process) = find_process(runner, &root)? {
-        ensure!(!owned_factory || crate::persistence::owns_local_runner(runner.id, process.pid),
-            "Älterer lokaler Runner läuft noch. Bitte gezielt beenden; fremde Prozesse werden nicht verändert.");
-        ensure!(instance.is_none(), crate::tr!("Runner wurde noch nicht vollständig beendet"));
-        return Ok(());
-    }
-    ensure!(
-        root.join("runner.token").is_file(),
-        crate::tr!("Gespeicherter Runner-Zugang fehlt")
-    );
-    let managed = root.join("managed-opencode.json");
-    if !managed.exists() {
-        // Keep this endpoint stable across runner/GUI restarts for journal recovery.
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
-        let port = listener.local_addr()?.port();
-        atomic_json(
-            &managed,
-            &serde_json::json!({
-                "port": port, "model_key_file": root.join("runner.token"),
-            }),
-        )?;
-    }
-    if owned_factory {
-        migrate_builtin_model_key(&root, &managed)?;
-    }
-    let mut options = fs::OpenOptions::new();
-    options.append(true).create(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let log = options.open(root.join("factory-runner.log"))?;
-    let mut command = Command::new(runner_executable()?);
-    crate::persistence::configure_bundled_opencode(&mut command)?;
-    if let Some(instance) = instance {
-        command.args(["--instance-id", &instance.to_string()]);
-    }
-    if runner.restarting.is_some() {
-        command.arg("--replace-managed-opencode");
-    }
-    command
-        .args([
-            "--server",
-            &runner.server,
-            "--id",
-            &runner.id.to_string(),
-            "--name",
-            &runner.name,
-            "--journal",
-            &root.join("runner.sqlite3").display().to_string(),
-            "--managed-opencode",
-            &managed.display().to_string(),
-            "--control-file",
-            &root.join("runner-control.json").display().to_string(),
-        ])
-        .current_dir(&root)
-        .env_remove("FACTORY_TOKEN")
-        .env("FACTORY_TOKEN_FILE", root.join("runner.token"))
-        .stdin(Stdio::null())
-        .stdout(log.try_clone()?)
-        .stderr(log);
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000200); // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
-    }
-    if owned_factory {
-        return crate::persistence::spawn_owned(runner.id.to_string(), &mut command);
-    }
-    let mut child = command.env_remove(factory_platform::GUI_LIFETIME_PIPE).spawn()?;
-    // Reap eventual exits but keep the runner independent of GUI lifetime.
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
-    Ok(())
-}
-
-async fn start_and_confirm(_client: &FactoryClient, runner: &LocalRunner) -> Result<()> {
-    #[cfg(target_os = "linux")]
-    if let Some(identity) = find_process(runner, &runner.root()?)? {
-        if identity.boot != "control" {
-            let bytes = fs::read(format!("/proc/{}/cmdline", identity.pid))?;
-            let managed = bytes
-                .split(|b| *b == 0)
-                .any(|arg| arg == b"--managed-opencode");
-            if !managed && runner.server != crate::persistence::LOCAL_FACTORY_URL {
-                if _client.runner_work_status(runner.id).await?.busy {
-                    return Err(ConfirmationPending(crate::tr!(
-                        "Runner bearbeitet noch Aufträge. Die automatische OpenCode-Einrichtung wartet bis zum nächsten Verbinden."
-                    ).into()).into());
-                }
-                stop(runner).await?;
-            }
-        }
-    }
-    let expected = if find_process(runner, &runner.root()?)?.is_none() {
-        wait_for_runner_release(&runner.root()?).await?;
-        let instance = InstanceId::new();
-        start_instance(runner, Some(instance))?;
-        Some(instance)
-    } else {
-        start(runner)?;
-        None
-    };
-    confirm_start(runner, expected).await
-}
-
-fn factory_temporarily_unavailable(error: &anyhow::Error) -> bool {
-    match error.downcast_ref::<ClientError>() {
-        Some(ClientError::Transport | ClientError::RequestTimeout | ClientError::DesktopSnapshotTimeout) => true,
-        Some(ClientError::Http { status, .. }) => status.is_server_error() || status.as_u16() == 429,
-        _ => false,
-    }
-}
-
-async fn confirm_start(runner: &LocalRunner, expected: Option<InstanceId>) -> Result<()> {
-    let root = runner.root()?;
-    let started = tokio::time::Instant::now();
-    // Process replacement is confirmed locally, even while Factory is offline.
-    let deadline = started + Duration::from_secs(15);
-    loop {
-        let running = find_process(runner, &root)?.is_some();
-        if running && expected.is_none() {
-            return Ok(());
-        }
-        if !running {
-            if started.elapsed() < Duration::from_secs(2) {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-                continue;
-            }
-            bail!("{}", startup_diagnostic(&root, &runner.name));
-        }
-        if control_endpoint(runner,&root)?.is_some_and(|endpoint|
-            restart_confirmed(&endpoint,expected) && endpoint.request("ping").is_ok()) {return Ok(());}
-        if tokio::time::Instant::now() >= deadline {break;}
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    ensure!(find_process(runner, &root)?.is_some(), "{}", startup_diagnostic(&root, &runner.name));
-    bail!("{}", crate::tr!(
-        "Die lokale Runner-Steuerung hat die gestartete Instanz nach 15 Sekunden nicht bestätigt."
-    ))
-}
-
-fn startup_diagnostic(root: &Path, name: &str) -> String {
-    use std::io::{Read, Seek, SeekFrom};
-    let path = root.join("factory-runner.log");
-    let tail = (|| -> Result<String> {
-        let mut file = fs::File::open(&path)?;
-        let length = file.metadata()?.len();
-        file.seek(SeekFrom::Start(length.saturating_sub(16 * 1024)))?;
-        let mut bytes = vec![];
-        file.take(16 * 1024).read_to_end(&mut bytes)?;
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
-    })();
-    match tail {
-        Ok(text) if !text.trim().is_empty() => crate::tr!(
-            "{name} wurde beim Start beendet.\nProtokoll: {}\n\n{}",
-            path.display(),
-            text.trim(),
-            name = name
-        ),
-        _ => crate::tr!(
-            "{name} wurde beim Start beendet. Protokoll: {}",
-            path.display(),
-            name = name
-        ),
-    }
-}
-
-async fn stop(runner: &LocalRunner) -> Result<()> {
-    let root = runner.root()?;
-    if let Some(endpoint) = control_endpoint(runner, &root)? {
-        if endpoint.request("ping").is_ok() {
-            endpoint.request("stop")?;
-            for _ in 0..50 {
-                if runner_locks_released(&root)? {
-                    return Ok(());
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            }
-            bail!("{}", crate::tr!("Runner beendet sich noch nicht; keine erzwungene Beendigung. Erneut entfernen versuchen.", ))
-        }
-    }
-    #[cfg(target_os = "linux")]
-    return legacy_stop(runner).await;
-    #[cfg(not(target_os = "linux"))]
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-async fn legacy_stop(runner: &LocalRunner) -> Result<()> {
-    let root = runner.root()?;
-    let Some(identity) = find_process(runner, &root)? else {
-        return Ok(());
-    };
-    // Pin the process before rechecking its identity. Never signal a recycled PID.
-    use std::os::fd::{AsRawFd, FromRawFd};
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, identity.pid, 0) };
-    if fd < 0 {
-        let error = std::io::Error::last_os_error();
-        if error.raw_os_error() == Some(libc::ESRCH) {
-            return Ok(());
-        }
-        return Err(error.into());
-    }
-    let fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd as i32) };
-    ensure!(
-        owns_process(&identity, runner, &root.join("runner.sqlite3")),
-        crate::tr!("Prozessidentität hat sich geändert; kein Prozess beendet")
-    );
-    let result = unsafe {
-        libc::syscall(
-            libc::SYS_pidfd_send_signal,
-            fd.as_raw_fd(),
-            libc::SIGTERM,
-            std::ptr::null::<libc::siginfo_t>(),
-            0,
-        )
-    };
-    if result < 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-    for _ in 0..50 {
-        if !owns_process(&identity, runner, &root.join("runner.sqlite3")) {
-            return Ok(());
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    bail!("{}", crate::tr!("Runner beendet sich noch nicht; keine erzwungene Beendigung. Erneut entfernen versuchen.", ))
 }
 
 pub fn busy(snapshot: &Snapshot, id: RunnerId) -> bool {
@@ -1049,3 +663,30 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/local_runners/support/
 #[cfg(test)]
 #[path = "../tests/unit/local_runners/tests.rs"]
 mod tests;
+
+#[path = "local_runners/process_identity.rs"]
+mod process_identity;
+#[path = "local_runners/lifecycle.rs"]
+mod lifecycle;
+#[cfg(target_os = "linux")]
+#[cfg(test)]
+use process_identity::process;
+#[cfg(target_os = "linux")]
+#[cfg(test)]
+use process_identity::start_ticks;
+#[cfg(any(target_os = "linux", test))]
+#[cfg(test)]
+use process_identity::arguments_match;
+#[cfg(target_os = "linux")]
+use process_identity::owns_process;
+use process_identity::runner_executable;
+use process_identity::find_process;
+use process_identity::control_endpoint;
+#[cfg(target_os = "linux")]
+use lifecycle::start_instance;
+use lifecycle::start_and_confirm;
+use lifecycle::factory_temporarily_unavailable;
+use lifecycle::confirm_start;
+#[cfg(test)]
+use lifecycle::startup_diagnostic;
+use lifecycle::stop;

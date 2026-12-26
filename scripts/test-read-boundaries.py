@@ -11,8 +11,19 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def source(path):
-    text = (ROOT / path).read_text()
+def source(path, visited=None):
+    visited = set() if visited is None else visited
+    resolved = (ROOT / path).resolve()
+    if resolved in visited:
+        return ""
+    visited.add(resolved)
+    text = resolved.read_text()
+    # Follow the explicit production-module paths after source modularization.
+    # Test modules remain excluded: these contracts inspect production reads.
+    for relative in re.findall(r'#\[path\s*=\s*"([^"]+)"\]\s*mod\s+\w+\s*;', text):
+        module = resolved.parent / relative
+        if "tests" not in module.parts:
+            text += "\n" + source(str(module), visited)
     if path == "crates/factory-runner/src/main.rs":
         for module in ("main_execution.rs", "main_maintenance.rs"):
             text += "\n" + (ROOT / "crates/factory-runner/src" / module).read_text()

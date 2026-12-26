@@ -18,7 +18,7 @@ class TranscriptTypographyContractTest(unittest.TestCase):
         self.assertIn("strong(run) -> EMPHASIS", mobile)
 
     def test_inline_code_background_matches_desktop(self):
-        desktop = (ROOT / "crates/factory-gui/src/conversation.rs").read_text(encoding="utf-8")
+        desktop = (ROOT / "crates/factory-gui/src/conversation/selection.rs").read_text(encoding="utf-8")
         mobile = (MOBILE / "TranscriptTypography.kt").read_text(encoding="utf-8")
         rgb = re.search(r"code_bg_color = Color32::from_rgb\((\d+), (\d+), (\d+)\)", desktop)
         self.assertIsNotNone(rgb)

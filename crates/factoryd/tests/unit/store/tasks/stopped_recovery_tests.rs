@@ -99,8 +99,8 @@ fn stateless_stopped_recovery_selection_is_archive_independent_and_fences_before
         assert!(before_limit.contains(table),"Stopped rows must not starve automatic recovery: {table}");
         assert!(STOPPED_RECOVERY_BLOCKED.contains(table),"Recheck user authority during admission: {table}");
     }
-    let source=include_str!("../../../../src/store/tasks.rs");
-    let admission=source.rsplit_once("\nfn retry_failed_inner(").unwrap().1;
+    let source=include_str!("../../../../src/store/tasks/retry.rs");
+    let admission=source.rsplit_once("fn retry_failed_inner(").unwrap().1;
     assert!(admission.contains("automatic_retry_allowed(&failed,legacy_outage,stopped_recovery_blocked(tx,&failed)?)"));
     let manual=admission.split("if automatic && continue_session").nth(1).unwrap()
         .split("if let Some(plan)").next().unwrap();

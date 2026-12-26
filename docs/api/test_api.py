@@ -60,6 +60,13 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(handler.name, "authentication.rs")
         self.assertEqual(gen.module(handler), "http.model_gateway.")
 
+    def test_handler_lookup_follows_a_reexport_into_an_explicit_submodule(self):
+        route = gen.ROOT / "crates/factoryd/src/http_router.rs"
+        handler, signature, body = gen.handler_source("remote_mcp::relay", route)
+        self.assertEqual(handler, gen.ROOT / "crates/factoryd/src/remote_mcp/proxy.rs")
+        self.assertIn("HeaderMap", signature)
+        self.assertIn("upstream(&url)", body)
+
     def test_runner_presence_is_a_continuous_registered_sse_transport(self):
         operation = self.docs["factoryd"]["paths"]["/v1/runners/{id}/presence"]["get"]
         self.assertIn("text/event-stream", operation["responses"]["200"]["content"])

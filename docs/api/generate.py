@@ -344,13 +344,22 @@ def handler_source(handler, route_file):
                   ("lib.rs", "runner_registration.rs", "access.rs", "work_routes.rs", "work_routes/receive.rs", "live.rs"))]
     scopes = {module(choice) for choice in choices}
     choices.extend(included for included in INCLUDED_BY if module(included) in scopes)
+    visited = set()
     for path in choices:
+        if path in visited:
+            continue
+        visited.add(path)
         text = SOURCES.get(path, "")
         m = re.search(r"\basync fn " + name + r"\s*\(", text)
         if m:
             end = closing(text, m.end() - 1, "(", ")")
             start = text.index("{", end)
             return path, text[m.end():end], text[start:closing(text, start) + 1]
+        for reexport in re.finditer(r"\buse\s+(\w+)::" + re.escape(name) + r"\s*;", text):
+            child = reexport[1]
+            explicit = re.search(r'#\[path\s*=\s*"([^"]+)"\]\s*mod\s+' + re.escape(child) + r"\s*;", text)
+            choices.append(path.parent / explicit[1] if explicit
+                           else path.with_suffix("") / f"{child}.rs")
     raise ValueError(f"Missing handler: {handler}")
 
 

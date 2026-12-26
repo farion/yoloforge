@@ -102,6 +102,19 @@ class LocHistogramTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             hist.group_files({"bad.rs": {"code": 10}})
 
+    def test_limit_check_is_inclusive_and_applies_only_to_selected_languages(self):
+        for values, arguments, expected in (
+            ({"Rust": [800]}, ["--languages", "Rust", "--check-limit"], 0),
+            ({"Rust": [801]}, ["--languages", "Rust", "--check-limit"], 1),
+            ({"Rust": [800], "Python": [900]}, ["--languages", "Rust", "--check-limit"], 0),
+            ({"Rust": [800], "Python": [900]}, ["--all-languages", "--check-limit"], 1),
+            ({"Rust": [801]}, ["--languages", "Rust"], 0),
+        ):
+            with self.subTest(arguments=arguments, values=values):
+                with patch.object(hist, "count_files", return_value=values):
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        self.assertEqual(expected, hist.main(arguments))
+
 
 if __name__ == "__main__":
     unittest.main()

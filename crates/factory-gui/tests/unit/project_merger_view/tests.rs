@@ -174,6 +174,10 @@ fn intent_timeline_shows_each_command_and_native_agent_reply_without_parent_grou
     }).collect::<Vec<_>>();
     let git=text.iter().filter(|(_,t)|t.contains(egui_phosphor::regular::FACTORY)).collect::<Vec<_>>();
     assert_eq!(git.len(),3,"each deterministic command is visible, including commands in the same batch");
+    for action in ["Git fetch", "Git status", "Git Merge"] {
+        assert_eq!(text.iter().filter(|(_,t)|t.contains(action)).count(),1,
+            "each command caption is rendered once");
+    }
     assert!(git.iter().all(|(pos,_)|(pos.x-git[0].0.x).abs()<0.1),"commands have the same top-level indentation");
     let reply=text.iter().find(|(_,t)|t.contains("Native repair reply")).expect("native answer is visible without expanding an agent");
     assert!(git[1].0.y<reply.0.y && reply.0.y<git[2].0.y,"agent output stays between its commands");

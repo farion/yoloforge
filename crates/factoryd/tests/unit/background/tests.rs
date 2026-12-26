@@ -80,7 +80,7 @@ fn stateless_background_migration_separates_durable_and_runtime_relations() {
         .split("CREATE FUNCTION").next().unwrap();
     assert!(command.contains("WHERE c.id=$1"),
         "The command argument must not conflict with joined id columns");
-    let ingress=include_str!("../../../src/store/structured_storage.rs");
+    let ingress=include_str!("../../../src/store/structured_storage/events.rs");
     assert!(ingress.contains("history_kind,has_attachment,project_id,command_id)"));
 }
 

@@ -438,6 +438,7 @@ fn completed_discussion_needs_a_decision_and_keeps_explicit_menu_actions() {
         snapshot.commands[0].state = CommandState::Accepted;
         snapshot.manual_sessions.push(root);
         let ticket = &mut snapshot.tickets[0];
+        ticket.key = "PARITY-42".into();
         ticket.execution_command = Some(root);
         ticket.status = TicketState::DiscussionRunning;
         ticket.routing_note = DISCUSSION_OPEN_NOTE.into();
@@ -463,7 +464,8 @@ fn completed_discussion_needs_a_decision_and_keeps_explicit_menu_actions() {
         assert!(before_menu.iter().any(|text| text == crate::tr!("Diskussion")),
             "The discussion phase remains available above the transcript");
         assert!(!before_menu.iter().any(|text| text.contains(crate::tr!("OpenCode · schreibgeschützt"))));
-        assert!(before_menu.iter().any(|label| label == "PARITY"));
+        assert!(before_menu.iter().any(|label| label.starts_with("PARITY-42:")),
+            "The server's Intent reference, not a bare project key, identifies the conversation");
         let more = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-more"))).unwrap();
         let _ = draw(&mut app, click_events(more.center()));
         let _ = draw(&mut app, vec![]);
@@ -757,4 +759,3 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
         assert!(app.settings.pending.is_empty(), "Switching views must not submit another write");
     }
 }
-

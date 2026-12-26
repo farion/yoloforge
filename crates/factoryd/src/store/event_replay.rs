@@ -430,7 +430,7 @@ fn identity_field(kind: &str) -> Option<&'static str> {
     Some(match kind {
         "project.created"|"project.updated"|"project.mirror"|"project.deleted"|"project.session_limit"|
         "project.paused"|"project.automatic_setup"|"project.setup"|"ticket.created"|"ticket.updated"|
-        "task.deleted"|"task.edit_started"|"task.saved"|"task.routing"|"intent.returned_to_draft"|
+        "task.deleted"|"task.edit_started"|"task.saved"|"task.routing"|"intent.returned_to_draft"|"intent.cancelled"|
         "command.created"|"command.updated"|"stream.created"|"stream.updated"|"scheduler.runner_failover"|
         "question.created"|"question.updated"|"knowledge.created"|"knowledge.superseded"|"knowledge.retired"|
         "device.created"|"device.revoked"|"device.enrolled"|"direct.created"|"direct.state"|"direct.prompted"|"direct.deleted"|
@@ -702,6 +702,8 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
     tx.execute_batch(include_str!("../../postgres/095_intent_runner_history.sql"))?;
     tx.execute_batch(include_str!("../../postgres/086_intent_state_time.sql"))?;
     tx.execute_batch(include_str!("../../postgres/112_intent_grill_me_history.sql"))?;
+    tx.execute_batch(include_str!("../../postgres/131_direct_follow_up_history.sql"))?;
+    super::migrate_event_replay_contracts(tx)?;
     let negative:Option<String>=tx.query_row("SELECT sequence::text FROM events WHERE sequence<0 ORDER BY sequence LIMIT 1",
         [],|r|r.get(0)).optional()?;
     anyhow::ensure!(negative.is_none(),

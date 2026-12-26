@@ -413,7 +413,11 @@ impl Store {
             version=130;
         }
         if version == 130 {
-            tx.execute_batch(include_str!("../../postgres/131_direct_follow_up_history.sql"))?;
+            let installed:bool=tx.query_row(
+                "SELECT to_regclass('history_direct_follow_up_run') IS NOT NULL",[],|row|row.get(0))?;
+            if !installed {
+                tx.execute_batch(include_str!("../../postgres/131_direct_follow_up_history.sql"))?;
+            }
             tx.execute_batch("UPDATE factory_schema SET version=131")?;
             version=131;
         }
@@ -719,6 +723,11 @@ impl Store {
             tx.execute_batch(include_str!("../../postgres/186_work_input_scope.sql"))?;
             tx.execute_batch("UPDATE factory_schema SET version=186")?;
             version=186;
+        }
+        if version==186 {
+            structured_storage::migrate_event_replay_contracts(&tx)?;
+            tx.execute_batch("UPDATE factory_schema SET version=187")?;
+            version=187;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         intent_state::ensure_contract(&tx)

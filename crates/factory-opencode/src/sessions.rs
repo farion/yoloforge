@@ -1,0 +1,245 @@
+use super::*;
+
+impl OpenCodeClient {
+    pub async fn session(&self, id: &str) -> Result<Option<serde_json::Value>> {
+        safe_id(id)?;
+        Ok(self
+            .request(Method::GET, &format!("/api/session/{id}"), None)
+            .await?
+            .map(|v| v["data"].clone()))
+    }
+
+    pub async fn delete_session(&self, id: &str) -> Result<()> {
+        safe_id(id)?;
+        self.request(Method::DELETE, &format!("/api/session/{id}"), None).await?;
+        ensure!(self.session(id).await?.is_none(), "OpenCode session removal not confirmed");
+        Ok(())
+    }
+
+    /// Delete only an idle Factory-owned session at the expected location.
+    /// Missing sessions make a lost delete receipt safe to retry.
+    pub async fn delete_idle_factory_session(&self, id: &str, owner: &str,
+        matches_location: impl FnOnce(&serde_json::Value) -> bool) -> Result<()> {
+        let Some(session) = self.session(id).await? else { return Ok(()); };
+        ensure!(matches_factory_session(&session, id, owner) && matches_location(&session),
+            "OpenCode-Session entspricht nicht der registrierten Ausführung");
+        ensure!(!self.active(id).await?, "OpenCode-Session ist noch aktiv");
+        for kind in ["inbox", "form", "permission"] {
+            ensure!(self.session_items(id, kind).await?.as_array().is_some_and(|items| items.is_empty()),
+                "OpenCode-Session hat noch offene Eingaben");
+        }
+        self.ensure_no_session_children(id).await?;
+        self.delete_session(id).await
+    }
+
+    /// Session deletion cascades to children. Refuse rather than erase an unscoped fork.
+    pub async fn ensure_no_session_children(&self, id: &str) -> Result<()> {
+        safe_id(id)?;
+        let response = self.request(Method::GET, &format!("/api/session?parentID={id}&limit=1"), None)
+            .await?.context("OpenCode child-session query unavailable")?;
+        ensure!(response["data"].as_array().is_some_and(|children| children.is_empty())
+            && response["cursor"]["next"].is_null(),
+            "Die Session hat verknüpfte Kind-Sessions. Diese zuerst unabhängig sichern und ihre Löschung ausdrücklich freigeben.");
+        Ok(())
+    }
+
+    pub async fn session_children(&self, id: &str, cursor: Option<&str>) -> Result<(Vec<serde_json::Value>, Option<String>)> {
+        safe_id(id)?;
+        let mut query = self.client.get(format!("{}/api/session",self.registration.url.trim_end_matches('/')))
+            .basic_auth("opencode", Some(&self.registration.password)).query(&[("parentID",id),("limit","16")]);
+        if let Some(cursor) = cursor { query = query.query(&[("cursor",cursor)]); }
+        let response = query.send().await?.error_for_status()?;
+        let value: serde_json::Value = response.json().await?;
+        let children = value["data"].as_array().context("Child session page missing")?.clone();
+        ensure!(children.len() <= 16 && children.iter().all(|c|c["parentID"]==id), "Unexpected child session page");
+        let next = match value["cursor"].get("next") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(next)) if next.len() <= 4096 && Some(next.as_str()) != cursor => Some(next.clone()),
+            _ => anyhow::bail!("Invalid child session cursor"),
+        };
+        Ok((children,next))
+    }
+
+    /// Open the original terminal client on an existing, location-checked session.
+    /// Credentials are inherited through the child environment, never command-line arguments.
+    pub async fn terminal_command(
+        &self,
+        id: &str,
+        directory: &Path,
+    ) -> Result<std::process::Command> {
+        ensure!(
+            matches!(self.status().await, OpenCodeStatus::Ready { .. }),
+            "OpenCode-Service nicht erreichbar oder inkompatibel"
+        );
+        let session = self.session(id).await?.context(
+            "Session existiert in diesem OpenCode-Service nicht; keine neue Session angelegt",
+        )?;
+        ensure!(
+            session["id"].as_str() == Some(id),
+            "OpenCode returned a different session"
+        );
+        let actual = session["location"]["directory"]
+            .as_str()
+            .context("Session location missing")?;
+        ensure!(
+            fs::canonicalize(actual)? == fs::canonicalize(directory)?,
+            "Session und Arbeitsordner stimmen nicht ueberein"
+        );
+        let mut command = std::process::Command::new("opencode");
+        command
+            .args(["--server", self.registration.url.as_str(), "--session", id])
+            .arg(directory)
+            .current_dir(directory)
+            .env("OPENCODE_PASSWORD", &self.registration.password)
+            .env_remove("FACTORY_TOKEN")
+            .env_remove("FACTORY_TOKEN_FILE");
+        Ok(command)
+    }
+
+    pub async fn create_session(
+        &self,
+        id: &str,
+        directory: &str,
+        command: &str,
+        provider: &str,
+        model: &str,
+        permissions: Option<serde_json::Value>,
+        direct: bool,
+    ) -> Result<()> {
+        self.create_session_as(id,directory,command,provider,model,permissions,direct,"build").await
+    }
+
+    pub(super) async fn create_session_as(&self, id: &str, directory: &str, command: &str,
+        provider: &str, model: &str, permissions: Option<serde_json::Value>, direct: bool, agent: &str) -> Result<()> {
+        safe_id(id)?;
+        let mut metadata = serde_json::json!({"factory_command":command});
+        if direct {
+            metadata["factory_direct"] = serde_json::Value::Bool(true);
+        }
+        let result = self
+            .request(
+                Method::POST,
+                "/api/session",
+                Some(serde_json::json!({
+                    "id":id,"agent":agent,
+                    "location":{"directory":directory},"model":{"providerID":provider,"id":model},
+                    "metadata":metadata,
+                    "permissions": permissions
+                })),
+            )
+            .await?;
+        ensure!(
+            result
+                .as_ref()
+                .and_then(|v| v.pointer("/data/id"))
+                .and_then(|v| v.as_str())
+                == Some(id),
+            "Session creation not confirmed"
+        );
+        Ok(())
+    }
+
+    pub async fn repo_skill_paths(&self, directory: &str) -> Result<serde_json::Value> {
+        self.location_get("/api/skill", directory).await
+    }
+
+    /// Reconcile rules without rewriting an already matching session.
+    pub async fn ensure_session_permissions(&self, id: &str, permissions: &serde_json::Value) -> Result<()> {
+        safe_id(id)?;
+        if self.session(id).await?.as_ref().is_some_and(|session|
+            session["id"] == id && session.get("permissions") == Some(permissions)) { return Ok(()); }
+        self.set_session_permissions(id, permissions).await
+    }
+
+    /// Explicit updates must be acknowledged even if existing rules match.
+    pub async fn set_session_permissions(&self, id: &str, permissions: &serde_json::Value) -> Result<()> {
+        safe_id(id)?;
+        // Native V2 session.update acknowledges with 204 No Content. Confirm
+        // the persisted rules with a separate read, not a nonexistent PATCH body.
+        self.request(Method::PATCH, &format!("/api/session/{id}"),
+            Some(serde_json::json!({"permissions":permissions}))).await?
+            .context("OpenCode session missing while updating permissions")?;
+        let updated = self.session(id).await?;
+        ensure!(updated.as_ref().is_some_and(|session|
+            session["id"] == id && session.get("permissions") == Some(permissions)),
+            "OpenCode did not confirm the session permissions");
+        Ok(())
+    }
+
+    pub async fn set_session_model(&self, id: &str, provider: &str, model: &str) -> Result<()> {
+        safe_id(id)?;
+        self.request(Method::POST, &format!("/api/session/{id}/model"),
+            Some(serde_json::json!({"model":{"providerID":provider,"id":model}}))).await?
+            .context("OpenCode session missing while updating model")?;
+        let updated = self.session(id).await?;
+        ensure!(updated.is_some_and(|session| session["id"] == id && session["model"]["providerID"] == provider
+            && session["model"]["id"] == model), "OpenCode did not confirm the session model");
+        Ok(())
+    }
+
+    pub async fn local_mcp_statuses(&self, directory: &str) -> Result<std::collections::BTreeMap<String, String>> {
+        let data = self.location_get("/api/mcp", directory).await?;
+        data.as_array().context("MCP status list missing")?.iter().map(|entry| {
+            Ok((
+                entry["name"].as_str().context("MCP name missing")?.to_owned(),
+                entry["status"]["status"].as_str().context("MCP status missing")?.to_owned(),
+            ))
+        }).collect()
+    }
+
+    pub async fn connect_local_mcp(&self, directory: &str, name: &str, command: &[String]) -> Result<()> {
+        self.connect_mcp(directory, name, serde_json::json!({"type":"local","command":command,
+            "codemode":false,"pool":false,"timeout":{"startup":5000,"catalog":5000}})).await
+    }
+
+    pub async fn connect_remote_mcp(&self, directory: &str, name: &str, url: &str, token: &str) -> Result<()> {
+        self.connect_mcp(directory, name, serde_json::json!({"type":"remote","url":url,
+            "headers":{"Authorization":format!("Bearer {token}")},"oauth":false,
+            "codemode":false,"pool":false,"timeout":{"startup":8000,"catalog":8000}})).await
+    }
+
+    pub async fn remove_local_mcp_probe(&self, directory: &str) {
+        // Fixed name; this endpoint is used only in a fresh, private probe location.
+        let _ = self.client.delete(format!(
+            "{}/api/experimental/mcp/yf-local-probe", self.registration.url.trim_end_matches('/')
+        )).basic_auth("opencode", Some(&self.registration.password))
+            .query(&[("location[directory]", directory)])
+            .timeout(std::time::Duration::from_secs(4)).send().await;
+    }
+
+    pub(super) async fn connect_mcp(&self, directory: &str, name: &str, config: serde_json::Value) -> Result<()> {
+        ensure!(!name.is_empty() && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'), "Invalid MCP name");
+        let response = self.client.put(format!(
+            "{}/api/experimental/mcp/{name}", self.registration.url.trim_end_matches('/')
+        )).basic_auth("opencode", Some(&self.registration.password))
+            .query(&[("location[directory]", directory)])
+            .json(&serde_json::json!({"config":config}))
+            .send().await.map_err(|error| error.without_url())
+            .with_context(|| format!("OpenCode MCP-Registrierung für {name} nicht erreichbar"))?;
+        if response.status() != StatusCode::NO_CONTENT {
+            return Err(McpRegistrationRejected(response.status()).into());
+        }
+        Ok(())
+    }
+
+    /// Archive without deleting history. Repeating this update is a native no-op.
+    pub async fn archive_session(&self, session: &str) -> Result<()> {
+        self.set_session_archived(session, true).await
+    }
+
+    pub async fn set_session_archived(&self, session: &str, archived: bool) -> Result<()> {
+        safe_id(session)?;
+        let updated = self
+            .request(
+                Method::PATCH,
+                &format!("/api/session/{session}"),
+                Some(serde_json::json!({"archived": archived})),
+            )
+            .await?;
+        ensure!(
+            updated.is_some(),
+            "OpenCode session disappeared while changing archive state"
+        );
+        Ok(())
+    }
+}

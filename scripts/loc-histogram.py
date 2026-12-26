@@ -125,6 +125,8 @@ def main(argv=None):
     selection.add_argument("--all-languages", action="store_true", help="Alle von cloc gefundenen Sprachen/Formate anzeigen")
     parser.add_argument("--width", type=positive_width, default=32, help="Maximale Balkenbreite (Standard: 32)")
     parser.add_argument("--cloc", default="cloc", help="cloc-Programm oder Pfad zu cloc.pl")
+    parser.add_argument("--check-limit", action="store_true",
+                        help="Mit Fehler beenden, falls eine ausgewählte Datei mehr als 800 Codezeilen hat")
     args = parser.parse_args(argv)
     if not args.root.is_dir():
         parser.error(f"Kein Projektverzeichnis: {args.root}")
@@ -140,7 +142,9 @@ def main(argv=None):
         parser.error(f"Ungültige cloc-Ausgabe: {error}")
     selected = sorted(languages) if args.all_languages else args.languages
     print(render(languages, selected, args.width))
-    return 0
+    return int(args.check_limit and any(
+        value > LIMIT for language in selected for value in languages.get(language, [])
+    ))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,174 @@
+use super::*;
+
+impl Store {
+    pub fn session_context(&self,root: CommandId,before: Option<u64>) -> Result<SessionContext> {
+        if before.is_some_and(|id|id>i64::MAX as u64) { return Err(StoreError::Invalid("Invalid session cursor")); }
+        let mut db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let tx=db.read_transaction()?;
+        let mut statement=tx.prepare("SELECT c.rowid,c.id FROM commands c
+            JOIN streams s ON s.id=c.stream_id JOIN active_projects p ON p.id=s.project_id
+            WHERE c.id IN (SELECT root.id FROM commands root LEFT JOIN command_agents a ON a.command_id=root.id
+                WHERE root.id=$1 AND (a.continuation_root IS NULL OR a.continuation_root=$1)
+                UNION SELECT command_id FROM command_agents WHERE continuation_root=$1)
+            AND c.rowid<$2 ORDER BY c.rowid DESC LIMIT 26")?;
+        let mut rows=statement.query_map(params![root.to_string(),before.unwrap_or(i64::MAX as u64)],
+            |row|Ok((row.get::<_,u64>(0)?,row.get::<_,String>(1)?)))?
+            .collect::<std::result::Result<Vec<_>,_>>()?;
+        let next_before=if rows.len()>PAGE_SIZE {rows.pop();rows.last().map(|(id,_)|*id)} else {None};
+        let selected=rows.into_iter().rev().map(|(_,id)|id.parse().map_err(|_|StoreError::Internal))
+            .collect::<Result<Vec<_>>>()?;
+        let commands=super::super::command_storage::list_for_ids(&tx,&selected)?;
+        let ids=commands.iter().map(|c|c.id.to_string()).collect::<Vec<_>>();
+        let streams=super::super::relational::streams_for_ids(&tx,
+            &commands.iter().map(|c|c.stream_id).collect::<Vec<_>>())?;
+        let mut questions=super::super::structured_storage::query_questions(
+            &tx,
+            &format!("SELECT {} FROM questions q WHERE q.command_id=ANY($1::text[]) ORDER BY q.rowid DESC LIMIT 25",
+                super::super::structured_storage::QUESTION_HEADER_COLS),
+            [ids],
+        )?;
+        super::super::structured_storage::attach_question_receipt_times(&tx, &mut questions)?;
+        tx.commit()?;
+        Ok(SessionContext {commands,streams,questions,next_before})
+    }
+
+    pub fn intent_context(&self, ticket: TicketId, before: Option<u64>) -> Result<IntentContext> {
+        if before.is_some_and(|id|id>i64::MAX as u64) { return Err(StoreError::Invalid("Invalid intent cursor")); }
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
+        let ticket=intent_rows(&tx,"SELECT t.id FROM tickets t
+            JOIN active_projects p ON p.id=t.project_id
+            WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+            [ticket.to_string()])?.pop().ok_or(StoreError::NotFound)?;
+        // Controller runs belong to the reviewed Intent, not to the controller
+        // stream's input ownership. UNION also deduplicates any owned review.
+        let mut statement = tx.prepare("SELECT c.rowid,c.id FROM intent_input_commands own
+            JOIN commands c ON c.id=own.command_id WHERE own.ticket_id=$1 AND c.rowid<$2
+            UNION
+            SELECT c.rowid,c.id FROM command_agents a JOIN commands c ON c.id=a.command_id
+            WHERE a.review_of=$1 AND a.role='reviewer' AND c.kind='run_agent' AND c.rowid<$2
+            ORDER BY rowid DESC LIMIT 26")?;
+        let mut records = statement.query_map(params![ticket.id.to_string(),before.unwrap_or(i64::MAX as u64)],
+            |row| Ok((row.get::<_,u64>(0)?,row.get::<_,String>(1)?)))?
+            .collect::<pg::Result<Vec<_>>>()?;
+        let next_before = if records.len()>PAGE_SIZE {
+            records.pop(); records.last().map(|(id,_)| *id)
+        } else { None };
+        let selected=records.into_iter().map(|(_,id)|id.parse().map_err(|_|StoreError::Internal))
+            .collect::<Result<Vec<_>>>()?;
+        let mut commands=super::super::command_storage::list_for_ids(&tx,&selected)?;
+        // Legacy tasks may predate the durable ownership table. Fetch only
+        // their pinned execution, never every command from the project.
+        if before.is_none() {
+            if let Some(id) = ticket.execution_command {
+                if !commands.iter().any(|c| c.id==id) {
+                    commands.extend(super::super::command_storage::list_for_ids(&tx,&[id])?);
+                }
+            }
+        }
+        append_publication_sources(&mut commands, |id|
+            Ok(super::super::command_storage::list_for_ids(&tx, &[id])?.pop()))?;
+        let integration = if before.is_none() { intent_integration(&tx, &ticket)? } else { None };
+        if let Some(timeline)=integration.as_ref().and_then(|i|i.timeline.as_ref()) {
+            let missing=timeline.tasks.iter().flat_map(|task|&task.commands)
+                .filter(|id|!commands.iter().any(|c|c.id==**id)).copied().collect::<Vec<_>>();
+            commands.extend(super::super::command_storage::list_for_ids(&tx,&missing)?);
+        }
+        commands.sort_by_key(|c| (c.created_unix_ms,c.id));
+        // A successful OpenCode turn can still request rework. Read the actual
+        // scheduler decision, not the (possibly truncated) Reviewer response.
+        let reviewers = commands.iter().filter(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer"))
+            .map(|c| c.id.to_string()).collect::<Vec<_>>();
+        let review_outcomes = if reviewers.is_empty() { Default::default() } else {
+            let mut statement = tx.prepare("SELECT DISTINCT ON (command_id) command_id,kind FROM events
+                WHERE aggregate_id=$1 AND command_id=ANY($2::text[])
+                  AND kind IN ('validation.approved','validation.rework_queued','validation.rework_exhausted',
+                               'validation.retry_queued','validation.failed','validation.uncertain','validation.limit')
+                ORDER BY command_id,sequence DESC")?;
+            let rows = statement.query_map(params![ticket.id.to_string(),reviewers], |row| {
+                let id = row.get::<_,String>(0)?.parse().map_err(|_| pg::Error::Conversion)?;
+                let outcome = if row.get::<_,String>(1)? == "validation.approved" {
+                    ReviewOutcome::Approved
+                } else { ReviewOutcome::NotApproved };
+                Ok((id,outcome))
+            })?.collect::<pg::Result<_>>()?;
+            rows
+        };
+        let ids = commands.iter().map(|c| c.id.to_string()).collect::<Vec<_>>();
+        let streams=super::super::relational::streams_for_ids(&tx,
+            &commands.iter().map(|c|c.stream_id).collect::<Vec<_>>())?;
+        let mut questions = super::super::structured_storage::query_questions(
+            &tx,
+            &format!("SELECT {} FROM questions q WHERE q.command_id=ANY($1::text[]) ORDER BY q.rowid DESC LIMIT 50",
+                super::super::structured_storage::QUESTION_HEADER_COLS),
+            [ids],
+        )?;
+        for question in super::super::questions::pending_intent_clarifications(&tx, ticket.id, ticket.execution_command)? {
+            questions.retain(|q| q.id != question.id);
+            questions.push(question);
+        }
+        super::super::structured_storage::attach_question_receipt_times(&tx, &mut questions)?;
+        let problem = super::super::desktop::intent_problems_for(&tx,Some(ticket.id))?.into_iter().next();
+        let runner_offline = super::super::scheduler::offline_restart_available(&tx,&ticket)?;
+        tx.commit()?;
+        Ok(IntentContext { intent:ticket,streams,commands,questions,next_before,problem,runner_offline,integration,review_outcomes })
+    }
+
+    pub fn intent_list(&self, project: ProjectId, query: IntentQuery) -> Result<IntentPage> {
+        self.intent_list_selected(Some(project),query,PAGE_SIZE,false,false,None)
+    }
+
+    pub(super) fn intent_list_selected(&self, project: Option<ProjectId>, query: IntentQuery,limit: usize,reverse: bool,overview: bool,
+        overview_counts: Option<&mut OverviewCounts>) -> Result<IntentPage> {
+        validate_query(&query)?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
+        if let Some(project)=project {
+            let exists: bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=$1)",
+                [project.to_string()],|row|row.get(0))?;
+            if !exists { return Err(StoreError::NotFound); }
+        }
+        // Separate query shapes keep the keyset index usable for the common
+        // no-search case; there is no OFFSET and no optional-filter OR.
+        use crate::database::ToValue;
+        let (filter,mut values)=intent_list_membership(project,&query,overview);
+        if let Some(counts) = overview_counts.filter(|_|!query.q.trim().is_empty() || query.bucket!=Bucket::Active) {
+            use factory_core::IntentOverviewColumn::*;
+            // Use the same membership predicate for the page and its totals.
+            let mut statement = tx.prepare(&format!("SELECT t.status,count(*) {filter} GROUP BY t.status"))?;
+            for row in statement.query_map(values.clone(), |row| Ok((row.get::<_, String>(0)?, row.get::<_, usize>(1)?)))? {
+                let (status, count) = row?;
+                match super::super::relational::read_status(&status)?.visible_overview_column() {
+                    Some(Orchestrator) => counts.orchestrator += count,
+                    Some(Implementer) => counts.implementer += count,
+                    Some(Validation) => counts.validation += count,
+                    Some(Completed) => counts.acceptance += count,
+                    _ => return Err(StoreError::Internal),
+                }
+            }
+        }
+        let mut sql = format!("SELECT t.id {filter}");
+        if let (Some(time), Some(id)) = (query.before_time, query.before_id) {
+            let first=values.len()+1;
+            values.push(time.to_value());
+            values.push(id.to_string().to_value());
+            let op=if reverse {">"} else {"<"};
+            sql.push_str(&format!(" AND (t.created_ms,t.id){op}(${first}::bigint,${})",first+1));
+        }
+        let order=if reverse {"ASC"} else {"DESC"};
+        sql.push_str(&format!(" ORDER BY t.created_ms {order},t.id {order} LIMIT {}",limit+1));
+        let rows=intent_rows(&tx,&sql,values)?;
+        tx.commit()?;
+        Ok(intent_page(rows,limit,reverse))
+    }
+
+    pub fn intent_list_counts(&self, project: ProjectId) -> Result<IntentCounts> {
+        if let Some(counts)=self.observed_desktop().and_then(|value|value.aggregates.counts.get(&project).cloned()) {
+            return Ok(counts);
+        }
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=$1)",
+            [project.to_string()],|r|r.get(0))?;
+        Err(if exists {StoreError::ReadProjectionPending} else {StoreError::NotFound})
+    }
+}

@@ -19,7 +19,7 @@ fn stateless_no_intents_fences_every_work_admission_without_disabling_presence_o
     assert!(insertion.find("require_command(tx,value)").unwrap()
         < insertion.find("INSERT INTO commands").unwrap());
     assert!(include_str!("../../../../src/store/work/enqueue.rs").contains("require_intents(tx,body.runner_id)"));
-    assert!(include_str!("../../../../src/store/tasks.rs").contains("require_intents(tx,runner)"));
+    assert!(include_str!("../../../../src/store/tasks/submission.rs").contains("require_intents(tx,runner)"));
     assert!(include_str!("../../../../src/store/checkpoints.rs").contains("require_intents(tx,body.target_runner)"));
     assert!(include_str!("../../../../src/store/project_checks.rs").contains("accepts_intents(&db,runner)? { return Ok(None); }"));
     assert!(include_str!("../../../../src/store/releases.rs").contains("accepts_intents(tx,candidate.1.id)?"));

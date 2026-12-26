@@ -13470,9 +13470,9 @@
           "remote_mcp"
         ],
         "summary": "Relay",
-        "description": "Implemented by `remote_mcp::relay` in `crates/factoryd/src/remote_mcp.rs`. MCP Streamable HTTP pass-through. Acquire URL and token from the runner command MCP lease endpoint.",
+        "description": "Implemented by `remote_mcp::relay` in `crates/factoryd/src/remote_mcp/proxy.rs`. MCP Streamable HTTP pass-through. Acquire URL and token from the runner command MCP lease endpoint.",
         "x-rust-handler": "remote_mcp::relay",
-        "x-rust-source": "crates/factoryd/src/remote_mcp.rs",
+        "x-rust-source": "crates/factoryd/src/remote_mcp/proxy.rs",
         "parameters": [
           {
             "name": "runner",
@@ -13559,9 +13559,9 @@
           "remote_mcp"
         ],
         "summary": "Relay",
-        "description": "Implemented by `remote_mcp::relay` in `crates/factoryd/src/remote_mcp.rs`. MCP Streamable HTTP pass-through. Acquire URL and token from the runner command MCP lease endpoint.",
+        "description": "Implemented by `remote_mcp::relay` in `crates/factoryd/src/remote_mcp/proxy.rs`. MCP Streamable HTTP pass-through. Acquire URL and token from the runner command MCP lease endpoint.",
         "x-rust-handler": "remote_mcp::relay",
-        "x-rust-source": "crates/factoryd/src/remote_mcp.rs",
+        "x-rust-source": "crates/factoryd/src/remote_mcp/proxy.rs",
         "parameters": [
           {
             "name": "runner",
@@ -13658,9 +13658,9 @@
           "remote_mcp"
         ],
         "summary": "Relay",
-        "description": "Implemented by `remote_mcp::relay` in `crates/factoryd/src/remote_mcp.rs`. MCP Streamable HTTP pass-through. Acquire URL and token from the runner command MCP lease endpoint.",
+        "description": "Implemented by `remote_mcp::relay` in `crates/factoryd/src/remote_mcp/proxy.rs`. MCP Streamable HTTP pass-through. Acquire URL and token from the runner command MCP lease endpoint.",
         "x-rust-handler": "remote_mcp::relay",
-        "x-rust-source": "crates/factoryd/src/remote_mcp.rs",
+        "x-rust-source": "crates/factoryd/src/remote_mcp/proxy.rs",
         "parameters": [
           {
             "name": "runner",

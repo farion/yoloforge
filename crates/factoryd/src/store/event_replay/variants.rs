@@ -11,6 +11,9 @@ fn event_schema(kind: &str, value: &V) -> Result<&'static Schema> {
         "scheduler.started" => &["RunnerCommand"],
         "stream.created"|"stream.updated"|"scheduler.runner_failover" => &["Workstream"],
         "question.created"|"question.updated" => &["Question"],
+        "chat.admin.grant" => &["ChatAdminGrantEvent"],
+        "chat.admin.mutated" => &["ChatAdminMutationEvent"],
+        "intent.cancelled" => &["Ticket"],
         "models.factory_changed" => &["FactoryModelSettings"],
         "models.project_changed" => &["ProjectModelSettings"],
         "models.access_bound" if value.get("access_id").is_some() => &["AccessBoundEvidence"],
@@ -89,6 +92,14 @@ fn event_schema(kind: &str, value: &V) -> Result<&'static Schema> {
         if *name=="ModelAccess" && serde_json::from_value::<factory_protocol::models::ModelAccess>(value.clone()).is_err() {
             continue;
         }
+        if *name=="ChatAdminGrantEvent"
+            && serde_json::from_value::<super::chat_admin::ChatAdminGrantEvent>(value.clone()).is_err() {
+            continue;
+        }
+        if *name=="ChatAdminMutationEvent"
+            && serde_json::from_value::<super::chat_admin::ChatAdminMutationEvent>(value.clone()).is_err() {
+            continue;
+        }
         if prepare(schema,value).is_ok() {
             if selected.is_some() {return Err(invalid(kind,"ambiguous event variants"));}
             selected=Some(schema);
@@ -103,6 +114,7 @@ const REQUEST_VARIANTS: &[&str] = &[
     "ProjectSetupResult","HostedReview","Direct","DirectFollowUpRun","Compaction","DraftReset","TaskEdit","SessionClosure",
     "Release","SchedulerPolicy","ManualPromptReceipt","TokenBudget","ProjectSkills","SupervisorPolicy",
     "LocalMcpCatalog","ProjectLocalMcps","KnowledgeNote","FactorySkillSummary","ProjectSyncState","bool","Unit",
+    "ChatAdminGrant","ChatAdminMutationReceipt",
 ];
 
 fn request_wire_accepts(name: &str, value: &V) -> bool {
@@ -146,6 +158,8 @@ fn request_wire_accepts(name: &str, value: &V) -> bool {
         "KnowledgeNote"=>accepts::<KnowledgeNote>(value),
         "FactorySkillSummary"=>accepts::<factory_protocol::skills::FactorySkillSummary>(value),
         "ProjectSyncState"=>accepts::<factory_protocol::project_sync::State>(value),
+        "ChatAdminGrant"=>accepts::<factory_protocol::chat_admin::ChatAdminGrant>(value),
+        "ChatAdminMutationReceipt"=>accepts::<super::chat_admin::ChatAdminMutationReceipt>(value),
         "bool"=>value.is_boolean(),
         "Unit"=>value.is_null(),
         _=>false,
