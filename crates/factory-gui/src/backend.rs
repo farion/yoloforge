@@ -103,6 +103,7 @@ pub enum Event {
     Statistics(crate::statistics::Target, RequestId, Result<factory_core::statistics::Statistics,String>),
     StatisticsChanged(String),
     ModelSettingsChanged(String,String),
+    SessionDataChanged(Option<factory_protocol::FactoryEvent>),
     SessionQuestions(CommandId, Vec<QuestionId>, Result<Vec<Question>,String>),
     NotificationRead(u64, Box<Event>),
     UnreadNotifications(Result<NotificationPage, String>, bool),
@@ -345,6 +346,7 @@ impl CommonReads {
                         each_reader(&subscribers, |reader| {
                             reader.sender.send(Event::StatisticsChanged(String::new()));
                             reader.sender.send(Event::ModelSettingsChanged(String::new(),String::new()));
+                            reader.sender.send(Event::SessionDataChanged(None));
                             reader.dirty.send_modify(|v| *v = v.wrapping_add(1));
                         });
                         while let Ok(Some(event)) = stream.next().await {
@@ -352,12 +354,15 @@ impl CommonReads {
                             wake_local_sync(&sync, &event);
                             if event.kind == "command.updated" { presence_changed.notify_one(); }
                             each_reader(&subscribers, |reader| {
+                                if crate::tab_activity::event_relevant(&event.kind) || matches!(event.kind.as_str(),"archive.subagents"|"archive.file") {
+                                    reader.sender.send(Event::SessionDataChanged(Some(event.clone())));
+                                }
                                 if event.kind.starts_with("models.") {
                                     reader.sender.send(Event::ModelSettingsChanged(event.kind.clone(),event.aggregate_id.clone()));
                                 }
                                 if event.kind == "statistics.updated" {
                                     reader.sender.send(Event::StatisticsChanged(event.aggregate_id.clone()));
-                                } else if desktop_event_relevant(&reader.scope.borrow(), &event) {
+                                } else if event.kind!="archive.subagents" && desktop_event_relevant(&reader.scope.borrow(), &event) {
                                     reader.dirty.send_modify(|v| *v = v.wrapping_add(1));
                                 }
                             });
@@ -888,6 +893,8 @@ impl Backend {
         Some(rx)
     }
     pub(crate) fn tab_status(&self, tabs: Vec<desktop_reads::TabStatusTarget>, request: u64) {
+        #[cfg(test)]
+        if self.manual_snapshots {return;}
         use factory_protocol::desktop_reads::{PAGE_SIZE, TabStatus, TabStatusQuery};
         let Some(client) = self.client.clone() else { return; };
         let sender = self.sender();

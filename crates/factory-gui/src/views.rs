@@ -196,12 +196,24 @@ pub(crate) struct SubagentView {
     retry: Option<(bool, String)>,
     read_failed: bool,
     refresh_after: Option<std::time::Instant>,
+    list_dirty: bool,
+    page_dirty: bool,
     keyboard_row: usize,
 }
 
 #[cfg(test)]
 #[path = "../tests/unit/views/subagent_retry_tests.rs"]
 mod subagent_retry_tests;
+
+pub(crate) fn subagents_changed(app:&mut App,event:Option<&factory_protocol::FactoryEvent>) {
+    let view=&mut app.subagents;
+    if event.is_none_or(|event|matches!(event.kind.as_str(),"archive.subagents"|"archive.file") && view.owner.as_ref()
+        .is_some_and(|(_,command)|command.to_string()==event.aggregate_id)) {
+        if event.is_none_or(|event|event.kind=="archive.subagents") {view.list_dirty=true;}
+        view.page_dirty=view.selected.is_some() && view.page.as_ref().is_none_or(|page|!page.history.more_newer);
+        view.refresh_after=None;
+    }
+}
 
 impl App {
     fn subagent_read(&mut self, view: &mut SubagentView, child: bool, path: String) {
@@ -251,15 +263,24 @@ impl App {
         }
         let path = format!("/v1/commands/{command}/subagents");
         let now = std::time::Instant::now();
+        if view.retry.is_some() && self.online {
+            if let Some(at)=view.refresh_after.filter(|at|*at>now) {ui.ctx().request_repaint_after(at-now);}
+        }
         if view.request.is_none() && self.online && view.refresh_after.is_none_or(|t| t <= now) {
             if let Some((child, path)) = view.retry.take() {
                 self.subagent_read(&mut view, child, path);
             }
         }
-        if view.request.is_none() && view.retry.is_none() && view.list.as_ref().is_none_or(|page| page.count == 0)
-            && view.refresh_after.is_none_or(|t| t <= now) && self.online {
-            view.refresh_after = Some(now + std::time::Duration::from_secs(8));
+        if view.request.is_none() && view.retry.is_none() && !view.read_failed
+            && (view.list.is_none() || view.list_dirty) && self.online {
+            view.list_dirty=false;
             self.subagent_read(&mut view, false, path.clone());
+        }
+        if view.request.is_none() && view.retry.is_none() && !view.read_failed && view.page_dirty && self.online {
+            view.page_dirty=false;
+            if let Some(child)=view.selected.clone() {
+                self.subagent_read(&mut view,true,format!("{path}/{child}"));
+            }
         }
         let mut handled = false;
         if let Some(list) = view.list.clone().filter(|p| p.count > 0) {

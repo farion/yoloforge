@@ -1,4 +1,13 @@
 use super::*;
+
+fn visible_subagent_change(was_complete:bool,complete:bool,messages_changed:bool)->bool {
+    (was_complete || complete) && (!was_complete || messages_changed)
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/store/archive_events.rs"]
+mod event_tests;
+
 impl Store {
     pub fn report_subagent(&self, runner: RunnerId, id: CommandId, body: factory_protocol::subagents::ReportSubagent) -> Result<bool> {
         let child = body.child;
@@ -28,6 +37,7 @@ impl Store {
             WHERE command_id=$1 AND session_id=$2", params![key,child.session_id], |r|Ok((r.get(0)?,r.get(1)?)))?;
         if parent != child.parent_session_id { return Err(StoreError::WorkConflict); }
         if complete && body.messages.is_empty() { return Ok(true); }
+        let mut changed=false;
         let mut seen = std::collections::HashSet::new();
         for mut message in body.messages.clone() {
             super::conversation_order::capture(&tx,id,&child.session_id,&mut message)?;
@@ -43,17 +53,22 @@ impl Store {
             if let Some((seq,previous)) = previous {
                 if previous != hash {
                     super::structured_storage::update_archive_message(&tx,seq,&hash,message,data.len())?;
+                    changed=true;
                 }
                 debug_assert!(seq > 0);
                 continue;
             }
             let seq = super::structured_storage::insert_archive_message(&tx,id,mid,&hash,1,super::super::unix_ms(),message,data.len())?;
+            changed=true;
             tx.execute("UPDATE archive_messages SET child_session_id=$2 WHERE sequence=$1",params![seq,child.session_id])?;
             super::conversation_order::track(&tx,id,&child.session_id,mid,seq)?;
         }
         if child.complete {
             tx.execute("UPDATE archive_subagents SET complete=true,title=$3 WHERE command_id=$1 AND session_id=$2",
                 params![key,child.session_id,child.title])?;
+        }
+        if visible_subagent_change(complete,child.complete,changed) {
+            event(&tx,"archive.subagents",id.to_string(),&Revision(1))?;
         }
         tx.commit()?;
         Ok(complete || child.complete)

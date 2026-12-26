@@ -2814,6 +2814,7 @@ impl App {
                     self.connection_lost(e);
                 }
                 Event::Presence(presence) => {
+                    crate::tab_activity::presence_changed(self,&presence.runners);
                     if let Some(snapshot) = &mut self.snapshot {
                         let snapshot = std::sync::Arc::make_mut(snapshot);
                         snapshot.server_resources = presence.server_resources;
@@ -4061,6 +4062,10 @@ impl App {
                 }
                 Event::Statistics(target,request,result) => crate::statistics::receive(self,target,request,result),
                 Event::StatisticsChanged(id) => crate::statistics::changed(self,&id),
+                Event::SessionDataChanged(event) => {
+                    crate::tab_activity::changed(self,event.as_ref());
+                    crate::views::subagents_changed(self,event.as_ref());
+                },
                 Event::ModelSettingsChanged(kind,id) => crate::model_settings::changed(self,&kind,&id),
                 Event::ProviderUsage(request, rows) => crate::ai_providers::receive(self,request,rows),
                 Event::TabStatus(request, statuses) => {

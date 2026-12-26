@@ -1,6 +1,40 @@
 use super::*;
 
 #[test]
+fn an_empty_subagent_list_is_cached_until_an_archive_event_or_reconnect() {
+    let mut app=crate::tests::fixture();
+    let snapshot=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.server_capabilities.push(factory_protocol::subagents::CAPABILITY.into());
+    let (command,project)=(snapshot.commands[0].id,snapshot.projects[0].id);
+    app.open_session(project,command);
+    app.subagents=SubagentView {owner:Some((app.server.to_string(),command)),
+        list:Some(factory_protocol::subagents::SubagentPage {count:0,entries:vec![],next_after:None}),
+        refresh_after:Some(std::time::Instant::now()),..Default::default()};
+    let ctx=app.backend.context().clone();
+    let draw=|app:&mut App| {
+        let _=ctx.run(egui::RawInput::default(),|ctx| {
+            egui::CentralPanel::default().show(ctx,|ui| {app.session_subagents(ui,0,400.0);});
+        });
+    };
+    for _ in 0..10 {draw(&mut app);}
+    assert!(app.subagents.request.is_none());
+    let mut event=factory_protocol::FactoryEvent {sequence:1,kind:"archive.subagents".into(),
+        aggregate_id:CommandId::new().to_string(),created_unix_ms:1,payload:serde_json::json!(1)};
+    subagents_changed(&mut app,Some(&event));
+    draw(&mut app);
+    assert!(app.subagents.request.is_none(),"Other sessions do not invalidate this cached list");
+    event.aggregate_id=command.to_string();
+    subagents_changed(&mut app,Some(&event));
+    draw(&mut app);
+    let request=app.subagents.request.as_ref().unwrap().0;
+    subagents_changed(&mut app,None);
+    app.responses.insert(request,Ok(json!({"count":0,"entries":[]})));
+    draw(&mut app);
+    assert!(app.subagents.request.as_ref().is_some_and(|(next,_,_)|*next!=request),
+        "A reconnect while the read was in flight requires another reconciliation");
+}
+
+#[test]
 fn subagent_initial_read_uses_history_skeleton_and_completion_removes_it() {
     let mut app = crate::tests::fixture();
     let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());

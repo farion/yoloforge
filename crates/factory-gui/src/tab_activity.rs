@@ -12,7 +12,8 @@ pub(crate) struct Read {
     tabs: Vec<TabStatusTarget>,
     request: u64,
     loading: bool,
-    polled: Option<Instant>,
+    dirty: bool,
+    retry_after: Option<Instant>,
     statuses: BTreeMap<TabStatusTarget, TabStatus>,
 }
 
@@ -60,15 +61,24 @@ pub(crate) fn poll(app: &mut App, ctx: &egui::Context) {
         read.tabs = tabs;
         read.request = read.request.wrapping_add(1);
         read.loading = false;
-        read.polled = None;
+        read.dirty = true;
+        read.retry_after = None;
+    }
+    let now=crate::overview::now_ms();
+    for status in read.statuses.values() {
+        if let Some(deadline)=status.intent_status.and_then(|state|state.wait_yellow_after_ms())
+            .and_then(|delay|status.intent_state_changed_unix_ms.checked_add(delay)).filter(|deadline|*deadline>now) {
+            ctx.request_repaint_after(Duration::from_millis(deadline-now));
+        }
     }
     if server.is_none() || read.tabs.is_empty() || !app.online || !app.backend.is_connected() || read.loading { return; }
-    let remaining = read.polled.map_or(Duration::ZERO, |t| Duration::from_secs(3).saturating_sub(t.elapsed()));
-    if remaining.is_zero() {
+    let remaining = read.retry_after.map_or(Duration::ZERO, |at| at.saturating_duration_since(Instant::now()));
+    if read.dirty && remaining.is_zero() {
         read.request = read.request.wrapping_add(1);
         read.loading = true;
+        read.dirty = false;
         app.backend.tab_status(read.tabs.clone(), read.request);
-    } else {
+    } else if read.dirty {
         ctx.request_repaint_after(remaining);
     }
 }
@@ -78,7 +88,10 @@ pub(crate) fn receive(app: &mut App, request: u64, statuses: Vec<(TabStatusTarge
     let read = &mut app.tab_activity;
     if read.server.is_none() || read.server != server || read.request != request { return; }
     read.loading = false;
-    read.polled = Some(Instant::now());
+    if statuses.len()!=read.tabs.len() {
+        read.dirty=true;
+        read.retry_after=Some(Instant::now()+Duration::from_secs(3));
+    } else {read.retry_after=None;}
     read.statuses.extend(statuses.into_iter().filter(|(tab, _)| read.tabs.binary_search(tab).is_ok()));
 }
 
@@ -89,8 +102,8 @@ pub(crate) fn session(app: &App, index: usize) -> Option<TabSessionStatus> {
         .filter(|_| read.server == Some(server)).map(|summary| summary.session)
 }
 
-/// Only an explicit write receipt invalidates a status observation. Loading or
-/// switching views must never do so.
+/// An explicit write receipt invalidates the affected status immediately.
+/// Loading or switching views must never invalidate an observation.
 pub(crate) fn prompt_accepted(app: &mut App, root: CommandId) {
     let read=&mut app.tab_activity;
     let affected=app.tabs.iter().filter(|tab|tab.root==root || tab.direct_id==Some(root))
@@ -98,7 +111,29 @@ pub(crate) fn prompt_accepted(app: &mut App, root: CommandId) {
     read.statuses.retain(|target,_|target.root!=root && !affected.contains(&target.root));
     read.request=read.request.wrapping_add(1);
     read.loading=false;
-    read.polled=None;
+    read.dirty=true;
+    read.retry_after=None;
+}
+
+pub(crate) fn event_relevant(kind:&str)->bool {
+    ["command.","stream.","ticket.","intent.","task.","question.","direct.","session.","runner.","device."]
+        .iter().any(|prefix|kind.starts_with(prefix))
+        || matches!(kind,"project.updated"|"project.deleted"|"project.paused"|"project.session_limit")
+}
+
+pub(crate) fn changed(app:&mut App,event:Option<&factory_protocol::FactoryEvent>) {
+    if event.is_none_or(|event|event_relevant(&event.kind)) {
+        app.tab_activity.dirty=true;
+        app.tab_activity.retry_after=None;
+    }
+}
+
+pub(crate) fn presence_changed(app:&mut App,runners:&[factory_protocol::RunnerView]) {
+    let connections=|runners:&[factory_protocol::RunnerView]|runners.iter()
+        .map(|runner|(runner.id,runner.connection)).collect::<BTreeMap<_,_>>();
+    if app.snapshot.as_ref().is_some_and(|snapshot|connections(&snapshot.runners)!=connections(runners)) {
+        changed(app,None);
+    }
 }
 
 pub(crate) fn direct_status(app: &App, index: usize) -> Option<SessionTabStatus> {
@@ -182,3 +217,6 @@ pub(crate) fn interactive_status(state: &factory_protocol::interactive::Interact
 #[cfg(test)]
 #[path = "../tests/unit/tab_activity/tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "../tests/unit/tab_activity/event_reads.rs"]
+mod event_reads;

@@ -14,6 +14,28 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class SnapshotEventsTest {
     @Test
+    fun completedSubagentArchivesInvalidateTheConversationWithoutASeparatePollingTimer() = runTest {
+        var changes = 0
+        val statistics = mutableListOf<String>()
+        val events = SnapshotEvents(5, { changes++ }, {
+            Connection(text = "data: {\"sequence\":6,\"kind\":\"archive.subagents\",\"aggregate_id\":\"command\"}\n\n" +
+                "data: {\"sequence\":6,\"kind\":\"archive.subagents\",\"aggregate_id\":\"command\"}\n\n")
+        }, StandardTestDispatcher(testScheduler), java.util.function.Consumer { statistics.add(it) })
+        try {
+            runCurrent()
+            assertEquals(1, changes)
+            assertEquals(6L, events.cursor())
+            assertTrue(statistics.isEmpty())
+            events.close()
+            advanceTimeBy(60_000)
+            runCurrent()
+            assertEquals(1, changes)
+        } finally {
+            events.close()
+        }
+    }
+
+    @Test
     fun statisticsEventsOnlyInvalidateTheirDialogAndReconnectInvalidatesBoth() = runTest {
         var changes = 0
         val statistics = mutableListOf<String>()
