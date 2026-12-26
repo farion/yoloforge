@@ -1,9 +1,10 @@
 import { Plugin } from "@opencode/plugin"
-import { registerProjectKnowledge, registerFactoryValues } from "./project-knowledge.js"
+import { registerFactoryContext, registerProjectKnowledge, registerFactoryValues } from "./project-knowledge.js"
 
 export default Plugin.define({
   id: "yoloforge.direct-intents",
   async setup(ctx) {
+    await registerFactoryContext(ctx, FACTORY_CONTEXT_SYSTEM)
     await registerProjectKnowledge(ctx)
     await registerFactoryValues(ctx)
     const isDirect = async (sessionID) => {

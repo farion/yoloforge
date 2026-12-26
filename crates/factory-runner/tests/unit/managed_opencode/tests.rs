@@ -364,3 +364,14 @@ async fn private_runtime_fetches_the_factory_catalog_and_uses_separate_state() {
     child.child.as_mut().unwrap().kill().await.unwrap();
     mock.abort();
 }
+#[test]
+fn factory_orientation_is_embedded_for_both_runner_modes_without_replacing_chat_policy() {
+    let context = serde_json::to_string(factory_core::prompts::FACTORY_CONTEXT_SYSTEM).unwrap();
+    for no_intents in [false, true] {
+        let source = super::configuration::direct_intent_plugin(no_intents);
+        assert!(source.contains(&format!("const FACTORY_CONTEXT_SYSTEM = {context}\n")));
+        assert!(source.contains("await registerFactoryContext(ctx, FACTORY_CONTEXT_SYSTEM)"));
+        assert!(source.contains("FACTORY_DIRECT_SYSTEM"));
+        assert_eq!(source.matches("You work within YoloForge.").count(), 1);
+    }
+}

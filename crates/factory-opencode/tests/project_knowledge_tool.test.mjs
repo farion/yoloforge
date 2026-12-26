@@ -3,10 +3,60 @@ import { readFile } from "node:fs/promises"
 import test from "node:test"
 
 const source = await readFile(new URL("../src/project_knowledge_tool.js", import.meta.url), "utf8")
-const { registerProjectKnowledge, registerFactoryValues, registerChatAnalysisTools } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`)
+const { registerFactoryContext, registerProjectKnowledge, registerFactoryValues, registerChatAnalysisTools } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`)
 const name = "factory_project_knowledge"
 const command = "00000000-0000-4000-8000-000000000001"
 const root = `ses_factory_${command.replaceAll("-", "")}`
+
+test("Factory orientation is system context only for managed sessions and their descendants", async () => {
+  const instructions = await readFile(new URL("../../../prompts/shared/factory-context.md", import.meta.url), "utf8")
+  const sessions = new Map([
+    [root, { id: root, metadata: { factory_command: command } }],
+    ["child", { id: "child", parentID: root }],
+    ["grandchild", { id: "grandchild", parentID: "child" }],
+    ["foreign", { id: "foreign", metadata: { factory_command: command } }],
+    ["cycle", { id: "cycle", parentID: "cycle" }],
+  ])
+  let hook
+  await registerFactoryContext({
+    session: {
+      get: ({ sessionID }) => sessions.get(sessionID),
+      hook: (name, callback) => { assert.equal(name, "context"); hook = callback },
+    },
+  }, instructions)
+  for (const sessionID of [root, "child", "grandchild", "foreign", "cycle", "missing", undefined]) {
+    const event = { sessionID, system: [{ type: "text", text: "Role-specific restrictions" }],
+      tools: { read: {}, factory_project_knowledge: {} }, messages: [{ text: "Original user input" }] }
+    const before = structuredClone(event)
+    await hook(event)
+    const managed = [root, "child", "grandchild"].includes(sessionID)
+    assert.deepEqual(event.system, [...before.system, ...(managed ? [{ type: "text", text: instructions }] : [])])
+    assert.deepEqual(event.tools, before.tools)
+    assert.deepEqual(event.messages, before.messages)
+  }
+})
+
+test("shared orientation preserves scope, explicit handoffs and role restrictions without claiming shared memory", async () => {
+  const instructions = await readFile(new URL("../../../prompts/shared/factory-context.md", import.meta.url), "utf8")
+  assert.ok(instructions.split(/\s+/u).length <= 350)
+  for (const requirement of [
+    /Factory coordinates Intents, agents, review and integration/u,
+    /Chat is a direct conversation, not an automatic Intent/u,
+    /grants no additional tools, permissions or authority/u,
+    /Preserve their changes/u,
+    /do not automatically share conversation history/u,
+    /factory_project_knowledge when available and permitted/u,
+    /handoff must be understandable without your conversation/u,
+    /without confirmation/u,
+    /Distinguish stored state, your own observations and assumptions/u,
+    /Missing access does not mean/u,
+    /targeted lookups/u,
+    /Respect read-only, tool and output restrictions/u,
+    /never requires unavailable tools or an MCP connection/u,
+    /concrete error, attempted remedies and required next step/u,
+    /only through the interaction mechanism allowed for your role/u,
+  ]) assert.match(instructions, requirement)
+})
 
 async function fixture({ enabled = true, status = 200, content = "[]" } = {}) {
   const sessions = new Map([

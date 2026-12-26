@@ -1,5 +1,7 @@
 //! Build-time inclusion of the workspace's Markdown prompt sources.
 
+pub const FACTORY_CONTEXT_SYSTEM: &str = crate::embedded_prompt!("shared/factory-context.md");
+
 /// Remove the Markdown file's final line ending, not any prompt whitespace.
 #[doc(hidden)]
 pub const fn without_file_newline(text: &str) -> &str {

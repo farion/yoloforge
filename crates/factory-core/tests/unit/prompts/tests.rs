@@ -65,3 +65,14 @@ fn preserves_leading_and_interpolated_whitespace() {
     assert!(embedded_prompt!("implementer/recover-runner-reboot.md").starts_with("\n\n"));
     assert!(!crate::INTENT_RECOVERY_PROMPT.ends_with('\n'));
 }
+#[test]
+fn factory_orientation_is_shared_system_text_without_live_project_state() {
+    let prompt = super::FACTORY_CONTEXT_SYSTEM;
+    assert_eq!(prompt, include_str!("../../../../../prompts/shared/factory-context.md").trim_end_matches('\n'));
+    assert!(prompt.starts_with("You work within YoloForge."));
+    assert!(prompt.contains("role-specific instructions"));
+    assert!(prompt.contains("grants no additional tools, permissions or authority"));
+    assert!(prompt.contains("Current state belongs in targeted lookups"));
+    assert!(!prompt.contains("{project"));
+    assert!(!prompt.contains("{intent"));
+}

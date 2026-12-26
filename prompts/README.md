@@ -23,3 +23,8 @@ locations, the current call sites and the preserved assembly order.
 - Implementer handoffs select `factory-handoff.md` for automatic runs or
   `manual-handoff.md` for manually led turns, followed by the shared
   `handoff-result.md`. Ordinary chats receive neither handoff policy.
+- `shared/factory-context.md` is common system orientation for Factory-owned
+  sessions and their descendants, independent of project repository instructions.
+  Runner, Merger and Orchestrator plugins inject it through the native context
+  hook using the existing Factory session-root resolution. It does not change
+  role-specific permissions or output contracts and contains no live project state.

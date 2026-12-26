@@ -19,6 +19,14 @@ async function rootSession(ctx, sessionID) {
   }
 }
 
+export async function registerFactoryContext(ctx, instructions) {
+  await ctx.session.hook("context", async event => {
+    if (event.sessionID && await rootSession(ctx, event.sessionID)) {
+      event.system.push({ type: "text", text: instructions })
+    }
+  })
+}
+
 async function loadGrant(session) {
   return JSON.parse(await readFile(new URL(`./knowledge-grants/${session}.json`, import.meta.url), "utf8"))
 }

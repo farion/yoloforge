@@ -107,11 +107,12 @@ pub(super) fn direct_intent_plugin(no_intents: bool) -> String {
     let handoff = serde_json::json!(factory_core::embedded_prompt!("shared/factory-handoff-tool.md"));
     let handoff_action = serde_json::json!(factory_core::FACTORY_HANDOFF_ACTION);
     let direct_system = serde_json::json!(factory_core::embedded_prompt!("shared/direct-system.md"));
+    let factory_context = serde_json::json!(factory_core::prompts::FACTORY_CONTEXT_SYSTEM);
     let build_guidance = serde_json::json!(if no_intents {
         factory_core::embedded_prompt!("shared/no-intents-chat.md")
     } else { "" });
     let source = include_str!("../direct_intent_tool.js");
-    format!("const FACTORY_HANDOFF_DESCRIPTION = {handoff}\nconst FACTORY_HANDOFF_ACTION = {handoff_action}\nconst FACTORY_DIRECT_SYSTEM = {direct_system}\nconst FACTORY_CHAT_BUILD_GUIDANCE = {build_guidance}\n\n{source}")
+    format!("const FACTORY_HANDOFF_DESCRIPTION = {handoff}\nconst FACTORY_HANDOFF_ACTION = {handoff_action}\nconst FACTORY_DIRECT_SYSTEM = {direct_system}\nconst FACTORY_CONTEXT_SYSTEM = {factory_context}\nconst FACTORY_CHAT_BUILD_GUIDANCE = {build_guidance}\n\n{source}")
 }
 
 pub(crate) async fn sync_project_knowledge(

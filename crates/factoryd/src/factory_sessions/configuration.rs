@@ -43,6 +43,11 @@ pub(super) fn model_configuration(profile: &ExecutionProfile, api: &str, claude:
     }))
 }
 
+pub(super) fn project_knowledge_plugin() -> String {
+    let context = serde_json::json!(factory_core::prompts::FACTORY_CONTEXT_SYSTEM);
+    format!("import {{ Plugin }} from '@opencode/plugin';\nimport {{ registerFactoryContext, registerProjectKnowledge, registerFactoryValues }} from './project-knowledge.js';\nexport default Plugin.define({{id:'yoloforge.project-knowledge',async setup(ctx){{await registerFactoryContext(ctx,{context});await registerProjectKnowledge(ctx);await registerFactoryValues(ctx);}}}});\n")
+}
+
 pub(super) fn configure(store: &Store, execution: &Execution, api: &str, claude: Option<&Path>, config_directory: &Path) -> Result<()> {
     let spec=execution.command.agent_spec.as_ref().context("Merger agent missing")?;
     let mut config=model_configuration(&spec.profile,api,claude)?;
@@ -55,7 +60,7 @@ pub(super) fn configure(store: &Store, execution: &Execution, api: &str, claude:
     factory_platform::private_dir(&grants)?;
     factory_platform::private_dir(&value_grants)?;
     write_config_file(&plugin.join("package.json"), br#"{"name":"yoloforge-project-knowledge","type":"module","exports":"./index.js"}"#)?;
-    write_config_file(&plugin.join("index.js"), b"import { Plugin } from '@opencode/plugin';\nimport { registerProjectKnowledge, registerFactoryValues } from './project-knowledge.js';\nexport default Plugin.define({id:'yoloforge.project-knowledge',async setup(ctx){await registerProjectKnowledge(ctx);await registerFactoryValues(ctx);}});\n")?;
+    write_config_file(&plugin.join("index.js"), project_knowledge_plugin().as_bytes())?;
     write_config_file(&plugin.join("project-knowledge.js"), factory_opencode::PROJECT_KNOWLEDGE_PLUGIN)?;
     let command=&execution.command;
     let file=grants.join(format!("{}.json",command.session_id()));
@@ -120,6 +125,11 @@ pub(super) fn orchestrator_directories(directory: &Path) -> Result<(std::path::P
     Ok((plugin,grants))
 }
 
+pub(super) fn orchestrator_plugin() -> String {
+    let context = serde_json::json!(factory_core::prompts::FACTORY_CONTEXT_SYSTEM);
+    format!("import {{ Plugin }} from '@opencode/plugin';\nimport {{ registerFactoryContext, registerFactoryValues }} from './project-knowledge.js';\nimport {{ registerOrchestratorTools }} from './orchestrator.js';\nexport default Plugin.define({{id:'yoloforge.orchestrator',async setup(ctx){{await registerFactoryContext(ctx,{context});await registerOrchestratorTools(ctx,registerFactoryValues);}}}});\n")
+}
+
 pub(super) fn configure_orchestrator(store: &Store, execution: &Execution, api: &str,
     claude: Option<&Path>, config_directory: &Path) -> Result<()> {
     let command = &execution.command;
@@ -131,7 +141,7 @@ pub(super) fn configure_orchestrator(store: &Store, execution: &Execution, api: 
     let (plugin,grants) = orchestrator_directories(&execution.directory)?;
     write_config_file(&plugin.join("package.json"),
         br#"{"name":"yoloforge-orchestration-tools","type":"module","exports":"./index.js"}"#)?;
-    write_config_file(&plugin.join("index.js"), b"import { Plugin } from '@opencode/plugin';\nimport { registerFactoryValues } from './project-knowledge.js';\nimport { registerOrchestratorTools } from './orchestrator.js';\nexport default Plugin.define({id:'yoloforge.orchestrator',setup:ctx=>registerOrchestratorTools(ctx,registerFactoryValues)});\n")?;
+    write_config_file(&plugin.join("index.js"), orchestrator_plugin().as_bytes())?;
     write_config_file(&plugin.join("project-knowledge.js"), factory_opencode::PROJECT_KNOWLEDGE_PLUGIN)?;
     write_config_file(&plugin.join("orchestrator.js"), include_bytes!("../factory_orchestrator_tools.js"))?;
     let file = grants.join(format!("{}.json",command.session_id()));

@@ -642,3 +642,17 @@ fn engineer_release_requests_come_from_full_assistant_text_not_tool_output() {
         {"type":"tool","state":{"content":[{"type":"text","text":line}]}}
     ]})).is_none());
 }
+#[test]
+fn factory_orientation_is_embedded_in_merger_and_orchestrator_system_hooks() {
+    let context = serde_json::to_string(factory_core::prompts::FACTORY_CONTEXT_SYSTEM).unwrap();
+    for (source, role_setup) in [
+        (super::configuration::project_knowledge_plugin(), "await registerProjectKnowledge(ctx)"),
+        (super::configuration::orchestrator_plugin(), "await registerOrchestratorTools(ctx,registerFactoryValues)"),
+    ] {
+        assert!(source.contains(&format!("await registerFactoryContext(ctx,{context});")));
+        assert!(source.contains(role_setup));
+        assert!(source.contains("from './project-knowledge.js'"));
+        assert_eq!(source.matches("You work within YoloForge.").count(), 1);
+        assert!(!source.contains("FACTORY_DIRECT_SYSTEM"));
+    }
+}

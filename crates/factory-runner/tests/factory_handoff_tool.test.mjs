@@ -6,19 +6,24 @@ import vm from "node:vm"
 const source = await readFile(new URL("../src/direct_intent_tool.js", import.meta.url), "utf8")
 const handoffDescription = await readFile(new URL("../../../prompts/shared/factory-handoff-tool.md", import.meta.url), "utf8")
 const directSystem = await readFile(new URL("../../../prompts/shared/direct-system.md", import.meta.url), "utf8")
+const factoryContext = await readFile(new URL("../../../prompts/shared/factory-context.md", import.meta.url), "utf8")
+const knowledgeSource = await readFile(new URL("../../factory-opencode/src/project_knowledge_tool.js", import.meta.url), "utf8")
+const { registerFactoryContext } = await import(`data:text/javascript;base64,${Buffer.from(knowledgeSource).toString("base64")}`)
 const buildGuidance = await readFile(new URL("../../../prompts/shared/no-intents-chat.md", import.meta.url), "utf8")
 const root = "00000000-0000-4000-8000-000000000001"
 const sessionID = `ses_factory_${root.replaceAll("-", "")}`
 
 async function fixture(session, permission = async () => {}, pluginSource = source, noIntents = false) {
   const tools = new Map()
-  let hook
+  const hooks = []
   const context = {
     Plugin: { define: value => value },
     FACTORY_HANDOFF_DESCRIPTION: handoffDescription,
     FACTORY_HANDOFF_ACTION: "factory_handoff",
     registerProjectKnowledge: async () => {},
     registerFactoryValues: async () => {},
+    registerFactoryContext,
+    FACTORY_CONTEXT_SYSTEM: factoryContext,
     FACTORY_DIRECT_SYSTEM: directSystem,
     FACTORY_CHAT_BUILD_GUIDANCE: noIntents ? buildGuidance : "",
   }
@@ -26,10 +31,11 @@ async function fixture(session, permission = async () => {}, pluginSource = sour
     .replace("export default Plugin.define", "globalThis.plugin = Plugin.define"), context)
   await context.plugin.setup({
     tool: { transform: async callback => callback({ add: tool => tools.set(tool.name, tool) }) },
-    session: { get: async () => session, hook: async (_name, callback) => { hook = callback } },
+    session: { get: async () => session, hook: async (_name, callback) => { hooks.push(callback) } },
     permission: { assert: permission },
   })
-  return { tools, hook, call: () => tools.get("factory_handoff").execute({}, {
+  return { tools, hook: async event => { for (const hook of hooks) await hook(event) },
+    call: () => tools.get("factory_handoff").execute({}, {
     sessionID, agent: "build", messageID: "msg_current", id: "call_current",
   }) }
 }
@@ -39,6 +45,23 @@ const implementation = {
   metadata: { factory_command: root },
   permissions: [{ action: "factory_handoff", resource: "*", effect: "ask" }],
 }
+
+test("Chats and every Intent role receive common orientation without acquiring Chat policy or tools", async () => {
+  for (const role of ["chat", "implementer", "reviewer", "discussion", "merger", "memorizer", "supervisor"]) {
+    const chat = role === "chat"
+    const session = { id: sessionID, metadata: { factory_command: root, factory_direct: chat } }
+    const f = await fixture(session)
+    const event = { sessionID, system: [{ type: "text", text: `${role} policy` }],
+      tools: { read: {}, factory_handoff: {}, question: {} } }
+    await f.hook(event)
+    assert.equal(event.system[0].text, `${role} policy`)
+    assert.equal(event.system.filter(block => block.text === factoryContext).length, 1)
+    assert.equal(event.system.some(block => block.text === directSystem), chat)
+    assert.equal("factory_handoff" in event.tools, false)
+    assert.equal("question" in event.tools, !chat)
+    assert.ok(event.tools.read)
+  }
+})
 
 test("the plugin fixture supports LF and Windows CRLF checkouts", async () => {
   for (const newline of ["\n", "\r\n"]) {
@@ -191,7 +214,7 @@ test("Direct suggestions use the answer link without a proposal tool or permissi
   const otherEvent = { sessionID, system: [], tools: Object.fromEntries(other.tools) }
   await other.hook(otherEvent)
   assert.equal("factory_create_intent" in otherEvent.tools, false)
-  assert.equal(otherEvent.system.length, 0)
+  assert.deepEqual(otherEvent.system.map(block => block.text), [factoryContext])
 })
 
 test("Intent and draft requests use only the editable follow-up form, never the inline tool", async () => {
