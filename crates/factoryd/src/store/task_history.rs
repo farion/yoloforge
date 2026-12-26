@@ -330,7 +330,9 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
             "validating" => line("Intent wartet auf Textprüfung durch den Reviewer", Info),
             "blocked" => line("Aufgabe blockiert", Error),
             "cancelled" => line("Aufgabe abgebrochen", Warning),
-            _ => line("Aufgabe aktualisiert", Info),
+            // Internal bookkeeping is not a user-visible lifecycle event.
+            // Commands and questions report their own concrete transitions.
+            _ => None,
         },
         "question.created" => line("Rückfrage eingegangen", Warning),
         "question.updated" => match row.entity_state.as_deref()? {
@@ -340,6 +342,12 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
             _ => None,
         },
         "command.created" | "command.updated" => {
+            // Enqueueing is represented by creation, not by later metadata
+            // updates while the same command is still pending. This also keeps
+            // its original Factory prompt/order and works across history pages.
+            if row.kind == "command.updated" && row.entity_state.as_deref() == Some("pending") {
+                return None;
+            }
             // Runner acceptance alone says nothing about what the Orchestrator checked.
             if matches!(row.agent_role.as_deref(), Some("orchestrator" | "orchestrator-question")) {
                 return match row.entity_state.as_deref()? {

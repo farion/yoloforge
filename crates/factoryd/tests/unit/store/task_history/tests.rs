@@ -44,6 +44,92 @@ fn stateless_orchestrator_history_reports_each_enqueue_once() {
 }
 
 #[test]
+fn stateless_history_reports_each_command_enqueue_only_on_creation() {
+    let mut row = history_row();
+    row.entity_state = Some("pending".into());
+    row.manual_turn = Some(false);
+    row.without_user_input = Some(true);
+    for (kind, role) in [
+        ("run_agent", None),
+        ("run_agent", Some("orchestrator")),
+        ("run_agent", Some("orchestrator-question")),
+        ("run_agent", Some("reviewer")),
+        ("run_agent", Some(MERGER_ROLE)),
+        ("run_agent", Some(APPROVED_PUBLICATION_ROLE)),
+        ("prepare_workspace", None),
+        ("checkpoint", None),
+        ("review_checkpoint", None),
+        ("integrate_review", None),
+        ("target_git", None),
+    ] {
+        row.command_kind = Some(kind.into());
+        row.agent_role = role.map(str::to_owned);
+        row.kind = "command.created".into();
+        assert!(summarize(&row).is_some(), "{kind} {role:?}");
+        let order = factory_order(&row);
+        assert!(order.is_some(), "{kind} {role:?}");
+        // A pending update can be interleaved with other events or be on a
+        // different history page. It must not depend on adjacent deduplication.
+        row.kind = "command.updated".into();
+        for reason in [None, Some("Runner ausgewählt"), Some("Metadaten aktualisiert")] {
+            row.reason = reason.map(str::to_owned);
+            assert_eq!(summarize(&row), None, "{kind} {role:?}");
+            assert_eq!(factory_order(&row), None);
+        }
+        row.reason = None;
+    }
+}
+
+#[test]
+fn stateless_history_omits_generic_ticket_updates_but_keeps_lifecycle_events() {
+    let mut row = history_row();
+    row.kind = "ticket.updated".into();
+    for state in ["draft", "open", "queued", "running", "waiting", "unknown"] {
+        row.entity_state = Some(state.into());
+        assert_eq!(summarize(&row), None, "{state}");
+    }
+    for (state, message, level) in [
+        ("done", "Aufgabe abgeschlossen", TaskHistoryLevel::Success),
+        ("accepted", "Aufgabe abgeschlossen", TaskHistoryLevel::Success),
+        ("waiting_acceptance", "Warten auf Abnahme", TaskHistoryLevel::Info),
+        ("review", "Ergebnis liegt vor", TaskHistoryLevel::Success),
+        ("validating", "Intent wartet auf Textprüfung durch den Reviewer", TaskHistoryLevel::Info),
+        ("blocked", "Aufgabe blockiert", TaskHistoryLevel::Error),
+        ("cancelled", "Aufgabe abgebrochen", TaskHistoryLevel::Warning),
+    ] {
+        row.entity_state = Some(state.into());
+        assert_eq!(summarize(&row), Some((message.into(), level)), "{state}");
+    }
+    row.reason = Some("Neuer Titel".into());
+    assert_eq!(summarize(&row).unwrap().0, "Titel erzeugt: Neuer Titel");
+}
+
+#[test]
+fn stateless_history_preserves_actual_execution_and_question_transitions() {
+    let mut row = history_row();
+    row.agent_role = None;
+    for (state, phase, message) in [
+        ("accepted", Some("running"), "Bearbeitung läuft"),
+        ("succeeded", None, "Bearbeitung abgeschlossen"),
+        ("failed", None, "Bearbeitung fehlgeschlagen"),
+    ] {
+        row.entity_state = Some(state.into());
+        row.agent_phase = phase.map(str::to_owned);
+        assert_eq!(summarize(&row).unwrap().0, message);
+    }
+    row.kind = "question.created".into();
+    assert_eq!(summarize(&row).unwrap().0, "Rückfrage eingegangen");
+    row.kind = "question.updated".into();
+    for (state, message) in [
+        ("answer_queued", "Antwort eingereiht"),
+        ("answered", "Rückfrage beantwortet"),
+    ] {
+        row.entity_state = Some(state.into());
+        assert_eq!(summarize(&row).unwrap().0, message);
+    }
+}
+
+#[test]
 fn stateless_integrator_command_keeps_failure_detail_and_output_out_of_the_heading() {
     let mut row = history_row();
     row.reason = Some("Git exited with code 1".into());
