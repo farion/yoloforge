@@ -103,7 +103,8 @@ pub(super) fn prompt(ui: &mut egui::Ui,cache: &mut CommonMarkCache,text: &str,sp
         }
     }
     if !before.is_empty()||!after.is_empty() {
-        let panel=egui::CollapsingHeader::new(RichText::new(crate::tr!("Factory Prompt")).monospace().color(PETROL))
+        let caption = if user.is_empty() { crate::tr!("Vollständiger Factory-Auftrag") } else { crate::tr!("Factory Prompt") };
+        let panel=egui::CollapsingHeader::new(RichText::new(caption).monospace().color(PETROL))
             .default_open(false)
             .icon(|ui,open,response| {
                 let glyph=if open>0.5 {egui_phosphor::regular::MINUS} else {egui_phosphor::regular::PLUS};

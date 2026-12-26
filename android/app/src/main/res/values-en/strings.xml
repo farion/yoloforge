@@ -158,6 +158,15 @@
     <string name="open_code_close_tool">Close tool call</string>
     <string name="open_code_tool_truncated">The captured tool output is truncated.</string>
     <string name="factory_order_prompt">Factory order · Prompt</string>
+    <string name="factory_full_request">Full Factory request</string>
+    <string name="factory_purpose_conflict">Resolve merge conflicts and check the result</string>
+    <string name="factory_purpose_repair">Repair a failing project check</string>
+    <string name="factory_purpose_merge">Integrate and check changes</string>
+    <string name="factory_purpose_review">Check implementation and produce a review</string>
+    <string name="factory_purpose_supervisor">Evaluate session and determine the next step</string>
+    <string name="factory_purpose_memory">Save project knowledge from the session</string>
+    <string name="factory_purpose_question">Prepare a question about the Intent</string>
+    <string name="factory_purpose_plan">Classify Intent and plan next steps</string>
     <string name="factory_order_deterministic">Factory order · Deterministic</string>
     <string name="open_code_compacting">Compacting context …</string>
     <string name="open_code_compacted">Context compacted</string>

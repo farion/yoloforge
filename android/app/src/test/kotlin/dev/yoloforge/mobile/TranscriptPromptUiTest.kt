@@ -6,6 +6,20 @@ import org.junit.Test
 
 class TranscriptPromptUiTest {
     @Test
+    fun factoryPurposeDescribesTheActualRequestAndRetainsTheOriginalInstructions() {
+        val conflict = "Resolve the Git conflict for this Factory integration in the isolated worktree.\nPinned refs."
+        val prompt = TranscriptPromptUi.create("", conflict, true, FactoryStyle.PETROL, null, "merger")
+        assertEquals(R.string.factory_purpose_conflict, prompt.purpose)
+        assertEquals(conflict, prompt.instructions)
+        assertEquals(listOf(conflict), TranscriptRichTextProjection.textBlocks(prompt.factoryCode))
+        assertEquals(R.string.factory_purpose_repair, TranscriptPromptUi.purpose("merger",
+            "This is automatic maintenance, not a\nuser conversation."))
+        assertEquals(R.string.factory_purpose_merge, TranscriptPromptUi.purpose("merger", "Other instructions"))
+        assertEquals(R.string.factory_purpose_review, TranscriptPromptUi.purpose("reviewer", "Review"))
+        assertEquals(0, TranscriptPromptUi.purpose("custom", conflict))
+    }
+
+    @Test
     fun plainTextKeepsUnicodeAndExistingLeadingAndTrailingSpacing() {
         val source = "  Original\u00a0🙂\n\n  Zweite Zeile"
         val plain = TranscriptPromptUi.create(source, "", false, FactoryStyle.BLUE, null)

@@ -15,6 +15,7 @@ internal object TranscriptPrompt {
         private val factoryRole: Boolean,
         private val factoryOrder: Boolean,
         private val engineer: Boolean,
+        val role: String = "",
     ) {
         fun prompt(): String = prompt
         fun original(): String = original
@@ -68,7 +69,7 @@ internal object TranscriptPrompt {
                     "reviewer", "supervisor", "memorizer", "merger" -> true
                     else -> false
                 }
-                return Metadata(prompt, original, factoryRole, factoryOrder, role == "release-agent")
+                return Metadata(prompt, original, factoryRole, factoryOrder, role == "release-agent", role)
             }
         }
     }
