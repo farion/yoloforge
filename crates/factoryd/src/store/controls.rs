@@ -343,7 +343,7 @@ impl Store {
     ) -> Result<Option<StreamControl>> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
-        let command = super::work::command(&tx, id, runner, epoch)?;
+        let command = super::work::command_access(&tx, id, runner, epoch,true)?;
         load(&tx, command.stream_id)
     }
     pub fn report_control(

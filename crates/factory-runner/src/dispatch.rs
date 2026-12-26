@@ -104,7 +104,6 @@ impl Lanes {
         self.receive=None;
         if revision.is_none() || self.factory_revision!=revision {
             self.observed.clear();
-            self.publication_retry_after.clear();
         }
         self.factory_revision=revision;
         self.pending=commands;

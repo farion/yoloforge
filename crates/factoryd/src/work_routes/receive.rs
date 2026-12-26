@@ -68,7 +68,11 @@ async fn receive_commands(app:App,id:RunnerId,principal:Principal,query:PollQuer
         tokio::time::Instant::now() + std::time::Duration::from_secs(if streaming {3600} else {query.wait_seconds as u64});
     let channel = app.store.command_wakeup(id);
     let baseline=query.after_revision.unwrap_or_else(||app.store.command_work_revision(id));
-    crate::work_wakeup::receive_with_events(&channel,streaming.then(||app.store.events_changed()), deadline, || async {
+    let access=app.store.0.work_wakeups.background("auth");
+    let cached=std::sync::Arc::new(crate::work_wakeup::RevisionRead::default());
+    crate::work_wakeup::receive_scheduled_with_events(&channel,Some(&access), deadline, |_| {
+        let cached=cached.clone();
+        async {
         // Never attach a revision published after this MVCC read to older data.
         let revision=app.store.command_work_revision(id);
         if app.stopping.load(std::sync::atomic::Ordering::Relaxed) {
@@ -129,7 +133,7 @@ async fn receive_commands(app:App,id:RunnerId,principal:Principal,query:PollQuer
             if !identity.active(&store) {
                 return Err(StoreError::NotFound);
             }
-            store.pending_with_direct_support(id, directs).map(|mut commands| {
+            cached.read(revision,||store.pending_with_direct_support(id, directs)).map(|mut commands| {
                 commands.retain(|c| runner_can_use_model(location, c));
                 commands.retain(|c| c.agent_spec.as_ref().is_none_or(|s| s.role != APPROVED_PUBLICATION_ROLE)
                     && !matches!(c.kind, CommandKind::ReviewCheckpoint | CommandKind::IntegrateReview));
@@ -167,13 +171,13 @@ async fn receive_commands(app:App,id:RunnerId,principal:Principal,query:PollQuer
         })
         .await;
         match result {
-            Ok(Ok(commands)) => Ok((commands,revision)),
+            Ok(Ok(commands)) => Ok(((commands,revision),None)),
             _ => Err(error(
                     StatusCode::UNAUTHORIZED,
                     ErrorCode::Unauthorized,
                     "Runner credential unavailable",
                 )),
         }
-    }, |(commands,revision),woken|inbox_ready(commands,&known,*revision,baseline,
+    }}, |(commands,revision),woken|inbox_ready(commands,&known,*revision,baseline,
         woken && query.after_revision.is_none())).await
 }

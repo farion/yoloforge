@@ -155,10 +155,13 @@ class ReadBoundaries(unittest.TestCase):
 
     def test_historical_archive_access_keeps_execution_ownership_and_the_purge_fence(self):
         body = function("crates/factoryd/src/store/work.rs", "require_archive_access")
-        self.assertIn("value.runner_id!=runner", body)
-        self.assertIn("value.ownership_epoch!=epoch", body)
-        self.assertIn("input_purges::requested(&db,value.session_root())", body)
-        self.assertIn("StoreError::SessionPurging", body)
+        self.assertIn("command_access(&db,id,runner,epoch,false)", body)
+        access = source("crates/factoryd/src/store/work/access.rs")
+        self.assertIn("command_runner==runner && command_epoch==epoch", access)
+        self.assertIn("!current || owner_runner==Some(runner) && owner_epoch==Some(epoch)", access)
+        self.assertIn("input_purges::requested(db,access.root)", access)
+        self.assertIn("StoreError::SessionPurging", access)
+        self.assertNotIn("command_storage::load", access)
         self.assertNotIn("stream(", body)
         route = function("crates/factoryd/src/archive_routes.rs", "runner_read")
         self.assertIn("require_archive_access", route)

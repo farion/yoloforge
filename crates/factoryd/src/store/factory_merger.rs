@@ -194,6 +194,14 @@ impl Store {
     /// One bounded batch. No global command history or native messages are read.
     /// Only actual retry/cleanup deadlines can wake an empty native executor.
     /// New jobs and changed inputs use the existing committed event channel.
+    pub fn factory_session_wakeup(&self)->std::sync::Arc<tokio::sync::Notify> {
+        self.command_wakeup(actor())
+    }
+
+    pub fn factory_session_cleanup_wakeup(&self)->std::sync::Arc<tokio::sync::Notify> {
+        self.0.work_wakeups.background("queue:session")
+    }
+
     pub fn factory_session_deadline(&self,orchestrator:bool)->Result<Option<u64>> {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
         Ok(db.query_row("SELECT min(due) FROM (

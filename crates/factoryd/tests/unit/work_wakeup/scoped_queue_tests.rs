@@ -2,6 +2,68 @@ use super::*;
 use std::{cell::Cell,time::Duration};
 
 #[tokio::test]
+async fn stateless_inbox_authorization_reuses_unchanged_work_and_keeps_real_inputs_live() {
+    let queues=Wakeups::default();
+    let runner=RunnerId::new();
+    let work=queues.channel(runner);
+    let auth=queues.background("auth");
+    let reads=Cell::new(0);
+    let authorizations=Cell::new(0);
+    let cache=RevisionRead::<bool>::default();
+    let receive=receive_scheduled_with_events(&work,Some(&auth),Instant::now()+Duration::from_secs(60),|_|async {
+        authorizations.set(authorizations.get()+1);
+        let revision=queues.revision(runner);
+        let value=cache.read(revision,|| {
+            reads.set(reads.get()+1);
+            Ok::<_,()>(revision>0)
+        })?;
+        Ok::<_,()>((value,None))
+    },|ready,_|*ready);
+    tokio::pin!(receive);
+    assert!(tokio::time::timeout(Duration::from_millis(10),&mut receive).await.is_err());
+    queues.events.notify_waiters();
+    assert!(tokio::time::timeout(Duration::from_millis(10),&mut receive).await.is_err());
+    assert_eq!(authorizations.get(),1);
+    auth.notify_waiters();
+    assert!(tokio::time::timeout(Duration::from_millis(10),&mut receive).await.is_err());
+    assert_eq!(authorizations.get(),2);
+    assert_eq!(reads.get(),1);
+    queues.wake(runner);
+    assert!(tokio::time::timeout(Duration::from_millis(100),receive).await.unwrap().unwrap());
+    assert_eq!(reads.get(),2);
+    let route=include_str!("../../../src/work_routes/receive.rs");
+    assert!(!route.contains("store.events_changed()"));
+    assert!(route.find("!identity.active(&store)").unwrap()<route.find("cached.read(revision").unwrap());
+}
+
+#[test]
+fn stateless_display_events_cannot_reenter_orchestration_through_the_generic_event_trigger() {
+    let sql=include_str!("../../../postgres/186_work_input_scope.sql");
+    let guard=sql.split("THEN RETURN NEW; END IF;").next().unwrap();
+    for kind in ["statistics.updated","desktop.aggregates","project.sync","archive.subagents"] {
+        assert!(guard.contains(kind),"{kind}");
+    }
+    assert!(sql.contains("factory_background_project(project)"));
+    assert!(sql.contains("factory_background_enqueue('tokens',project)"));
+    let sync=include_str!("../../../postgres/185_sync_observation_scope.sql");
+    assert!(sync.contains("factory_background_project(NEW.project_id)"),"Actual head changes still enter the workflow");
+}
+
+#[test]
+fn stateless_factory_execution_lanes_use_work_and_cleanup_not_the_public_event_feed() {
+    let source=include_str!("../../../src/factory_sessions.rs");
+    let lane=source.split("async fn run_lane(").nth(1).unwrap().split("#[derive(Debug)]").next().unwrap();
+    assert!(!lane.contains("events_changed()"));
+    for signal in ["factory_session_wakeup()","factory_session_cleanup_wakeup()",
+        "command_changed.as_mut().enable()","cleanup_changed.as_mut().enable()"] {
+        assert!(lane.contains(signal),"{signal}");
+    }
+    let store=include_str!("../../../src/store/factory_merger.rs");
+    assert!(store.contains("self.command_wakeup(actor())"));
+    assert!(store.contains("background(\"queue:session\")"));
+}
+
+#[tokio::test]
 async fn stateless_queue_work_arriving_during_cached_authorization_is_not_lost() {
     let channel=Notify::new();
     let access=Notify::new();

@@ -228,7 +228,7 @@ impl Store {
     ) -> Result<SessionExcerpt> {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let command = super::work::command(&tx, id, runner, body.ownership_epoch)?;
+        let command = super::work::command_access(&tx, id, runner, body.ownership_epoch,true)?;
         let value = body.excerpt;
         if let Some(title) = &value.session_title {
             line(title, 2048)?;

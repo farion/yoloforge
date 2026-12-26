@@ -215,7 +215,7 @@ impl Store {
     ) -> Result<Option<Compaction>> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
-        super::work::command(&tx, id, runner, epoch)?;
+        super::work::command_access(&tx, id, runner, epoch,true)?;
         latest(&tx, id)
     }
     pub fn report_compaction(

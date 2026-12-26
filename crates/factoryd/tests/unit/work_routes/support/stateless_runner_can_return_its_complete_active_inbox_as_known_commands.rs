@@ -27,10 +27,10 @@ fn stateless_empty_inbox_wakes_for_changed_work_inputs_but_not_unrelated_events(
 #[test]
 fn stateless_revision_is_captured_before_the_snapshot_not_after_it() {
     let source=include_str!("../../../../src/work_routes/receive.rs");
-    let read=source.split("crate::work_wakeup::receive_with_events(").nth(1).unwrap();
+    let read=source.split("crate::work_wakeup::receive_scheduled_with_events(").nth(1).unwrap();
     assert!(read.find("let revision=app.store.command_work_revision(id)").unwrap()
         <read.find("tokio::task::spawn_blocking(").unwrap());
-    assert!(read.contains("Ok((commands,revision))"));
+    assert!(read.contains("Ok(((commands,revision),None))"));
     let storage=include_str!("../../../../src/store/command_storage.rs");
     assert!(storage.contains("if update_observation_row(tx,value)? {tx.wake_runner_on_commit(value.runner_id);}"));
     assert!(storage.contains("RETURNING p.state IS DISTINCT FROM c.state"));

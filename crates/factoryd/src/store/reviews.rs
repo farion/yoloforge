@@ -211,6 +211,7 @@ impl Store {
         epoch: u64,
         supported: bool,
     ) -> Result<()> {
+        if supported {return Ok(());}
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
         if !supported

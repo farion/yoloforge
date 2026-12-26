@@ -38,7 +38,7 @@ pub enum StoreError {
     ReadProjectionPending,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 185;
+pub const SCHEMA_VERSION: u32 = 186;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -677,7 +677,7 @@ fn event(tx: &Transaction<'_>, kind: &str, id: String, payload: &impl Serialize)
     if crate::sync_work::project_event(kind) && kind != "project.sync" {
         tx.wake_sync_on_commit();
     }
-    if matches!(kind, "project.updated" | "project.session_limit" | "models.factory_changed" | "models.project_changed") {
+    if matches!(kind, "project.updated" | "project.paused" | "project.deleted" | "project.session_limit" | "models.factory_changed" | "models.project_changed") {
         tx.wake_all_on_commit();
     }
     Ok(())

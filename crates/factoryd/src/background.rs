@@ -29,6 +29,7 @@ pub async fn wait_for_change(changed:impl std::future::Future<Output=()>,deadlin
 impl Store {
     pub fn wake_background_all(&self) {
         self.0.work_wakeups.background_all();
+        self.0.work_wakeups.wake_all();
         self.scheduler_wakeup().notify_one();
         self.events_changed().notify_waiters();
     }

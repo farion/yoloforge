@@ -1,5 +1,9 @@
 use super::*;
 
+#[path = "work/access.rs"]
+mod access;
+pub(super) use access::command_access;
+
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/work/support/stateless_runner_inbox_pages_only_new_work_not_already_accepted_commands.rs"));
 
@@ -113,19 +117,8 @@ pub(super) fn command(
     runner: RunnerId,
     epoch: u64,
 ) -> Result<RunnerCommand> {
-    let value=super::command_storage::load(tx,id)?;
-    if super::input_purges::requested(tx, value.session_root())? {
-        return Err(StoreError::SessionPurging);
-    }
-    let owner = stream(tx, value.stream_id)?;
-    if value.runner_id != runner
-        || owner.runner_id != runner
-        || value.ownership_epoch != epoch
-        || owner.ownership_epoch != epoch
-    {
-        return Err(StoreError::WorkOwnership("Command or stream ownership changed; wait for the current runner assignment and epoch"));
-    }
-    Ok(value)
+    command_access(tx,id,runner,epoch,true)?;
+    super::command_storage::load(tx,id)
 }
 
 // An ACK receipt deduplicates admission; it is not a permanent state snapshot.
@@ -203,6 +196,7 @@ impl Store {
         epoch: u64,
         supported: bool,
     ) -> Result<()> {
+        if supported {return Ok(());}
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
         let c = command(&tx, id, runner, epoch)?;
@@ -221,13 +215,7 @@ impl Store {
     /// a stream's later scheduling owner. The purge fence remains authoritative.
     pub(crate) fn require_archive_access(&self, runner: RunnerId, id: CommandId, epoch: u64) -> Result<()> {
         let db=self.0.read().map_err(|_|StoreError::Internal)?;
-        let value=super::command_storage::load(&db,id)?;
-        if value.runner_id!=runner || value.ownership_epoch!=epoch {
-            return Err(StoreError::WorkOwnership("Archive belongs to a different execution assignment"));
-        }
-        if super::input_purges::requested(&db,value.session_root())? {
-            return Err(StoreError::SessionPurging);
-        }
+        command_access(&db,id,runner,epoch,false)?;
         Ok(())
     }
     pub fn update_profile(&self, id: ProjectId, body: UpdateProfile) -> Result<Project> {

@@ -811,10 +811,19 @@ async fn run_lane(store: &Store, client: &OpenCodeClient, api: &str, stopping: &
     claude: Option<&Path>, gateway: &factoryd::model_gateway::Gateway,
     mcp_gateway: &factoryd::remote_mcp::Gateway, config_directory: &Path, orchestrator: bool) {
     let mut after=None;
+    let work=store.factory_session_wakeup();
+    let cleanup=store.factory_session_cleanup_wakeup();
     while !stopping.load(Ordering::Relaxed) {
-        let changed=store.events_changed().notified();
+        let command_changed=work.notified();
+        let cleanup_changed=cleanup.notified();
+        tokio::pin!(command_changed,cleanup_changed);
+        command_changed.as_mut().enable();
+        cleanup_changed.as_mut().enable();
+        let changed=async {tokio::select! {
+            _=&mut command_changed=>{},
+            _=&mut cleanup_changed=>{},
+        }};
         tokio::pin!(changed);
-        changed.as_mut().enable();
         let runner = factoryd::store::factory_merger::actor();
         let mut deletion_processed=false;
         if !orchestrator {

@@ -1,5 +1,18 @@
 use super::*;
 #[test]
+fn factory_revision_changes_preserve_concrete_publication_retry_deadlines() {
+    let command=scope(ProjectId::new(),"worktrees/retry").command;
+    let mut lanes=Lanes::default();
+    lanes.received(vec![command.clone()],Some(1));
+    let due=std::time::Instant::now()+Duration::from_secs(15);
+    lanes.publication_retry_after.insert(command.id,due);
+    for revision in 2..100 {lanes.received(vec![command.clone()],Some(revision));}
+    assert_eq!(lanes.publication_retry_after.get(&command.id),Some(&due));
+    lanes.received(vec![command.clone()],None);
+    assert_eq!(lanes.publication_retry_after.get(&command.id),Some(&due));
+}
+
+#[test]
 fn unchanged_accepted_commands_sleep_until_a_factory_input_or_command_change() {
     let mut command=scope(ProjectId::new(),"worktrees/paused").command;
     command.state=CommandState::Accepted;
