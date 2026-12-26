@@ -44352,7 +44352,8 @@
           "info",
           "success",
           "warning",
-          "error"
+          "error",
+          "user_action"
         ],
         "x-rust-source": "crates/factory-protocol/src/desktop.rs"
       },

@@ -95,6 +95,7 @@ pub enum TaskHistoryLevel {
     Success,
     Warning,
     Error,
+    UserAction,
 }
 
 pub const INTENT_CONTINUED_AFTER_FAILURE_NOTE: &str =

@@ -25,6 +25,18 @@ fn history_row() -> HistoryRow {
 }
 
 #[test]
+fn stateless_acceptance_history_requires_user_action_until_accepted() {
+    let mut row = history_row();
+    row.kind = "ticket.updated".into();
+    for state in ["target_main_confirmed", "waiting_acceptance"] {
+        row.entity_state = Some(state.into());
+        assert_eq!(summarize(&row), Some(("Warten auf Abnahme".into(), TaskHistoryLevel::UserAction)));
+    }
+    row.entity_state = Some("accepted".into());
+    assert_eq!(summarize(&row), Some(("Aufgabe abgeschlossen".into(), TaskHistoryLevel::Success)));
+}
+
+#[test]
 fn stateless_orchestrator_history_reports_each_enqueue_once() {
     for role in ["orchestrator", "orchestrator-question"] {
         let mut row = history_row();
@@ -91,7 +103,7 @@ fn stateless_history_omits_generic_ticket_updates_but_keeps_lifecycle_events() {
     for (state, message, level) in [
         ("done", "Aufgabe abgeschlossen", TaskHistoryLevel::Success),
         ("accepted", "Aufgabe abgeschlossen", TaskHistoryLevel::Success),
-        ("waiting_acceptance", "Warten auf Abnahme", TaskHistoryLevel::Info),
+        ("waiting_acceptance", "Warten auf Abnahme", TaskHistoryLevel::UserAction),
         ("review", "Ergebnis liegt vor", TaskHistoryLevel::Success),
         ("validating", "Intent wartet auf Textprüfung durch den Reviewer", TaskHistoryLevel::Info),
         ("blocked", "Aufgabe blockiert", TaskHistoryLevel::Error),

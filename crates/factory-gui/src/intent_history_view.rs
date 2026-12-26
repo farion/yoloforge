@@ -74,7 +74,8 @@ impl Row {
             Self::Event(e)=>{
                 let color=match e.level {
                     factory_protocol::TaskHistoryLevel::Error=>crate::app::RED,
-                    factory_protocol::TaskHistoryLevel::Warning=>crate::app::AMBER,
+                     factory_protocol::TaskHistoryLevel::Warning=>crate::app::AMBER,
+                     factory_protocol::TaskHistoryLevel::UserAction=>crate::app::PURPLE,
                     _=>crate::app::PETROL,
                 };
                 conversation::factory_action_colored(ui,&e.message,e.log.as_deref(),color);

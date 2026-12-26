@@ -31,8 +31,12 @@ internal class IntentHistoryActivityView(context: Context, private val text: Str
     override fun Content() {
         YoloTheme {
             Row(Modifier.fillMaxWidth()) {
-                if (!receipt) Icon(painterResource(R.drawable.ic_factory), "Factory",
-                    Modifier.padding(end = 8.dp).size(14.dp), tint = Color(color))
+                if (!receipt) {
+                    val userAction = color == FactoryStyle.PURPLE
+                    Icon(painterResource(if (userAction) R.drawable.ic_user else R.drawable.ic_factory),
+                        if (userAction) context.getString(R.string.user_action_required) else "Factory",
+                        Modifier.padding(end = 8.dp).size(14.dp), tint = Color(color))
+                }
                 SelectionContainer(Modifier.weight(1f)) {
                     Text(text, Modifier.fillMaxWidth(), color = Color(color),
                         textAlign = if (receipt) TextAlign.End else TextAlign.Start,

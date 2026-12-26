@@ -6,6 +6,21 @@ SOURCES = Path(__file__).resolve().parents[1] / "app/src/main/kotlin/dev/yolofor
 
 
 class IntentHistoryInteractionsTest(unittest.TestCase):
+    def test_user_action_history_has_purple_user_icon_and_localized_description(self):
+        controller = (SOURCES / "IntentHistoryController.kt").read_text(encoding="utf-8")
+        view = (SOURCES / "IntentHistoryActivityView.kt").read_text(encoding="utf-8")
+        self.assertIn('"user_action" -> FactoryStyle.PURPLE', controller)
+        self.assertIn("val userAction = color == FactoryStyle.PURPLE", view)
+        self.assertIn("if (userAction) R.drawable.ic_user else R.drawable.ic_factory", view)
+        self.assertIn("context.getString(R.string.user_action_required)", view)
+        import xml.etree.ElementTree as ET
+        main = SOURCES.parents[3]
+        for folder in ("values", "values-en"):
+            resources = ET.parse(main / "res" / folder / "strings.xml").getroot()
+            self.assertTrue(resources.find("string[@name='user_action_required']").text)
+        vector = ET.parse(main / "res/drawable/ic_user.xml").getroot()
+        self.assertTrue(vector.findall("path"))
+
     def test_native_tool_rows_have_dialog_file_and_live_output_bindings(self):
         source = (SOURCES / "IntentHistoryController.kt").read_text(encoding="utf-8")
         render = source.split("internal fun ActivityConversation.renderUnifiedHistory(", 1)[1]
