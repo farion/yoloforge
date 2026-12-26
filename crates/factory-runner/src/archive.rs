@@ -196,6 +196,15 @@ pub(crate) fn streams_live_output(command: &RunnerCommand) -> bool {
         .is_some_and(|spec| factory_protocol::directs::is_manual_role(&spec.role))
 }
 
+/// A continuation already owns an existing native session, even while its next
+/// prompt waits for the predecessor. Observing that session must not fabricate
+/// admission of the new prompt or reopen a terminal, unsent execution.
+fn observes_live_session(record: &Record) -> bool {
+    record.agent.as_ref().is_some_and(|execution| execution.prompt_attempted
+        || record.result.is_none() && streams_live_output(&record.command)
+            && record.command.agent_spec.as_ref().is_some_and(|spec| spec.continuation.is_some()))
+}
+
 /// Every execution must flush its authoritative final native message through
 /// the same stream before closing, independently of background history.
 pub(crate) fn terminal_live_output(command: &RunnerCommand, phase: AgentPhase) -> bool {
@@ -246,11 +255,13 @@ async fn step_native(
         }
         return crate::archive_blobs::step(factory, journal, record, registration).await;
     }
-    if !record.agent.as_ref().unwrap().prompt_attempted {
+    if !observes_live_session(record)
+        || terminal_tail && !record.agent.as_ref().unwrap().prompt_attempted {
         // A terminal pre-send failure has no native messages for this command.
         // Still persist and acknowledge an empty final archive: both Factory's
         // deferred turn queue and the next Runner turn require that receipt.
-        // Never scan/replay the shared session's older messages as this turn.
+        // A live continuation observes its existing session independently of
+        // prompt admission. Terminal pre-send failures still never scan history.
         if record.result.is_none() { return Ok(true); }
         ensure!(record.archive.blobs.is_empty(), "Unsent execution has unexpected archive blobs");
         if !record.archive.finished {
@@ -574,3 +585,7 @@ pub(crate) async fn upload(
 #[cfg(test)]
 #[path = "../tests/unit/archive/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/archive/continuation.rs"]
+mod continuation_tests;
