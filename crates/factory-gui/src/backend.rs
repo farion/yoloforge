@@ -2519,15 +2519,17 @@ mod local_sync_tests {
         let state = || project_sync::CheckoutState { head: Some(head.clone()), branch: "main".into(), conflicted: false };
         let mut quiet = checkout::QuietPeriod::default();
         std::fs::write(dir.path().join("file"), "edit one").unwrap();
+        let edited = crate::overview::now_ms();
         assert!(sync_checkout_with_quiet(&client, &copy, &mut report, &sender, state(), None, &mut quiet, false).await.unwrap());
         assert_eq!(report.phase, project_sync::TargetPhase::LocalChanges);
-        assert!(report.auto_submit_at_ms.unwrap() > crate::overview::now_ms() + 299_000);
+        assert!(report.auto_submit_at_ms.unwrap() >= edited + 300_000);
         // Simulate 299 seconds of silence, then another write to the same file.
         quiet.observe(None, std::time::Instant::now());
         quiet.observe(checkout::changes(path).unwrap(), std::time::Instant::now() - Duration::from_secs(299));
         std::fs::write(dir.path().join("file"), "edit two").unwrap();
+        let edited = crate::overview::now_ms();
         assert!(sync_checkout_with_quiet(&client, &copy, &mut report, &sender, state(), None, &mut quiet, false).await.unwrap());
-        assert!(report.auto_submit_at_ms.unwrap() > crate::overview::now_ms() + 299_000);
+        assert!(report.auto_submit_at_ms.unwrap() >= edited + 300_000);
         assert_eq!(checkout::current(path).unwrap(), Some(head.clone()));
         std::fs::write(dir.path().join("file"), "base").unwrap();
         assert!(sync_checkout_with_quiet(&client, &copy, &mut report, &sender, state(), None, &mut quiet, false).await.unwrap());
@@ -2553,6 +2555,7 @@ mod local_sync_tests {
         let server = format!("http://{}", listener.local_addr().unwrap());
         let file = dir.path().join("file");
         let worker = std::thread::spawn(move || {
+            let mut edited = 0;
             for upload in [false, true] {
                 let (mut stream, _) = listener.accept().unwrap();
                 stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -2578,6 +2581,7 @@ mod local_sync_tests {
                     let url = url::Url::parse(&format!("http://test{query}")).unwrap();
                     let oid = url.query_pairs().find(|(k,_)| k == "oid").unwrap().1.into_owned();
                     std::fs::write(&file, "edited during upload").unwrap();
+                    edited = crate::overview::now_ms();
                     serde_json::json!({"sequence":1,"source":"desktop/test","oid":oid,
                         "command":null,"status":"queued","base":null,"resolution":null,"result":null}).to_string()
                 } else {
@@ -2586,6 +2590,7 @@ mod local_sync_tests {
                 };
                 write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
             }
+            edited
         });
         let desktop = RequestId::new();
         let copy = crate::persistence::LocalCopy { import_existing: false, project: ProjectId::new(),
@@ -2598,12 +2603,12 @@ mod local_sync_tests {
         let state = || project_sync::CheckoutState { head: Some(head.clone()), branch: "main".into(), conflicted: false };
         let mut quiet = checkout::QuietPeriod::default();
         assert!(sync_checkout_with_quiet(&client, &copy, &mut report, &sender, state(), Some(desktop), &mut quiet, true).await.unwrap());
-        worker.join().unwrap();
+        let edited = worker.join().unwrap();
         let committed = checkout::current(path).unwrap();
         assert_eq!(checkout::git(dir.path(), &["show", "HEAD:file"]).unwrap(), "local edit");
         assert_eq!(std::fs::read_to_string(dir.path().join("file")).unwrap(), "edited during upload");
         assert_eq!(report.phase, project_sync::TargetPhase::LocalChanges);
-        assert!(report.auto_submit_at_ms.unwrap() > crate::overview::now_ms() + 299_000);
+        assert!(report.auto_submit_at_ms.unwrap() >= edited + 300_000);
         assert!(sync_checkout_with_quiet(&client, &copy, &mut report, &sender, state(), Some(desktop), &mut quiet, false).await.unwrap());
         assert_eq!(checkout::current(path).unwrap(), committed);
     }
