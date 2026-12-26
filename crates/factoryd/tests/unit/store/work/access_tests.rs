@@ -48,3 +48,23 @@ fn stateless_supported_capabilities_do_not_reload_execution_inputs_before_the_re
     assert!(ack.contains("command(tx, id, runner, body.ownership_epoch)"),
         "The actual ACK still authorizes current command and stream ownership");
 }
+
+#[test]
+fn stateless_ack_checks_share_the_authorized_current_command_even_on_receipt_replay() {
+    let source=include_str!("../../../../src/store/work.rs");
+    let ack=source.split("pub(crate) fn acknowledge_checked(").nth(1).unwrap()
+        .split("pub fn require_target_git_support").next().unwrap();
+    assert_eq!(ack.matches("let mut value = command(tx, id, runner, body.ownership_epoch)?").count(),1);
+    assert!(ack.find("check(tx,&value)?").unwrap()<ack.find("acknowledgement_needs_admission(applied").unwrap());
+    let route=include_str!("../../../../src/work_routes.rs");
+    let route=route.split("async fn ack_command(").nth(1).unwrap()
+        .split("fn runner_can_use_model").next().unwrap();
+    assert!(!route.contains("store.command_payload(id)"));
+    assert!(!route.contains("store.require_checkpoint_support("));
+    assert!(route.contains("Store::require_checkpoint_support_for(tx,payload,checkpoints,automatic_checkpoint)?"));
+    let helper=include_str!("../../../../src/store/checkpoints.rs").split("pub(crate) fn require_checkpoint_support_for")
+        .nth(1).unwrap().split("pub fn upload_checkpoint_bundle").next().unwrap();
+    assert!(!helper.contains("command_storage::load"));
+    assert!(helper.contains("native_reboot_stopped(tx, command)?"));
+    assert!(helper.contains("automatic_baseline(tx, &owner)?"));
+}

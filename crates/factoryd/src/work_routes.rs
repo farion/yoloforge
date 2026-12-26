@@ -517,13 +517,6 @@ pub(super) async fn ack_command(
     db_call(body.request_id, move || {
         store.require_direct_support(runner, id, body.ownership_epoch, directs)?;
         store.require_merger_support(runner, id, body.ownership_epoch, merger, merger_recovery)?;
-        let payload = store.command_payload(id)?;
-        if !runner_can_use_model(location, &payload) {
-            return Err(StoreError::Invalid("Claude Agent benötigt einen lokalen Runner."));
-        }
-        if !reviewed_merger_supported && (reviewed_merger(&payload) || direct_merge_source(&payload).is_some()) {
-            return Err(StoreError::WorkConflict);
-        }
         store.require_intent_recovery_support(runner, id, body.ownership_epoch, intent_recovery)?;
         store.require_reviewed_publication_support(runner, id, body.ownership_epoch, reviewed_publication)?;
         store.require_context_planning_support(
@@ -537,10 +530,19 @@ pub(super) async fn ack_command(
         store.require_repo_skill_support(runner, id, body.ownership_epoch, repo_skills)?;
         store.require_factory_skill_support(runner, id, body.ownership_epoch, factory_skills)?;
         store.require_setup_support(runner, id, body.ownership_epoch, setup)?;
-        store.require_checkpoint_support(runner, id, body.ownership_epoch, checkpoints, automatic_checkpoint)?;
         store.require_review_support(runner, id, body.ownership_epoch, reviews)?;
         store.require_target_git_support(runner, id, body.ownership_epoch, target_git)?;
-        store.acknowledge_supported(runner, id, body, lifecycle)
+        store.acknowledge_checked(runner,id,body,|tx,payload| {
+            if !runner_can_use_model(location,payload) {
+                return Err(StoreError::Invalid("Claude Agent benötigt einen lokalen Runner."));
+            }
+            if !reviewed_merger_supported && (reviewed_merger(payload) || direct_merge_source(payload).is_some()) {
+                return Err(StoreError::WorkConflict);
+            }
+            Store::require_checkpoint_support_for(tx,payload,checkpoints,automatic_checkpoint)?;
+            if !lifecycle && payload.requires_session_lifecycle() {return Err(StoreError::WorkConflict);}
+            Ok(())
+        })
     })
     .await
 }

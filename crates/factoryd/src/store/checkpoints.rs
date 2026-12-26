@@ -327,9 +327,15 @@ impl Store {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
         let command = super::work::command(&tx, id, runner, epoch)?;
-        if native_reboot_stopped(&tx, &command)? {
-            let owner = super::work::stream(&tx, command.stream_id)?;
-            if automatic_baseline(&tx, &owner)?.is_some() {
+        Self::require_checkpoint_support_for(&tx,&command,supported,automatic)
+    }
+
+    pub(crate) fn require_checkpoint_support_for(tx:&Transaction<'_>,command:&RunnerCommand,
+        supported:bool,automatic:bool)->Result<()> {
+        let id=command.id;
+        if native_reboot_stopped(tx, command)? {
+            let owner = super::work::stream(tx, command.stream_id)?;
+            if automatic_baseline(tx, &owner)?.is_some() {
                 return Err(StoreError::WorkConflict);
             }
         }
@@ -337,15 +343,15 @@ impl Store {
             return Err(StoreError::WorkConflict);
         }
         if !automatic && ((command.kind == CommandKind::Checkpoint
-            && load(&tx, id)?.is_some_and(|spec| spec.committed_only))
+            && load(tx, id)?.is_some_and(|spec| spec.committed_only))
             || command.workspace_spec.as_ref().and_then(|spec| spec.setup.as_ref())
                 .is_some_and(|setup| matches!(setup.repository_source.as_str(), CHECKPOINT_REPOSITORY | CHECKPOINT_RETURN)))
         {
             return Err(StoreError::WorkConflict);
         }
         if !automatic && command.kind == CommandKind::RunAgent {
-            let owner = super::work::stream(&tx, command.stream_id)?;
-            if automatic_baseline(&tx, &owner)?.is_some() {
+            let owner = super::work::stream(tx, command.stream_id)?;
+            if automatic_baseline(tx, &owner)?.is_some() {
                 return Err(StoreError::WorkConflict);
             }
         }

@@ -701,8 +701,12 @@ class ReadBoundaries(unittest.TestCase):
 
     def test_ack_replay_uses_current_state_without_loading_historic_commands(self):
         ack = function("crates/factoryd/src/store/work.rs", "acknowledge")
+        self.assertIn("self.acknowledge_checked(", ack)
+        ack = function("crates/factoryd/src/store/work.rs", "acknowledge_checked")
         self.assertIn("self.mutate_current(", ack)
         self.assertNotIn("self.mutate(", ack)
+        self.assertLess(ack.index("command(tx, id, runner, body.ownership_epoch)"), ack.index("check(tx,&value)?"))
+        self.assertLess(ack.index("check(tx,&value)?"), ack.index("acknowledgement_needs_admission"))
         current = function("crates/factoryd/src/store.rs", "mutate_current")
         self.assertIn("request_receipt_applied(", current)
         self.assertNotIn("load_request_receipt(", current)

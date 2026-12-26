@@ -388,12 +388,20 @@ impl Store {
         id: CommandId,
         body: AckCommand,
     ) -> Result<RunnerCommand> {
+        self.acknowledge_checked(runner,id,body,|_,_|Ok(()))
+    }
+
+    pub(crate) fn acknowledge_checked(
+        &self,runner:RunnerId,id:CommandId,body:AckCommand,
+        check:impl FnOnce(&Transaction<'_>,&RunnerCommand)->Result<()>,
+    )->Result<RunnerCommand> {
         self.mutate_current(
             body.request_id,
             &format!("command.ack/{runner}/{id}"),
             &body,
             |tx,applied| {
                 let mut value = command(tx, id, runner, body.ownership_epoch)?;
+                check(tx,&value)?;
                 if acknowledgement_needs_admission(applied,value.state)? {
                     if let Some(spec) = value.agent_spec.as_ref().filter(|spec|
                         spec.profile.provider_id == factory_protocol::models::CLAUDE_AGENT_ACCESS) {
@@ -482,14 +490,12 @@ impl Store {
         body: AckCommand,
         lifecycle: bool,
     ) -> Result<RunnerCommand> {
-        if !lifecycle {
-            let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
-            let tx = db.read_transaction()?;
-            if command(&tx, id, runner, body.ownership_epoch)?.requires_session_lifecycle() {
+        self.acknowledge_checked(runner,id,body,|_,command| {
+            if !lifecycle && command.requires_session_lifecycle() {
                 return Err(StoreError::WorkConflict);
             }
-        }
-        self.acknowledge(runner, id, body)
+            Ok(())
+        })
     }
 
     pub fn complete(
