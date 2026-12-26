@@ -130,7 +130,6 @@ impl Store {
         }
         // Separate query shapes keep the keyset index usable for the common
         // no-search case; there is no OFFSET and no optional-filter OR.
-        use crate::database::ToValue;
         let (filter,mut values)=intent_list_membership(project,&query,overview);
         if let Some(counts) = overview_counts.filter(|_|!query.q.trim().is_empty() || query.bucket!=Bucket::Active) {
             use factory_core::IntentOverviewColumn::*;
@@ -147,19 +146,10 @@ impl Store {
                 }
             }
         }
-        let mut sql = format!("SELECT t.id {filter}");
-        if let (Some(time), Some(id)) = (query.before_time, query.before_id) {
-            let first=values.len()+1;
-            values.push(time.to_value());
-            values.push(id.to_string().to_value());
-            let op=if reverse {">"} else {"<"};
-            sql.push_str(&format!(" AND (t.created_ms,t.id){op}(${first}::bigint,${})",first+1));
-        }
-        let order=if reverse {"ASC"} else {"DESC"};
-        sql.push_str(&format!(" ORDER BY t.created_ms {order},t.id {order} LIMIT {}",limit+1));
+        let sql = intent_selection_sql(&filter,&query,&mut values,limit,reverse,overview);
         let rows=intent_rows(&tx,&sql,values)?;
         tx.commit()?;
-        Ok(intent_page(rows,limit,reverse))
+        Ok(if overview {IntentPage {rows,next:None}} else {intent_page(rows,limit,reverse)})
     }
 
     pub fn intent_list_counts(&self, project: ProjectId) -> Result<IntentCounts> {

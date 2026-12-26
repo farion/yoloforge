@@ -6,14 +6,13 @@ UI lists/status read relational facts and previously collected observations.
 They must not start Git, execute maintenance, initialize workspaces, enqueue
 preparations, take the writer lease, or synchronously probe a provider.
 
-* `desktop_view_with_online`: bounded list/context projection. Overview
-  continuation requests negotiate `overview-page-context-v1` and set
-  `overview_page_only`; the first page supplies picker/navigation/project counts.
-  Every page uses the same Overview visibility predicate, independently of
-  whether counts are requested. Context-only pages must not fall back to the
-  broader Intent-list membership.
-  Desktop and Android combine the page context without discarding original
-  content: inputs, logs and native messages remain on their detail endpoints.
+* `desktop_view_with_online`: scoped list/context projection. Overview returns
+  the complete filtered board in one response, including picker/navigation/counts
+  and context selected by its ticket/command IDs. It has no row or page-byte
+  limit, accepts no continuation cursor, and returns no previous/next page.
+  Desktop and Android replace the board on refresh, without merging old rows.
+  Other lists retain their bounded keyset pages. Original inputs, attachments,
+  logs and native messages remain on their detail endpoints.
 * Navigation decisions: one `DECISION_FACTS_SQL` over selected commands. Latest
   versions and genuine user boundaries are selected together. Only stopped
   assistant text and completed `factory_turn_signal` input are evaluated, using
@@ -28,7 +27,7 @@ preparations, take the writer lease, or synchronously probe a provider.
   session/execution counters cross the adapter boundary. Native user ordering,
   latest-command precedence, invalid per-message sums and saturating totals
   retain their previous semantics.
-* `indexed_desktop_response`: one store call. An oversized Intent page shrinks
+* `indexed_desktop_response`: one store call. An oversized Intent-list page shrinks
   **in memory**, retaining common metadata and its correct keyset edge. No SQL,
   navigation, token or Git recomputation is permitted inside the byte retry.
 * `sync_projects`: read lease only. Runner-local sources are scoped before
@@ -165,10 +164,10 @@ The source-level before/after differences are independently guarded:
   query plus at most one set-based attachment query (none for metadata);
 * statement execution: explicit prepare followed by string execution → one
   prepare and reuse of its connection-bound handle;
-* size budget: up to five complete store computations → one computation,
-  reserializing smaller projections only;
-* negotiated Overview continuation pages: picker/navigation/project counters
-  and script lookup per page → first-page common metadata only.
+* list-page size budget: up to five complete store computations → one computation,
+  reserializing smaller list projections only;
+* Overview: continuation requests and client-side context merging → one complete
+  scoped board response, without page-size or page-byte truncation.
 
 Actual HTTP request p50/p95, SQL execution counts/plans, whole-Overview response
 sizes and server/network/parallel-client end-to-end effects require a separately

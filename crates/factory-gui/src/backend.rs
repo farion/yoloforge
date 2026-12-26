@@ -41,36 +41,7 @@ async fn read_desktop_view<F>(
 where
     F: std::future::Future<Output = Result<(desktop_reads::ViewResponse, Option<std::net::IpAddr>), ClientError>>,
 {
-    let (mut head, peer) = read(query.clone()).await?;
-    if query.view != "overview" {
-        return Ok((head, peer));
-    }
-
-    // Keep the wire requests bounded, but publish only a complete board.
-    // Starting at the head on every refresh also drops accepted or moved intents.
-    let mut pages = Vec::new();
-    let mut next = head.next.take();
-    let mut request = query.clone();
-    request.overview_page_only = head.snapshot.server_capabilities.iter()
-        .any(|capability|capability==desktop_reads::PAGE_CONTEXT_CAPABILITY);
-    while let Some(cursor) = next {
-        request.before_key = Some(cursor.sort_key);
-        request.before_id = Some(cursor.id.clone());
-        let (mut page, _) = read(request.clone()).await?;
-        if page.snapshot.boot_id != head.snapshot.boot_id
-            || page.next.as_ref().is_some_and(|next| {
-                (next.sort_key, &next.id) >= (cursor.sort_key, &cursor.id)
-            })
-        {
-            return Err(ClientError::InvalidResponse);
-        }
-        next = page.next.take();
-        pages.push(page);
-    }
-    crate::scroll_window::merge_metadata(&mut head, pages.iter());
-    head.snapshot.commands.sort_by_key(|c| (c.created_unix_ms, c.id));
-    head.previous = None;
-    Ok((head, peer))
+    read(query.clone()).await
 }
 
 #[path = "shared_metadata.rs"]

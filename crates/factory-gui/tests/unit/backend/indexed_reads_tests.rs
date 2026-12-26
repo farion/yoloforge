@@ -2,32 +2,44 @@ use super::*;
 use factory_protocol::desktop_reads::{PageCursor,ViewQuery};
 
 #[tokio::test]
-async fn overview_collects_every_transport_page_from_the_head() {
+async fn overview_reads_one_complete_response_and_refresh_replaces_membership() {
     let snapshot = crate::scroll_window::tests::snapshot();
     let query = ViewQuery { view: "overview".into(), project: Some(ProjectId::new()), ..Default::default() };
     let older = CommandId::new();
     let mut requests = Vec::new();
-    let mut pages = [100, 76, 52, 28, 25].map(|high| crate::scroll_window::tests::page(&snapshot, high));
-    pages[4].rows.retain(|row| row.created_unix_ms <= 4);
-    let oldest = pages[4].rows.last().unwrap().id;
-    pages[4].snapshot.intent_routing_commands.insert(oldest, older);
+    let mut complete=crate::scroll_window::tests::page(&snapshot,25);
+    for high in (50..=150).step_by(25) {
+        complete.rows.extend(crate::scroll_window::tests::page(&snapshot,high).rows);
+    }
+    complete.rows.sort_by_key(|row|std::cmp::Reverse((row.created_unix_ms,row.id)));
+    let oldest = complete.rows.last().unwrap().id;
+    complete.snapshot.intent_routing_commands.insert(oldest, older);
     let activity=desktop_reads::IntegrationPreview {command:Some(older),
         git_commands:vec!["$ git merge-tree base source".into()]};
-    pages[4].snapshot.intent_integration_activity.insert(oldest,activity.clone());
-    pages[4].next = None;
-    let mut pages = pages.into_iter();
+    complete.snapshot.intent_integration_activity.insert(oldest,activity.clone());
+    complete.next = None;
+    complete.previous = None;
     let (board, _) = read_desktop_view(&query, |request| {
         requests.push(request);
-        std::future::ready(Ok((pages.next().unwrap(), None)))
+        std::future::ready(Ok((complete.clone(), None)))
     }).await.unwrap();
-    assert_eq!(board.rows.len(), 100, "overlapping rows must not be duplicated");
+    assert_eq!(board.rows.len(), 150);
     assert!(board.rows.iter().any(|row| row.id == oldest));
     assert_eq!(board.snapshot.intent_routing_commands[&oldest], older);
     assert_eq!(board.snapshot.intent_integration_activity[&oldest], activity);
     assert!(board.next.is_none() && board.previous.is_none());
-    assert_eq!(requests[0], query);
-    assert_eq!(requests[1..].iter().map(|q| q.before_key.unwrap()).collect::<Vec<_>>(), [76, 52, 28, 4]);
-    assert!(requests.into_iter().all(|q| crate::scroll_window::scope(q) == query));
+    assert_eq!(requests, [query.clone()]);
+    let mut window=crate::scroll_window::Window::default();
+    assert_eq!(window.receive(&query,board).rows.len(),150);
+    complete.rows.retain(|row|row.id!=oldest);
+    complete.snapshot.intent_routing_commands.remove(&oldest);
+    complete.snapshot.intent_integration_activity.remove(&oldest);
+    let (refresh,_) = read_desktop_view(&query, |_|std::future::ready(Ok((complete.clone(),None)))).await.unwrap();
+    let refreshed=window.receive(&query,refresh);
+    assert_eq!(refreshed.rows.len(),149);
+    assert!(!refreshed.rows.iter().any(|row|row.id==oldest));
+    assert!(!refreshed.snapshot.intent_routing_commands.contains_key(&oldest));
+    assert!(!refreshed.snapshot.intent_integration_activity.contains_key(&oldest));
 }
 
 #[test]

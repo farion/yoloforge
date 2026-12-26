@@ -39,14 +39,14 @@ class TokenTotalsTest {
     }
 
     @Test
-    fun overviewPaginationMergesTotalsWithoutAddingThemAgain() {
+    fun completeOverviewKeepsExactTotals() {
         val query = JSONObject().put("view", "overview")
         val response = Api.readView(query, Api.ViewReader { request: JSONObject? ->
-            val next = requireNotNull(request).has("before_key")
+            assertFalse(requireNotNull(request).has("before_key"))
             try {
                 return@ViewReader JSONObject().put(
                     "rows",
-                    JSONArray().put(JSONObject().put("id", if (next) "b" else "a"))
+                    JSONArray().put(JSONObject().put("id", "a")).put(JSONObject().put("id", "b"))
                 )
                     .put(
                         "snapshot", JSONObject().put("boot_id", "factory").put(
@@ -57,8 +57,7 @@ class TokenTotalsTest {
                     )
                     .put(
                         "next",
-                        if (next) JSONObject.NULL else JSONObject().put("sort_key", 1)
-                            .put("id", "a")
+                        JSONObject.NULL
                     )
             } catch (error: Exception) {
                 throw IOException(error)

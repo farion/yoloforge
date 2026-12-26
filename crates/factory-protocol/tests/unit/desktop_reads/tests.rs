@@ -1,4 +1,6 @@
 use super::*;
+#[path = "complete_overview.rs"]
+mod complete_overview;
 #[test]
 fn byte_budget_reuses_shared_facts_and_preserves_keyset_edges_both_ways() {
     let project=ProjectId::new();
@@ -175,13 +177,13 @@ fn normal_response_guard_rejects_accidental_original_bodies() {
         next_sequence: None,
         counts: vec![],
     };
-    assert!(encode_view_response(&response).unwrap().len() < 2000);
+    assert!(encode_view_response(&response,"tasks").unwrap().len() < 2000);
     let mut wire = serde_json::to_value(&response).unwrap();
     assert!(wire.get("project_picker").is_none());
     assert_eq!(wire["direct_counts"], serde_json::json!({"active": 32, "archive": 67}));
     assert_eq!(wire["navigation"]["directs_open"], serde_json::json!(32));
     assert_eq!(
-        serde_json::from_slice::<ViewResponse>(&encode_view_response(&response).unwrap())
+        serde_json::from_slice::<ViewResponse>(&encode_view_response(&response,"tasks").unwrap())
             .unwrap().navigation,
         response.navigation,
         "The server response must carry the project-wide chat total to clients"
@@ -194,7 +196,7 @@ fn normal_response_guard_rejects_accidental_original_bodies() {
     let other = ProjectId::new();
     response.project_picker.insert(active, ProjectPickerEntry { overview_attention: Some(OverviewAttention::Blocked), ..Default::default() });
     response.project_picker.insert(other, ProjectPickerEntry { has_logo: true, overview_attention: Some(OverviewAttention::Questions), overview_waiting_acceptance: true, ..Default::default() });
-    let encoded = encode_view_response(&response).unwrap();
+    let encoded = encode_view_response(&response,"tasks").unwrap();
     assert!(encoded.len() < 2000);
     assert_eq!(serde_json::from_slice::<ViewResponse>(&encoded).unwrap().project_picker, response.project_picker);
     response.snapshot.commands.push(serde_json::from_value(serde_json::json!({
@@ -205,7 +207,7 @@ fn normal_response_guard_rejects_accidental_original_bodies() {
             "profile":{"toolchain":"","start_command":"","test_command":"","provider_id":"p","model_id":"m"}}
     })).unwrap());
     assert!(matches!(
-        encode_view_response(&response),
+        encode_view_response(&response,"tasks"),
         Err(ResponseEncodingError::TooLarge(_))
     ));
 }

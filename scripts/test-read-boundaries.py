@@ -511,12 +511,26 @@ class ReadBoundaries(unittest.TestCase):
         self.assertNotIn(".rows(&self.sql", body)
         self.assertNotIn("sql: String", body.split("pub struct Rows", 1)[0])
 
-    def test_both_clients_opt_into_continuation_metadata_contract(self):
-        self.assertIn("PAGE_CONTEXT_CAPABILITY", source("crates/factory-gui/src/backend.rs"))
-        self.assertIn('request.overview_page_only', source("crates/factory-gui/src/backend.rs"))
-        self.assertIn('request.put("overview_page_only", true)', source("android/app/src/main/kotlin/dev/yoloforge/mobile/ApiViewPages.kt"))
+    def test_overview_has_no_continuations_or_byte_shrinking_in_either_client(self):
+        desktop = function("crates/factory-gui/src/backend.rs", "read_desktop_view")
+        self.assertEqual(desktop.count("read(query.clone())"), 1)
+        for forbidden in ("while", "merge_metadata", "before_key", "PAGE_CONTEXT_CAPABILITY"):
+            self.assertNotIn(forbidden, desktop)
+        api = source("android/app/src/main/kotlin/dev/yoloforge/mobile/Api.kt")
+        self.assertIn('this.request("POST", VIEW_PATH, request)', api)
+        self.assertFalse((ROOT / "android/app/src/main/kotlin/dev/yoloforge/mobile/ApiViewPages.kt").exists())
+        protocol = source("crates/factory-protocol/src/desktop_reads.rs")
+        self.assertNotIn("overview_page_only", protocol)
+        self.assertNotIn("PAGE_CONTEXT_CAPABILITY", protocol)
+        server = function("crates/factoryd/src/lib.rs", "indexed_desktop_response")
+        self.assertIn('!matches!(query.view.as_str(),""|"tasks")', server)
+        selection = function("crates/factoryd/src/store/desktop_reads.rs", "intent_selection_sql")
+        complete = selection.split("if overview {", 1)[1].split("use crate::database::ToValue;", 1)[0]
+        self.assertIn("return sql;", complete)
+        self.assertNotIn("LIMIT", complete)
+        self.assertNotIn("before_time", complete)
 
-    def test_overview_page_membership_is_independent_of_optional_counts(self):
+    def test_overview_membership_is_independent_of_optional_counts(self):
         body = function("crates/factoryd/src/store/desktop_reads.rs", "intent_list_selected")
         self.assertIn("intent_list_membership(project,&query,overview)", body)
         self.assertLess(body.index("intent_list_membership("), body.index("if let Some(counts)"))

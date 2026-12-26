@@ -1,6 +1,5 @@
 package dev.yoloforge.mobile
 
-import java.io.IOException
 import java.util.ArrayList
 import org.json.JSONArray
 import org.json.JSONObject
@@ -10,21 +9,22 @@ import org.junit.Test
 
 class ApiOverviewTest {
     @Test
-    fun overviewCollectsAllPagesWithoutChangingTheNavigationQuery() {
+    fun overviewReadsOneCompleteBoardAndRefreshDropsRemovedTickets() {
         val query = JSONObject().put("view", "overview").put("project", "selected")
-        val requests = ArrayList<Long>()
+        var requests = 0
+        val complete = page(250, 1, false)
         val board = Api.readView(query, Api.ViewReader { request: JSONObject? ->
             assertEquals("selected", requireNotNull(request).getString("project"))
-            val cursor = requireNotNull(request).optLong("before_key", 6)
-            requests.add(cursor)
-            val last = cursor.toInt() - 1
-            ApiOverviewTest.Companion.page(cursor.toInt(), last, last > 1)
+            assertFalse(request.has("before_key"))
+            requests++
+            complete
         })
-        assertEquals(mutableListOf<Long>(6L, 5L, 4L, 3L, 2L), requests)
+        assertEquals(1, requests)
+        assertSame(complete, board)
         val rows = board.getJSONArray("rows")
-        assertEquals(6, rows.length().toLong())
-        assertEquals("intent-1", rows.getJSONObject(5).getString("id"))
-        assertEquals(5, board.getJSONObject("snapshot").getJSONArray("commands").length().toLong())
+        assertEquals(250, rows.length().toLong())
+        assertEquals("intent-1", rows.getJSONObject(249).getString("id"))
+        assertEquals(1, board.getJSONObject("snapshot").getJSONArray("commands").length().toLong())
         assertEquals(
             "run-1",
             board.getJSONObject("snapshot").getJSONObject("intent_routing_commands")
@@ -32,15 +32,14 @@ class ApiOverviewTest {
         )
         val integrations =
             board.getJSONObject("snapshot").getJSONObject("intent_integration_activity")
-        assertEquals(5, integrations.length().toLong())
-        assertEquals("merge-5", integrations.getJSONObject("intent-5").getString("command"))
+        assertEquals(1, integrations.length().toLong())
         assertEquals("merge-1", integrations.getJSONObject("intent-1").getString("command"))
         assertEquals(
             "$ git merge-tree base source",
             integrations.getJSONObject("intent-1").getJSONArray("git_commands").getString(0)
         )
         assertEquals(
-            5,
+            1,
             board.getJSONObject("snapshot").getJSONObject("session_states").length().toLong()
         )
         assertEquals(
@@ -50,6 +49,10 @@ class ApiOverviewTest {
         )
         assertTrue(board.isNull("next"))
         assertFalse(query.has("before_key"))
+        val refreshed = Api.readView(query, Api.ViewReader { page(250, 2, false) })
+        assertEquals(249, refreshed.getJSONArray("rows").length().toLong())
+        assertFalse(refreshed.getJSONObject("snapshot").getJSONObject("intent_routing_commands").has("intent-1"))
+        assertEquals("intent-2", refreshed.getJSONArray("rows").getJSONObject(248).getString("id"))
     }
 
     @Test
@@ -63,11 +66,14 @@ class ApiOverviewTest {
         assertEquals(2, result.getJSONArray("rows").length().toLong())
     }
 
-    @Test(expected = IOException::class)
-    fun repeatedOverviewCursorFailsInsteadOfLooping() {
-        Api.readView(
-            JSONObject().put("view", "overview"),
-            Api.ViewReader { request: JSONObject? -> ApiOverviewTest.Companion.page(6, 5, true) })
+    @Test
+    fun overviewTransportIsNotLimitedByTheOldPageByteBudget() {
+        assertNull(ApiHttp.responseLimit(Api.VIEW_PATH, JSONObject().put("view", "overview")))
+        for (view in listOf("tasks", "sessions", "intent", "infrastructure")) {
+            assertEquals(200_000, ApiHttp.responseLimit(Api.VIEW_PATH, JSONObject().put("view", view)))
+        }
+        val bytes = "x".repeat(250_000).toByteArray()
+        assertArrayEquals(bytes, ApiHttp.read(bytes.inputStream(), null))
     }
 
     @Test
@@ -176,4 +182,3 @@ class ApiOverviewTest {
 
     }
 }
-

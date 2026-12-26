@@ -373,14 +373,6 @@
             }
           },
           {
-            "name": "overview_page_only",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          },
-          {
             "name": "navigation_project",
             "in": "query",
             "required": false,
@@ -45100,9 +45092,6 @@
                 "type": "null"
               }
             ]
-          },
-          "overview_page_only": {
-            "type": "boolean"
           },
           "navigation_project": {
             "anyOf": [

@@ -44,7 +44,7 @@ impl Window {
     }
 
     pub fn receive(&mut self, query: &ViewQuery, response: ViewResponse) -> ViewResponse {
-        // The backend already collects the full Overview. Do not retain it in
+        // The API returns the full Overview. Do not retain it in
         // the bounded, navigable list window.
         if query.view == "overview" {
             self.pages.clear();
@@ -122,7 +122,6 @@ pub(crate) fn merge_metadata<'a>(
     }
     for page in pages {
         let src = &page.snapshot;
-        map!(dst.intent_integration_activity,&src.intent_integration_activity);
         map!(dst.token_totals.by_execution,&src.token_totals.by_execution);
         map!(dst.token_totals.by_intent,&src.token_totals.by_intent);
         map!(dst.token_totals.by_session,&src.token_totals.by_session);
@@ -131,7 +130,6 @@ pub(crate) fn merge_metadata<'a>(
         map!(dst.session_activity_unix_ms,&src.session_activity_unix_ms);
         map!(dst.command_failed_unix_ms,&src.command_failed_unix_ms);
         map!(dst.session_states,&src.session_states);
-        map!(dst.intent_routing_commands,&src.intent_routing_commands);
         map!(dst.intent_session_activity,&src.intent_session_activity);
         map!(dst.editable_tasks,&src.editable_tasks);
     }

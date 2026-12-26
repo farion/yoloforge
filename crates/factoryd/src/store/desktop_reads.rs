@@ -1,4 +1,4 @@
-//! Indexed, bounded reads; never build a global snapshot and filter afterwards.
+//! Indexed, scoped reads; never build a global snapshot and filter afterwards.
 use super::*;
 use factory_protocol::desktop_reads::*;
 use factory_protocol::project_agents::DirectAssignment;
@@ -105,8 +105,8 @@ fn intent_row(row: &pg::Row) -> pg::Result<IntentRow> {
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/desktop_reads/support/stateless_release_does_not_override_intent_status.rs"));
 
-/// `selected` is an internally constructed, bounded ID query. Attachment
-/// counts are fetched set-wise for that page only, without loading file bytes.
+/// `selected` is an internally constructed, scoped ID query. Attachment
+/// counts are fetched set-wise for those tickets only, without loading file bytes.
 fn intent_rows(db: &Connection,selected: &str,values: impl pg::Params) -> Result<Vec<IntentRow>> {
     let mut statement=db.prepare(&intent_rows_sql(selected))?;
     Ok(statement.query_map(values,intent_row)?.collect::<pg::Result<Vec<_>>>()?)
@@ -123,8 +123,8 @@ fn intent_rows_sql(selected: &str) -> String {
         ) text ORDER BY t.created_ms DESC,t.id DESC")
 }
 
-/// Page membership must not depend on whether this request also needs totals.
-/// Otherwise context-only continuation pages walk hidden historical Intents.
+/// Board and list membership share filtering, but only the board hides states
+/// without an Overview column.
 fn intent_list_membership(project: Option<ProjectId>, query: &IntentQuery, overview: bool)
     -> (String, Vec<pg::Value>) {
     use crate::database::ToValue;
@@ -147,8 +147,28 @@ fn intent_list_membership(project: Option<ProjectId>, query: &IntentQuery, overv
     (filter, values)
 }
 
+fn intent_selection_sql(filter: &str, query: &IntentQuery, values: &mut Vec<pg::Value>,
+    limit: usize, reverse: bool, overview: bool) -> String {
+    let mut sql=format!("SELECT t.id {filter}");
+    if overview {
+        sql.push_str(" ORDER BY t.created_ms DESC,t.id DESC");
+        return sql;
+    }
+    use crate::database::ToValue;
+    if let (Some(time),Some(id))=(query.before_time,query.before_id) {
+        let first=values.len()+1;
+        values.push(time.to_value());
+        values.push(id.to_string().to_value());
+        let op=if reverse {">"} else {"<"};
+        sql.push_str(&format!(" AND (t.created_ms,t.id){op}(${first}::bigint,${})",first+1));
+    }
+    let order=if reverse {"ASC"} else {"DESC"};
+    sql.push_str(&format!(" ORDER BY t.created_ms {order},t.id {order} LIMIT {}",limit+1));
+    sql
+}
+
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/desktop_reads/support/stateless_overview_continuation_keeps_head_membership_without_recounting.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/desktop_reads/support/stateless_overview_selection.rs"));
 const QUESTION_META_COLS: &str = "q.id,q.command_id,q.session_id,q.revision::text AS revision,
     q.state,q.answer_request,left(q.orchestration_note,161) AS orchestration_note,q.external_id,q.kind,
     (SELECT left(factory_native_text(header),161) FROM question_legacy_items WHERE question_id=q.id AND question_position=0) AS first_header,
@@ -177,10 +197,10 @@ impl Store {
     pub fn desktop_view_with_online(&self, query: &ViewQuery, _online: &[String]) -> Result<DesktopRead> {
         let mut timing = DbTiming::new("desktop_view");
         if query.q.chars().count()>1024 || query.q.contains('\0')
-            || query.page_size.is_some_and(|size|size==0 || size>PAGE_SIZE)
+             || query.view!="overview" && query.page_size.is_some_and(|size|size==0 || size>PAGE_SIZE)
             || !matches!((query.before_key,query.before_id.as_ref()),(None,None)|(Some(0..=9223372036854775807),Some(_)))
              || query.before_sequence.is_some_and(|id|id>i64::MAX as u64)
-             || query.overview_page_only && (query.view!="overview" || query.before_id.is_none())
+             || query.view=="overview" && (query.before_key.is_some() || query.before_sequence.is_some() || query.reverse)
              || (query.reverse && if query.view=="infrastructure" {query.before_sequence.is_none()} else {query.before_id.is_none()})
             || query.before_id.as_ref().is_some_and(|id|id.parse::<CommandId>().is_err())
             || !matches!(query.view.as_str(),""|"metadata"|"overview"|"tasks"|"sessions"|"infrastructure"|"intent")
@@ -195,7 +215,7 @@ impl Store {
         let mut list_rows=Vec::new();
         let mut runner_offline = false;
         let observed=self.observed_desktop();
-        let mut overview_counts = if query.view=="overview" && !query.overview_page_only {
+        let mut overview_counts = if query.view=="overview" {
             if query.q.trim().is_empty() && query.bucket==Bucket::Active {
                 observed.as_ref().and_then(|value|value.aggregates.overview_counts.get(&query.project)).copied()
             } else {Some(OverviewCounts::default())}
@@ -207,7 +227,7 @@ impl Store {
         let mut navigation_intent_counts=None;
         let mut project_picker = std::collections::BTreeMap::new();
         let mut shared_unchanged=false;
-        if !query.overview_page_only {
+        {
             let _phase=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Shared);
             let db = self.0.read().map_err(|_| StoreError::Internal)?;
             timing.acquired();
@@ -254,7 +274,7 @@ impl Store {
         }
         let project = query.project.or_else(|| (!matches!(query.view.as_str(),"overview"|"infrastructure"))
             .then(||snapshot.projects.first().map(|p|p.id)).flatten());
-        if query.view == "overview" && !query.overview_page_only {
+        if query.view == "overview" {
             if let Some(project) = project {
                 let head: Option<String> = {
                     let db = self.0.read().map_err(|_| StoreError::Internal)?;
@@ -299,7 +319,7 @@ impl Store {
                 }
                 snapshot.tickets = page.rows.iter().map(IntentRow::list_ticket).collect();
                 list_rows=page.rows;
-                if let Some(project)=project.filter(|_|!query.overview_page_only) {
+                if let Some(project)=project {
                     if let Some(value)=navigation_intent_counts.take().filter(|value|value.project_id==project)
                         .or_else(||observed.as_ref().and_then(|value|value.aggregates.counts.get(&project)).cloned()) {
                         counts.push(value);
@@ -462,7 +482,8 @@ impl Store {
                     &tx,
                     &format!(
                         "SELECT {QUESTION_META_COLS} FROM questions q WHERE q.command_id=ANY($1::text[])
-                         AND q.state<>'answered' ORDER BY q.rowid DESC LIMIT 25"
+                         AND q.state<>'answered' ORDER BY q.rowid DESC {}",
+                         if query.view=="overview" {""} else {"LIMIT 25"}
                     ),
                     [command_ids.clone()],
                 )?;
@@ -503,20 +524,23 @@ impl Store {
                 &list_rows.iter().map(|row|row.id).collect::<Vec<_>>(),&snapshot.commands)?;
             let ticket_ids=snapshot.tickets.iter().map(|t|t.id).collect::<Vec<_>>();
             snapshot.intent_session_activity=excerpts::intent_activity(&tx,Some(&ticket_ids))?;
-            if let Some(project)=query.navigation_project.or(project).filter(|_|!query.overview_page_only) {
+            if let Some(project)=query.navigation_project.or(project) {
                 snapshot.scheduler_policies=super::scheduler_policy::load(&tx,project)?.into_iter().collect();
                 snapshot.token_budgets=super::token_budgets::query(&tx,"WHERE project_id=$1",[project.to_string()])?;
             }
-            if !query.overview_page_only {snapshot.release_failures=releases::failure_notices(&tx)?;}
+            snapshot.release_failures=releases::failure_notices(&tx)?;
             tx.commit()?;
         }
-        if counts.is_empty() && !query.overview_page_only {
+        if counts.is_empty() {
             if let Some(project)=project {
                 if let Some(value)=navigation_intent_counts.filter(|value|value.project_id==project)
                     .or_else(||observed.as_ref().and_then(|value|value.aggregates.counts.get(&project)).cloned()) {
                     counts.push(value);
                 }
             }
+        }
+        if query.view=="overview" {
+            snapshot.commands.sort_by_key(|command|(command.created_unix_ms,command.id));
         }
         snapshot.tickets.clear();
         Ok(DesktopRead {shared_unchanged,overview_counts,activity_counts,direct_counts,navigation,project_picker,snapshot,rows:list_rows,next,previous,next_sequence,counts,runner_offline})

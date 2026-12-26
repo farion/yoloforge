@@ -314,7 +314,7 @@ internal fun MainActivity.addNavigationScope(query: JSONObject) {
     }
 }
 
-/** A navigation/filter change reads one page. Never accumulate a history in memory.  */
+/** Read the complete Overview or one list page; never accumulate a history in memory. */
 internal fun MainActivity.scopedView(
     view: String?,
     query: String?,
@@ -326,7 +326,8 @@ internal fun MainActivity.scopedView(
 ): Boolean {
     try {
         val wanted = JSONObject().put("view", view).put("q", query).put("role", role)
-            .put("closed", closed).put("bucket", bucket).put("page_size", 25)
+            .put("closed", closed).put("bucket", bucket)
+        if (view != "overview") wanted.put("page_size", 25)
         if (projectId != null) wanted.put("project", projectId)
         addNavigationScope(wanted)
         val key = wanted.toString()

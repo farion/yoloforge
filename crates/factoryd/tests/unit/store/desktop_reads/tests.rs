@@ -158,20 +158,15 @@ fn overview_and_active_list_keep_old_results_until_durable_acceptance() {
     let query=ViewQuery {view:"overview".into(),project:Some(project.id),
         page_size:Some(1),..Default::default()};
     let first=store.desktop_view(&query).unwrap();
-    assert_eq!(first.rows.len(),1);
+    assert_eq!(first.rows.len(),2);
     assert_eq!(first.rows[0].id,waiting.id);
     assert_eq!(first.rows[0].status,TicketState::WaitingAcceptance);
     assert_eq!(first.rows[0].state_changed_unix_ms,1);
     assert_eq!(first.overview_counts,Some(OverviewCounts {
         orchestrator:1,acceptance:1,..Default::default()
     }));
-    let cursor=first.next.unwrap();
-    let next=store.desktop_view(&ViewQuery {before_key:Some(cursor.sort_key),before_id:Some(cursor.id),
-        ..query.clone()}).unwrap();
-    assert_eq!(next.rows.len(),1);
-    assert_eq!(next.rows[0].id,active.id);
-    assert_eq!(next.overview_counts,first.overview_counts);
-    assert!(next.next.is_none());
+    assert_eq!(first.rows[1].id,active.id);
+    assert!(first.next.is_none() && first.previous.is_none());
     let tasks=store.desktop_view(&ViewQuery {view:"tasks".into(),..query.clone()}).unwrap();
     assert_eq!(tasks.rows[0].id,waiting.id);
     let before=store.desktop_snapshot_with_intent_archive().unwrap();
@@ -234,9 +229,9 @@ fn navigation_totals_are_project_scoped_and_independent_of_pages_filters_and_sea
             q:search.into(),bucket,page_size:Some(2),..Default::default()
         }).unwrap();
         assert_eq!(result.navigation,Some(expected.clone()),"{view}/{search}");
-        assert!(result.rows.len()<=2);
         if view=="overview" {
-            assert!(result.next.is_some());
+            assert_eq!(result.rows.len(),62);
+            assert!(result.next.is_none() && result.previous.is_none());
             assert_eq!(result.overview_counts,Some(OverviewCounts {
                 orchestrator:62,..Default::default()
             }));
@@ -245,6 +240,7 @@ fn navigation_totals_are_project_scoped_and_independent_of_pages_filters_and_sea
             }).unwrap();
             assert_eq!(filtered.overview_counts.unwrap().orchestrator,31);
         } else {
+            assert!(result.rows.len()<=2);
             assert!(result.overview_counts.is_none());
         }
     }

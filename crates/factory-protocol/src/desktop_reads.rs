@@ -8,7 +8,6 @@ pub const CAPABILITY: &str = "indexed-desktop-reads-v1";
 pub const SCROLL_CAPABILITY: &str = "bidirectional-desktop-scroll-v1";
 pub const TAB_ACTIVITY_CAPABILITY: &str = "desktop-tab-activity-v1";
 pub const TAB_STATUS_CAPABILITY: &str = "desktop-tab-status-v1";
-pub const PAGE_CONTEXT_CAPABILITY: &str = "overview-page-context-v1";
 pub const SHARED_METADATA_CAPABILITY: &str = "shared-desktop-metadata-v1";
 pub const SHARED_UNCHANGED: &str = "shared-desktop-metadata-unchanged-v1";
 
@@ -315,9 +314,6 @@ pub struct ViewQuery {
     pub shared_since: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shared_boot: Option<factory_core::BootId>,
-    /// Continuation of an Overview whose shared metadata was already fetched.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub overview_page_only: bool,
     /// Sidebar selection, independent of the content's project filter.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub navigation_project: Option<ProjectId>,
@@ -331,9 +327,11 @@ pub struct ViewQuery {
     pub role: String,
     pub closed: bool,
     pub archived: Vec<CommandId>,
+    /// Page size for list views; ignored by the complete Overview.
     pub page_size: Option<usize>,
     pub bucket: Bucket,
     pub q: String,
+    /// List keyset cursor; Overview does not accept continuation cursors.
     pub before_key: Option<u64>,
     pub before_id: Option<String>,
     pub before_sequence: Option<u64>,
@@ -352,7 +350,7 @@ pub struct ViewResponse {
     /// The original runner has lost contact for the selected intent.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub runner_offline: bool,
-    /// Full Overview scope, independent of the current cursor and page size.
+    /// Counts for the complete filtered Overview board.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overview_counts: Option<OverviewCounts>,
     /// Both project activity buckets for the selected project, role and search,
@@ -473,9 +471,14 @@ pub enum ResponseEncodingError {
     TooLarge(usize),
     InvalidJson(serde_json::Error),
 }
-pub fn encode_view_response(response: &ViewResponse) -> Result<Vec<u8>, ResponseEncodingError> {
+/// Overview is a complete board, not a byte-bounded transport page.
+pub fn view_response_limit(view: &str) -> Option<usize> {
+    (view != "overview").then_some(RESPONSE_LIMIT)
+}
+
+pub fn encode_view_response(response: &ViewResponse, view: &str) -> Result<Vec<u8>, ResponseEncodingError> {
     let bytes = serde_json::to_vec(response).map_err(ResponseEncodingError::InvalidJson)?;
-    if bytes.len() > RESPONSE_LIMIT {
+    if view_response_limit(view).is_some_and(|limit| bytes.len() > limit) {
         return Err(ResponseEncodingError::TooLarge(bytes.len()));
     }
     Ok(bytes)
@@ -492,9 +495,8 @@ pub fn shrink_intent_page(response: &mut ViewResponse, reverse: bool) -> bool {
     if reverse {response.previous=cursor;} else {response.next=cursor;}
     let tickets=response.rows.iter().map(|row|row.id).collect::<std::collections::BTreeSet<_>>();
     let snapshot=&mut response.snapshot;
-    snapshot.intent_routing_commands.retain(|id,_|tickets.contains(id));
     let mut commands=response.rows.iter().flat_map(|row|[row.execution_command,row.requested_session])
-        .flatten().chain(snapshot.intent_routing_commands.values().copied())
+        .flatten()
         .collect::<std::collections::BTreeSet<_>>();
     // Reviewers and the previous turn are part of the retained Intent's context.
     for command in &snapshot.commands {

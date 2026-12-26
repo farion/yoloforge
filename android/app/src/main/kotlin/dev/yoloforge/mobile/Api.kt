@@ -43,7 +43,7 @@ internal class Api @JvmOverloads @Throws(Exception::class) constructor(
     fun invalidateModelCatalog() = modelCatalog.invalidate()
 
     fun readView(query: JSONObject): JSONObject = sharedDesktopMetadata.read(query) { request ->
-        ApiViewPages.read(request) { page -> this.request("POST", VIEW_PATH, page) }
+        this.request("POST", VIEW_PATH, request)
     }
 
     fun interface ProjectReader {
@@ -132,7 +132,7 @@ internal class Api @JvmOverloads @Throws(Exception::class) constructor(
 
         @JvmStatic
         @Throws(Exception::class)
-        fun readView(query: JSONObject, reader: ViewReader): JSONObject = ApiViewPages.read(query, reader)
+        fun readView(query: JSONObject, reader: ViewReader): JSONObject = reader.read(query)
 
         @JvmStatic
         fun validateIntentResponse(method: String, path: String, result: Any?) =

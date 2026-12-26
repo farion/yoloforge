@@ -71,7 +71,7 @@ internal class ApiHttp(private val base: String, private val token: String?) {
                 }
                 throw Api.HttpFailure(status)
             }
-            val limit = if (path == Api.VIEW_PATH) 200_000 else 16 * 1024 * 1024
+            val limit = responseLimit(path, body)
             return connection.inputStream.use {
                 JSONTokener(String(read(it, limit), Charsets.UTF_8)).nextValue()
             }
@@ -89,13 +89,17 @@ internal class ApiHttp(private val base: String, private val token: String?) {
                 ProjectEngineer.openRequest(method, path))
 
     companion object {
-        fun read(input: InputStream, maximum: Int): ByteArray {
+        internal fun responseLimit(path: String, body: Any?): Int? =
+            if (path != Api.VIEW_PATH) 16 * 1024 * 1024
+            else if ((body as? JSONObject)?.optString("view") == "overview") null else 200_000
+
+        fun read(input: InputStream, maximum: Int?): ByteArray {
             val out = ByteArrayOutputStream()
             val buffer = ByteArray(8192)
             while (true) {
                 val count = input.read(buffer)
                 if (count == -1) return out.toByteArray()
-                if (out.size().toLong() + count > maximum) throw Exception("Groessenlimit ueberschritten")
+                if (maximum != null && out.size().toLong() + count > maximum) throw Exception("Groessenlimit ueberschritten")
                 out.write(buffer, 0, count)
             }
         }

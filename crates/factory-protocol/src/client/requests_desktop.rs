@@ -48,12 +48,13 @@ impl FactoryClient {
             Err(error) if error.is_timeout()=>return Err(ClientError::DesktopSnapshotTimeout),
             other=>return Self::decode(other).await.map(|view|(view,peer)),
         };
-        if response.content_length().is_some_and(|size|size>desktop_reads::RESPONSE_LIMIT as u64) {
+        let limit=desktop_reads::view_response_limit(&query.view);
+        if limit.is_some_and(|limit|response.content_length().is_some_and(|size|size>limit as u64)) {
             return Err(ClientError::DesktopReadTooLarge);
         }
         let mut body=Vec::new();
         while let Some(chunk)=response.chunk().await.map_err(|_|ClientError::Transport)? {
-            if chunk.len()>desktop_reads::RESPONSE_LIMIT.saturating_sub(body.len()) {
+            if limit.is_some_and(|limit|chunk.len()>limit.saturating_sub(body.len())) {
                 return Err(ClientError::DesktopReadTooLarge);
             }
             body.extend_from_slice(&chunk);

@@ -25,11 +25,10 @@ class FactoryMergeContracts(unittest.TestCase):
         self.assertIn("target.show(gitCommands.map", overview)
         self.assertFalse((PACKAGE.parents[3] / "java/dev/yoloforge/mobile/MainActivity.java").exists())
 
-    def test_integration_activity_pages_follow_the_kotlin_api_migration(self):
-        pages = source("ApiViewPages")
-        branch = next(line for line in pages.splitlines() if 'for (field in listOf(' in line)
-        self.assertIn('"intent_integration_activity"', branch)
-        self.assertIn("mergeMap(snapshot, source, field)", pages)
+    def test_complete_overview_uses_one_response_without_page_merging(self):
+        self.assertFalse((PACKAGE / "ApiViewPages.kt").exists())
+        self.assertIn('this.request("POST", VIEW_PATH, request)', source("Api"))
+        self.assertIn("reader.read(query)", source("Api"))
         self.assertFalse((PACKAGE.parents[3] / "java/dev/yoloforge/mobile/Api.java").exists())
 
     def test_agent_merge_remains_a_working_merger_phase_after_kotlin_migration(self):
@@ -57,7 +56,7 @@ class FactoryMergeContracts(unittest.TestCase):
 
     def test_tokens_use_exact_intent_and_session_totals_in_pills(self):
         self.assertIn("BigInteger", source("TokenTotals"))
-        self.assertIn('mergeMap(target, totals, "by_intent")', source("ApiViewPages"))
+        self.assertIn("reader.read(query)", source("Api"))
         overview = source("ActivityOverview")
         self.assertIn("TokenTotals.intentTooltip(", overview)
         self.assertIn('tokens = if (overview) "" else TokenTotals.intent(', overview)

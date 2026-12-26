@@ -482,7 +482,6 @@ async fn indexed_desktop_response(app: App,mut query: factory_protocol::desktop_
         };
         let mut snapshot = snapshot_value(&app,read.snapshot,true);
         snapshot.server_capabilities.push(factory_protocol::desktop_reads::CAPABILITY.into());
-        snapshot.server_capabilities.push(factory_protocol::desktop_reads::PAGE_CONTEXT_CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::desktop_reads::SHARED_METADATA_CAPABILITY.into());
         if read.shared_unchanged {
             snapshot.server_capabilities.push(factory_protocol::desktop_reads::SHARED_UNCHANGED.into());
@@ -498,7 +497,7 @@ async fn indexed_desktop_response(app: App,mut query: factory_protocol::desktop_
         loop {
         let encoded={
             let _serialization=read_diagnostics::span(read_diagnostics::Phase::Serialization);
-            factory_protocol::desktop_reads::encode_view_response(&response)
+            factory_protocol::desktop_reads::encode_view_response(&response,&query.view)
         };
         match encoded {
             Ok(body) => {
@@ -507,7 +506,7 @@ async fn indexed_desktop_response(app: App,mut query: factory_protocol::desktop_
             },
             Err(factory_protocol::desktop_reads::ResponseEncodingError::TooLarge(bytes)) => {
                 read_diagnostics::response(bytes,false);
-                if !matches!(query.view.as_str(),""|"overview"|"tasks")
+                if !matches!(query.view.as_str(),""|"tasks")
                     || !factory_protocol::desktop_reads::shrink_intent_page(&mut response,query.reverse) {
                     return error(StatusCode::INTERNAL_SERVER_ERROR,ErrorCode::Internal,
                         "Desktop metadata exceeds its byte budget; no detail payload was returned");
