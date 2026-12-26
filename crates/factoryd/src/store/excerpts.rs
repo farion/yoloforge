@@ -1,5 +1,27 @@
 use super::*;
 
+const PRUNE_MESSAGES:&str="DELETE FROM excerpt_messages old WHERE old.command_id=$1
+    AND NOT EXISTS(SELECT 1 FROM unnest($2::text[]) WITH ORDINALITY AS input(message_id,ordinal)
+        WHERE input.ordinal-1=old.position AND input.message_id=old.message_id)";
+
+const UPSERT_MESSAGES:&str="INSERT INTO excerpt_messages(command_id,position,message_id,kind,content_utf8,truncated)
+    SELECT $1,(input.ordinal-1)::smallint,input.message_id,input.kind,input.content,input.truncated::boolean
+    FROM unnest($2::text[],$3::text[],$4::bytea[],$5::text[])
+        WITH ORDINALITY AS input(message_id,kind,content,truncated,ordinal)
+    ON CONFLICT(command_id,position) DO UPDATE SET
+        message_id=excluded.message_id,kind=excluded.kind,content_utf8=excluded.content_utf8,truncated=excluded.truncated
+    WHERE (excerpt_messages.message_id,excerpt_messages.kind,excerpt_messages.content_utf8,excerpt_messages.truncated)
+        IS DISTINCT FROM (excluded.message_id,excluded.kind,excluded.content_utf8,excluded.truncated)";
+
+fn message_values(id:CommandId,messages:&[ExcerptMessage])->Vec<pg::Value> {
+    let mut values=params![id.to_string(),
+        messages.iter().map(|message|message.id.clone()).collect::<Vec<_>>(),
+        messages.iter().map(|message|message.kind.clone()).collect::<Vec<_>>(),
+        messages.iter().map(|message|message.truncated.to_string()).collect::<Vec<_>>()];
+    values.insert(3,pg::bytea_array(messages.iter().map(|message|Some(message.text.as_bytes()))));
+    values
+}
+
 pub(super) fn load(db: &Connection, id: CommandId) -> Result<Option<SessionExcerpt>> {
     let value = db
         .query_row(
@@ -50,15 +72,11 @@ fn save(tx: &Transaction<'_>, id: CommandId, value: &SessionExcerpt) -> Result<(
             revision=EXCLUDED.revision,captured_ms=EXCLUDED.captured_ms,older_omitted=EXCLUDED.older_omitted",
         params![id.to_string(),value.session_title,value.activity,value.session_id,value.revision.0,
             value.captured_unix_ms,value.older_omitted])?;
-    tx.execute(
-        "DELETE FROM excerpt_messages WHERE command_id=$1",
-        [id.to_string()],
-    )?;
-    for (position, message) in value.messages.iter().enumerate() {
-        tx.execute("INSERT INTO excerpt_messages(command_id,position,message_id,kind,content_utf8,truncated)
-            VALUES($1,$2,$3,$4,$5,$6)",params![id.to_string(),position,message.id,message.kind,
-                message.text.as_bytes(),message.truncated])?;
-    }
+    // Drop only removed/moved identities before applying positions, preserving
+    // UNIQUE(command_id,message_id) even when a rolling preview shifts or swaps.
+    tx.execute(PRUNE_MESSAGES,params![id.to_string(),
+        value.messages.iter().map(|message|message.id.clone()).collect::<Vec<_>>()])?;
+    tx.execute(UPSERT_MESSAGES,message_values(id,&value.messages))?;
     Ok(())
 }
 
@@ -283,3 +301,7 @@ mod tests;
 #[cfg(test)]
 #[path = "../../tests/unit/store/excerpts/migration_tests.rs"]
 mod migration_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/store/excerpts/delta_tests.rs"]
+mod delta_tests;
