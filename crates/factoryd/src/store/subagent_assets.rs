@@ -1,6 +1,8 @@
 use super::*;
 use factory_protocol::subagents::*;
 
+mod scan;
+
 impl Store {
     pub fn scan_subagent(&self, runner: RunnerId, id: CommandId, page: SubagentScanPage) -> Result<Vec<SubagentFileRef>> {
         let SubagentScanPage { ownership_epoch, child, messages, message_count, verify_only }=page;
@@ -21,9 +23,10 @@ impl Store {
             tx.execute("INSERT INTO archive_subagents(command_id,session_id,parent_session_id,title) VALUES($1,$2,$3,$4)
                 ON CONFLICT DO NOTHING",params![key,sid,child.parent_session_id,child.title])?;
         }
-        let (parent,verified):(String,bool)=tx.query_row("SELECT parent_session_id,verified_scan FROM archive_subagents WHERE command_id=$1 AND session_id=$2",
+        let (parent,verified):(String,bool)=tx.query_row("SELECT parent_session_id,verified_scan FROM archive_subagents WHERE command_id=$1 AND session_id=$2 FOR UPDATE",
             params![key,sid],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or(StoreError::WorkConflict)?;
-        if parent!=child.parent_session_id || verify_only && !verified { return Err(StoreError::WorkConflict); }
+        if parent!=child.parent_session_id { return Err(StoreError::WorkConflict); }
+        let mut scan=scan::Scan::new(verified,verify_only)?;
         let mut ids=Vec::new();
         let mut messages=messages;
         for message in &mut messages {
@@ -41,18 +44,17 @@ impl Store {
             let digest=format!("{:x}",Sha256::digest(&raw));
             let prior:Option<(u64,Option<String>)>=tx.query_row("SELECT sequence,native_fingerprint FROM archive_messages
                 WHERE command_id=$1 AND child_session_id=$2 AND message_id=$3",params![key,sid,mid],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-            let seq=match prior {
-                Some((_,Some(previous))) if previous==digest => continue,
-                Some((seq,None)) if !verify_only => {
+            let seq=match scan.message(prior.as_ref().map(|(_,hash)|hash.as_deref()),&digest)? {
+                scan::MessageWrite::Replay => continue,
+                scan::MessageWrite::AttachNative => {
+                    let seq=prior.as_ref().ok_or(StoreError::Internal)?.0;
                     let mut old=super::structured_storage::archive_messages_by_sequences(&tx,&[seq])?
                         .remove(&seq).ok_or(StoreError::Internal)?;
                     old.as_object_mut().ok_or(StoreError::Internal)?.remove(ARCHIVE_FILES_KEY);
                     if &old!=message { return Err(StoreError::WorkConflict); }
                     seq
                 }
-                Some(_) => return Err(StoreError::WorkConflict),
-                None if verify_only || verified => return Err(StoreError::WorkConflict),
-                None => super::structured_storage::insert_archive_message(&tx,id,mid,&digest,1,super::super::unix_ms(),message,raw.len())?,
+                scan::MessageWrite::Insert => super::structured_storage::insert_archive_message(&tx,id,mid,&digest,1,super::super::unix_ms(),message,raw.len())?,
             };
             tx.execute("UPDATE archive_messages SET child_session_id=$2,native_fingerprint=$3 WHERE sequence=$1",params![seq,sid,digest])?;
             super::conversation_order::track(&tx,id,sid,mid,seq)?;
@@ -69,15 +71,17 @@ impl Store {
         if let Some(count)=message_count {
             let archived:u64=tx.query_row("SELECT count(*) FROM archive_messages WHERE command_id=$1 AND child_session_id=$2 AND native_fingerprint IS NOT NULL",
                 params![key,sid],|r|r.get(0))?;
-            if archived!=count { return Err(StoreError::WorkConflict); }
             let complete:bool=tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM archive_messages m JOIN archive_subagent_asset_requirements f ON f.sequence=m.sequence
                 WHERE m.command_id=$1 AND m.child_session_id=$2 AND NOT EXISTS(SELECT 1 FROM archive_subagent_asset_links l
                 WHERE l.root_command_id=$3 AND l.session_id=$2 AND l.message_id=m.message_id AND l.native_fingerprint=m.native_fingerprint AND l.uri=f.uri))",
                 params![key,sid,root],|r|r.get(0))?;
-            if verify_only && !complete { return Err(StoreError::Invalid("Subagent attachment archive is incomplete")); }
+            scan.finish(archived,count,complete)?;
             if !verify_only {
                 tx.execute("UPDATE archive_subagents SET complete=true,verified_scan=$3 WHERE command_id=$1 AND session_id=$2",params![key,sid,complete])?;
             }
+        }
+        if verified && !scan.verified {
+            tx.execute("UPDATE archive_subagents SET verified_scan=false WHERE command_id=$1 AND session_id=$2",params![key,sid])?;
         }
         if verify_only && !missing.is_empty() { return Err(StoreError::WorkConflict); }
         tx.commit()?;
