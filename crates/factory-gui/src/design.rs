@@ -327,6 +327,7 @@ pub fn history_color(level: factory_protocol::TaskHistoryLevel, info: Color32) -
         Success => crate::app::GREEN,
         Warning => crate::app::AMBER,
         Error => crate::app::RED,
+        UserAction => crate::app::PURPLE,
     }
 }
 

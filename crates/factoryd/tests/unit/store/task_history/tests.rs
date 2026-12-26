@@ -25,6 +25,18 @@ fn history_row() -> HistoryRow {
 }
 
 #[test]
+fn stateless_acceptance_history_requires_user_action_until_accepted() {
+    let mut row = history_row();
+    row.kind = "ticket.updated".into();
+    for state in ["target_main_confirmed", "waiting_acceptance"] {
+        row.entity_state = Some(state.into());
+        assert_eq!(summarize(&row), Some(("Warten auf Abnahme".into(), TaskHistoryLevel::UserAction)));
+    }
+    row.entity_state = Some("accepted".into());
+    assert_eq!(summarize(&row), Some(("Aufgabe abgeschlossen".into(), TaskHistoryLevel::Success)));
+}
+
+#[test]
 fn stateless_orchestrator_history_reports_each_enqueue_once() {
     for role in ["orchestrator", "orchestrator-question"] {
         let mut row = history_row();

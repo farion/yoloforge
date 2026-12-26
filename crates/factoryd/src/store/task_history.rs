@@ -325,7 +325,7 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
         "ticket.updated" if row.reason.is_some() => line(&format!("Titel erzeugt: {}", row.reason.as_deref()?), Success),
         "ticket.updated" => match row.entity_state.as_deref()? {
             "done" | "accepted" => line("Aufgabe abgeschlossen", Success),
-            "target_main_confirmed" | "waiting_acceptance" => line("Warten auf Abnahme", Info),
+            "target_main_confirmed" | "waiting_acceptance" => line("Warten auf Abnahme", UserAction),
             "review" => line("Ergebnis liegt vor", Success),
             "validating" => line("Intent wartet auf Textprüfung durch den Reviewer", Info),
             "blocked" => line("Aufgabe blockiert", Error),

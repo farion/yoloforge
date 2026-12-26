@@ -107,7 +107,12 @@ pub(crate) fn factory_action(ui:&mut egui::Ui,message:&str,log:Option<&str>) {
 
 pub(crate) fn factory_action_colored(ui:&mut egui::Ui,message:&str,log:Option<&str>,color:Color32) {
     ui.horizontal_top(|ui|{
-        ui.colored_label(color,egui_phosphor::regular::FACTORY).on_hover_text("Factory");
+        let (icon, hint) = if color == PURPLE {
+            (egui_phosphor::regular::USER, crate::tr!("Nutzeraktion erforderlich"))
+        } else {
+            (egui_phosphor::regular::FACTORY, "Factory")
+        };
+        ui.colored_label(color,icon).on_hover_text(hint);
         ui.vertical(|ui|{
             ui.add(egui::Label::new(RichText::new(message).monospace().color(color)).wrap().selectable(true));
             if let Some(log)=log {

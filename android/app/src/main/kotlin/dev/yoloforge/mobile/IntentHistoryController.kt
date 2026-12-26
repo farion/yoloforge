@@ -221,6 +221,7 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
             val color = when (level) {
                 "error" -> FactoryStyle.RED
                 "warning" -> FactoryStyle.AMBER
+                "user_action" -> FactoryStyle.PURPLE
                 else -> if (receipt) FactoryStyle.MUTED else FactoryStyle.PETROL
             }
             val panel = IntentHistoryActivityView(this, text, receipt, color)
