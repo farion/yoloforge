@@ -305,9 +305,12 @@ pub(super) async fn listen(
         },
     );
     drop(listeners);
+    // A Factory sync event can arrive before the Runner applies the new head.
+    // Bound observation age even when no further sync event follows.
+    let observation_window=Duration::from_secs(release_wait_seconds(wait.wait_seconds));
     if crate::runner_queue::streaming(&headers,wait.wait_seconds) {
         return crate::runner_queue::stream(async move {
-            let job=receive_release(receiver,app.releases.lock(),Duration::from_secs(3600),
+            let job=receive_release(receiver,app.releases.lock(),observation_window,
                 async {let _=sync_changes.changed().await;}).await;
             let guard=match runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return Err(*e)};
             drop(guard);
@@ -320,7 +323,7 @@ pub(super) async fn listen(
     }
     // A release is handed only to a runner already waiting for it. Close
     // the receiver under the same lock as dispatch to exclude timeout races.
-    Json(receive_release(receiver,app.releases.lock(),Duration::from_secs(release_wait_seconds(wait.wait_seconds)),
+    Json(receive_release(receiver,app.releases.lock(),observation_window,
         async {let _=sync_changes.changed().await;}).await).into_response()
 }
 
