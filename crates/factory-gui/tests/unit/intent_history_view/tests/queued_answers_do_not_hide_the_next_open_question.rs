@@ -65,6 +65,7 @@ fn failed_question_detail_read_is_retryable_without_requesting_on_every_frame() 
     let mut question=crate::tests::fixture().snapshot.as_ref().unwrap().questions[0].clone();
     let (mut app,_,command)=setup();
     question.command_id=command;
+    question.session_id=app.tabs[0].intent_history.commands[&command].session_id();
     question.state=QuestionState::Pending;
     question.external.payload=json!({"_factory_metadata_only":true});
     let id=question.id;
