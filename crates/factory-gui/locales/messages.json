@@ -1,4 +1,13 @@
 {
+  "Native Session entfernt": ["Native Session entfernt", "Native session removed"],
+  "Hauptsession": ["Hauptsession", "Main session"],
+  "Subagents": ["Subagents", "Subagents"],
+  "Shells": ["Shells", "Shells"],
+  "Keine laufenden Shells": ["Keine laufenden Shells", "No running shells"],
+  "Subsessions können nur auf native Rückfragen antworten.": ["Subsessions können nur auf native Rückfragen antworten.", "Subsessions can only answer native questions."],
+  "Start: {}": ["Start: {}", "Started: {}"],
+  "Ende: {}": ["Ende: {}", "Ended: {}"],
+  "Status: {}": ["Status: {}", "Status: {}"],
   "Release-Übersicht konnte nicht geladen werden. Öffne Releases erneut.": ["Release-Übersicht konnte nicht geladen werden. Öffne Releases erneut.", "Could not load the release list. Open Releases again."],
   "Runner-Journal oder Runner-Steuerung ist noch belegt; kein zweiter Runner gestartet": ["Runner-Journal oder Runner-Steuerung ist noch belegt; kein zweiter Runner gestartet", "Runner journal or Runner control is still locked; no second Runner started"],
   "Abschnitt öffnen": ["Abschnitt öffnen", "Open section"],

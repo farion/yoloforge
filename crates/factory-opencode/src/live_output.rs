@@ -301,16 +301,18 @@ impl Fragments {
     fn apply(&mut self, session: &str, event: &Value) {
         let data = &event["data"];
         let kind=event["type"].as_str().unwrap_or("");
-        let target=data["sessionID"].as_str().or_else(||data["form"]["sessionID"].as_str());
+        let target=data["sessionID"].as_str().or_else(||data["form"]["sessionID"].as_str())
+            .or_else(||data["info"]["metadata"]["sessionID"].as_str());
         if kind=="session.created" && data["parentID"].as_str()
             .is_some_and(|parent|parent==session || self.family.contains(parent)) {
             if let Some(id)=target {self.family.insert(id.to_owned());}
         }
-        let global=matches!(kind,"location.shutdown"|"config.updated"|"model.updated"|"provider.updated"|
+        let global=matches!(kind,"shell.exited"|"shell.deleted"|"location.shutdown"|"config.updated"|"model.updated"|"provider.updated"|
             "credential.updated"|"credential.switched"|"integration.updated"|"mcp.status.changed");
         if global || (kind!="session.viewed" && target.is_some_and(|id|id==session || self.family.contains(id))) {
             if let Some(dirty)=self.activity_dirty.as_mut() {
                 if let Some(target)=target {dirty.insert(target.to_owned());}
+                if global {dirty.extend(self.family.iter().cloned());}
                 if kind=="session.created" {
                     if let Some(parent)=data["parentID"].as_str() {dirty.insert(parent.to_owned());}
                 }

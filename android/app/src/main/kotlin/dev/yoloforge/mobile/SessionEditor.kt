@@ -59,6 +59,10 @@ internal class SessionEditor(
     private var questionImages: MutableList<JSONObject> = ArrayList()
     private var questionImagesLocked = false
     private var saveQuestionImages: Runnable? = null
+    private var navigation by mutableStateOf<SessionFamilyNavigation?>(null)
+    private var selectSession: (String?) -> Unit = {}
+    private var openShell: (String) -> Unit = {}
+    private var moreSessions: () -> Unit = {}
 
     @JvmField val persist = Runnable { save.save(key, normalText(), images, files) }
     @JvmField val update = Runnable { refreshAttachments() }
@@ -85,6 +89,9 @@ internal class SessionEditor(
             ComposerActions(ui, ::send) { if (ui.attachBlocked == null) attach.run() }
         }, LinearLayout.LayoutParams(-2, -2))
         container.addView(footer, LinearLayout.LayoutParams(-1, -2))
+        container.addView(compose(context) {
+            navigation?.let { SessionNavigationContent(it, selectSession, openShell, moreSessions) }
+        }, LinearLayout.LayoutParams(-1, -2))
         refreshAttachments()
     }
 
@@ -101,6 +108,12 @@ internal class SessionEditor(
     fun text(): String = textState.text()
     fun normalText(): String = textState.normalText()
     fun sendEnabled(): Boolean = ui.blocked == null
+    fun navigation(state: SessionFamilyNavigation, select: (String?) -> Unit, shell: (String) -> Unit, more: () -> Unit) {
+        navigation = state
+        selectSession = select; openShell = shell; moreSessions = more
+        if (!ui.answering) ui = ui.copy(editable = state.selected == null,
+            blocked = if (state.selected != null) "Subsessions können nur auf native Rückfragen antworten." else ui.blocked)
+    }
 
     private fun publishEdit(text: String) {
         if (textState.observe(text)) editAnswer?.accept(text)
@@ -146,15 +159,15 @@ internal class SessionEditor(
         if (!answering) attach = Runnable { attachAction.accept(this) }
         ui = ui.copy(
             answering = answering,
-            editable = if (answering) ui.editable else true,
-            blocked = blocked,
+            editable = if (answering) ui.editable else navigation?.selected == null,
+            blocked = if (!answering && navigation?.selected != null) "Subsessions können nur auf native Rückfragen antworten." else blocked,
             sendLabel = if (answering) label else intentLabel ?: if (path?.endsWith("/implementation-prompt") == true) "Nacharbeit anfordern"
                 else if (intentImplementation) "Reinrufen" else "Senden",
             actionDescription = label,
             attachVisible = !answering,
             attachLabel = "Bilder und Dateien hinzufügen",
-            attachBlocked = blocked,
-            deliveryMenu = !answering && (!intentSession || intentImplementation && (intentInput || path?.endsWith("/queued-prompt") == true) && blocked == null)
+            attachBlocked = if (!answering && navigation?.selected != null) "Subsessions können nur auf native Rückfragen antworten." else blocked,
+            deliveryMenu = !answering && navigation?.selected == null && (!intentSession || intentImplementation && (intentInput || path?.endsWith("/queued-prompt") == true) && blocked == null)
                 && PromptDelivery.target(path, "steer") != null && deliverySupported.asBoolean,
             intentImplementation = intentImplementation,
         )

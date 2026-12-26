@@ -1,0 +1,156 @@
+use super::*;
+use serde_json::json;
+
+fn roster()->SubagentPage {
+    serde_json::from_value(json!({"main_session_id":"ses_main","count":2,"working":0,"entries":[
+        {"session_id":"ses_one","parent_session_id":"ses_main","title":"First task","complete":true,"status":"succeeded","started_unix_ms":1,"ended_unix_ms":2},
+        {"session_id":"ses_two","parent_session_id":"ses_main","title":"Second task","complete":true,"status":"succeeded","started_unix_ms":1,"ended_unix_ms":2}
+    ]})).unwrap()
+}
+
+fn window(task:&str)->SubagentWindow {
+    serde_json::from_value(json!({"entries":[
+        {"sequence":1,"sample_revision":1,"captured_unix_ms":1,"message":{"id":format!("{task}-order"),"type":"user","text":format!("Original {task}")}},
+        {"sequence":2,"sample_revision":1,"captured_unix_ms":2,"message":{"id":format!("{task}-answer"),"type":"assistant","text":format!("Final {task}\n\n```text\n{}\n```",(0..150).map(|n|format!("Line {n}\n")).collect::<String>())}}
+    ],"next_after":2,"latest_sequence":2,"more_newer":false})).unwrap()
+}
+
+#[test]
+fn yolo_739_rendered_counters_keep_completed_and_repeated_native_sessions() {
+    let trace:serde_json::Value=serde_json::from_str(include_str!("../../../../../shared/session-navigation-yolo-739.json")).unwrap();
+    let root=CommandId::new();
+    let ctx=egui::Context::default();
+    let mut children=BTreeMap::new();
+    for step in trace["steps"].as_array().unwrap() {
+        children.insert(step["id"].as_str().unwrap(),json!({
+            "session_id":step["id"],"parent_session_id":trace["main"],"title":step["title"],
+            "status":step["status"],"complete":step["complete"]
+        }));
+        let page:SubagentPage=serde_json::from_value(json!({"count":children.len(),
+            "working":children.values().filter(|v|v["status"]=="working").count(),"entries":children.values().collect::<Vec<_>>()})).unwrap();
+        assert_eq!(page.count,step["total"].as_u64().unwrap());
+        assert_eq!(page.working,step["working"].as_u64().unwrap());
+        let expected=format!("{}/{}",page.working,page.count);
+        ctx.data_mut(|d|d.insert_temp(conversation::navigation_key(root),conversation::NavigationControls {root,page,selected:None}));
+        let output=ctx.run(egui::RawInput::default(),|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|conversation::navigation_controls(ui,root));
+            });
+        });
+        let mut text=Vec::new();for shape in output.shapes {crate::tests::shape_text(&shape.shape,&mut text);}
+        assert!(text.iter().any(|text|text.contains(&expected)));
+    }
+}
+
+#[test]
+fn subsession_switch_preserves_main_draft_and_each_scroll_position_and_full_history() {
+    let mut app=crate::tests::fixture();
+    let snapshot=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.server_capabilities.push(CAPABILITY.into());
+    snapshot.questions.clear();
+    let (root,project)=(snapshot.commands[0].id,snapshot.projects[0].id);
+    app.open_session(project,root);
+    let mut draft=crate::dialogs::TaskDialog::session(&app,project,root);
+    draft.draft.prompt="Unsent main draft".into();app.session_prompts.insert(root,draft);
+    app.subagents=SubagentView {owner:Some((app.server.to_string(),root)),list:Some(roster()),
+        pages:BTreeMap::from([("ses_one".into(),window("one")),("ses_two".into(),window("two"))]),..Default::default()};
+    let ctx=app.backend.context().clone();
+    let draw=|app:&mut App|ctx.run(egui::RawInput {screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1000.,800.))),..Default::default()},|ctx|{
+        egui::CentralPanel::default().show(ctx,|ui|{app.session_subagents(ui,0,700.);});
+    });
+    let select=|id:Option<&str>|ctx.data_mut(|d|d.insert_temp(conversation::navigation_key(root).with("action"),
+        conversation::NavigationAction::Select(id.map(str::to_owned))));
+    select(Some("ses_one"));draw(&mut app);
+    let key=conversation::navigation_key(root).with(("scroll","ses_one"));
+    let (id,_,_)=ctx.data(|d|d.get_temp::<(egui::Id,f32,egui::Rect)>(key)).unwrap();
+    let mut state=egui::scroll_area::State::load(&ctx,id).unwrap();
+    state.offset.y=180.;state.store(&ctx,id);
+    draw(&mut app);
+    assert!(ctx.data(|d|d.get_temp::<(egui::Id,f32,egui::Rect)>(key)).unwrap().1>100.);
+    select(Some("ses_two"));draw(&mut app);
+    select(Some("ses_one"));draw(&mut app);
+    assert!(ctx.data(|d|d.get_temp::<(egui::Id,f32,egui::Rect)>(key)).unwrap().1>100.);
+    assert_eq!(app.session_prompts[&root].draft.prompt,"Unsent main draft");
+    let messages=&app.subagents.page.as_ref().unwrap().history.entries;
+    assert!(messages.iter().any(|m|m.message["text"]=="Original one"));
+    assert!(messages.iter().any(|m|m.message["text"].as_str().is_some_and(|s|s.starts_with("Final one"))));
+    assert_eq!(ctx.data(|d|d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled",root)))),Some(false));
+    select(None);draw(&mut app);
+    assert!(app.subagents.selected.is_none());
+    assert_eq!(app.session_prompts[&root].draft.prompt,"Unsent main draft");
+}
+
+#[test]
+fn native_subsession_question_enables_existing_reply_composer_and_uses_purple_status() {
+    let mut app=crate::tests::fixture();
+    let snapshot=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.server_capabilities.push(CAPABILITY.into());
+    let (root,project)=(snapshot.commands[0].id,snapshot.projects[0].id);
+    let mut question=snapshot.questions[0].clone();
+    question.command_id=root;question.session_id="ses_one".into();question.state=QuestionState::Pending;
+    question.external.kind=QuestionKind::Form;
+    question.external.payload=json!({"id":"form_one","sessionID":"ses_one","fields":[
+        {"key":"answer","title":"Your answer","type":"string","required":true}]});
+    snapshot.questions=vec![question];
+    app.open_session(project,root);
+    let mut page=roster();page.entries[0].status=Some("needs_input".into());page.entries[0].ended_unix_ms=None;
+    app.subagents=SubagentView {owner:Some((app.server.to_string(),root)),list:Some(page),
+        selected:Some("ses_one".into()),page:Some(window("one")),..Default::default()};
+    let ctx=app.backend.context().clone();
+    let _=ctx.run(egui::RawInput::default(),|ctx|{egui::CentralPanel::default().show(ctx,|ui|{app.session_subagents(ui,0,700.);});});
+    assert_eq!(ctx.data(|d|d.get_temp::<bool>(egui::Id::new(("test-session-radio-editor-enabled",root)))),Some(true));
+    assert_eq!(conversation::native_status(Some("needs_input")).1,crate::app::PURPLE);
+    assert_eq!(app.subagents.list.as_ref().unwrap().working,0);
+}
+
+#[test]
+fn shell_dialog_dismissal_preserves_the_native_process() {
+    let mut app=crate::tests::fixture();
+    let ctx=app.backend.context().clone();
+    let shell=NativeShell {id:"sh_running".into(),command:"long command".into(),status:"running".into(),
+        output:"output\n".repeat(300),..Default::default()};
+    let mut view=SubagentView {shell:Some(shell.clone()),list:Some(SubagentPage {
+        shells:vec![shell.clone()],..roster()}),..Default::default()};
+    let draw=|app:&mut App,view:&mut SubagentView,events|ctx.run(egui::RawInput {
+        screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(900.,700.))),
+        events,..Default::default()},|ctx|app.shell_dialog(ctx,view));
+    draw(&mut app,&mut view,Vec::new());
+    draw(&mut app,&mut view,Vec::new());
+    let close=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-native-shell-close"))).unwrap();
+    assert!(ctx.content_rect().contains_rect(close));
+    let pos=close.center();
+    draw(&mut app,&mut view,vec![egui::Event::PointerMoved(pos),egui::Event::PointerButton {
+        pos,button:egui::PointerButton::Primary,pressed:true,modifiers:Default::default()}]);
+    draw(&mut app,&mut view,vec![egui::Event::PointerButton {
+        pos,button:egui::PointerButton::Primary,pressed:false,modifiers:Default::default()}]);
+    assert!(view.shell.is_none());
+    assert_eq!(view.list.unwrap().shells,vec![shell]);
+}
+
+#[test]
+fn older_shell_detail_cannot_undo_a_native_exit_or_replace_another_selected_process() {
+    let mut app=crate::tests::fixture();
+    let snapshot=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.server_capabilities.push(CAPABILITY.into());
+    let (root,project)=(snapshot.commands[0].id,snapshot.projects[0].id);
+    app.open_session(project,root);
+    let current=NativeShell {id:"sh_one".into(),status:"exited".into(),revision:2,..Default::default()};
+    app.subagents=SubagentView {owner:Some((app.server.to_string(),root)),list:Some(roster()),
+        shell:Some(current.clone()),shell_request:Some((900,"sh_one".into())),..Default::default()};
+    app.responses.insert(900,Ok(serde_json::to_value(NativeShell {
+        status:"running".into(),revision:1,..current.clone()}).unwrap()));
+    let ctx=app.backend.context().clone();
+    let draw=|app:&mut App| {
+        let _=ctx.run(egui::RawInput::default(),|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{app.session_subagents(ui,0,600.);});
+        });
+    };
+    draw(&mut app);
+    assert_eq!(app.subagents.shell.as_ref(),Some(&current));
+    app.subagents.shell=Some(NativeShell {id:"sh_two".into(),..current.clone()});
+    app.subagents.shell_request=Some((901,"sh_one".into()));
+    app.responses.insert(901,Ok(serde_json::to_value(&current).unwrap()));
+    draw(&mut app);
+    assert_eq!(app.subagents.shell.as_ref().unwrap().id,"sh_two");
+    assert_eq!(app.subagents.shell_request.as_ref().unwrap().1,"sh_two");
+}

@@ -286,7 +286,7 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
                         Log.w("YoloForge", "OpenCode history read failed", failure)
                     }
                     val loaded = rows
-                    val archiveCommand = IntentFlow.field(latest, "id")
+                    val archiveCommand = IntentFlow.root(latest)
                     var childPage: JSONObject? = null
                     if (!archiveCommand.isEmpty() && flow.supports("subagent-archives-v1")) {
                         try {
@@ -380,24 +380,16 @@ internal fun ActivityConversation.returnToMain(): Runnable {
 }
 
 internal fun ActivityConversation.showSubagents(command: String, list: JSONObject?) {
-    with(this@showSubagents.owner) {
-        with(this@showSubagents) {
-            subagentCommand = command
-            subagents.removeAllViews()
-            val count = if (list == null) 0 else list.optInt("count")
-            subagents.setVisibility(if (count == 0) View.GONE else View.VISIBLE)
-            if (count == 0) return
-            collectionAction(subagents, "+ " + count + " Subagents", Runnable {
-                chooseSubagent(
-                    command,
-                    list!!,
-                    returnToMain(),
-                    false
-                )
-            })
-
-        }
+    subagentCommand = command
+    if (list == null) return
+    navigation = navigation.merge(command, list)
+    presentNavigation()
+    readNavigationRemainder()
+    if (navigation.selected != null) {
+        updateSubsessionComposer()
+        readSelectedSubsession()
     }
+    refreshNativeShell()
 }
 
 internal fun ActivityConversation.finish() {

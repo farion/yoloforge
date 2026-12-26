@@ -2,7 +2,7 @@ use super::*;
 
 impl App {
     pub(super) fn session_body(&mut self, ui: &mut egui::Ui, index: usize, height: f32) {
-        if !self.session_subagents(ui, index, height) { self.session_body_contents(ui, index, height); }
+        self.session_body_contents(ui, index, height);
     }
 
     pub(super) fn session_body_contents(&mut self, ui: &mut egui::Ui, index: usize, height: f32) {

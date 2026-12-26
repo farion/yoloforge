@@ -635,7 +635,7 @@ fn activity_execution_state_settles_missing_history_markers_without_rewriting_na
     let rows = [TranscriptRow::Message(command, Arc::new(ArchivedMessage {
         sequence: 1, sample_revision: 1, captured_unix_ms: 0,
         message: json!({"id":"partial-tools","type":"assistant","finish":"tool-calls",
-            "content":[{"type":"tool","name":"bash","state":{"status":"running","input":{"command":"test"}}}]}),
+            "content":[{"type":"tool","name":"read","state":{"status":"running","input":{"path":"test"}}}]}),
     }))];
     let mut snapshot: factory_protocol::Snapshot = serde_json::from_value(json!({
         "protocol_version":1,"server_version":"test","boot_id":factory_core::BootId::new(),
@@ -669,7 +669,7 @@ fn a_new_user_turn_closes_unmarked_historical_activity() {
     let row = |sequence, message| TranscriptRow::Message(command, Arc::new(
         ArchivedMessage { sequence, sample_revision:1, captured_unix_ms:sequence, message }));
     let tool = |id| json!({"id":id,"type":"assistant","content":[
-        {"type":"tool","name":"bash","state":{"status":"running","input":{"command":"test"}}}]});
+        {"type":"tool","name":"read","state":{"status":"running","input":{"path":"test"}}}]});
     let rows = [row(1, tool("old")), row(2, json!({"id":"next","type":"user","text":"Continue"})), row(3, tool("new"))];
     let states = display_rows(&rows, false).iter().filter_map(|row|
         if let DisplayRow::Activity(items) = row { Some(items.iter().any(Activity::running)) } else { None })
@@ -686,7 +686,7 @@ fn activity_spinner_follows_its_turn_across_groups_and_new_turns() {
     ));
     let tool = |id, status| json!({"id":id,"type":"assistant","finish":"tool-calls",
         "time":{"created":1,"completed":2},"content":[
-            {"type":"tool","name":"bash","state":{"status":status,"input":{"command":"test"}}}
+            {"type":"tool","name":"read","state":{"status":status,"input":{"path":"test"}}}
         ]});
     for outcome in ["succeeded", "failed", "interrupted"] {
         for folded in [false, true] {
@@ -747,4 +747,3 @@ fn activity_turn_completion_requires_a_terminal_marker_or_final_step() {
         json!({"type":"user","finish":"stop","time":{"completed":2}}),
     ] { assert!(!activity_turn_complete(&message), "{message}"); }
 }
-

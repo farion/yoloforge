@@ -71,7 +71,14 @@ impl Row {
                 factory_action(ui,&format!("{} · {} · {} · {}",phase_label(c),n,agent_role(c),status),None);
             }
             Self::Native(_)=>unreachable!("native spans use the shared OpenCode display projection"),
-            Self::Event(e)=>{factory_action(ui,&e.message,e.log.as_deref());}
+            Self::Event(e)=>{
+                let color=match e.level {
+                    factory_protocol::TaskHistoryLevel::Error=>crate::app::RED,
+                    factory_protocol::TaskHistoryLevel::Warning=>crate::app::AMBER,
+                    _=>crate::app::PETROL,
+                };
+                conversation::factory_action_colored(ui,&e.message,e.log.as_deref(),color);
+            }
             Self::Input(i,show_body)=>{
                 if *show_body {
                     conversation::SubmittedPrompt::from_intent_input(i)
@@ -282,7 +289,7 @@ pub(crate) fn navigation(app:&mut App,ui:&mut egui::Ui,index:usize,menu:&egui::R
     if let Some(jump)=jump {app.tabs[index].intent_history.jump=Some(jump);}
 }
 
-fn question_for_composer<'a>(questions:impl Iterator<Item=&'a Question>)->Option<&'a Question> {
+pub(crate) fn question_for_composer<'a>(questions:impl Iterator<Item=&'a Question>)->Option<&'a Question> {
     questions.filter(|q|question_blocks_prompt(q)).min_by_key(|q|(!needs_answer(q),q.id))
 }
 
@@ -331,7 +338,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     let mode=factory_protocol::intent_history::composer_mode(ticket.status);
     let stable=CommandId(id.0);
     let questions=snapshot.questions.iter().filter(|q|question_blocks_prompt(q))
-        .filter(|q|commands.iter().any(|c|c.id==q.command_id)||intent_clarification(q,&ticket))
+        .filter(|q|commands.iter().any(|c|c.id==q.command_id && q.session_id==c.session_id())||intent_clarification(q,&ticket))
         .map(|q|app.tabs[index].question_details.get(&q.id)
             .filter(|full|full.update_seq==q.update_seq && full.state==q.state).unwrap_or(q).clone())
         .collect::<Vec<_>>();
@@ -347,6 +354,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
             ticket.execution_command.and_then(|id|snapshot.commands.iter().find(|c|c.id==id)
                 .or_else(||state.commands.get(&id))));
         let mut footer=crate::dialogs::SessionPromptFooter::default();
+        footer.navigation_root=app.navigation_command(index);
         footer.details=app.session_execution_details(current,None,ticket.project_id);
         footer.status=Some(current.map(|c|(session_status(&snapshot,c).into(),crate::views::pill_status_color(session_status(&snapshot,c))))
             .unwrap_or_else(||(task_display_status(&snapshot,&ticket).into(),crate::views::intent_wait_color(ticket.status,ticket.state_changed_unix_ms))));
@@ -445,7 +453,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     // Open questions use the shared controls below the history, not a second
     // inline editor at their archived position. Keep the native tool call.
     native.retain(|row|!matches!(row,conversation::TranscriptRow::Question(q)
-        if questions.iter().any(|open|open.id==q.id)));
+        if questions.iter().any(|open|open.id==q.id) || state.commands.get(&q.command_id).is_some_and(|c|q.session_id!=c.session_id())));
     let rows=merge_rows(native,rows);
     let native=rows.iter().filter_map(|row|if let Row::Native(row)=row {Some(row.clone())}else{None}).collect::<Vec<_>>();
     // Archive identity anchors the reader; revisions invalidate measured row

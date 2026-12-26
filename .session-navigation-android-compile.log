@@ -1,0 +1,54 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.6.1/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+
+> Task :app:checkKotlinSize
+Kotlin size check passed (maximum 800 code lines per file, including tests).
+
+> Task :app:preBuild
+> Task :app:preDebugBuild
+> Task :app:generateDebugBuildConfig UP-TO-DATE
+> Task :app:generateDebugResources UP-TO-DATE
+> Task :app:packageDebugResources UP-TO-DATE
+> Task :app:processDebugNavigationResources UP-TO-DATE
+> Task :app:parseDebugLocalResources UP-TO-DATE
+> Task :app:generateDebugRFile UP-TO-DATE
+> Task :app:javaPreCompileDebug UP-TO-DATE
+> Task :app:checkDebugAarMetadata UP-TO-DATE
+> Task :app:mapDebugSourceSetPaths UP-TO-DATE
+> Task :app:compileDebugNavigationResources UP-TO-DATE
+> Task :app:mergeDebugResources UP-TO-DATE
+> Task :app:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :app:extractDeepLinksDebug UP-TO-DATE
+> Task :app:processDebugMainManifest UP-TO-DATE
+> Task :app:processDebugManifest UP-TO-DATE
+> Task :app:processDebugManifestForPackage UP-TO-DATE
+> Task :app:processDebugResources UP-TO-DATE
+> Task :app:preDebugUnitTestBuild
+
+> Task :app:compileDebugKotlin FAILED
+e: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/19e39bf234944e0c9e17048e9d141771/android/app/src/main/kotlin/dev/yoloforge/mobile/ActivitySessionNavigation.kt:50:31 Argument type mismatch: actual type is 'NavigationSnapshot', but 'JSONObject?' was expected.
+e: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/19e39bf234944e0c9e17048e9d141771/android/app/src/main/kotlin/dev/yoloforge/mobile/ActivitySessionNavigation.kt:50:31 Function invocation 'snapshot(...)' expected.
+e: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/19e39bf234944e0c9e17048e9d141771/android/app/src/main/kotlin/dev/yoloforge/mobile/ActivitySessionNavigation.kt:81:27 Argument type mismatch: actual type is 'NavigationSnapshot', but 'JSONObject?' was expected.
+e: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/19e39bf234944e0c9e17048e9d141771/android/app/src/main/kotlin/dev/yoloforge/mobile/ActivitySessionNavigation.kt:81:27 Function invocation 'snapshot(...)' expected.
+e: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/19e39bf234944e0c9e17048e9d141771/android/app/src/main/kotlin/dev/yoloforge/mobile/ActivitySessionNavigation.kt:155:60 Unresolved reference. None of the following candidates is applicable because of a receiver type mismatch:
+fun MainActivity.toolLinks(source: String): BiConsumer<OpenCodeTranscript.ToolKey, OpenCodeTranscript.Activity>
+e: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/19e39bf234944e0c9e17048e9d141771/android/app/src/main/kotlin/dev/yoloforge/mobile/ActivitySessionNavigation.kt:155:88 Unresolved reference. None of the following candidates is applicable because of a receiver type mismatch:
+fun MainActivity.fileLinks(source: String?): Consumer<String>
+e: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/19e39bf234944e0c9e17048e9d141771/android/app/src/main/kotlin/dev/yoloforge/mobile/ActivitySessionNavigation.kt:160:60 Argument type mismatch: actual type is 'NavigationSnapshot', but 'JSONObject?' was expected.
+e: file:///home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/19e39bf234944e0c9e17048e9d141771/android/app/src/main/kotlin/dev/yoloforge/mobile/ActivitySessionNavigation.kt:160:60 Function invocation 'snapshot(...)' expected.
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:compileDebugKotlin' (registered by plugin 'com.android.internal.application').
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.GradleCompilerRunnerWithWorkers$GradleKotlinCompilerWorkAction
+   > Compilation error. See log for more details
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 6s
+19 actionable tasks: 2 executed, 17 up-to-date

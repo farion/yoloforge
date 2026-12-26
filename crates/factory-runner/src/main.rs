@@ -38,6 +38,7 @@ mod worktree_cleanup;
 mod subagent_files;
 mod statistics_source;
 mod background_imports;
+mod navigation_import;
 mod maintenance_queues;
 mod archive_blobs;
 mod archive_files;

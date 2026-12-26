@@ -22,7 +22,7 @@ class TranscriptBackgroundShellsTest {
         val tracker = TranscriptBackgroundShells()
         val part = launch("sh_one")
         val original = part.toString()
-        val task = requireNotNull(tracker.launch(part, false))
+        val task = requireNotNull(tracker.launch(part))
         val turn = OpenCodeTranscript.ActivityTurn()
         val activity = OpenCodeTranscript.Activity("command", part, "", null, "one", null, turn, task)
         var completions = 0
@@ -43,8 +43,8 @@ class TranscriptBackgroundShellsTest {
 
     @Test fun identicalCommandsUseTaskIdEvenWhenResultsArriveOutOfOrder() {
         val tracker = TranscriptBackgroundShells()
-        val first = requireNotNull(tracker.launch(launch("sh_one"), false))
-        val second = requireNotNull(tracker.launch(launch("sh_two"), false))
+        val first = requireNotNull(tracker.launch(launch("sh_one")))
+        val second = requireNotNull(tracker.launch(launch("sh_two")))
         assertFalse(tracker.complete(result("other")))
         assertTrue(tracker.complete(result("sh_two", "failed")))
         assertTrue(first.running())
@@ -55,16 +55,16 @@ class TranscriptBackgroundShellsTest {
         assertFalse(tracker.complete(result()))
     }
 
-    @Test fun completedExecutionStopsAnimationAndNonShellTextCannotCreateTasks() {
+    @Test fun onlyNativeProcessResultsStopShellsAndNonShellTextCannotCreateTasks() {
         val tracker = TranscriptBackgroundShells()
-        assertFalse(requireNotNull(tracker.launch(launch("finished"), true)).running())
-        val active = requireNotNull(tracker.launch(launch("active"), false))
-        tracker.finish()
+        val active = requireNotNull(tracker.launch(launch("active")))
+        assertTrue(active.running())
+        assertTrue(tracker.complete(result("active")))
         assertFalse(active.running())
-        assertNull(tracker.launch(launch("not-shell").put("name", "read"), false))
+        assertNull(tracker.launch(launch("not-shell").put("name", "read")))
         assertNull(tracker.launch(launch("ordinary").put("state",
             JSONObject().put("status", "completed").put("input", JSONObject().put("background", true))
-                .put("output", "ordinary output")), false))
+                .put("output", "ordinary output"))))
     }
 
     @Test fun contentEncodedLaunchAndResultKeepCompleteOutputAndSuccessState() {
@@ -72,7 +72,7 @@ class TranscriptBackgroundShellsTest {
         part.getJSONObject("state").put("content", JSONArray().put(JSONObject().put("type", "text")
             .put("text", part.getJSONObject("state").getString("output"))))
         val tracker = TranscriptBackgroundShells()
-        val task = requireNotNull(tracker.launch(part, false))
+        val task = requireNotNull(tracker.launch(part))
         val value = result("content").value()
         value.put("content", JSONArray().put(JSONObject().put("type", "text").put("text", value.getString("text"))))
         value.remove("text")

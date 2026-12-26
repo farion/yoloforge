@@ -114,7 +114,7 @@ async fn children(factory: &FactoryClient, record: &Record, sessions: &[Session]
         let batch = batch(session)?;
         let child = Subagent { session_id: batch.session_id.clone(),
             parent_session_id: session.parent.clone().context("Child parent missing")?,
-            title: session.title.clone(), complete: false };
+            title: session.title.clone(), complete: false, status:None,started_unix_ms:None,ended_unix_ms:None };
         let mut start = 0;
         while start < batch.messages.len() {
             let end = page_end(&batch.messages, start)?;

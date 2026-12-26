@@ -408,7 +408,7 @@ async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &E
         }
     }
     let questions=store.sync_questions(command.runner_id,command.id,
-        QuestionSnapshot {ownership_epoch:command.ownership_epoch,questions:external}).map_err(store_error)?;
+        QuestionSnapshot {family:false,ownership_epoch:command.ownership_epoch,questions:external}).map_err(store_error)?;
     for question in questions.iter().filter(|q|q.state==QuestionState::AnswerQueued) {
         if let (Some(answer),Some(request))=(&question.answer,question.answer_request) {
             let state=client.reply_question(&session,question.external.kind,&question.external.external_id,answer).await?;

@@ -8,8 +8,11 @@ impl App {
             return;
         }
         let intent=self.tabs[index].intent;
+        if self.session_subagents(ui,index,ui.available_height()) {return;}
         if crate::intent_history_view::enabled(self,index) {
-            crate::intent_history_view::show(self,ui,index);
+            conversation::session_surface(ui, ui.available_height(), |ui| {
+                crate::intent_history_view::show(self,ui,index);
+            });
             return;
         }
         let show_details = self.session_shows_intent_details(index);

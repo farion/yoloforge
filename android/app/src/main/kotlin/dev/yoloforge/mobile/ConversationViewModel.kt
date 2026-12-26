@@ -40,7 +40,8 @@ internal class ConversationViewModel(private val saved: SavedStateHandle) : View
         val immutable = viewport.copy(expanded = viewport.expanded.toSet())
         viewports.remove(route)
         viewports[route] = immutable
-        if (viewports.size > 8) viewports.remove(viewports.keys.first())
+        // Every visited subsession keeps its reading position. These records
+        // contain only coordinates/IDs, not transcripts or prompt text.
         if (mutableState.value.route == route) {
             mutableState.update { it.copy(viewport = immutable) }
             saved["chatViewport"] = ChatViewportCodec.save(route, immutable)

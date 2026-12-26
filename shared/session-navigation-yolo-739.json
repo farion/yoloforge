@@ -1,0 +1,17 @@
+{
+  "reference": "YOLO-739",
+  "description": "Two previously sealed archives resume: 93 to 152 and 275 to 283 messages. Native identities, not toolcall counts, determine the roster.",
+  "main": "ses_factory_main",
+  "steps": [
+    {"id":"ses_one","title":"First task","status":"working","complete":false,"messages":1,"working":1,"total":1},
+    {"id":"ses_two","title":"Second task","status":"working","complete":false,"messages":1,"working":2,"total":2},
+    {"id":"ses_one","title":"First task","status":"succeeded","complete":true,"messages":93,"working":1,"total":2},
+    {"id":"ses_two","title":"Second task","status":"succeeded","complete":true,"messages":275,"working":0,"total":2},
+    {"id":"ses_one","title":"First task","status":"working","complete":true,"messages":94,"working":1,"total":2},
+    {"id":"ses_one","title":"First task","status":"needs_input","complete":true,"messages":95,"working":0,"total":2},
+    {"id":"ses_one","title":"First task","status":"working","complete":true,"messages":96,"working":1,"total":2},
+    {"id":"ses_one","title":"First task","status":"succeeded","complete":true,"messages":152,"working":0,"total":2},
+    {"id":"ses_two","title":"Second task","status":"working","complete":true,"messages":276,"working":1,"total":2},
+    {"id":"ses_two","title":"Second task","status":"succeeded","complete":true,"messages":283,"working":0,"total":2}
+  ]
+}

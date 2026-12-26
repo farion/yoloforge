@@ -61,6 +61,7 @@ internal fun ActivityConversation.updateUnifiedHistory(flow: IntentFlow, current
 }
 
 internal fun ActivityConversation.updateUnifiedComposer() {
+    if (navigation.selected != null) { updateSubsessionComposer(); return }
     val state = unifiedHistory ?: return
     val intent = ticket ?: return
     with(owner) {
@@ -80,6 +81,7 @@ internal fun ActivityConversation.updateUnifiedComposer() {
         }
         val flow = IntentFlow(snapshot)
         val openQuestions = IntentHistoryProjection.replyQuestions(state.commands.keys, resolvedQuestions(flow))
+            .filter { navigation.mainSession.isBlank() || navigation.acceptsQuestion(it) }
             .toMutableList()
         val blocked = if (!online) "Keine Verbindung zur Factory."
         else if (openQuestions.isNotEmpty()) "Antwort benötigt" else when (mode) {
@@ -151,6 +153,8 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
                 val events = client.request("GET", "/v1/tasks/$id/history" + if (eventBefore > 0) "?before=$eventBefore" else "", null)
                 val fullQuestions = questionDetails.read(client, IntentFlow.records(context.optJSONArray("questions")),
                     commands.keys, null, true)
+                val navigationRoot = IntentFlow.root(commands[context.getJSONObject("intent").optString("execution_command")])
+                val family = if (navigationRoot.isNotBlank()) client.optionalObject("/v1/commands/$navigationRoot/subagents") else null
                 ui(Runnable {
                     if (liveConversation !== this@requestUnifiedHistory || !foreground) { inFlight = false; return@Runnable }
                     val anchor = if (scroll.following() || jump != null) null else TranscriptAnchors.capture(messages, scroll)
@@ -175,6 +179,7 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
                     run = commands[shownTicket.optString("execution_command")]
                     // Question details are read through the established identity API.
                     displayedQuestions = fullQuestions
+                    if (family != null) showSubagents(navigationRoot, family)
                     intentReadError = ""
                     renderUnifiedHistory(anchor)
                     updateUnifiedHistory(IntentFlow(snapshot), run, shownTicket)
@@ -194,6 +199,7 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
 }
 
 internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors.Anchor?) {
+    if (renderSubsession()) return
     val state = unifiedHistory ?: return
     val page = state.page ?: return
     with(owner) {
@@ -208,8 +214,14 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
         }
         val owned = IntentHistoryProjection.ownedMessages(state.commands, page.messages())
         toolOutput?.refresh(owned)
-        fun factory(key: String, text: String, receipt: Boolean = false) {
-            val panel = IntentHistoryActivityView(this, text, receipt)
+        fun factory(key: String, text: String, receipt: Boolean = false,
+            level: String = "") {
+            val color = when (level) {
+                "error" -> FactoryStyle.RED
+                "warning" -> FactoryStyle.AMBER
+                else -> if (receipt) FactoryStyle.MUTED else FactoryStyle.PETROL
+            }
+            val panel = IntentHistoryActivityView(this, text, receipt, color)
             panel.tag = key
             messages.addView(panel, LinearLayout.LayoutParams(-1, -2))
         }
@@ -300,7 +312,7 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
                 }
             } else if (block.order == 1) {
                 factory(block.key, listOf(block.entry!!.optString("message"), block.entry.optString("log", ""))
-                    .filter(String::isNotBlank).joinToString("\n"))
+                    .filter(String::isNotBlank).joinToString("\n"), level = block.entry.optString("level"))
             } else if (block.order == 3) {
                 factory(block.key, requireNotNull(block.entry).toString(2))
             } else {

@@ -162,6 +162,7 @@ internal fun ActivityConversation.updateActivityFooter(): Boolean {
                     LinearLayout.LayoutParams(-1, -2)
                 )
             }
+            presentNavigation()
             return composing
 
         }

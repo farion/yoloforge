@@ -102,6 +102,7 @@ pub(super) fn orchestrator_answers_supported_questions_or_escalates_to_the_user(
             },
         };
         let question = s.sync_questions(runner, worker.id, QuestionSnapshot {
+            family:false,
             ownership_epoch: 1,
             questions: vec![external.clone()],
         }).unwrap()[0].clone();
@@ -177,6 +178,7 @@ pub(super) fn orchestrator_answers_supported_questions_or_escalates_to_the_user(
             let mut repeated_external = external;
             repeated_external.payload["title"] = serde_json::json!("Changed text under the same ID");
             let repeated = s.sync_questions(runner, worker.id, QuestionSnapshot {
+                family:false,
                 ownership_epoch: 1,
                 questions: vec![repeated_external],
             }).unwrap();

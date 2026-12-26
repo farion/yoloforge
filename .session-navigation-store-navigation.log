@@ -1,0 +1,70 @@
+   Compiling tokio v1.54.1
+   Compiling futures-util v0.3.34
+   Compiling parking_lot_core v0.9.12
+   Compiling num-traits v0.2.19
+   Compiling regex-automata v0.4.19
+   Compiling openssl v0.10.82
+   Compiling tempfile v3.27.0
+   Compiling parking_lot v0.12.5
+   Compiling scheduled-thread-pool v0.2.7
+   Compiling moka v0.12.16
+   Compiling r2d2 v0.8.10
+   Compiling chrono v0.4.45
+   Compiling chrono-tz v0.10.4
+   Compiling fancy-regex v0.19.2
+   Compiling bstr v1.14.0
+   Compiling regex v1.13.2
+   Compiling native-tls v0.2.18
+   Compiling tiktoken-rs v0.12.1
+   Compiling tokio-util v0.7.20
+   Compiling hyper v1.13.1
+   Compiling tower v0.5.3
+   Compiling tokio-rustls v0.26.6
+   Compiling factory-platform v0.2.159 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/19e39bf234944e0c9e17048e9d141771/crates/factory-platform)
+   Compiling tokio-native-tls v0.3.1
+   Compiling tokio-postgres v0.7.19
+   Compiling tower-http v0.6.11
+   Compiling hyper-util v0.1.21
+   Compiling hyper-rustls v0.27.10
+   Compiling axum v0.8.9
+   Compiling reqwest v0.12.28
+   Compiling postgres-native-tls v0.5.3
+   Compiling postgres v0.19.15
+   Compiling factory-protocol v0.2.159 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/19e39bf234944e0c9e17048e9d141771/crates/factory-protocol)
+   Compiling factory-opencode v0.2.159 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/19e39bf234944e0c9e17048e9d141771/crates/factory-opencode)
+   Compiling factoryd v0.2.159 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/19e39bf234944e0c9e17048e9d141771/crates/factoryd)
+warning: unused import: `questions::question_state_str`
+   --> crates/factoryd/src/store/structured_storage.rs:750:16
+    |
+750 | pub(super) use questions::question_state_str;
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `directs::query_directs`
+   --> crates/factoryd/src/store/workflow_storage.rs:817:16
+    |
+817 | pub(super) use directs::query_directs;
+    |                ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `completion::record_queue_retry`
+   --> crates/factoryd/src/store/directs.rs:674:16
+    |
+674 | pub(super) use completion::record_queue_retry;
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `completion::queue_changed`
+   --> crates/factoryd/src/store/directs.rs:676:16
+    |
+676 | pub(super) use completion::queue_changed;
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `factoryd` (lib test) generated 4 warnings (run `cargo fix --lib -p factoryd --tests` to apply 4 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 33.65s
+     Running unittests src/lib.rs (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.build-cache/1832c095-eb6c-4699-a3a3-88de0741f48a/19403bcb-cb4d-4856-9fd1-5070362d6b8e/cargo/040b42cea5c2d2f4c0606f2e9fa5c850f85c7abf6b1c739add183e9dfd82b086/debug/deps/factoryd-a3cc26ff03432aac)
+
+running 1 test
+test store::session_navigation::tests::stateless_navigation_rejects_invented_end_times_and_foreign_statuses ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 702 filtered out; finished in 0.00s
+

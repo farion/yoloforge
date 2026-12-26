@@ -21,13 +21,12 @@ internal class TranscriptBackgroundShells {
 
     private val pending = LinkedHashMap<String, ArrayDeque<Task>>()
 
-    fun launch(part: JSONObject, executionEnded: Boolean): Task? {
+    fun launch(part: JSONObject): Task? {
         val id = taskId(part) ?: return null
         val state = part.optJSONObject("state")
         val input = state?.optJSONObject("input") ?: part.optJSONObject("input")
         val command = input?.opt("command") as? String ?: return null
         return Task(id).also {
-            if (executionEnded) it.complete()
             pending.getOrPut(command) { ArrayDeque() }.addLast(it)
         }
     }
@@ -40,11 +39,6 @@ internal class TranscriptBackgroundShells {
         task.complete(result)
         if (queue.isEmpty()) pending.remove(result.command())
         return true
-    }
-
-    fun finish() {
-        pending.values.forEach { queue -> queue.forEach { it.complete() } }
-        pending.clear()
     }
 
     companion object {
@@ -78,7 +72,7 @@ internal class TranscriptBackgroundShells {
                 val parts = OpenCodeTranscript.nativeParts(message) ?: continue
                 for (index in 0 until parts.length()) {
                     val activity = OpenCodeTranscript.ToolKey(id, index, "").resolve(message) ?: continue
-                    val task = tracker.launch(activity.value(), false)
+                    val task = tracker.launch(activity.value())
                     if (id == key.message() && key.resolve(message)?.value() === activity.value())
                         selected = activity.copy(background = task)
                 }

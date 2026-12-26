@@ -90,7 +90,7 @@ fn handoff_start(s: &Store, command: &RunnerCommand) {
 
 fn handoff_question(command: &RunnerCommand, id: &str) -> QuestionSnapshot {
     let tool = format!("call_{id}");
-    QuestionSnapshot { ownership_epoch: command.ownership_epoch, questions: vec![ExternalQuestion {
+    QuestionSnapshot { family:false,ownership_epoch: command.ownership_epoch, questions: vec![ExternalQuestion {
         kind: QuestionKind::Permission, external_id: id.into(), payload: serde_json::json!({
             "id":id,"sessionID":command.session_id(),"action":FACTORY_HANDOFF_ACTION,
             "source":{"type":"tool","id":tool,"messageID":agent_message_id(command.id)},

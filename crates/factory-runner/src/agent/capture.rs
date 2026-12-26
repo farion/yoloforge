@@ -12,11 +12,8 @@ pub(super) async fn refresh_session_questions(client: &OpenCodeClient, record: &
     for (kind, resource) in [(QuestionKind::Form, "form"), (QuestionKind::Permission, "permission")] {
         let items = client.session_items(&session, resource).await?;
         for payload in items.as_array().context("Invalid native question list")? {
-            questions.push(ExternalQuestion {
-                kind,
-                external_id: payload["id"].as_str().context("Question ID missing")?.into(),
-                payload: payload.clone(),
-            });
+            questions.push(ExternalQuestion {kind,
+                external_id:payload["id"].as_str().context("Question ID missing")?.into(),payload:payload.clone()});
         }
     }
     crate::questions::retain_waiting_questions(record, client, &mut questions).await?;

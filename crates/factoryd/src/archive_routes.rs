@@ -98,6 +98,25 @@ pub(super) async fn write_subagent(State(app): State<App>, Path((runner,id)): Pa
     response
 }
 
+pub(super) async fn navigation(State(app):State<App>,Path((runner,id)):Path<(RunnerId,CommandId)>,
+    headers:HeaderMap,Json(body):Json<factory_protocol::subagents::NavigationReport>)->Response {
+    let guard=match work_routes::runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
+    let store=app.store.clone();drop(guard);
+    db_call(RequestId::new(),move||store.report_navigation(runner,id,body)).await
+}
+#[derive(serde::Deserialize)]
+pub(super) struct NavigationQuery {ownership_epoch:u64}
+pub(super) async fn navigation_cache(State(app):State<App>,Path((runner,id)):Path<(RunnerId,CommandId)>,
+    headers:HeaderMap,Query(query):Query<NavigationQuery>)->Response {
+    let guard=match work_routes::runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
+    let store=app.store.clone();drop(guard);
+    db_call(RequestId::new(),move||store.navigation_cache(runner,id,query.ownership_epoch)).await
+}
+
+pub(super) async fn shell(State(app):State<App>,Path((id,shell)):Path<(CommandId,String)>)->Response {
+    db_call(RequestId::new(),move||app.store.native_shell(id,&shell)).await
+}
+
 pub(super) async fn scan_subagent(State(app): State<App>, Path((runner,id)): Path<(RunnerId,CommandId)>, headers: HeaderMap,
     Json(body): Json<factory_protocol::subagents::SubagentScanPage>) -> Response {
     let _guard = match work_routes::runner_access(&app, runner, &headers).await { Ok(g) => g, Err(e) => return *e };

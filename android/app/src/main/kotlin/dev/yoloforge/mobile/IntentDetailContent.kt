@@ -80,8 +80,7 @@ internal fun IntentHistoryScreen(state: IntentDetailReads, rows: List<IntentHist
             val color = when (row.entry.level) {
                 "error" -> FactoryStyle.RED
                 "warning" -> FactoryStyle.AMBER
-                "success" -> FactoryStyle.GREEN
-                else -> FactoryStyle.TEXT
+                else -> FactoryStyle.PETROL
             }
             val prompt = row.entry.factoryOrder == "prompt"
             val marker = if (!prompt) Modifier else Modifier.background(Color(FactoryStyle.FACTORY_BACKGROUND))
@@ -90,7 +89,7 @@ internal fun IntentHistoryScreen(state: IntentDetailReads, rows: List<IntentHist
                 if (prompt) row.factoryLabel?.let { Text(it, color = Color(FactoryStyle.PETROL), fontSize = 14.sp) }
                 Row {
                     if (!prompt) Icon(painterResource(R.drawable.ic_factory), "Factory",
-                        Modifier.padding(end = 8.dp).size(14.dp), tint = Color(FactoryStyle.MUTED))
+                        Modifier.padding(end = 8.dp).size(14.dp), tint = Color(color))
                     SelectionContainer { Text(row.entry.message, color = Color(color), fontSize = 15.sp) }
                 }
                 row.open?.let { CollectionAction("OpenCode anzeigen", it) }

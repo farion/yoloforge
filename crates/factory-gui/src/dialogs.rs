@@ -166,6 +166,7 @@ pub struct FormDialog {
 
 #[derive(Default)]
 pub(crate) struct SessionPromptFooter {
+    pub(crate) navigation_root: Option<CommandId>,
     pub(crate) interrupt_hint: bool,
     offer_delivery: bool,
     intent_delivery: bool,

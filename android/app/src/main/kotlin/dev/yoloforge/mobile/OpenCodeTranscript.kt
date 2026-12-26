@@ -81,6 +81,8 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
             if (background != null) return background.running()
             val active = (output == null || value.optString("type", value.optString("role")) == "shell") &&
                 ProjectAutomation.toolRunning(value)
+            if (TranscriptToolHeading.shell(TranscriptToolHeading.name(value)) ||
+                value.optString("type", value.optString("role")) == "shell") return active
             return turn?.running(active) ?: active
         }
     }
@@ -122,7 +124,6 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
         executionEnded = executionFinished(command)
         if (executionEnded) {
             activityTurn.complete()
-            backgroundShells.finish()
         }
         return this
     }
@@ -135,7 +136,7 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
         if (activity.value().optString("type", activity.value().optString("role")) == "synthetic" &&
             activity.kind() == "command" && backgroundShells.complete(activity)) return
         activities.add(Activity(activity.kind(), activity.value(), activity.command(), activity.output(),
-            activity.key(), activity.toolKey(), activityTurn, backgroundShells.launch(activity.value(), executionEnded)))
+            activity.key(), activity.toolKey(), activityTurn, backgroundShells.launch(activity.value())))
     }
 
     fun onBluePromptRendered(callback: Runnable?) { bluePromptRendered = callback }

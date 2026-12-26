@@ -1,0 +1,125 @@
+warning: unused import: `questions::read_question_state`
+   --> crates/factoryd/src/store/structured_storage.rs:733:16
+    |
+733 | pub(super) use questions::read_question_state;
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `questions::question_state_str`
+   --> crates/factoryd/src/store/structured_storage.rs:750:16
+    |
+750 | pub(super) use questions::question_state_str;
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `directs::query_directs`
+   --> crates/factoryd/src/store/workflow_storage.rs:817:16
+    |
+817 | pub(super) use directs::query_directs;
+    |                ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `completion::record_queue_retry`
+   --> crates/factoryd/src/store/directs.rs:674:16
+    |
+674 | pub(super) use completion::record_queue_retry;
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `completion::queue_changed`
+   --> crates/factoryd/src/store/directs.rs:676:16
+    |
+676 | pub(super) use completion::queue_changed;
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: `factoryd` (lib) generated 5 warnings (run `cargo fix --lib -p factoryd` to apply 5 suggestions)
+   Compiling factory-gui v0.2.159 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/19e39bf234944e0c9e17048e9d141771/crates/factory-gui)
+warning: unused import: `tabs::section_toolbar_with`
+   --> crates/factory-gui/src/design.rs:690:9
+    |
+690 | pub use tabs::section_toolbar_with;
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `tabs::section_toolbar_extras`
+   --> crates/factory-gui/src/design.rs:692:16
+    |
+692 | pub(crate) use tabs::section_toolbar_extras;
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `tabs::section_tab_width`
+   --> crates/factory-gui/src/design.rs:694:16
+    |
+694 | pub(crate) use tabs::section_tab_width;
+    |                ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `tabs::tab_with_icon_blocked`
+   --> crates/factory-gui/src/design.rs:696:9
+    |
+696 | pub use tabs::tab_with_icon_blocked;
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `prompt_bar::prompt_delivery_choices`
+   --> crates/factory-gui/src/dialogs.rs:271:16
+    |
+271 | pub(crate) use prompt_bar::prompt_delivery_choices;
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `management::devices`
+   --> crates/factory-gui/src/dialogs.rs:273:16
+    |
+273 | pub(crate) use management::devices;
+    |                ^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `tasks::intent_step_command_label`
+   --> crates/factory-gui/src/project_merger_view.rs:400:16
+    |
+400 | pub(crate) use tasks::intent_step_command_label;
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `questions::validation_blocked`
+   --> crates/factory-gui/src/model.rs:249:9
+    |
+249 | pub use questions::validation_blocked;
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused import: `sessions::session_requires_new_worktree`
+   --> crates/factory-gui/src/model.rs:251:9
+    |
+251 | pub use sessions::session_requires_new_worktree;
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: unused imports: `BLUE` and `RED`
+  --> crates/factory-gui/src/../tests/unit/tests/header_status_is_flat_until_hover_and_opens_connection_overview.rs:73:29
+   |
+73 |     use crate::app::{AMBER, BLUE, GREEN, MUTED, RED};
+   |                             ^^^^                ^^^
+
+warning: field `root` is never read
+ --> crates/factory-gui/src/conversation/navigation.rs:6:9
+  |
+5 | pub(crate) struct NavigationControls {
+  |                   ------------------ field in this struct
+6 |     pub root:CommandId,
+  |         ^^^^
+  |
+  = note: `NavigationControls` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+  = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `keyboard_row` is never read
+   --> crates/factory-gui/src/views.rs:207:5
+    |
+190 | pub(crate) struct SubagentView {
+    |                   ------------ field in this struct
+...
+207 |     keyboard_row: usize,
+    |     ^^^^^^^^^^^^
+
+warning: `factory-gui` (bin "yoloforge-gui" test) generated 12 warnings (run `cargo fix --bin "yoloforge-gui" -p factory-gui --tests` to apply 10 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 18.34s
+     Running unittests src/main.rs (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.build-cache/1832c095-eb6c-4699-a3a3-88de0741f48a/19403bcb-cb4d-4856-9fd1-5070362d6b8e/cargo/040b42cea5c2d2f4c0606f2e9fa5c850f85c7abf6b1c739add183e9dfd82b086/debug/deps/yoloforge_gui-730cdf5f217b7668)
+
+running 1 test
+test views::subagents::navigation_tests::older_shell_detail_cannot_undo_a_native_exit_or_replace_another_selected_process ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1090 filtered out; finished in 0.02s
+

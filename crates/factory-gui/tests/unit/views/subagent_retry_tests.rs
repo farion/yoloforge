@@ -10,7 +10,7 @@ fn archive_change_during_initial_child_read_reloads_after_the_stale_response() {
     let path=format!("/v1/commands/{command}/subagents/child");
     app.subagents=SubagentView {
         owner:Some((app.server.to_string(),command)),
-        list:Some(factory_protocol::subagents::SubagentPage {count:1,entries:vec![],next_after:None}),
+        list:Some(factory_protocol::subagents::SubagentPage {main_session_id:String::new(),count:1,working:0,shells:vec![],entries:vec![],next_after:None}),
         selected:Some("child".into()),request:Some((900,true,path.clone())),
         ..Default::default()
     };
@@ -48,7 +48,7 @@ fn an_empty_subagent_list_is_cached_until_an_archive_event_or_reconnect() {
     let (command,project)=(snapshot.commands[0].id,snapshot.projects[0].id);
     app.open_session(project,command);
     app.subagents=SubagentView {owner:Some((app.server.to_string(),command)),
-        list:Some(factory_protocol::subagents::SubagentPage {count:0,entries:vec![],next_after:None}),
+        list:Some(factory_protocol::subagents::SubagentPage {main_session_id:String::new(),count:0,working:0,shells:vec![],entries:vec![],next_after:None}),
         refresh_after:Some(std::time::Instant::now()),..Default::default()};
     let ctx=app.backend.context().clone();
     let draw=|app:&mut App| {
@@ -85,7 +85,7 @@ fn subagent_initial_read_uses_history_skeleton_and_completion_removes_it() {
     app.subagents = SubagentView {
         owner: Some((app.server.to_string(), command)),
         list: Some(factory_protocol::subagents::SubagentPage {
-            count: 1, entries: vec![], next_after: None,
+            main_session_id:String::new(),count: 1, working:0,shells:vec![], entries: vec![], next_after: None,
         }),
         selected: Some("child".into()),
         request: Some((900, true, format!("/v1/commands/{command}/subagents/child"))),

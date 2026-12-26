@@ -135,6 +135,7 @@ fn direct_turn_is_durable_and_follow_up_leaves_session_open() {
         }),
     };
     let questions = QuestionSnapshot {
+        family:false,
         ownership_epoch: agent.ownership_epoch,
         questions: vec![proposal("per_draft")],
     };
@@ -153,7 +154,8 @@ fn direct_turn_is_durable_and_follow_up_leaves_session_open() {
         use factory_protocol::subagents::*;
         use sha2::{Digest,Sha256};
         let session_id="ses_attachment_test".to_owned();
-        let child=Subagent {session_id:session_id.clone(),parent_session_id:agent.session_id(),title:"Child".into(),complete:false};
+        let child=Subagent {session_id:session_id.clone(),parent_session_id:agent.session_id(),title:"Child".into(),complete:false,
+            status:None,started_unix_ms:None,ended_unix_ms:None};
         let uri="file:///workspace/child.txt";
         let message=serde_json::json!({"id":"msg_file", "sessionID":session_id,"parts":[{"type":"file","uri":uri,"mime":"text/plain"}]});
         let scan=|messages,message_count,verify_only| SubagentScanPage {ownership_epoch:agent.ownership_epoch,

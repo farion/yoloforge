@@ -189,6 +189,7 @@ fn sync(
             runner,
             cmd,
             QuestionSnapshot {
+                family:false,
                 ownership_epoch: 1,
                 questions,
             },
@@ -204,4 +205,3 @@ mod freezer;
 mod control_recovery;
 #[path = "questions/answers.rs"]
 mod answers;
-
