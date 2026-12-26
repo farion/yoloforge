@@ -38,7 +38,8 @@ impl App {
             }
             // Start with just the newest run. Older runs belong to backward
             // pagination; only follow live changes for runs we have opened.
-            let integration = tab.showing_intent_integrator(Some(snapshot));
+            let unified=tab.intent.is_some() && server_supports(snapshot,factory_protocol::intent_history::CAPABILITY);
+            let integration = !unified && tab.showing_intent_integrator(Some(snapshot));
             let mut commands = tab.archive_sources(snapshot).into_iter().enumerate().filter_map(|(i, id)|
                 ((integration || i == 0 || tab.initialized.contains(&id)) && !tab.loading.contains_key(&id)
                     && !tab.statuses.get(&id).is_some_and(|s| s.final_scan_complete)).then_some(id)

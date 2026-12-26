@@ -6,6 +6,17 @@ SOURCES = Path(__file__).resolve().parents[1] / "app/src/main/kotlin/dev/yolofor
 
 
 class IntentHistoryInteractionsTest(unittest.TestCase):
+    def test_initial_history_publishes_all_readers_once_before_reveal(self):
+        source = (SOURCES / "IntentHistoryController.kt").read_text(encoding="utf-8")
+        request = source.split("internal fun ActivityConversation.requestUnifiedHistory(", 1)[1]
+        request = request.split("internal fun ActivityConversation.renderUnifiedHistory(", 1)[0]
+        self.assertNotIn("publishUnifiedArchive", source)
+        self.assertEqual(request.count("renderUnifiedHistory(anchor)"), 1)
+        for read in ('val context = client.request', 'state.reader.read(', 'oldDetails.refresh(',
+                     'val inputs = client.request', 'val events = client.request', 'questionDetails.read('):
+            self.assertLess(request.index(read), request.index("renderUnifiedHistory(anchor)"))
+        self.assertLess(request.index("renderUnifiedHistory(anchor)"), request.index("viewport.showPreparedHistory()"))
+
     def test_user_action_history_has_purple_user_icon_and_localized_description(self):
         controller = (SOURCES / "IntentHistoryController.kt").read_text(encoding="utf-8")
         view = (SOURCES / "IntentHistoryActivityView.kt").read_text(encoding="utf-8")

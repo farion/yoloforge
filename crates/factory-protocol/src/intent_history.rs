@@ -45,7 +45,7 @@ pub struct InputReceipt {
     pub accepted_unix_ms: u64,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Input {
     pub sequence: u64,
     pub request_id: RequestId,

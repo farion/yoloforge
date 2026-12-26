@@ -4,6 +4,7 @@ use factory_core::*;
 use conversation::factory_action;
 use factory_protocol::{intent_history::{Input, InputPage, ComposerMode}, TaskHistoryEntry, TaskHistoryPage};
 use std::{collections::BTreeMap, sync::Arc, time::{Instant,Duration}};
+mod initial_load;
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -28,6 +29,8 @@ pub(crate) struct State {
     native_revision: u64,
     inputs_loaded: bool,
     events_loaded: bool,
+    presented: bool,
+    prepared_layout: Option<u64>,
 }
 
 pub(crate) fn enabled(app:&App,index:usize)->bool {
@@ -303,22 +306,23 @@ pub(crate) fn question_for_composer<'a>(questions:impl Iterator<Item=&'a Questio
 pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     let Some(snapshot)=app.snapshot.clone() else{return};
     let id=app.tabs[index].intent.unwrap();
-    let Some(ticket)=app.ticket_for_view(&snapshot,id).cloned() else{return};
+    let Some(ticket)=app.ticket_for_view(&snapshot,id).cloned() else{
+        crate::intent_details_view::context_read(ui,app,id);
+        return;
+    };
     let mut state=std::mem::take(&mut app.tabs[index].intent_history);
     state.input_read.settle(app);state.event_read.settle(app);state.payload.settle(app);
     if let Some(page)=state.input_read.value.take() {
         state.inputs_loaded=true;
         state.input_pages.observe(state.input_before.take(),page.next_before,page.entries.iter().map(|i|i.sequence));
         state.next_input=state.input_pages.next();
-        state.inputs.extend(page.entries.into_iter().map(|v|(v.sequence,v)));
-        state.revision+=1;
+        if initial_load::merge_page(&mut state.inputs,page.entries.into_iter().map(|v|(v.sequence,v))) {state.revision+=1;}
     }
     if let Some(page)=state.event_read.value.take() {
         state.events_loaded=true;
         state.event_pages.observe(state.event_before.take(),page.next_before,page.entries.iter().map(|i|i.sequence));
         state.next_event=state.event_pages.next();
-        state.events.extend(page.entries.into_iter().map(|v|(v.sequence,v)));
-        state.revision+=1;
+        if initial_load::merge_page(&mut state.events,page.entries.into_iter().map(|v|(v.sequence,v))) {state.revision+=1;}
     }
     if app.online && state.poll.is_none_or(|at|at.elapsed()>=Duration::from_secs(2)) {
         state.poll=Some(Instant::now());
@@ -329,6 +333,19 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
         }
     }
     for c in app.tabs[index].phase_commands.values() {state.commands.insert(c.id,c.clone());}
+    if !state.presented {crate::intent_details_view::load_settings(app,index,&ticket);}
+    if !state.presented && !initial_load::ready(app,index,&state) {
+        state.prepared_layout=None;
+        initial_load::show_loading(ui,app,index,&mut state);
+        app.tabs[index].intent_history=state;
+        return;
+    }
+    let preparing=!state.presented;
+    let loading_rect=ui.available_rect_before_wrap();
+    if preparing {crate::skeleton::paint(ui,loading_rect,crate::skeleton::Kind::History);}
+    let mut body=ui.new_child(egui::UiBuilder::new().id_salt("intent-ready").max_rect(loading_rect));
+    if preparing {body.set_invisible();}
+    let ui=&mut body;
     let mut commands=state.commands.values().cloned().collect::<Vec<_>>();
     if !commands.is_empty() {app.tabs[index].awaiting_session=false;}
     commands.sort_by_key(|c|(c.created_unix_ms,c.id));
@@ -475,7 +492,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
         conversation::TranscriptRow::Factory(_)=>(2,0,0),
     }).collect::<Vec<_>>());
     let rows=document_rows(&rows,&native,&snapshot);
-    let follow=app.tabs[index].follow && state.jump.is_none();
+    let follow=(preparing || app.tabs[index].follow) && state.jump.is_none();
     let history_changed=app.tabs[index].history_prepended;
     app.tabs[index].history_prepended=false;
     let layout=rows.iter().map(DocumentRow::key).collect::<Vec<_>>();
@@ -490,6 +507,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
         .map(|c|egui::Id::new(("intent-section",c)));
     let mut next_anchor=None;
     let mut jumped=false;
+    let mut measured_to_end=false;
     let list_key=format!("intent-history/{id}");
     let mut list=app.take_list(&list_key,egui::util::hash(&(&state.layout,state.revision,state.native_revision)));
     let selection_id=ui.make_persistent_id(("intent-selection",id));
@@ -563,7 +581,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
                     jumped=target==Some(key);
                 }
             }
-            list.list.ui_custom_layout(ui,rows.len(),|ui,row_index|{
+            let measured=list.list.ui_custom_layout(ui,rows.len(),|ui,row_index|{
                 let row=&rows[row_index];
                 let top=ui.next_widget_position().y;
                 row.show(ui,app,index);
@@ -571,6 +589,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
                 if next_anchor.is_none() && bottom>visible.top() && top<visible.bottom() {next_anchor=Some(row.anchor(ui,top,visible));}
                 1
             });
+            measured_to_end=measured.item_range.end==rows.len();
             for q in &questions {
                 let root=commands.iter().find(|c|c.id==q.command_id).map_or(stable,RunnerCommand::session_root);
                 let composer=question.map(|active|(root,(active.id!=q.id)
@@ -581,6 +600,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
                 ui.add_space(height);
             }
             if selection_delta!=0. {ui.scroll_with_delta(egui::vec2(0.,-selection_delta));}
+            if preparing {ui.scroll_to_cursor(Some(egui::Align::BOTTOM));}
             });
             viewport.top()
         });
@@ -593,9 +613,26 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     }
     ui.data_mut(|d|d.insert_temp(selection_id,selection));
     app.put_list(list_key,list);
+    if preparing {
+        let at_end=measured_to_end && (scroll.inner-scroll.state.offset.y).abs()<0.5
+            && scroll.state.offset.y+scroll.inner_rect.height()>=scroll.content_size.y-1.;
+        let layout=egui::util::hash(&(
+            &state.layout,state.revision,state.native_revision,
+            scroll.inner_rect.width().to_bits(),scroll.inner_rect.height().to_bits(),
+            scroll.content_size.y.to_bits(),scroll.state.offset.y.to_bits(),
+        ));
+        state.presented=at_end && state.prepared_layout==Some(layout);
+        state.prepared_layout=at_end.then_some(layout);
+        if state.presented && state.jump.is_none() {app.tabs[index].follow=true;}
+        ui.ctx().request_repaint();
+    }
     conversation::show_tool_dialog(ui.ctx(),&native,app.online);
     #[cfg(test)]
-    ui.data_mut(|d|d.insert_temp(egui::Id::new("test-intent-history-scroll"),(scroll.id,scroll.inner_rect,scroll.state.offset.y)));
+    ui.data_mut(|d|{
+        d.insert_temp(egui::Id::new("test-intent-history-scroll"),(scroll.id,scroll.inner_rect,scroll.state.offset.y));
+        d.insert_temp(egui::Id::new("test-intent-history-visible"),!preparing);
+        d.insert_temp(egui::Id::new("test-intent-history-geometry"),(scroll.content_size,scroll.inner,measured_to_end));
+    });
     app.tabs[index].intent_history.commands=state.commands.clone();
     if scroll.state.offset.y<48. && ui.input(|i|i.raw_scroll_delta.y>0.) && !app.tabs[index].loading_older() {
         if app.tabs[index].older_archive(&snapshot).is_some() {app.load_older_archive(index);}

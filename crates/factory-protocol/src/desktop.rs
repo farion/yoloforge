@@ -67,7 +67,7 @@ pub struct TaskHistoryPage {
     pub entries: Vec<TaskHistoryEntry>,
     pub next_before: Option<u64>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskHistoryEntry {
     pub sequence: u64,
     pub created_unix_ms: u64,

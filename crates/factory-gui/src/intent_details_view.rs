@@ -46,14 +46,22 @@ pub(crate) fn problems(ui:&mut egui::Ui,app:&mut App,snapshot:&Snapshot,ticket:&
     }
 }
 
-pub(crate) fn settings(ui:&mut egui::Ui,app:&mut App,index:usize,ticket:&Ticket) {
+pub(crate) fn load_settings(app:&mut App,index:usize,ticket:&Ticket) {
     let mut settings=std::mem::take(&mut app.tabs[index].intent_settings);
     let path=format!("/v1/tasks/{}/settings",ticket.id);
     settings.settle(app);
-    if settings.value.as_ref().and_then(Option::as_ref).is_some_and(|s|s.revision.0<ticket.revision.0) {
-        settings.value=None;
+    if app.online && !settings.is_pending() && settings.error.is_none()
+        && settings.value.as_ref().and_then(Option::as_ref).is_some_and(|s|s.revision.0<ticket.revision.0) {
+        settings.fetch(app,&path);
     }
     settings.load(app,&path);
+    app.tabs[index].intent_settings=settings;
+}
+
+pub(crate) fn settings(ui:&mut egui::Ui,app:&mut App,index:usize,ticket:&Ticket) {
+    load_settings(app,index,ticket);
+    let path=format!("/v1/tasks/{}/settings",ticket.id);
+    let mut settings=std::mem::take(&mut app.tabs[index].intent_settings);
     conversation::transcript_text(ui,|ui|{
         ui.strong(crate::tr!("Settings"));
         let line_height=conversation::line_height(ui);

@@ -10,10 +10,16 @@ fn setup()->(App,TicketId,CommandId) {
     let ticket=s.tickets[0].clone();
     let command=s.commands[0].clone();
     app.view_intent(ticket.id);
+    app.indexed_contexts.insert(ticket.id);
     let tab=&mut app.tabs[0];
     tab.intent_history.commands.insert(command.id,command.clone());
     tab.intent_history.poll=Some(Instant::now());
     tab.intent_history.payload.value=Some(ticket.clone());
+    tab.intent_history.inputs_loaded=true;
+    tab.intent_history.events_loaded=true;
+    // Interaction tests start with an already published document. Bootstrap
+    // tests below explicitly reset publication and complete their own readers.
+    tab.intent_history.presented=true;
     tab.next_poll=Instant::now()+Duration::from_secs(3600);
     tab.awaiting_session=false;
     tab.initialized.insert(command.id);

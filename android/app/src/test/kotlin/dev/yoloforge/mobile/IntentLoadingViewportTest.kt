@@ -38,7 +38,7 @@ class IntentLoadingViewportTest {
         assertEquals("Old preview and initial prompt", (viewport.scroll.getChildAt(0) as TextView).text)
     }
 
-    @Test fun nativeReadinessIsIndependentOfContextAndSupplementaryAreas() {
+    @Test fun readersRetainTheirReadinessAcrossBackgroundRefreshes() {
         val state = IntentHistoryState()
         state.page = ConversationHistory.Page(emptyList(), false, true)
         assertFalse(state.contextLoaded)
@@ -55,5 +55,36 @@ class IntentLoadingViewportTest {
         state.older = true
         assertSame(archive, state.page)
         assertTrue(state.contextLoaded && state.detailsLoaded && state.inputsLoaded && state.eventsLoaded)
+    }
+
+    @Test fun completeDocumentIsRevealedOnlyAfterLayoutAtTheEnd() {
+        val host = org.robolectric.Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).setup()
+        try {
+            val activity = host.get()
+            val viewport = ConversationViewport(activity)
+            activity.setContentView(viewport)
+            val content = android.widget.LinearLayout(activity).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                addView(TextView(activity).apply { text = "Complete Intent history" },
+                    android.widget.LinearLayout.LayoutParams(-1, 2400))
+            }
+            viewport.scroll.addView(content)
+            viewport.showPreparedHistory()
+            assertEquals(View.INVISIBLE, viewport.scroll.visibility)
+            assertEquals(View.VISIBLE, viewport.getChildAt(1).visibility)
+            viewport.measure(
+                View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(620, View.MeasureSpec.EXACTLY))
+            viewport.layout(0, 0, 480, 620)
+            assertEquals(View.INVISIBLE, viewport.scroll.visibility)
+            viewport.viewTreeObserver.dispatchOnPreDraw()
+            assertEquals(View.VISIBLE, viewport.scroll.visibility)
+            assertEquals(View.GONE, viewport.getChildAt(1).visibility)
+            assertTrue(viewport.scroll.endOffset() > 0)
+            assertEquals(viewport.scroll.endOffset(), viewport.scroll.scrollY)
+            assertTrue(viewport.scroll.following())
+        } finally {
+            host.pause().stop().destroy()
+        }
     }
 }

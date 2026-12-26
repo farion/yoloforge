@@ -9,6 +9,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.view.isVisible
+import androidx.core.view.doOnPreDraw
 import androidx.compose.foundation.layout.fillMaxWidth
 
 /** Native transcript host retained while rich transcript blocks migrate independently. */
@@ -58,6 +59,14 @@ internal class ConversationViewport(context: Context) : FrameLayout(context) {
         scroll.visibility = if (show) View.INVISIBLE else View.VISIBLE
         scroll.updatePosition()
         if (show) showPromptHint(false)
+    }
+
+    /** Keep the skeleton until the new document has its final measured bounds. */
+    fun showPreparedHistory() {
+        scroll.doOnPreDraw {
+            scroll.jumpToEnd()
+            showLoading(false)
+        }
     }
 
     inner class TranscriptScroll(context: Context) : ScrollView(context) {
