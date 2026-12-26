@@ -83,6 +83,7 @@ class TranscriptDisclosureTest {
         val open = prompt.copy(open = true)
         assertEquals(R.drawable.ic_minus, open.icon)
         assertEquals("Factory Prompt · einklappen", open.description())
-        assertEquals(FactoryStyle.MUTED, prompt.copy(caption = AnnotatedString("Native commands")).color)
+        assertEquals(FactoryStyle.PETROL, prompt.copy(caption = AnnotatedString("Vollständiger Factory-Auftrag")).color)
+        assertEquals(FactoryStyle.MUTED, prompt.copy(factory = false, caption = AnnotatedString("Native commands")).color)
     }
 }

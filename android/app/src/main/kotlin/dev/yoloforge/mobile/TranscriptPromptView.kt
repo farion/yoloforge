@@ -48,9 +48,9 @@ internal class TranscriptPromptView(
     fun state(): TranscriptPromptUi = prompt
     fun factoryOpen(): Boolean = open
     fun textBlocks(): List<String> = buildList {
-        if (prompt.factoryOrder) add(context.getString(R.string.factory_order_prompt))
+        if (prompt.factoryOrder) add(purposeText())
         if (prompt.instructions.isNotEmpty()) {
-            add("Factory Prompt")
+            add(disclosureText())
             if (open) addAll(TranscriptRichTextProjection.textBlocks(prompt.factoryCode))
         }
         if (prompt.markdown) addAll(TranscriptRichTextProjection.textBlocks(prompt.body))
@@ -63,6 +63,10 @@ internal class TranscriptPromptView(
             }
         }
     }
+
+    private fun purposeText(): String = if (prompt.purpose != 0) context.getString(prompt.purpose)
+        else (prompt.instructions.ifEmpty { prompt.text }).lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
+    private fun disclosureText(): String = if (prompt.factoryOrder) context.getString(R.string.factory_full_request) else "Factory Prompt"
 
     @Composable
     override fun Content() {
@@ -105,9 +109,9 @@ internal class TranscriptPromptView(
         if (prompt.markdown) rich(prompt.body) else plain(prompt.text, FactoryStyle.TEXT)
         if (prompt.instructions.isNotEmpty()) {
             if (open) rich(prompt.factoryCode)
-            plain("Factory Prompt", FactoryStyle.PETROL)
+            plain(disclosureText(), FactoryStyle.PETROL)
         }
-        if (prompt.factoryOrder) plain(context.getString(R.string.factory_order_prompt), FactoryStyle.PETROL)
+        if (prompt.factoryOrder) plain(purposeText(), FactoryStyle.PETROL)
         return blocks.toList()
     }
 }
@@ -125,10 +129,12 @@ internal fun TranscriptPromptScreen(
         .background(Color(prompt.background))
         .drawBehind { drawRect(Color(prompt.marker), size = Size(6.dp.toPx(), size.height)) }
         .padding(start = 18.dp, end = 12.dp)) {
-        if (prompt.factoryOrder) PromptLiteral(stringResource(R.string.factory_order_prompt), FactoryStyle.PETROL)
+        if (prompt.factoryOrder) PromptLiteral(if (prompt.purpose != 0) stringResource(prompt.purpose)
+            else (prompt.instructions.ifEmpty { prompt.text }).lineSequence().firstOrNull { it.isNotBlank() }.orEmpty(), FactoryStyle.PETROL)
         if (prompt.instructions.isNotEmpty()) {
+            val caption = if (prompt.factoryOrder) stringResource(R.string.factory_full_request) else "Factory Prompt"
             TranscriptDisclosureScreen(
-                TranscriptDisclosureState(AnnotatedString("Factory Prompt"), open, true, false, null, "Factory Prompt"),
+                TranscriptDisclosureState(AnnotatedString(caption), open, true, false, null, caption),
                 toggle,
             )
             if (open) Column(Modifier.padding(start = 24.dp)) { TranscriptRichText(prompt.factoryCode, fileDialog) }

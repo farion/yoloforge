@@ -137,13 +137,35 @@ class TranscriptPromptComposeTest {
     }
 
     @Test
+    fun conflictRequestShowsItsPurposeAndExpandsTheUnchangedPromptFromMessageMetadata() {
+        val source = "Resolve the Git conflict for this Factory integration in the isolated worktree.\nPinned base and source."
+        val spec = JSONObject().put("role", "merger").put("user_prompt", "").put("prompt", source)
+        compose.setContent {
+            AndroidView(factory = { owner ->
+                LinearLayout(owner).apply {
+                    orientation = LinearLayout.VERTICAL
+                    OpenCodeTranscript(this).append(
+                        JSONObject().put("type", "user").put("text", source), "conflict",
+                        emptyList(), TranscriptPrompt.Metadata.from(spec),
+                    )
+                }
+            })
+        }
+        compose.onNodeWithText(context.getString(R.string.factory_purpose_conflict)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.factory_order_prompt)).assertDoesNotExist()
+        compose.onNodeWithText(source).assertDoesNotExist()
+        compose.onNodeWithContentDescription(context.getString(R.string.factory_full_request) + " · ausklappen").performClick()
+        compose.onNodeWithText(source).assertIsDisplayed()
+    }
+
+    @Test
     fun factoryOrderKeepsItsPetrolMarkerOnTheLeftRatherThanTheHandoffEdge() {
         val prompt = TranscriptPromptUi.create("", "Factory-only instructions", true, FactoryStyle.PETROL, null)
         compose.setContent {
             YoloTheme { TranscriptPromptScreen(prompt, false, {}, null, {}, {}) }
         }
-        compose.onNodeWithText(context.getString(R.string.factory_order_prompt)).assertIsDisplayed()
-        compose.onNodeWithContentDescription("Factory Prompt · ausklappen").assertIsDisplayed()
+        compose.onNodeWithText("Factory-only instructions").assertIsDisplayed()
+        compose.onNodeWithContentDescription(context.getString(R.string.factory_full_request) + " · ausklappen").assertIsDisplayed()
         val pixels = compose.onNodeWithTag("transcript-prompt").captureToImage().toPixelMap()
         assertEquals(Color(FactoryStyle.PETROL), pixels[0, pixels.height / 2])
         assertEquals(Color(FactoryStyle.FACTORY_BACKGROUND), pixels[pixels.width - 1, pixels.height / 2])

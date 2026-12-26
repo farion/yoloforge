@@ -376,7 +376,7 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
         val last = if (instructions.isNotEmpty()) instructions else body
         if (message.optBoolean("truncated") && !last.toString().endsWith("…")) last.append('…')
         if (prompt == null && body.isNotEmpty()) userPrompt(body.toString())
-        else user(body.toString(), instructions.toString(), prompt?.factoryOrder() == true)
+        else user(body.toString(), instructions.toString(), prompt?.factoryOrder() == true, role = prompt?.role.orEmpty())
     }
 
     private fun showRetry(message: JSONObject): Boolean {
@@ -456,12 +456,14 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
         attachments: SubmittedPromptContent? = null,
         preview: IntConsumer? = null,
         delivery: Consumer<String>? = null,
+        role: String = "",
     ) {
         val rendered = bluePromptRendered
         bluePromptRendered = null
         if (text.isEmpty() && instructions.isEmpty() && attachments == null) return
         val key = blockKey()
-        val view = TranscriptPromptView(context, TranscriptPromptUi.create(text, instructions, factoryOrder, color, attachments),
+        val view = TranscriptPromptView(context, TranscriptPromptUi.create(text, instructions, factoryOrder, color, attachments,
+            role),
             key, expanded, fileDialog, preview, delivery)
         view.tag = key
         addBlock(view)
