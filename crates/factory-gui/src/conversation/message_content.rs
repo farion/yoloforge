@@ -11,6 +11,13 @@ pub(super) fn message_content(
     preview: bool,
 ) -> egui::Response {
     let value = &entry.message;
+    if subagent_results::result(value).is_some() {
+        return ui.scope(|ui| {
+            transcript_style(ui);
+            subagent_results::render(ui, app, value);
+            if versions { revision_label(ui, entry); }
+        }).response;
+    }
     if empty_user(value) && value.as_object().is_some_and(|object|object.keys().all(|key|
         matches!(key.as_str(),"id"|"type"|"role"|"time"|"text"|"content"|"parts"|"error"))) {
         return ui.allocate_response(egui::Vec2::ZERO, egui::Sense::hover());

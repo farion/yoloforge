@@ -8,6 +8,8 @@ import android.widget.TextView
 import androidx.core.view.isNotEmpty
 import dev.yoloforge.mobile.FactoryStyle.AMBER
 import dev.yoloforge.mobile.FactoryStyle.BLUE
+import dev.yoloforge.mobile.FactoryStyle.GREEN
+import dev.yoloforge.mobile.FactoryStyle.RED
 import dev.yoloforge.mobile.FactoryStyle.CELL
 import dev.yoloforge.mobile.FactoryStyle.MUTED
 import dev.yoloforge.mobile.FactoryStyle.PETROL
@@ -155,7 +157,7 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
             transientNotices.forEach(rows::removeView)
             transientNotices.clear()
         }
-        if (role == "user") {
+        if (role == "user" && TranscriptSubagentResult.parse(message) == null) {
             flushTools()
             turnFooter = null
             activityTurn.complete()
@@ -202,6 +204,19 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
         blockOrdinal = 0
         val role = message.optString("type", message.optString("role", message.optString("kind")))
         var text = string(message, "text")
+        val subagent = TranscriptSubagentResult.parse(message)
+        if (subagent != null) {
+            flushTools()
+            val color = when (subagent.state) {
+                "failed", "error", "cancelled", "interrupted" -> RED
+                "completed" -> GREEN
+                else -> BLUE
+            }
+            addLogBlock(mono(context.getString(R.string.open_code_subagent_result), color))
+            addLogBlock(mono(subagent.metadata, MUTED))
+            markdown(subagent.body)
+            return
+        }
         if (role == "idle") {
             flushTools()
             if (turnOutcome(message) != null) {
@@ -286,7 +301,12 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
                         flushTools()
                         continue
                     }
-                    addActivity(toolActivity(part, key, index))
+                    if (TranscriptToolHeading.name(part) == "subagent") {
+                        flushTools()
+                        val block = column()
+                        renderActivity(block, toolActivity(part, key, index), CELL)
+                        addBlock(block)
+                    } else addActivity(toolActivity(part, key, index))
                     val question = OpenCodeQuestion.archivedText(part)
                     if (question.isNotEmpty() && OpenCodeQuestion.presentationPrompts(part).isEmpty() &&
                         forms.none { it.matchesPart(part) }) {

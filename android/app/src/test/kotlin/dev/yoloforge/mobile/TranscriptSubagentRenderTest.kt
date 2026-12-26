@@ -1,0 +1,46 @@
+package dev.yoloforge.mobile
+
+import android.content.Context
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import androidx.test.core.app.ApplicationProvider
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class TranscriptSubagentRenderTest {
+    private fun descendants(view: View): List<View> =
+        listOf(view) + if (view is ViewGroup) (0 until view.childCount).flatMap {
+            descendants(view.getChildAt(it))
+        } else emptyList()
+
+    @Test fun spawnIsOutsideCollapsedToolGroupsAndResultsUseMarkdownNotPromptXml() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val rows = LinearLayout(context)
+        val transcript = OpenCodeTranscript(rows)
+        transcript.append(JSONObject("""{"type":"assistant","parts":[
+            {"type":"tool","name":"read","state":{"status":"running"}},
+            {"type":"tool","name":"subagent","state":{"status":"completed","input":{"description":"Check build"}}},
+            {"type":"tool","name":"shell","state":{"status":"running"}}
+        ]}"""))
+        // The read group is collapsed; the subagent is immediately visible outside it.
+        assertTrue(rows.getChildAt(0) is TranscriptDisclosure)
+        val spawn = rows.getChildAt(2) // One normal transcript spacer separates blocks.
+        assertTrue(descendants(spawn).any { it is ToolCardView })
+        assertFalse(descendants(spawn).any { it is TranscriptDisclosure })
+        transcript.append(JSONObject().put("type", "user").put("text",
+            "<background-result kind=\"subagent\" sessionID=\"ses_one\" state=\"completed\" description=\"Check build\">\n**Seven tests passed**\n</background-result>"))
+        assertEquals(2, descendants(rows).count { it is TranscriptDisclosure })
+        assertTrue((rows.getChildAt(0) as TranscriptDisclosure).state().active)
+        val preview = OpenCodeTranscript.previewLines(rows).joinToString("\n") { it.text().toString() }
+        assertTrue(preview.contains("Seven tests passed"))
+        assertFalse(preview.contains("<background-result"))
+        assertFalse(preview.contains("**Seven"))
+    }
+}

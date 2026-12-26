@@ -257,7 +257,8 @@ pub(super) fn display_rows_at_boundaries<'a>(rows: &'a [TranscriptRow], versions
                                 }
                                 if projected_scripts.contains(&(message_identity(entry),index)) {
                                     flush(&mut display,&mut pending);
-                                } else if matches!(tool_name(tool),"question" | "form" | "permission") {
+                                } else if matches!(tool_name(tool),"question" | "form" | "permission")
+                                    || subagent_results::is_spawn(tool) {
                                     // A native question and its result belong in the
                                     // transcript, not inside a collapsed generic tool group.
                                     flush(&mut display,&mut pending);
@@ -393,7 +394,8 @@ pub(super) fn completed_activity_turns(rows: &[TranscriptRow]) -> Vec<bool> {
     for (index, row) in rows.iter().enumerate() {
         let TranscriptRow::Message(command, entry) = row else { continue; };
         let turn = turns.entry(*command).or_default();
-        if entry.message["type"].as_str().or(entry.message["role"].as_str()) == Some("user") {
+        if entry.message["type"].as_str().or(entry.message["role"].as_str()) == Some("user")
+            && subagent_results::result(&entry.message).is_none() {
             // A later prompt is an execution boundary even if the previous
             // turn's idle marker was not archived.
             for index in turn.drain(..) { completed[index] = true; }
