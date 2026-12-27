@@ -15,6 +15,35 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class TranscriptSubagentRenderTest {
+    @Test fun startShowsDecodedFieldsWithoutJsonEnvelopeAndKeepsUnknownFields() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val input = JSONObject().put("agent", "general").put("description", "Check \"build\"")
+            .put("prompt", "First line\nSecond line\twith \"quotes\" and \\path")
+            .put("model", "provider/model").put("custom", JSONObject().put("enabled", true))
+            .put("empty", "").put("flag", false)
+        for (encoded in listOf(false, true)) {
+            val part = JSONObject().put("type", "tool").put("name", "subagent")
+                .put("state", JSONObject().put("status", "completed")
+                    .put("input", if (encoded) input.toString() else input).put("output", "Started ses_one"))
+            val original = part.toString()
+            val activity = OpenCodeTranscript.Activity("tool", part, "", null, "spawn", null)
+            val blocks = TranscriptPanelView.subagentStart(context, activity).textBlocks()
+            for (key in input.keys()) {
+                val value = input.get(key)
+                val expected = if (value is JSONObject) value.toString(2) else value.toString()
+                assertTrue("$key: $blocks", blocks.contains("$key: $expected"))
+            }
+            assertTrue(blocks.contains("Started ses_one"))
+            assertFalse(blocks.any { it.contains("\"prompt\":") })
+            assertEquals(original, part.toString())
+        }
+        for (text in listOf("{\"prompt\":\"partial", "native input", "\"quoted text\"")) {
+            val part = JSONObject().put("name", "subagent").put("input", text)
+            val activity = OpenCodeTranscript.Activity("tool", part, "", null, "spawn", null)
+            assertTrue(TranscriptPanelView.subagentStart(context, activity).textBlocks().contains(text))
+        }
+    }
+
     private fun descendants(view: View): List<View> =
         listOf(view) + if (view is ViewGroup) (0 until view.childCount).flatMap {
             descendants(view.getChildAt(it))
