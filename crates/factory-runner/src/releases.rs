@@ -459,6 +459,7 @@ where
 
 // Retry reports, never release execution. Keep one receipt ID and payload until
 // acknowledged; the server commits that receipt atomically with the log append.
+// Use the whole retry window even when a disconnected server fails immediately.
 // The total deadline stays below the server's 45-second execution lease.
 async fn report_reliably<F, Fut>(
     report: &F, mut update: Update, delay: Duration,
@@ -470,16 +471,15 @@ where
     use factory_protocol::client::ClientError;
     update.report_id = Some(update.report_id.unwrap_or_else(RequestId::new));
     tokio::time::timeout(Duration::from_secs(30), async {
-        for attempt in 0..3 {
+        loop {
             match report(update.clone()).await {
-                Err(error) if attempt < 2 && (matches!(&error, ClientError::Transport)
-                    || matches!(&error, ClientError::Http { status, .. } if status.is_server_error())) => {
+                Err(error) if matches!(&error, ClientError::Transport | ClientError::RequestTimeout)
+                    || matches!(&error, ClientError::Http { status, .. } if status.is_server_error()) => {
                     tokio::time::sleep(delay).await;
                 }
                 result => return result,
             }
         }
-        unreachable!()
     }).await.unwrap_or(Err(ClientError::Transport))
 }
 
@@ -673,6 +673,10 @@ mod script_tests;
 #[cfg(test)]
 #[path = "../tests/unit/releases/preparation_tests.rs"]
 mod preparation_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/releases/reporting_tests.rs"]
+mod reporting_tests;
 
 #[cfg(all(test, unix))]
 #[path = "../tests/unit/releases/tests.rs"]

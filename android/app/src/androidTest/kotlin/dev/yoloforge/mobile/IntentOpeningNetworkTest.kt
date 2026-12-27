@@ -45,6 +45,7 @@ class IntentOpeningNetworkTest : AppFlowFixture() {
             waitLabel("Vollständiger Verlauf geladen")
             compose.awaitComposeIdle()
             instrument.runOnMainSync {
+                assertTrue(Thread.getDefaultUncaughtExceptionHandler() is AppCrashHandler)
                 val live = requireNotNull((activity as MainActivity).liveConversation)
                 assertTrue(live.historyReady)
                 assertEquals(View.VISIBLE, live.scroll.visibility)

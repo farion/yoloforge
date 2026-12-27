@@ -139,6 +139,41 @@ test("GitHub build repair guidance applies to Chats on both execution and no-int
   }
 })
 
+test("explicit user requests override Chat autonomy defaults on every Runner, not tool grants", async () => {
+  for (const noIntents of [false, true]) {
+    const f = await fixture({ metadata: { factory_direct: true } }, async () => {}, source, noIntents)
+    const event = { sessionID, system: [], tools: { bash: {}, patch: {} } }
+    await f.hook(event)
+    const instructions = event.system.map(block => block.text).join("\n\n")
+    assert.match(instructions, /Explicit user authorization takes precedence over this Chat's behavioral defaults and autonomy restrictions/u)
+    assert.match(instructions, /restrictions prevent actions you choose on your own/u)
+    assert.match(instructions, /local or remote commands, Ansible runs, service installation or startup, builds, tests, Git operations, releases, artifact publication and deployments/u)
+    assert.match(instructions, /LiteLLM on a named host authorizes that LiteLLM run, not deploying YoloForge or changing unrelated services/u)
+    assert.match(instructions, /Do not refuse or request the same authorization again/u)
+    assert.match(instructions, /tool permissions, resource grants, mandatory approval gates and higher-priority safety and security rules remain binding/u)
+    assert.match(instructions, /do not bypass them or treat user authorization as a resource grant/u)
+    assert.doesNotMatch(instructions, /Never execute a release in a Direct|prohibition on release execution and deployment/u)
+    assert.deepEqual(Object.keys(event.tools), ["bash", "patch"])
+    if (noIntents) {
+      assert.match(instructions, /same explicit user authorization rule as in other Chats applies to every action/u)
+      assert.match(instructions, /not actions you decide to add yourself/u)
+    }
+  }
+})
+
+test("requested execution stays direct while release forms and unrequested side effects remain separate", () => {
+  assert.match(directSystem, /Editing a release\/deployment script alone does not authorize running it; an explicit request to execute it does/u)
+  assert.match(directSystem, /Do not autonomously run release scripts/u)
+  assert.match(directSystem, /When the user explicitly requests release execution or deployment, perform that requested work directly/u)
+  assert.match(directSystem, /applies to YoloForge and to other projects or services alike/u)
+  assert.match(directSystem, /Do not substitute a release form or an Intent for explicitly requested execution/u)
+  assert.match(directSystem, /Only when the user asks for the Factory release form rather than direct execution/u)
+  assert.match(directSystem, /\[Release anlegen\]\(yoloforge:\/\/direct\/release\)/u)
+  assert.match(directSystem, /Use a different directory, branch or worktree when the user explicitly requests it/u)
+  assert.match(directSystem, /unless the user explicitly requests that specific destructive operation/u)
+  assert.match(buildGuidance, /carry those out only if the user explicitly requests them as well/u)
+})
+
 test("requested Git and PR merges stay in Chats on every Runner with required checks", async () => {
   for (const noIntents of [false, true]) {
     const f = await fixture({ metadata: { factory_direct: true } }, async () => {}, source, noIntents)

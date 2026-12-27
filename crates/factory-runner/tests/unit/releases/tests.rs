@@ -37,7 +37,7 @@ async fn release_reporting_retries_transient_errors_with_one_receipt_and_payload
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn release_reporting_bounds_outages_and_does_not_retry_permanent_errors() {
     use factory_protocol::client::ClientError;
     for transient in [false, true] {
@@ -49,8 +49,11 @@ async fn release_reporting_bounds_outages_and_does_not_retry_permanent_errors() 
                     code: None, current_revision: None, detail: None }
             }))
         };
-        assert!(report_reliably(&report, Update::default(), Duration::ZERO).await.is_err());
-        assert_eq!(*calls.lock().unwrap(), if transient { 3 } else { 1 });
+        let start = tokio::time::Instant::now();
+        assert!(report_reliably(&report, Update::default(), Duration::from_millis(250)).await.is_err());
+        assert_eq!(start.elapsed(), Duration::from_secs(if transient { 30 } else { 0 }));
+        let calls = *calls.lock().unwrap();
+        if transient { assert!(calls >= 120); } else { assert_eq!(calls, 1); }
     }
 }
 
