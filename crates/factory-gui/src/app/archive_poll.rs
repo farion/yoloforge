@@ -23,6 +23,8 @@ impl App {
             return;
         };
         if let Some(tab) = index.and_then(|index| self.tabs.get_mut(index)).filter(|tab| !tab.awaiting_session) {
+            if tab.intent.is_some() && server_supports(snapshot,factory_protocol::intent_history::CAPABILITY)
+                && !tab.intent_history.presented {return;}
             tab.start_requested_older(snapshot, &self.backend, &mut self.next_request);
             if Instant::now() < tab.next_poll {
                 return;

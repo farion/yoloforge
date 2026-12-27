@@ -38,6 +38,14 @@ impl FactoryClient {
             .send().await).await
     }
 
+    pub async fn intent_document(&self,ticket:TicketId)->Result<desktop_reads::IntentDocument,ClientError> {
+        let document:desktop_reads::IntentDocument=Self::decode(
+            self.http.get(format!("{}/v1/desktop/intents/{ticket}/context",self.base))
+                .query(&[("complete",true)]).send().await).await?;
+        if !document.is_complete() || document.payload.id!=ticket {return Err(ClientError::InvalidResponse);}
+        Ok(document)
+    }
+
     pub async fn desktop_view(&self, query: &desktop_reads::ViewQuery) -> Result<(desktop_reads::ViewResponse,Option<std::net::IpAddr>),ClientError> {
         // Never fall back to the legacy full snapshot.
         let response = self.http.post(format!("{}/v1/desktop/view",self.base)).json(query)

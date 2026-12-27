@@ -26,8 +26,10 @@ class IntentHistoryInteractionsTest(unittest.TestCase):
         request = request.split("internal fun ActivityConversation.renderUnifiedHistory(", 1)[0]
         self.assertNotIn("publishUnifiedArchive", source)
         self.assertEqual(request.count("renderUnifiedHistory(anchor)"), 1)
-        for read in ('val context = client.request', 'state.reader.read(', 'oldDetails.refresh(',
-                     'val inputs = client.request', 'val events = client.request', 'questionDetails.read('):
+        self.assertIn('/context?complete=true', request)
+        self.assertIn('state.reader.document(', request)
+        for read in ('val context = document?', 'state.reader.document(', 'oldDetails.refresh(',
+                     'val inputs = document?', 'val events = document?', 'questionDetails.read('):
             self.assertLess(request.index(read), request.index("renderUnifiedHistory(anchor)"))
         self.assertLess(request.index("renderUnifiedHistory(anchor)"), request.index("viewport.showPreparedHistory()"))
 

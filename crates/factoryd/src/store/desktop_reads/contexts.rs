@@ -37,6 +37,24 @@ impl Store {
     }
 
     pub fn intent_context(&self, ticket: TicketId, before: Option<u64>) -> Result<IntentContext> {
+        self.intent_context_read(ticket,before,false)
+    }
+
+    pub fn intent_document(&self, ticket: TicketId) -> Result<IntentDocument> {
+        let mut context=self.intent_context_read(ticket,None,true)?;
+        let mut archives=std::collections::BTreeMap::new();
+        for command in &mut context.commands {
+            *command=self.command_payload(command.id)?;
+            if command.kind==CommandKind::RunAgent && command.state!=CommandState::Pending {
+                archives.insert(command.id,self.complete_conversation(command.id)?);
+            }
+        }
+        Ok(IntentDocument {context,archives,payload:self.task_payload(ticket)?,
+            inputs:self.intent_inputs_read(ticket,None,true)?,
+            history:self.complete_task_history(ticket)?,settings:self.intent_settings(ticket)?})
+    }
+
+    fn intent_context_read(&self, ticket: TicketId, before: Option<u64>, complete: bool) -> Result<IntentContext> {
         if before.is_some_and(|id|id>i64::MAX as u64) { return Err(StoreError::Invalid("Invalid intent cursor")); }
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
@@ -51,11 +69,11 @@ impl Store {
             UNION
             SELECT c.rowid,c.id FROM command_agents a JOIN commands c ON c.id=a.command_id
             WHERE a.review_of=$1 AND a.role='reviewer' AND c.kind='run_agent' AND c.rowid<$2
-            ORDER BY rowid DESC LIMIT 26")?;
-        let mut records = statement.query_map(params![ticket.id.to_string(),before.unwrap_or(i64::MAX as u64)],
+            ORDER BY rowid DESC LIMIT $3")?;
+        let mut records = statement.query_map(params![ticket.id.to_string(),before.unwrap_or(i64::MAX as u64),if complete {i64::MAX}else{26}],
             |row| Ok((row.get::<_,u64>(0)?,row.get::<_,String>(1)?)))?
             .collect::<pg::Result<Vec<_>>>()?;
-        let next_before = if records.len()>PAGE_SIZE {
+        let next_before = if !complete && records.len()>PAGE_SIZE {
             records.pop(); records.last().map(|(id,_)| *id)
         } else { None };
         let selected=records.into_iter().map(|(_,id)|id.parse().map_err(|_|StoreError::Internal))
@@ -108,8 +126,8 @@ impl Store {
             &commands.iter().map(|c|c.stream_id).collect::<Vec<_>>())?;
         let mut questions = super::super::structured_storage::query_questions(
             &tx,
-            &format!("SELECT {} FROM questions q WHERE q.command_id=ANY($1::text[]) ORDER BY q.rowid DESC LIMIT 50",
-                super::super::structured_storage::QUESTION_HEADER_COLS),
+            &format!("SELECT {} FROM questions q WHERE q.command_id=ANY($1::text[]) ORDER BY q.rowid DESC {}",
+                super::super::structured_storage::QUESTION_HEADER_COLS,if complete {""}else{"LIMIT 50"}),
             [ids],
         )?;
         for question in super::super::questions::pending_intent_clarifications(&tx, ticket.id, ticket.execution_command)? {

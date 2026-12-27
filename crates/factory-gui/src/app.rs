@@ -540,6 +540,14 @@ impl App {
                 }
                 Event::TaskPayload(id, revision, request, result) => self.receive_task_payload(id, revision, request, result),
                 Event::IntentContext(id,result) => self.receive_intent_context(id, result),
+                Event::IntentDocument(id,result) => match result {
+                    Ok(document)=>{
+                        let document=*document;
+                        self.receive_intent_context(id,Ok(document.context.clone()));
+                        crate::intent_history_view::receive_document(self,id,document);
+                    }
+                    Err(error)=>self.receive_intent_context(id,Err(error)),
+                },
                 Event::IntentPhaseRefresh(id,result) => self.receive_intent_phase_refresh(id, result),
                 Event::NotificationRead(_,_) => continue,
                 Event::SessionExecution(root, id, result) => self.receive_session_execution(root, id, result),

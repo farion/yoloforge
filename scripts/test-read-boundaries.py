@@ -292,7 +292,7 @@ class ReadBoundaries(unittest.TestCase):
 
     def test_archive_cursors_never_scan_the_global_sequence_index(self):
         path = "crates/factoryd/src/store/desktop.rs"
-        for name in ("scoped_conversation_window", "archive_window"):
+        for name in ("conversation_read", "archive_window"):
             body = function(path, name)
             self.assertIn("latest_archive_sequence(", body)
             self.assertNotIn("SELECT COALESCE(MAX(sequence),0) FROM archive_messages", body)
@@ -328,7 +328,7 @@ class ReadBoundaries(unittest.TestCase):
     def test_intent_integrator_reuses_scoped_project_model_and_task_renderer(self):
         body = function("crates/factoryd/src/store/desktop_reads.rs", "integration_detail")
         self.assertIn("project_merger::integration_view(", body)
-        context = function("crates/factoryd/src/store/desktop_reads.rs", "intent_context")
+        context = function("crates/factoryd/src/store/desktop_reads.rs", "intent_context_read")
         self.assertIn("timeline.tasks.iter().flat_map(|task|&task.commands)", context)
         model = function("crates/factoryd/src/store/project_merger.rs", "view")
         self.assertIn("AND ($4::bigint IS NULL OR i.sequence=$4)", model)
@@ -650,7 +650,7 @@ class ReadBoundaries(unittest.TestCase):
                       source("crates/factoryd/src/store/bootstrap/current.rs"))
 
     def test_integration_timelines_are_observed_in_existing_background_not_view_requests(self):
-        context = function("crates/factoryd/src/store/desktop_reads.rs", "intent_context")
+        context = function("crates/factoryd/src/store/desktop_reads.rs", "intent_context_read")
         self.assertIn("observed_intent_integration(", context)
         self.assertNotIn("integration_detail(", context)
         observe = function("crates/factoryd/src/store/integration_observations.rs", "observed_intent_integration")

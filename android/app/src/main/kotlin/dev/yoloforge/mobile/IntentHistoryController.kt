@@ -140,7 +140,15 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
                 // Publish one document, not a native-only intermediate result.
                 // Context, archive, facts and details must agree before layout.
                 val suffix = if (sectionBefore > 0) "?before=$sectionBefore" else ""
-                val context = client.request("GET", "/v1/desktop/intents/$id/context$suffix", null)
+                val document = if (firstContext) client.request("GET", "/v1/desktop/intents/$id/context?complete=true", null) else null
+                if (document != null) {
+                    check(document.getJSONObject("payload").getString("id") == id &&
+                        document.getJSONObject("context").optLong("next_before") == 0L &&
+                        document.getJSONObject("inputs").optLong("next_before") == 0L &&
+                        document.getJSONObject("history").optLong("next_before") == 0L) { "Incomplete Intent document" }
+                }
+                val context = document?.getJSONObject("context")
+                    ?: client.request("GET", "/v1/desktop/intents/$id/context$suffix", null)
                 val commands = IntentHistoryProjection.mergeCommands(oldCommands, IntentFlow.records(context.optJSONArray("commands"))).toMutableMap()
                 val ordered = commands.values.sortedWith(compareBy({ it.optLong("created_unix_ms") }, { it.optString("id") }))
                 val sources = ordered.filter { it.optString("kind") == "run_agent" && it.optString("state") != "pending" }
@@ -149,16 +157,18 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
                     val detail = client.request("GET", "/v1/commands/$jump/execution-context", null).optJSONObject("command")
                     if (detail != null) commands[jump] = detail
                 }
-                var page = if (jump != null && jump in sources) state.reader.openAt(client, sources, jump)
+                var page = if (document != null) state.reader.document(client, sources, document.getJSONObject("archives"), commands.values.toList())
+                    else if (jump != null && jump in sources) state.reader.openAt(client, sources, jump)
                     else state.reader.read(client, sources, force, context.getJSONObject("intent").optString("execution_command"))
-                if (older && page.hasOlder()) page = state.reader.older(client)
+                while (page.hasOlder()) page = state.reader.older(client)
                 val loadedSources = state.reader.loadedSources()
-                val details = oldDetails.refresh(context.getJSONObject("intent").optLong("revision"), force,
+                val details = if (document != null) IntentHistoryDetails(document.getJSONObject("payload"), document.getJSONObject("settings"), oldDetails.mcps)
+                    else oldDetails.refresh(context.getJSONObject("intent").optLong("revision"), force,
                     { client.request("GET", "/v1/tasks/$id", null) },
                     { client.optionalObject("/v1/tasks/$id/settings") },
                     { client.array("/v1/mcp/local/choices") })
-                val inputs = client.request("GET", "/v1/tasks/$id/inputs" + if (inputBefore > 0) "?before=$inputBefore" else "", null)
-                val events = client.request("GET", "/v1/tasks/$id/history" + if (eventBefore > 0) "?before=$eventBefore" else "", null)
+                val inputs = document?.getJSONObject("inputs") ?: client.request("GET", "/v1/tasks/$id/inputs" + if (inputBefore > 0) "?before=$inputBefore" else "", null)
+                val events = document?.getJSONObject("history") ?: client.request("GET", "/v1/tasks/$id/history" + if (eventBefore > 0) "?before=$eventBefore" else "", null)
                 val fullQuestions = questionDetails.read(client, IntentFlow.records(context.optJSONArray("questions")),
                     commands.keys, null, true)
                 val navigationRoot = IntentFlow.root(commands[context.getJSONObject("intent").optString("execution_command")])
@@ -373,11 +383,6 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
             if (scroll.following()) scroll.jumpToEnd()
             scroll.post { state.restoring = false }
         }
-        scroll.setOnScrollChangeListener { _, _, y, _, oldY ->
-            if (!state.restoring && y < oldY && y < dp(48) && !inFlight && hasOlder) {
-                state.older = true
-                requestUnifiedHistory(false)
-            }
-        }
+        scroll.setOnScrollChangeListener(null as View.OnScrollChangeListener?)
     }
 }

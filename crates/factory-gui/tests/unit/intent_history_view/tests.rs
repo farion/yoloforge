@@ -8,3 +8,4 @@ include!("tests/order_header.rs");
 include!("tests/sections.rs");
 include!("tests/loading_surface.rs");
 include!("tests/footer.rs");
+include!("tests/complete_document.rs");

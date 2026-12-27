@@ -127,7 +127,7 @@ fn initial_question_details_are_part_of_publication_and_failure_is_actionable() 
 }
 
 #[test]
-fn bootstrap_completes_opened_window_holes_but_keeps_older_sources_paginated() {
+fn bootstrap_requires_every_source_including_older_runs() {
     let (mut app,_,root)=setup();
     app.tabs[0].intent_settings.value=Some(None);
     let mut oldest=app.tabs[0].intent_history.commands[&root].clone();
@@ -141,8 +141,10 @@ fn bootstrap_completes_opened_window_holes_but_keeps_older_sources_paginated() {
     let state=std::mem::take(&mut app.tabs[0].intent_history);
     assert!(!initial_load::ready(&mut app,0,&state));
     assert!(app.tabs[0].loading.contains_key(&hole.id));
-    assert!(!app.tabs[0].loading.contains_key(&before.id));
+    assert!(app.tabs[0].loading.contains_key(&before.id));
     app.tabs[0].initialized.insert(hole.id);
+    assert!(!initial_load::ready(&mut app,0,&state));
+    app.tabs[0].initialized.insert(before.id);
     assert!(initial_load::ready(&mut app,0,&state));
 }
 
@@ -163,7 +165,7 @@ fn initial_context_is_required_and_uses_the_existing_context_request() {
 }
 
 #[test]
-fn unified_initial_poll_does_not_eagerly_open_older_integrator_archives() {
+fn unified_initial_poll_leaves_bootstrap_to_the_complete_document_read() {
     let (mut app,_,root)=setup();
     let mut newest=app.tabs[0].intent_history.commands[&root].clone();
     newest.created_unix_ms=10;
@@ -172,9 +174,10 @@ fn unified_initial_poll_does_not_eagerly_open_older_integrator_archives() {
     app.tabs[0].intent_history.commands.insert(older.id,older.clone());
     app.tabs[0].phase_log=Some("integrator");
     app.tabs[0].initialized.clear();
+    app.tabs[0].intent_history.presented=false;
     app.tabs[0].next_poll=Instant::now();
     app.poll_tabs();
-    assert!(app.tabs[0].loading.contains_key(&root));
+    assert!(!app.tabs[0].loading.contains_key(&root));
     assert!(!app.tabs[0].loading.contains_key(&older.id));
 }
 

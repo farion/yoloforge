@@ -67,7 +67,7 @@ impl App {
                                     tab.older_cursors.remove(&id);
                                     if let Some(before) = p.next_before { tab.older_cursors.insert(id, before); }
                                 }
-                                if matches!(mode, ArchiveRead::Older(_)) {
+                                if matches!(mode, ArchiveRead::Older(_)) && tab.intent.is_none() {
                                     tab.history_prepended = true;
                                 }
                                 // An older page can observe a newer server revision. Never advance
@@ -112,7 +112,7 @@ impl App {
                                 }
                             }
                             Err(e) => {
-                                if matches!(mode, ArchiveRead::Older(_)) {
+                                if matches!(mode, ArchiveRead::Older(_)) && tab.intent.is_none() {
                                     self.action_errors.push((crate::overview::now_ms(), e));
                                     if self.action_errors.len() > 50 { self.action_errors.remove(0); }
                                     failed_history = Some(tab.project);

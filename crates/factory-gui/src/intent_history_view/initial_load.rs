@@ -21,25 +21,31 @@ pub(super) fn ready(app:&mut App,index:usize,state:&State)->bool {
     let mut sources=state.commands.values().filter(|c|c.kind==CommandKind::RunAgent && c.state!=CommandState::Pending)
         .collect::<Vec<_>>();
     sources.sort_by_key(|c|(c.created_unix_ms,c.id));
-    // Keep backward pagination. Only complete holes within the opened window,
-    // plus the newest source; never preload an Intent's entire lifetime.
-    let tab=&mut app.tabs[index];
-    let first=sources.iter().position(|c|tab.initialized.contains(&c.id)).unwrap_or(sources.len().saturating_sub(1));
-    let required=&sources[first..];
-    if app.online && context {
-        for command in required {
-            if tab.initialized.contains(&command.id) || tab.loading.contains_key(&command.id)
-                || tab.archive_errors.contains_key(&command.id) || tab.loading.len()>=4 {continue;}
-            let request=app.next_request;app.next_request+=1;
-            tab.loading.insert(command.id,(request,ArchiveRead::Latest));
-            app.backend.archive(command.id,ArchiveRead::Latest,request,false);
+    if let Some(before)=app.intent_context_next.get(&id).copied() {
+        if app.online && !app.intent_context_errors.contains_key(&id) && app.intent_context_pending.insert(id) {
+            app.backend.intent_context(id,Some(before));
         }
     }
-    let archives_ready=required.iter().all(|c|tab.initialized.contains(&c.id));
+    let tab=&mut app.tabs[index];
+    let required=&sources[..];
+    if app.online && context {
+        for command in required {
+            if tab.initialized.contains(&command.id) && !tab.older_cursors.contains_key(&command.id) || tab.loading.contains_key(&command.id)
+                || tab.archive_errors.contains_key(&command.id) || tab.loading.len()>=4 {continue;}
+            let request=app.next_request;app.next_request+=1;
+            let mode=tab.older_cursors.get(&command.id).map(|before|ArchiveRead::Older(Some(*before))).unwrap_or(ArchiveRead::Latest);
+            tab.loading.insert(command.id,(request,mode));
+            app.backend.archive(command.id,mode,request,false);
+        }
+    }
+    let archives_ready=required.iter().all(|c|tab.initialized.contains(&c.id) && !tab.older_cursors.contains_key(&c.id));
     let settings_ready=tab.intent_settings.value.is_some() || tab.intent_settings.error.is_some();
     let questions=pending_questions(app,index,state);
     for q in &questions {app.load_question_details_for_tab(index,q,false);}
     context && state.payload.value.is_some() && state.inputs_loaded && state.events_loaded
+        && !app.intent_context_next.contains_key(&id) && !app.intent_context_pending.contains(&id)
+        && state.next_input.is_none() && state.next_event.is_none()
+        && !state.input_read.is_pending() && !state.event_read.is_pending()
         && settings_ready && archives_ready && questions.is_empty()
 }
 
@@ -61,7 +67,7 @@ pub(super) fn show_loading(ui:&mut egui::Ui,app:&mut App,index:usize,state:&mut 
         ui.colored_label(MUTED,crate::tr!("Keine Verbindung zur Factory."));
         return;
     }
-    if !app.indexed_contexts.contains(&id) {
+    if !app.indexed_contexts.contains(&id) || app.intent_context_errors.contains_key(&id) {
         if app.intent_context_errors.contains_key(&id) {crate::intent_details_view::context_read(ui,app,id);}
         else {crate::skeleton::show(ui,crate::skeleton::Kind::Conversation);}
         return;
@@ -100,8 +106,9 @@ pub(super) fn show_loading(ui:&mut egui::Ui,app:&mut App,index:usize,state:&mut 
         ui.data_mut(|d|d.insert_temp(egui::Id::new(("test-intent-archive-retry",command)),retry.rect));
         if retry.clicked() {
             let request=app.next_request;app.next_request+=1;
-            app.tabs[index].loading.insert(command,(request,ArchiveRead::Latest));
-            app.backend.archive(command,ArchiveRead::Latest,request,false);
+            let mode=app.tabs[index].older_cursors.get(&command).map(|before|ArchiveRead::Older(Some(*before))).unwrap_or(ArchiveRead::Latest);
+            app.tabs[index].loading.insert(command,(request,mode));
+            app.backend.archive(command,mode,request,false);
         }
     }
 }

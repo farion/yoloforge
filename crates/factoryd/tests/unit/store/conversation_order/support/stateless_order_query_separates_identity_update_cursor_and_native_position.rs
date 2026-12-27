@@ -11,7 +11,9 @@ fn stateless_order_query_separates_identity_update_cursor_and_native_position() 
     assert!(versions.contains("MIN(h.identity_sequence)"));
     assert!(!versions.contains("JOIN archive_messages"),
         "Version selection must not scan archive metadata for the whole conversation");
-    assert_eq!(headers.matches("LIMIT 33) page").count(),2,
-        "Both newer and older windows bound candidates before metadata lookup");
+    assert!(headers.contains("let limit=if complete {\"\"}else{\"LIMIT 33\"}"),
+        "Complete Intent reads must not truncate historical messages; ordinary windows remain bounded");
+    assert_eq!(headers.matches("{limit}) page").count(),2,
+        "Both query directions must use the selected complete/windowed read policy");
     assert_eq!(headers.matches("JOIN archive_messages a ON a.sequence=page.sequence").count(),2);
 }

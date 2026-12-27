@@ -86,30 +86,40 @@ class ConversationArchiveReaderTest {
     }
 
     @Test
-    fun unifiedJumpLoadsOnlyTheTargetAndUpwardPagingContinuesBeforeThatSection() {
+    fun unifiedDocumentContainsEveryRunAndSubagentWithoutPagingOrJumpRequests() {
         ArchiveHttpFixture().use { http ->
             val sources = listOf("first", "target", "gap", "latest")
             fun path(id: String) = "/v1/commands/$id/archive/window?conversation=true"
-            http.reply(path("latest"), json = page(40, 35, true, entry("latest-answer", 40, "latest")))
-            http.reply(path("target"), json = page(20, 15, true, entry("target-answer", 20, "target")))
-            http.reply("${path("target")}&before=15", json = page(20, 0, true, entry("target-start", 10, "start")))
-            http.reply(path("first"), json = page(5, 0, true, entry("first-answer", 5, "first")))
+            val archives = JSONObject()
+            sources.forEachIndexed { index, id ->
+                val body = if (id == "gap") "<background-result kind=\"subagent\">Entire result</background-result>" else id
+                val row = entry("$id-answer", index + 1L, body)
+                if (id == "gap") row.getJSONObject("message").put("type", "user")
+                archives.put(id, JSONObject(page(index + 1L, 0, true, row)))
+            }
+            val reader = ConversationHistory.Reader(readPrompts = true, unified = true)
+            val started = System.nanoTime()
+            val document = reader.document(http.client, sources, archives, emptyList())
+            assertTrue(System.nanoTime() - started < 1_000_000_000L)
+            assertEquals(sources.toSet(), reader.loadedSources())
+            assertFalse(document.hasOlder())
+            assertEquals(sources.map { "$it-answer" }, document.messages().map { it.value().getString("id") })
+            assertEquals("<background-result kind=\"subagent\">Entire result</background-result>",
+                document.messages()[2].value().getString("text"))
+            assertEquals(4, reader.openAt(http.client, sources, "target").messages().size)
+            assertFalse(reader.older(http.client).hasOlder())
+            sources.forEach { assertEquals(0, http.count(path(it))) }
+        }
+    }
+
+    @Test
+    fun incompleteDocumentCannotBePublishedAsCompleteHistory() {
+        ArchiveHttpFixture().use { http ->
             val reader = ConversationHistory.Reader(unified = true)
-            reader.read(http.client, sources, false, "")
-            assertEquals(setOf("latest"), reader.loadedSources())
-            val jumped = reader.openAt(http.client, sources, "target")
-            assertEquals(setOf("target", "latest"), reader.loadedSources())
-            assertEquals(0, http.count(path("first")))
-            assertEquals(0, http.count(path("gap")))
-            assertEquals(listOf("target-answer", "latest-answer"), jumped.messages().map { it.value().getString("id") })
-            reader.older(http.client)
-            assertEquals(1, http.count("${path("target")}&before=15"))
-            assertEquals(0, http.count("${path("latest")}&before=35"))
-            reader.older(http.client)
-            assertEquals(1, http.count(path("first")))
-            assertEquals(0, http.count(path("gap")))
-            reader.openAt(http.client, sources, "target")
-            assertEquals(1, http.count(path("target")))
+            val archives = JSONObject().put("run", JSONObject(page(10, 5, true, entry("tail", 10, "tail"))))
+            assertThrows(IllegalStateException::class.java) {
+                reader.document(http.client, listOf("run"), archives, emptyList())
+            }
         }
     }
 }

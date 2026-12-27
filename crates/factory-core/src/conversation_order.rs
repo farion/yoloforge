@@ -57,11 +57,16 @@ pub struct PagePlan {
 /// Bound native header pages before reconstructing bodies. A metadata update
 /// may reference an old content sequence; the update cursor must still advance.
 pub fn plan_page(rows:impl IntoIterator<Item=PageRow>,after:Option<u64>,latest:u64)->PagePlan {
+    plan_read(rows,after,latest,false)
+}
+
+/// Complete selected documents use the same order/deduplication without page cutoffs.
+pub fn plan_read(rows:impl IntoIterator<Item=PageRow>,after:Option<u64>,latest:u64,complete:bool)->PagePlan {
     let mut plan=PagePlan {rows:vec![],next_after:after.unwrap_or(latest),next_before:None,more:false};
     let mut bytes=0;
     let mut oldest=None;
     for (index,row) in rows.into_iter().enumerate() {
-        if index>=32 || !plan.rows.is_empty() && bytes+row.bytes>8*1024*1024 {
+        if !complete && (index>=32 || !plan.rows.is_empty() && bytes+row.bytes>8*1024*1024) {
             plan.more=true;
             break;
         }

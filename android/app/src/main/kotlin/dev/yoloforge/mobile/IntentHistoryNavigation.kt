@@ -5,7 +5,7 @@ internal fun ActivityConversation.currentIntentSection() {
     val assigned = ticket?.optString("execution_command")?.takeIf(state.commands::containsKey)?.let(state.commands::get)
     state.jump = IntentHistoryProjection.currentCommand(state.commands, assigned)?.optString("id") ?: state.commands.values.maxWithOrNull(
         compareBy({ it.optLong("created_unix_ms") }, { it.optString("id") }))?.optString("id")
-    requestUnifiedHistory(false)
+    scrollToLoadedIntentSection()
 }
 
 internal fun ActivityConversation.chooseIntentSection() {
@@ -15,9 +15,19 @@ internal fun ActivityConversation.chooseIntentSection() {
         .setItems((ordered.mapIndexed { n, c ->
             val number = ordered.take(n + 1).count { owner.intentHistoryPhase(it) == owner.intentHistoryPhase(c) }
             owner.intentHistorySectionLabel(c, number)
-        } + if (state.nextSection > 0) listOf(owner.getString(R.string.intent_older_sections)) else emptyList()).toTypedArray()) { _, which ->
-            if (which == ordered.size) state.older = true
-            else state.jump = ordered[which].optString("id")
-            requestUnifiedHistory(false)
+        }).toTypedArray()) { _, which ->
+            state.jump = ordered[which].optString("id")
+            scrollToLoadedIntentSection()
         }.show()
+}
+
+private fun ActivityConversation.scrollToLoadedIntentSection() {
+    val state = unifiedHistory ?: return
+    val target = state.jump ?: return
+    state.jump = null
+    state.restoring = true
+    scroll.pauseFollowing()
+    TranscriptAnchors.restore(messages, scroll, TranscriptAnchors.Anchor("intent-section/$target", 0),
+        java.util.function.BooleanSupplier { owner.liveConversation === this },
+        java.util.function.Consumer { state.restoring = false })
 }

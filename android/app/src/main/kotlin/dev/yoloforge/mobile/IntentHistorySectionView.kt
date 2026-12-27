@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.sp
 
 /** Neutral run boundary; state changes remain separate chronological entries. */
 internal class IntentHistorySectionView(context: Context, private val label: String, private val time: String) : AbstractComposeView(context) {
+    constructor(context: Context) : this(context, "", "")
     init { setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool) }
 
     @androidx.compose.runtime.Composable

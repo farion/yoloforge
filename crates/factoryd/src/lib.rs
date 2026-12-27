@@ -435,11 +435,16 @@ async fn indexed_project_detail(State(app): State<App>,Path(project): Path<Proje
 }
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ContextQuery { before: Option<u64> }
+struct ContextQuery { before: Option<u64>, #[serde(default)] complete:bool }
 async fn indexed_intent_context(
     State(app): State<App>, Path(ticket): Path<TicketId>, Query(query): Query<ContextQuery>,
 ) -> Response {
-    db_call(RequestId::new(), move || app.store.intent_context(ticket,query.before)).await
+    if query.complete {
+        if query.before.is_some() {return error(StatusCode::BAD_REQUEST,ErrorCode::InvalidRequest,"Complete Intent reads do not accept a cursor");}
+        db_call(RequestId::new(), move || app.store.intent_document(ticket)).await
+    } else {
+        db_call(RequestId::new(), move || app.store.intent_context(ticket,query.before)).await
+    }
 }
 async fn indexed_session_context(
     State(app): State<App>,Path(root): Path<CommandId>,Query(query): Query<ContextQuery>,

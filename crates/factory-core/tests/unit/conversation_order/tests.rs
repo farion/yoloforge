@@ -1,5 +1,21 @@
 use super::*;
 use std::collections::BTreeMap;
+
+#[test]
+fn complete_intent_read_has_no_message_or_byte_page_cutoff_and_preserves_every_position() {
+    let rows=|| (0..256).map(|i|PageRow {sequence:1000+i,revision:i+1,captured:0,
+        bytes:1024*1024,position:255-i,cursor:1000+i});
+    let complete=plan_read(rows(),None,2000,true);
+    assert_eq!(complete.rows.len(),256);
+    assert!(!complete.more);
+    assert_eq!(complete.next_before,None);
+    assert_eq!(complete.next_after,2000);
+    assert_eq!(complete.rows.first().unwrap().position,255);
+    assert_eq!(complete.rows.last().unwrap().position,0);
+    let window=plan_read(rows(),None,2000,false);
+    assert_eq!(window.rows.len(),8);
+    assert!(window.more);
+}
 #[test]
 fn conversation_order_survives_live_first_revisions_late_history_and_bad_clocks() {
     let native = [("old",0),("answer",8),("tool",17),("new",47),("reply",49)];

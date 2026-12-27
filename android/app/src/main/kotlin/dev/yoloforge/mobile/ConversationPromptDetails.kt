@@ -6,6 +6,12 @@ import dev.yoloforge.mobile.ConversationHistory.Message
 internal class ConversationPromptDetails {
     private val cache = HashMap<String, TranscriptPrompt.Metadata?>()
 
+    fun remember(commands: List<org.json.JSONObject>) {
+        for (command in commands) {
+            cache[command.getString("id")] = TranscriptPrompt.Metadata.from(IntentFlow.spec(command))
+        }
+    }
+
     fun read(client: Api, sources: List<String>, rows: List<Message>): Map<String, TranscriptPrompt.Metadata> {
         val owners = sources.associateBy { TranscriptPrompt.messageId(it) }
         val visible = HashMap<String, TranscriptPrompt.Metadata>()

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "YoloForge Factory API",
-    "version": "0.2.162",
+    "version": "0.2.163",
     "description": "Factory control API, runner protocol, SSE and MCP relay. All non-public control requests require Bearer credentials and x-factory-protocol: 2. Admin has full access; operators cannot access /v1/devices or /v1/runners; runner devices are limited to registration and their own runner prefix. Mutations use request_id and expected revisions where specified by their DTO. Dynamic responses are intentionally unconstrained; see x-rust-handler and linked source."
   },
   "servers": [
@@ -271,6 +271,14 @@
               "type": "integer",
               "minimum": 0
             }
+          },
+          {
+            "name": "complete",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -279,7 +287,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/protocol.desktop_reads.IntentContext"
+                  "$ref": "#/components/schemas/protocol.desktop_reads.IntentDocument"
                 }
               }
             }
@@ -886,6 +894,14 @@
             "schema": {
               "type": "integer",
               "minimum": 0
+            }
+          },
+          {
+            "name": "complete",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -44571,6 +44587,41 @@
           "draft",
           "archive",
           "version"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
+      },
+      "protocol.desktop_reads.IntentDocument": {
+        "type": "object",
+        "properties": {
+          "context": {
+            "$ref": "#/components/schemas/protocol.desktop_reads.IntentContext"
+          },
+          "archives": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/protocol.desktop.ArchiveWindow"
+            }
+          },
+          "payload": {
+            "$ref": "#/components/schemas/core.Ticket"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/protocol.intent_history.InputPage"
+          },
+          "history": {
+            "$ref": "#/components/schemas/protocol.desktop.TaskHistoryPage"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/protocol.IntentSettings"
+          }
+        },
+        "required": [
+          "context",
+          "archives",
+          "payload",
+          "inputs",
+          "history",
+          "settings"
         ],
         "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
       },

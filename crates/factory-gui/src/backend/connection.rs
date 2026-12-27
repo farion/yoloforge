@@ -344,7 +344,11 @@ impl Backend {
         let Some(client)=self.client.clone() else { return; };
         let sender=self.sender();
         self.runtime.spawn(async move {
-            sender.send(Event::IntentContext(id,client.intent_context(id,before).await.map_err(|e|e.to_string())));
+            if before.is_none() {
+                sender.send(Event::IntentDocument(id,client.intent_document(id).await.map(Box::new).map_err(|e|e.to_string())));
+            } else {
+                sender.send(Event::IntentContext(id,client.intent_context(id,before).await.map_err(|e|e.to_string())));
+            }
         });
     }
 

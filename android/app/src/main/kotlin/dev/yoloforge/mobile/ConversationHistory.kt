@@ -38,6 +38,8 @@ internal object ConversationHistory {
 
         fun finalScanComplete(source: String): Boolean = reader.finalScanComplete(source)
         fun loadedSources(): Set<String> = reader.loadedSources()
+        fun document(client: Api, sources: List<String>, archives: JSONObject, commands: List<JSONObject>): Page =
+            reader.document(client, sources, archives, commands)
         fun openAt(client: Api, sources: List<String>, target: String): Page = reader.openAt(client, sources, target)
 
         @JvmOverloads

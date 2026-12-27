@@ -69,13 +69,17 @@ impl Store {
     }
 
     pub fn intent_inputs(&self, id: TicketId, before: Option<u64>) -> Result<InputPage> {
+        self.intent_inputs_read(id,before,false)
+    }
+
+    pub(super) fn intent_inputs_read(&self, id: TicketId, before: Option<u64>, complete: bool) -> Result<InputPage> {
         if before.is_some_and(|v|v>i64::MAX as u64) {return Err(StoreError::Invalid("Invalid input cursor"));}
         let mut db=self.0.read().map_err(|_|StoreError::Internal)?;
         let db=db.read_transaction()?;
         let mut query=db.prepare("SELECT i.sequence,q.request_id,q.command_id,i.accepted_ms,i.delivered_ms,i.processed_ms,q.prompt_utf8
             FROM intent_inputs i JOIN session_prompt_queue q ON q.sequence=i.sequence
-            WHERE i.ticket_id=$1 AND i.sequence<$2 ORDER BY i.sequence DESC LIMIT 26")?;
-        let mut entries=query.query_map(params![id.to_string(),before.unwrap_or(i64::MAX as u64)],|r| {
+            WHERE i.ticket_id=$1 AND i.sequence<$2 ORDER BY i.sequence DESC LIMIT $3")?;
+        let mut entries=query.query_map(params![id.to_string(),before.unwrap_or(i64::MAX as u64),if complete {i64::MAX}else{26}],|r| {
             let request: String=r.get(1)?;
             let command: Option<String>=r.get(2)?;
             Ok(Input {sequence:r.get(0)?,request_id:request.parse().map_err(|_|pg::Error::Conversion)?,
@@ -83,7 +87,7 @@ impl Store {
                 accepted_unix_ms:r.get(3)?,delivered_unix_ms:r.get(4)?,processed_unix_ms:r.get(5)?,
                 prompt:String::from_utf8(r.get(6)?).map_err(|_|pg::Error::Conversion)?,attachments:vec![],images:vec![]})
         })?.collect::<pg::Result<Vec<_>>>()?;
-        let next_before=if entries.len()>25 {entries.pop();entries.last().map(|e|e.sequence)} else {None};
+        let next_before=if !complete && entries.len()>25 {entries.pop();entries.last().map(|e|e.sequence)} else {None};
         if !entries.is_empty() {
             let sequences=entries.iter().map(|i|i.sequence.to_string()).collect::<Vec<_>>();
             let mut query=db.prepare("SELECT a.sequence,a.kind,a.name,a.mime,b.content FROM session_prompt_queue_attachments a

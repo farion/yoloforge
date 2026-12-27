@@ -18,6 +18,14 @@ impl Store {
     }
 
     pub(super) fn scoped_conversation_window(&self, id: CommandId, after: Option<u64>, before: Option<u64>, child: Option<&str>) -> Result<factory_protocol::subagents::SubagentWindow> {
+        self.conversation_read(id,after,before,child,false)
+    }
+
+    pub fn complete_conversation(&self,id:CommandId)->Result<ArchiveWindow> {
+        Ok(self.conversation_read(id,None,None,None,true)?.history)
+    }
+
+    fn conversation_read(&self, id: CommandId, after: Option<u64>, before: Option<u64>, child: Option<&str>, complete:bool) -> Result<factory_protocol::subagents::SubagentWindow> {
         use factory_protocol::subagents::SubagentWindow;
         if after.is_some() && before.is_some() || after.into_iter().chain(before).any(|v| v > i64::MAX as u64) {
             return Err(StoreError::Invalid("Invalid conversation cursor"));
@@ -41,11 +49,12 @@ impl Store {
         let status = if child.is_none() { super::super::archive_state_storage::status(&tx, id)? } else { None };
         let sources=if let Some((_,sources))=&family {sources.clone()} else {engineer_archive_sources(&tx,id)?};
         let latest_content=latest_archive_sequence(&tx,&sources,child)?;
-        let (rows,latest_sequence)=super::super::conversation_order::headers(&tx,&sources,child,after,before,latest_content)?;
-        let plan=factory_core::conversation_order::plan_page(rows.into_iter().map(
+        let (rows,latest_sequence)=super::super::conversation_order::headers(&tx,&sources,child,after,before,latest_content,complete)?;
+        let rows=rows.into_iter().map(
             |(sequence,revision,captured,bytes,position,cursor)|factory_core::conversation_order::PageRow {
                 sequence,revision,captured,bytes,position,cursor,
-            }),after,latest_sequence);
+            });
+        let plan=factory_core::conversation_order::plan_read(rows,after,latest_sequence,complete);
         let chosen=plan.rows.iter().map(|row|(row.sequence,row.revision,row.captured)).collect::<Vec<_>>();
         let mut positions = std::collections::BTreeMap::new();
         for row in &plan.rows {

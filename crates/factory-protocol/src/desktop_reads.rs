@@ -238,6 +238,27 @@ pub struct IntentContext {
     pub next_before: Option<u64>,
 }
 
+/// Complete selected Intent, read from persisted data without archive pagination.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct IntentDocument {
+    pub context: IntentContext,
+    pub archives: std::collections::BTreeMap<factory_core::CommandId, crate::ArchiveWindow>,
+    pub payload: factory_core::Ticket,
+    pub inputs: crate::intent_history::InputPage,
+    pub history: crate::TaskHistoryPage,
+    pub settings: crate::IntentSettings,
+}
+
+impl IntentDocument {
+    pub fn is_complete(&self)->bool {
+        self.payload.id==self.context.intent.id && self.context.next_before.is_none()
+            && self.inputs.next_before.is_none() && self.history.next_before.is_none()
+            && self.context.commands.iter().filter(|c|c.kind==factory_core::CommandKind::RunAgent
+                && c.state!=factory_core::CommandState::Pending).all(|c|
+                    self.archives.get(&c.id).is_some_and(|page|page.next_before.is_none() && !page.more_newer))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewOutcome {

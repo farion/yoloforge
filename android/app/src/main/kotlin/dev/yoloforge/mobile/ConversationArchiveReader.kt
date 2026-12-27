@@ -26,6 +26,23 @@ internal class ConversationArchiveReader(readPrompts: Boolean, private val unifi
     fun finalScanComplete(source: String): Boolean = cache[source]?.complete == true
     fun loadedSources(): Set<String> = cache.keys.toSet()
 
+    fun document(client: Api, sources: List<String>, archives: JSONObject, commands: List<JSONObject>): Page {
+        this.sources = sources.toList()
+        promptDetails?.remember(commands)
+        for (id in sources) {
+            val archive = archives.getJSONObject(id)
+            check(archive.optLong("next_before") == 0L && !archive.optBoolean("more_newer")) {
+                "Incomplete Intent document"
+            }
+            cache[id] = Window(archive.getLong("next_after"), 0,
+                archive.optJSONObject("status")?.optBoolean("final_scan_complete") == true,
+                messages(id, archive))
+            emptyWindowExcerpts.remove(id)
+        }
+        liveTail = emptyList()
+        return page(client, true)
+    }
+
     fun openAt(client: Api, sources: List<String>, target: String): Page {
         this.sources = sources.toList()
         if (!cache.containsKey(target)) remember(client, target, latest(client, target))
@@ -44,7 +61,7 @@ internal class ConversationArchiveReader(readPrompts: Boolean, private val unifi
             val previous = cache[id]
             try {
                 when {
-                    previous == null -> if (needRecent || multiRun && additionalRuns-- > 0) remember(client, id, latest(client, id))
+                    previous == null -> if (unified || needRecent || multiRun && additionalRuns-- > 0) remember(client, id, latest(client, id))
                     force || !previous.complete -> remember(
                         client, id,
                         when {
@@ -58,6 +75,7 @@ internal class ConversationArchiveReader(readPrompts: Boolean, private val unifi
             } catch (cancelled: InterruptedException) {
                 throw cancelled
             } catch (error: Exception) {
+                if (unified) throw error
                 failure = error
             }
             val window = cache[id]
@@ -82,6 +100,9 @@ internal class ConversationArchiveReader(readPrompts: Boolean, private val unifi
         val sampled = cache[liveSource]
         if (sampled != null && (sampled.complete || emptyArchive(sampled))) liveTail = emptyList()
         if (failure != null && cache.isEmpty() && liveTail.isEmpty()) throw failure
+        if (unified) {
+            while (olderTarget() != null) older(client)
+        }
         return page(client, failure == null)
     }
 
@@ -124,11 +145,11 @@ internal class ConversationArchiveReader(readPrompts: Boolean, private val unifi
 
     private fun olderTarget(): Pair<String, Long>? {
         if (unified) {
-            val oldest = sources.indexOfFirst { cache.containsKey(it) }
-            if (oldest < 0) return null
-            val id = sources[oldest]
-            val before = requireNotNull(cache[id]).before
-            return if (before > 0) id to before else if (oldest > 0) sources[oldest - 1] to 0L else null
+            for (id in sources) {
+                val window = cache[id] ?: return id to 0L
+                if (window.before > 0) return id to window.before
+            }
+            return null
         }
         for (i in sources.lastIndex downTo 0) {
             val id = sources[i]

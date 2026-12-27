@@ -85,6 +85,7 @@ pub enum Event {
     IntentArchivePage(u64, Result<IntentArchivePage, String>),
     DesktopView(factory_protocol::desktop_reads::ViewQuery, factory_protocol::desktop_reads::ViewResponse, Vec<crate::scroll_window::PageView>),
     IntentContext(TicketId, Result<factory_protocol::desktop_reads::IntentContext,String>),
+    IntentDocument(TicketId, Result<Box<factory_protocol::desktop_reads::IntentDocument>,String>),
     IntentPhaseRefresh(TicketId, Result<Box<factory_protocol::desktop_reads::IntentContext>,String>),
     SessionContext(CommandId, Option<u64>, Result<factory_protocol::desktop_reads::SessionContext,String>),
     OpenArchivedIntent(u64, Result<Ticket, String>),

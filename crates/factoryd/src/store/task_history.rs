@@ -14,15 +14,19 @@ const HISTORY_EVENT_LOOKUP: &str = "FROM relevant_sequences relevant
 
 impl Store {
     pub fn task_history(&self, id: TicketId, before: Option<u64>) -> Result<TaskHistoryPage> {
-        self.history(id, before, "")
+        self.history(id, before, "", false)
+    }
+
+    pub(super) fn complete_task_history(&self,id:TicketId)->Result<TaskHistoryPage> {
+        self.history(id,None,"",true)
     }
 
     pub fn intent_agent_log(&self, id: TicketId, role: &str, before: Option<u64>) -> Result<TaskHistoryPage> {
         if !matches!(role, "orchestrator" | "integrator") { return Err(StoreError::NotFound); }
-        self.history(id, before, role)
+        self.history(id, before, role, false)
     }
 
-    fn history(&self, id: TicketId, before: Option<u64>, role: &str) -> Result<TaskHistoryPage> {
+    fn history(&self, id: TicketId, before: Option<u64>, role: &str, complete:bool) -> Result<TaskHistoryPage> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
         let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let id = id.to_string();
@@ -142,11 +146,12 @@ impl Store {
                      OR kind IN ('publication.recovered','publication.retry_queued','publication.recovery_failed','task.merger_recovered','publication.manually_approved'))))
                 AND (e.kind<>'task.routing' OR (e.reason IS NOT NULL AND e.reason <> ALL(
                     ARRAY(SELECT convert_to(note,'UTF8') FROM unnest($4::text[]) AS hidden(note)))))
-               ORDER BY sequence DESC NULLS LAST LIMIT 101"),
+               ORDER BY sequence DESC NULLS LAST LIMIT $5"),
         )?;
         let rows = statement.query_map(
             params![id, before.unwrap_or(i64::MAX as u64).min(i64::MAX as u64), role,
-                super::routing::ROUTINE_NOTES.iter().map(|note| (*note).to_owned()).collect::<Vec<_>>()],
+                super::routing::ROUTINE_NOTES.iter().map(|note| (*note).to_owned()).collect::<Vec<_>>(),
+                if complete {i64::MAX}else{101}],
             |row| Ok(HistoryRow {
                 sequence: row.get(0)?,
                 kind: row.get(1)?,
@@ -172,12 +177,12 @@ impl Store {
                      .map(String::from_utf8).transpose().map_err(|_|pg::Error::Conversion)?,
             }),
         )?.collect::<std::result::Result<Vec<_>, _>>()?;
-        let next_before = (rows.len() > 100).then(|| rows[99].sequence);
+        let next_before = (!complete && rows.len() > 100).then(|| rows[99].sequence);
         // A command can publish multiple updates in one state. Collapse adjacent
         // repetitions on the same aggregate while preserving distinct questions.
         let mut entries = Vec::new();
         let mut previous = None;
-        for mut row in rows.into_iter().take(100) {
+        for mut row in rows.into_iter().take(if complete {usize::MAX}else{100}) {
             let log = match role {
                 "orchestrator" => title_event_log(&row),
                 "integrator" => integration_event_log(&mut row),

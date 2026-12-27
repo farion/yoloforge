@@ -253,7 +253,8 @@ impl App {
             || integration && at.elapsed()>=Duration::from_secs(5))
             && self.intent_context_pending.insert(id) {
             self.intent_phase_poll.insert(id,(revision,Instant::now()));
-            self.backend.refresh_intent_phases(id);
+            if self.indexed_contexts.contains(&id) {self.backend.refresh_intent_phases(id);}
+            else {self.backend.intent_context(id,None);}
         }
         if integration { self.backend.context().request_repaint_after(Duration::from_secs(5)); }
     }

@@ -53,6 +53,16 @@
 
 ## Oberflächen
 
+### Intent-Ansicht: vollständiger Verlauf ohne Nachladen
+
+- Verbindlich für Desktop und Android: Beim Öffnen muss die Intent-Ansicht spätestens nach einer Sekunde vollständig geladen und benutzbar sein. Die Zeit umfasst Datenabruf, Aufbereitung und erste vollständige Darstellung, nicht nur den ersten Request.
+- Solange der bestehende Verlauf geladen oder für die Darstellung vorbereitet wird, ausschließlich den Skeleton Loader der Ansicht zeigen. Keine Teilverläufe vorab veröffentlichen und keine nachträglich auftauchenden historischen Inhalte.
+- Den gesamten vorhandenen Intent-Verlauf einschließlich aller Rollen und Läufe, Nachrichten, Tool Calls, Subagent-Aufrufe und -Rückmeldungen sowie Factory-Ereignisse laden. Nichts verstecken oder stillschweigend weglassen; unbekannte Inhalte notfalls als unveränderten Plaintext darstellen.
+- Kein Lazy Loading historischer Inhalte: Weder Scrollen, Abschnittswahl noch zeitversetzte Polls dürfen fehlende Teile des bereits vorhandenen Verlaufs nachladen. Keine „Abschnitt öffnen“-Buttons. Neue Nachrichten laufender Sessions sind davon getrennte Live-Aktualisierungen.
+- Serielle Archivseiten- und Einzelabfrageketten sind keine akzeptable Lösung. Vorhandene Daten und Projektmechanismen effizient nutzen; teure Aufbereitung unabhängig von Ansichtsrequests im Hintergrund durchführen. Ein länger sichtbarer Skeleton ersetzt die Ein-Sekunden-Anforderung nicht.
+- Regressionstests sichern Vollständigkeit vor Veröffentlichung, Skeleton während des Ladens und fehlende scrollabhängige Archivabfragen ab. Die Ein-Sekunden-Grenze am vollständigen Lade- und Darstellungsweg messen; erst dann als erfüllt melden.
+- Darstellung: Rollen-/Lauftrenner wie „------- Implementer Lauf 1 --------“; Subagent-Rückmeldungen mit bestehender getönter Fläche und linkem grün/türkisem Balken, ohne umlaufenden Rahmen. Orchestrator-Antworten mit `intent_title` und `required_mcps` lesbar formatieren, ohne Originaldaten zu verlieren. Abschlussstatus gemeinsam mit Modell, Dauer und tok/s in der Antwortfußzeile, niemals als alleinstehendes Icon in einer eigenen Zeile.
+
 - Statusfarben gelten einheitlich auf Desktop und Android: Rot = Fehler, Lila = Nutzerinteraktion erforderlich (Antwort, Entscheidung, Freigabe oder Abnahme), Gelb = länger wartend, Grün = in Ordnung/bereit, Blau = arbeitet oder normales Warten. Intent-Warten wird gemäß `shared/intent-states.tsv` nach 1/5/15 Minuten gelb; Compaction-Abgleichen bleibt blau. Warten zeigt eine ruhende Uhr statt aktiver Agentenarbeit. Zeitbasis ist `state_changed_unix_ms`; Wiederholungen desselben Wartens setzen sie nicht zurück. Grau bleibt für inaktive/neutrale Zustände. Allgemeine Warnungen und Hinweise bleiben gelb; dekorative Akzente und native OpenCode-Inhalte bleiben unverändert. Status zusätzlich durch Text und passende Symbole vermitteln, nicht allein durch Farbe.
 - Petrol kennzeichnet Factory-Herkunft (Prompts, automatische Factory-Blöcke und Übergaben), keine Nutzerinteraktion. Factory-Prompts erhalten den Balken links, Übergaben rechts. Native Übergabe-Toolaufrufe bleiben an ihrer ursprünglichen Stelle; der separate Übergabeblock folgt der Abschlussantwort.
 

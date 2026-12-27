@@ -7,6 +7,36 @@ use std::{collections::BTreeMap, sync::Arc, time::{Instant,Duration}};
 mod initial_load;
 mod sections;
 
+pub(crate) fn receive_document(app:&mut App,id:TicketId,document:factory_protocol::desktop_reads::IntentDocument) {
+    for tab in app.tabs.iter_mut().filter(|tab|tab.intent==Some(id)) {
+        let state=&mut tab.intent_history;
+        state.payload.value=Some(document.payload.clone());
+        state.inputs=document.inputs.entries.iter().map(|v|(v.sequence,v.clone())).collect();
+        state.events=document.history.entries.iter().map(|v|(v.sequence,v.clone())).collect();
+        state.inputs_loaded=true;state.events_loaded=true;
+        state.next_input=None;state.next_event=None;
+        state.commands.extend(document.context.commands.iter().map(|c|(c.id,c.clone())));
+        state.poll=Some(Instant::now());
+        state.revision+=1;
+        tab.intent_settings.value=Some(Some(document.settings.clone()));
+        for (command,window) in &document.archives {
+            tab.loading.remove(command);
+            tab.archive_errors.remove(command);
+            tab.older_cursors.remove(command);
+            tab.initialized.insert(*command);
+            tab.cursors.insert(*command,window.next_after);
+            if let Some(status)=&window.status {tab.statuses.insert(*command,status.clone());}
+            tab.archives.insert(*command,window.entries.iter().cloned().map(Arc::new).collect());
+            for entry in &window.entries {
+                if let Some(id)=entry.message["id"].as_str() {
+                    tab.message_positions.insert(id.into(),window.positions.get(&entry.sequence).copied().unwrap_or(entry.sequence));
+                    tab.position_observed_at.insert(id.into(),window.latest_sequence);
+                }
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     pub commands: BTreeMap<CommandId,RunnerCommand>,
@@ -30,7 +60,7 @@ pub(crate) struct State {
     native_revision: u64,
     inputs_loaded: bool,
     events_loaded: bool,
-    presented: bool,
+    pub(crate) presented: bool,
     prepared_layout: Option<u64>,
 }
 
@@ -317,7 +347,15 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
         state.next_event=state.event_pages.next();
         if initial_load::merge_page(&mut state.events,page.entries.into_iter().map(|v|(v.sequence,v))) {state.revision+=1;}
     }
-    if app.online && state.poll.is_none_or(|at|at.elapsed()>=Duration::from_secs(2)) {
+    if app.online {
+        if let Some(before)=state.next_input.filter(|_|!state.input_read.is_pending() && state.input_read.error.is_none()) {
+            state.input_before=Some(before);state.input_read.fetch(app,&format!("/v1/tasks/{id}/inputs?before={before}"));
+        }
+        if let Some(before)=state.next_event.filter(|_|!state.event_read.is_pending() && state.event_read.error.is_none()) {
+            state.event_before=Some(before);state.event_read.fetch(app,&format!("/v1/tasks/{id}/history?before={before}"));
+        }
+    }
+    if app.online && app.indexed_contexts.contains(&id) && state.next_input.is_none() && state.next_event.is_none() && state.poll.is_none_or(|at|at.elapsed()>=Duration::from_secs(2)) {
         state.poll=Some(Instant::now());
         if !state.input_read.is_pending() {state.input_before=None;state.input_read.fetch(app,&format!("/v1/tasks/{id}/inputs"));}
         if !state.event_read.is_pending() {state.event_before=None;state.event_read.fetch(app,&format!("/v1/tasks/{id}/history"));}
@@ -630,18 +668,6 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
         d.insert_temp(egui::Id::new("test-intent-history-geometry"),(scroll.content_size,scroll.inner,measured_to_end));
     });
     app.tabs[index].intent_history.commands=state.commands.clone();
-    if scroll.state.offset.y<48. && ui.input(|i|i.raw_scroll_delta.y>0.) && !app.tabs[index].loading_older() {
-        if app.tabs[index].older_archive(&snapshot).is_some() {app.load_older_archive(index);}
-        else if let Some(before)=app.intent_context_next.get(&id).copied() {
-            if app.intent_context_pending.insert(id) {app.backend.intent_context(id,Some(before));}
-        }
-        if let Some(before)=state.next_input.filter(|_|!state.input_read.is_pending()) {
-            state.input_before=Some(before);state.input_read.fetch(app,&format!("/v1/tasks/{id}/inputs?before={before}"));
-        }
-        if let Some(before)=state.next_event.filter(|_|!state.event_read.is_pending()) {
-            state.event_before=Some(before);state.event_read.fetch(app,&format!("/v1/tasks/{id}/history?before={before}"));
-        }
-    }
     app.tabs[index].intent_history=state;
     ui.ctx().request_repaint_after(Duration::from_secs(2));
 }

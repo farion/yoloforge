@@ -75,7 +75,7 @@ pub(super) fn capture(tx:&Transaction<'_>,id:CommandId,child:&str,message:&mut s
 
 /// Header-only native order. No bodies, clocks, network I/O or live projection.
 /// `anchor` identifies a message independently of content revisions.
-pub(super) fn headers(tx:&Transaction<'_>,sources:&[String],child:Option<&str>,after:Option<u64>,before:Option<u64>,latest_content:u64)
+pub(super) fn headers(tx:&Transaction<'_>,sources:&[String],child:Option<&str>,after:Option<u64>,before:Option<u64>,latest_content:u64,complete:bool)
     ->Result<(Vec<(u64,u64,u64,usize,u64,u64)>,u64)> {
     let base="WITH versions AS (
         SELECT h.content_sequence sequence,h.message_id,
@@ -102,6 +102,7 @@ pub(super) fn headers(tx:&Transaction<'_>,sources:&[String],child:Option<&str>,a
             ORDER BY changed_sequence DESC LIMIT 1) latest",
         params![sources.to_vec(),child.unwrap_or("")],|r|r.get(0))?;
     let latest=latest_content.max(latest_order);
+    let limit=if complete {""}else{"LIMIT 33"};
     let (sql,cursor)=if let Some(after)=after {
         (format!("{base}, changes AS (
             SELECT a.sequence event_sequence,a.message_id FROM archive_messages a
@@ -110,7 +111,7 @@ pub(super) fn headers(tx:&Transaction<'_>,sources:&[String],child:Option<&str>,a
         ) SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.estimated_bytes,page.position,page.event_sequence
             FROM (SELECT c.sequence,c.position,e.event_sequence
                 FROM changes e JOIN current c ON c.message_id=e.message_id
-                ORDER BY e.event_sequence LIMIT 33) page
+                ORDER BY e.event_sequence {limit}) page
             JOIN archive_messages a ON a.sequence=page.sequence
             ORDER BY page.event_sequence"),after)
     } else {
@@ -119,7 +120,7 @@ pub(super) fn headers(tx:&Transaction<'_>,sources:&[String],child:Option<&str>,a
                 FROM current WHERE $3=9223372036854775807 OR (position,message_id)<
                     (SELECT c.position,c.message_id FROM current c JOIN archive_messages anchor ON anchor.message_id=c.message_id
                         WHERE anchor.sequence=$3 AND anchor.command_id=ANY($1::text[]) LIMIT 1)
-                ORDER BY position DESC,message_id DESC LIMIT 33) page
+                ORDER BY position DESC,message_id DESC {limit}) page
             JOIN archive_messages a ON a.sequence=page.sequence
             ORDER BY page.position DESC,page.message_id DESC"),before.unwrap_or(i64::MAX as u64))
     };

@@ -8,7 +8,6 @@
     <string name="preview_share">Share …</string>
     <string name="intent_jump_section">Jump to section</string>
     <string name="intent_current_step">Current step</string>
-    <string name="intent_older_sections">Older sections</string>
     <string name="intent_history_order">Order</string>
     <string name="intent_history_section_title">%1$s · Run %2$d</string>
     <string name="intent_phase_discussion">Discussion</string>
