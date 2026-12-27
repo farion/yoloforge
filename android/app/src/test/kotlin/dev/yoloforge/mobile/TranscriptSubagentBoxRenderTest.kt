@@ -32,18 +32,22 @@ class TranscriptSubagentBoxRenderTest {
             "output":"Started ses_one"}}""")
         val activity = OpenCodeTranscript.Activity("tool", part, "", null, "spawn", null)
         var title = ""
+        var prompt = ""
         var opened = 0
         compose.setContent {
             YoloTheme {
                 Column(Modifier.width(360.dp)) {
                     AndroidView(factory = {
                         title = it.getString(R.string.open_code_subagent_start)
+                        prompt = it.getString(R.string.open_code_subagent_prompt)
                         TranscriptPanelView.subagentStart(it, activity) { opened++ }
                     })
                     Text("Parent reply outside")
                 }
             }
         }
+        compose.onNodeWithText("Preserve this entire task", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText(prompt).performClick()
         val box = compose.onNodeWithTag("subagent-start-box").fetchSemanticsNode().boundsInRoot
         for (text in listOf(title, "Check build", "Preserve this entire task", "Started ses_one")) {
             val node = compose.onNodeWithText(text, substring = true, useUnmergedTree = true)
@@ -53,7 +57,9 @@ class TranscriptSubagentBoxRenderTest {
             assertTrue(box.top < bounds.top && bounds.bottom < box.bottom)
         }
         assertTrue(compose.onNodeWithText("Parent reply outside").fetchSemanticsNode().boundsInRoot.top >= box.bottom)
-        compose.onNodeWithTag("subagent-start-box").performClick()
+        compose.onNodeWithText(prompt).performClick()
+        compose.onNodeWithText("Preserve this entire task", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText(title).performClick()
         assertEquals(1, opened)
     }
 
@@ -61,17 +67,21 @@ class TranscriptSubagentBoxRenderTest {
         val result = TranscriptSubagentResult.Result(listOf("kind" to "subagent", "sessionID" to "ses_one",
             "state" to "completed"), "**Seven tests passed**\n\nLast line")
         var title = ""
+        var answer = ""
         compose.setContent {
             YoloTheme {
                 Column(Modifier.width(220.dp)) {
                     AndroidView(factory = {
                         title = it.getString(R.string.open_code_subagent_result)
+                        answer = it.getString(R.string.open_code_subagent_answer)
                         TranscriptPanelView.subagent(it, result, null)
                     })
                     Text("Parent reply outside")
                 }
             }
         }
+        compose.onNodeWithText("Seven tests passed", substring = true).assertDoesNotExist()
+        compose.onNodeWithText(answer).performClick()
         val box = compose.onNodeWithTag("subagent-result-box").fetchSemanticsNode().boundsInRoot
         for (text in listOf(title, result.metadata, "Seven tests passed", "Last line")) {
             val node = compose.onNodeWithText(text, substring = true)
@@ -81,5 +91,10 @@ class TranscriptSubagentBoxRenderTest {
             assertTrue(box.top < bounds.top && bounds.bottom < box.bottom)
         }
         assertTrue(compose.onNodeWithText("Parent reply outside").fetchSemanticsNode().boundsInRoot.top >= box.bottom)
+        val header = compose.onNodeWithText(answer).fetchSemanticsNode().boundsInRoot
+        val body = compose.onNodeWithText("Seven tests passed", substring = true).fetchSemanticsNode().boundsInRoot
+        assertTrue("A blank text line precedes the reply", body.top - header.bottom >= header.height - 1f)
+        compose.onNodeWithText(answer).performClick()
+        compose.onNodeWithText("Seven tests passed", substring = true).assertDoesNotExist()
     }
 }
