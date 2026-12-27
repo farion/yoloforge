@@ -2,6 +2,7 @@ package dev.yoloforge.mobile
 
 import android.content.Context
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,7 +24,8 @@ import androidx.compose.ui.unit.sp
 
 /** Actions are tool activity, not Factory prompts; receipts are quiet trailing metadata. */
 internal class IntentHistoryActivityView(context: Context, private val text: String, private val receipt: Boolean = false,
-    private val color: Int = if (receipt) FactoryStyle.MUTED else FactoryStyle.PETROL) :
+    private val color: Int = if (receipt) FactoryStyle.MUTED else FactoryStyle.PETROL,
+    private val orderHeader: Boolean = false) :
     AbstractComposeView(context) {
     constructor(context: Context) : this(context, "")
 
@@ -32,19 +34,23 @@ internal class IntentHistoryActivityView(context: Context, private val text: Str
     @Composable
     override fun Content() {
         YoloTheme {
-            Row(Modifier.fillMaxWidth()) {
-                if (!receipt) {
-                    val userAction = color == FactoryStyle.PURPLE
-                    Icon(painterResource(if (userAction) R.drawable.ic_user else R.drawable.ic_factory),
-                        if (userAction) context.getString(R.string.user_action_required) else "Factory",
-                        Modifier.padding(end = 8.dp).size(14.dp), tint = Color(color))
+            val textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false))
+            Column {
+                Row(Modifier.fillMaxWidth()) {
+                    if (!receipt) {
+                        val userIcon = orderHeader || color == FactoryStyle.PURPLE
+                        Icon(painterResource(if (userIcon) R.drawable.ic_user else R.drawable.ic_factory),
+                            if (orderHeader) context.getString(R.string.intent_history_order)
+                            else if (userIcon) context.getString(R.string.user_action_required) else "Factory",
+                            Modifier.padding(end = 8.dp).size(14.dp), tint = Color(color))
+                    }
+                    SelectionContainer(Modifier.weight(1f)) {
+                        Text(text, Modifier.fillMaxWidth(), color = Color(color),
+                            textAlign = if (receipt) TextAlign.End else TextAlign.Start, style = textStyle)
+                    }
                 }
-                SelectionContainer(Modifier.weight(1f)) {
-                    Text(text, Modifier.fillMaxWidth(), color = Color(color),
-                        textAlign = if (receipt) TextAlign.End else TextAlign.Start,
-                        style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false)))
-                }
+                if (orderHeader) Text("", style = textStyle)
             }
         }
     }

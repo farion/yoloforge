@@ -64,7 +64,13 @@ impl Row {
         ui.push_id(self.key(),|ui|{
         match self {
             Self::Order(t)=>{
-                ui.strong(crate::tr!("Auftrag"));
+                ui.allocate_ui_with_layout(egui::vec2(ui.available_width(),0.0),
+                    egui::Layout::left_to_right(egui::Align::Center),|ui|{
+                    ui.label(egui_phosphor::regular::USER);
+                    ui.strong(crate::tr!("Auftrag"));
+                });
+                let height=conversation::line_height(ui);
+                ui.add_space(height);
                 conversation::SubmittedPrompt::from_inputs(task_intent_source(t),&t.images,&t.files).show(ui,app,crate::app::BLUE);
             }
             Self::Settings(t)=>crate::intent_details_view::settings(ui,app,index,t),
