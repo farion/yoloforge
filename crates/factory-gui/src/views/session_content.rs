@@ -242,8 +242,6 @@ impl App {
             starting || self.session_working(index, &active_questions)
                 || self.tabs[index].merger && self.tabs[index].merger_prompt_request.is_some()
         };
-        let jump_to_end = std::mem::take(&mut self.tabs[index].scroll_to_end);
-        let history_prepended = std::mem::take(&mut self.tabs[index].history_prepended);
         let tab = &self.tabs[index];
         if implementation_wait {
             if let Some((status, note)) = followup_status {
@@ -260,6 +258,21 @@ impl App {
         // and optimistic prompt rows are not an archive response.
         let archive_ready = tab.initialized.iter().any(|id| tab.archive_in_phase(self.snapshot.as_deref(), *id));
         let archive_failed = !tab.archive_errors.is_empty();
+        let history_loading = self.online && !archive_ready && !archive_failed
+            && (archive_loading || !awaiting_session
+                && !direct.as_ref().is_some_and(|d| d.selection.is_none()));
+        let direct_loading = direct_id.is_some() && direct.is_none();
+        // Initial loading replaces the document. Painting a skeleton after the
+        // transcript leaves cached rows visible and interactive between its bars.
+        // Keep scroll requests intact until the document can actually be shown.
+        if history_loading || direct_loading {
+            crate::skeleton::show(ui, crate::skeleton::Kind::History);
+            if !merger_tab {footer.paint(working);}
+            return;
+        }
+        let jump_to_end = std::mem::take(&mut self.tabs[index].scroll_to_end);
+        let history_prepended = std::mem::take(&mut self.tabs[index].history_prepended);
+        let tab = &self.tabs[index];
         let loading_older = tab.loading_older();
         let older = self.snapshot.as_ref().and_then(|s| tab.older_archive(s));
         let older_blocked = design::offline(self.online);
@@ -353,9 +366,6 @@ impl App {
             && (direct_id.is_none() || direct.as_ref().is_some_and(|d| d.state == factory_protocol::directs::DirectState::Open))
             && outcome.is_none() && submitted.is_empty() && restored.is_empty() && intent_integration.is_none() && integration_result.is_none()
             && integration_run.is_none();
-        let history_loading = self.online && !archive_ready && !archive_failed
-            && (archive_loading || !awaiting_session
-                && !direct.as_ref().is_some_and(|d| d.selection.is_none()));
         let list_key = integrator.map_or_else(|| format!("archive/{root}"), |ticket| format!("intent-integrator/{ticket}"));
         let content_revision = hash_of(rows.iter().map(conversation::TranscriptRow::key).collect::<Vec<_>>());
         let mut list = self.take_list(
@@ -534,25 +544,20 @@ impl App {
         // Background polls must not move the transcript or change its height.
         // After a failure the toast reports the retry. Don't flash the initial
         // loading indicator on and off on each automatic retry.
-        let direct_loading = direct_id.is_some() && direct.is_none();
-        if direct_loading || history_loading || (empty && !archive_failed) {
-            if history_loading || direct_loading {
-                crate::skeleton::paint(ui, scroll.inner_rect, crate::skeleton::Kind::History);
-            } else {
-                let mut status = ui.new_child(egui::UiBuilder::new()
-                    .max_rect(scroll.inner_rect.shrink(12.0)));
-                status.set_clip_rect(ui.clip_rect().intersect(scroll.inner_rect));
-                if let Some(direct) = direct.as_ref().filter(|d| d.selection.is_none() && d.state == factory_protocol::directs::DirectState::Open) {
-                    crate::directs::show_initial_choices(&mut status, self, index, direct);
-                } else if factory_agent.is_some() || !archive_ready {
-                    if archive_ready {
-                        status.centered_and_justified(|ui| { ui.colored_label(MUTED, crate::tr!("Noch keine Einträge.")); });
-                    } else {
-                        conversation::loading_spinner(&status, scroll.inner_rect);
-                    }
+        if empty && !archive_failed {
+            let mut status = ui.new_child(egui::UiBuilder::new()
+                .max_rect(scroll.inner_rect.shrink(12.0)));
+            status.set_clip_rect(ui.clip_rect().intersect(scroll.inner_rect));
+            if let Some(direct) = direct.as_ref().filter(|d| d.selection.is_none() && d.state == factory_protocol::directs::DirectState::Open) {
+                crate::directs::show_initial_choices(&mut status, self, index, direct);
+            } else if factory_agent.is_some() || !archive_ready {
+                if archive_ready {
+                    status.centered_and_justified(|ui| { ui.colored_label(MUTED, crate::tr!("Noch keine Einträge.")); });
                 } else {
-                    status.centered_and_justified(|ui| { ui.colored_label(MUTED, crate::tr!("Starte mit prompten ...")); });
+                    conversation::loading_spinner(&status, scroll.inner_rect);
                 }
+            } else {
+                status.centered_and_justified(|ui| { ui.colored_label(MUTED, crate::tr!("Starte mit prompten ...")); });
             }
         }
         #[cfg(test)]

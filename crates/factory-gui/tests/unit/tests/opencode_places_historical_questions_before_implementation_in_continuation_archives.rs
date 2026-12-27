@@ -234,6 +234,7 @@ fn opencode_shows_the_runner_failure_but_recovery_only_appears_in_intent_details
         ticket_id: ticket, command_id: root, reason: reason.into(), solution: None, mcp: None,
     });
     app.view_intent_run(ticket, Some(root));
+    complete_session_archive_reads(&mut app);
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App| {
         let output = ctx.run(egui::RawInput {
@@ -273,6 +274,7 @@ fn opencode_points_stay_visible_after_work_and_archived_errors_are_readable() {
     snapshot.questions.clear();
     snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     app.open_session(app.settings.project.unwrap(), command);
+    complete_session_archive_reads(&mut app);
     let ctx = app.backend.context().clone();
     let time = std::cell::Cell::new(0.0);
     let frame = |app: &mut App, events| {
@@ -372,6 +374,7 @@ fn completed_intent_shows_its_result_without_the_followup_working_indicator() {
     }});
     snapshot.commands.push(followup);
     app.open_intent_execution(project, root, root);
+    complete_session_archive_reads(&mut app);
     let ctx = app.backend.context().clone();
     let frame = |app: &mut App| {
         let output = ctx.run(egui::RawInput {
@@ -474,7 +477,9 @@ fn published_intent_opens_the_implementer_history_and_can_page_back() {
     assert_eq!(app.tabs[app.active_tab - 1].root, root);
     assert_eq!(app.tabs[0].selected_execution, None);
     let before_archive = render(&mut app, vec![]);
-    assert!(before_archive.iter().any(|s| s == "Antwort aus Ausführung 10."), "{before_archive:?}");
+    assert!(!before_archive.iter().any(|s| s == "Antwort aus Ausführung 10."), "{before_archive:?}");
+    assert!(ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-history-skeleton"))).is_some(),
+        "The initial read replaces result previews with the skeleton");
     assert!(!before_archive.iter().any(|s| s.contains(PUBLICATION_PREPARED_PREFIX)), "{before_archive:?}");
 
     app.tabs[0].next_poll = std::time::Instant::now();
@@ -539,6 +544,7 @@ fn published_intent_opens_the_implementer_history_and_can_page_back() {
     app.view_intent(ticket);
     assert!(app.dialog.is_none());
     assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(merger));
+    complete_session_archive_reads(&mut app);
     let request = app.next_request;
     let _ = render(&mut app, vec![]);
     app.backend.emit_for_test(Event::Request(request, Ok(json!(TaskHistoryPage {
@@ -571,6 +577,7 @@ fn copying_transcript_text_and_escape_outside_the_composer_leave_the_running_cha
         sequence: 1, sample_revision: 1, captured_unix_ms: 1,
         message: json!({"id":"reply","type":"assistant","text":response}),
     })]);
+    complete_session_archive_reads(&mut app);
     let ctx = app.backend.context().clone();
     let mut time = 0.0;
     let mut draw = |app: &mut App, events| {
@@ -629,6 +636,7 @@ fn opencode_selects_past_both_viewport_edges_without_drag_scrolling_inside() {
             sequence: n, sample_revision: 1, captured_unix_ms: n,
             message: json!({"id":format!("message-{n}"),"type":"assistant","text":marker(n)}),
         })).collect());
+        complete_session_archive_reads(&mut app);
         let ctx = app.backend.context().clone();
         let mut time = 0.0;
         let mut render = |app: &mut App, events| {
@@ -695,6 +703,7 @@ fn opencode_tool_calls_open_details_from_the_expanded_transcript() {
                 "input":{"command":format!("command-{i}")},"output":format!("detailed output {i}")}
         })).collect::<Vec<_>>()}),
     })]);
+    complete_session_archive_reads(&mut app);
     let ctx = app.backend.context().clone();
     let render = |app: &mut App, events| ctx.run(egui::RawInput {
         events,
@@ -740,6 +749,7 @@ fn opening_opencode_activity_reveals_its_end_without_jumping_to_the_latest_messa
     ].into_iter().enumerate().map(|(i, message)| Arc::new(ArchivedMessage {
         sequence: i as u64 + 1, sample_revision: 1, captured_unix_ms: i as u64, message,
     })).collect());
+    complete_session_archive_reads(&mut app);
     let ctx = app.backend.context().clone();
     let mut time = 0.0;
     let mut render = |app: &mut App, events| {

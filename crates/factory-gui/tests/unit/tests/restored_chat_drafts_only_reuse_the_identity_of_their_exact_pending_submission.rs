@@ -393,6 +393,7 @@ fn engineer_result_follows_its_own_prompt_and_precedes_the_next_prompt_during_ar
             crate::conversation::SubmittedPrompt::new(current,std::iter::empty())));
         app.queued_session_prompts.insert((direct.id,2),(None,Some(CommandId::new()),
             crate::conversation::SubmittedPrompt::new(later,std::iter::empty())));
+        complete_session_archive_reads(&mut app);
         let ctx=app.backend.context().clone();
         let render=|app:&mut App| {
             let mut text=Vec::new();
@@ -450,6 +451,7 @@ fn engineer_transcript_keeps_instructions_after_their_prompt_despite_conflicting
     ].into_iter().enumerate().map(|(index, message)| Arc::new(ArchivedMessage {
         sequence: index as u64 + 1, sample_revision: 1, captured_unix_ms: 80, message,
     })).collect());
+    complete_session_archive_reads(&mut app);
     let ctx = app.backend.context().clone();
     let mut text = Vec::new();
     for _ in 0..3 {
@@ -526,6 +528,7 @@ fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
     };
     snapshot.directs.push(direct.clone());
     app.open_direct(&direct);
+    complete_session_archive_reads(&mut app);
     let ctx = app.backend.context().clone();
     let render = |app: &mut App, events| {
         let output = ctx.run(egui::RawInput {
@@ -627,6 +630,7 @@ fn completed_intent_follows_prompt(implementation: bool) {
         let mut receipt = snapshot.tickets[0].clone();
         let intent = receipt.id;
         app.view_intent(intent);
+        complete_session_archive_reads(&mut app);
         let ctx = app.backend.context().clone();
         let draw = |app: &mut App, events| {
             let output = ctx.run(egui::RawInput {
@@ -724,6 +728,8 @@ fn completed_intent_follows_prompt(implementation: bool) {
         updated.tickets[0].execution_command = Some(new_root);
         app.backend.emit_for_test(Event::Snapshot(Ok(updated)));
         let _ = draw(&mut app, vec![]);
+        assert!(ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-history-skeleton"))).is_some());
+        complete_session_archive_reads(&mut app);
         let text = draw(&mut app, vec![]);
         assert_eq!(app.tabs[0].root, new_root);
         assert_eq!(app.tabs[0].intent, Some(intent));

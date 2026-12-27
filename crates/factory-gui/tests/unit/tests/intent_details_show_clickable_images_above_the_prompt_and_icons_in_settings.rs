@@ -318,6 +318,7 @@ fn intent_tab_has_a_separate_history_dialog_and_is_reused() {
         };
 
         app.view_intent(id);
+        complete_session_archive_reads(&mut app);
         let _ = draw(&mut app, vec![]);
         assert!(app.dialog.is_none());
         let outer_gap = crate::design::DIALOG_OUTER_GAP;
@@ -413,6 +414,7 @@ fn opencode_tab_fills_main_pane_without_an_extra_intent_sidebar() {
     ticket.key = "TEST-42".into();
     let ticket = ticket.id;
     app.view_intent(ticket);
+    complete_session_archive_reads(&mut app);
     let ctx = app.backend.context().clone();
     let transcript = || ctx.data(|data| data.get_temp::<(egui::Id, egui::Rect)>(
         egui::Id::new("test-opencode-scroll"),
@@ -742,4 +744,3 @@ fn reviewed_git_submission_does_not_render_its_waiting_receipt_as_an_agent_answe
     command.agent_spec.as_mut().unwrap().role = "implementer".into();
     assert!(crate::conversation::execution_outcome(&command, &[], false).is_some());
 }
-

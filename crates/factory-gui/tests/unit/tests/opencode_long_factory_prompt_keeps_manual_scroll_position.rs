@@ -21,6 +21,7 @@ fn opencode_long_factory_prompt_keeps_manual_scroll_position() {
         Arc::new(ArchivedMessage { sequence: 2, sample_revision: 1, captured_unix_ms: 2,
             message: json!({"id":"review-answer","type":"assistant","text":"Approved"}) }),
     ]);
+    complete_session_archive_reads(&mut app);
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App, events| ctx.run(egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
@@ -81,6 +82,7 @@ fn opencode_live_growth_above_the_reader_preserves_the_visible_message() {
         message: json!({"id":format!("m{sequence}"),"type":"assistant",
             "text":format!("message {sequence}\n{}", "body\n".repeat(4))}),
     })).collect());
+    complete_session_archive_reads(&mut app);
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App, events| ctx.run(egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
@@ -133,6 +135,7 @@ fn opencode_transcript_wraps_long_lines_inside_the_intent_tab() {
             {"type":"tool","tool":"bash","input":{"command":"cargo test"},"output":tool},
         ]}),
     })]);
+    complete_session_archive_reads(&mut app);
     let ctx = app.backend.context().clone();
     for size in [egui::vec2(1360.0, 1080.0), egui::vec2(820.0, 900.0)] {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
@@ -196,6 +199,7 @@ fn opencode_shows_the_last_answer_without_a_completion_status() {
         sequence, sample_revision: 1, captured_unix_ms: sequence,
         message: json!({"id":format!("answer-{sequence}"),"type":"assistant","finish":"stop","text":format!("Antwort {sequence}")}),
     })).collect());
+    complete_session_archive_reads(&mut app);
     let ctx = app.backend.context().clone();
     let frame = |app: &mut App| ctx.run(egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 650.0))),

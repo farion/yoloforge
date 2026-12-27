@@ -94,6 +94,15 @@ pub(crate) fn fixture() -> App {
     app
 }
 
+/// Render fixtures provide completed archive reads directly instead of a backend.
+pub(crate) fn complete_session_archive_reads(app: &mut App) {
+    for tab in &mut app.tabs {
+        tab.initialized.insert(tab.root);
+        tab.initialized.extend(tab.selected_execution);
+        tab.initialized.extend(tab.archives.keys().copied());
+    }
+}
+
 #[test]
 #[ignore = "manual replay of a bounded desktop view; no server or database access"]
 fn replay_desktop_view_frame_profile() {
@@ -182,6 +191,7 @@ fn image_preview_stays_above_the_opencode_tab_and_new_intent_dialog() {
             let texture = ctx.load_texture("test-attachment",
                 egui::ColorImage::filled([640, 480], egui::Color32::BLUE), Default::default());
             app.previews.insert(thumbnail.clone(), Some(Ok(texture.clone())));
+            complete_session_archive_reads(&mut app);
             let draw = |app: &mut App, events| ctx.run(egui::RawInput {
                 screen_rect: Some(screen), events, ..Default::default()
             }, |ctx| {

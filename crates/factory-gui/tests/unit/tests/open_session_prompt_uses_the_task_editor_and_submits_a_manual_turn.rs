@@ -493,6 +493,7 @@ fn queued_session_prompt_is_rendered_in_the_transcript_before_archive_arrives() 
     app.write("Session prompten", "POST", format!("/v1/commands/{root}/prompt"), json!(PromptSession {
         request_id: RequestId::new(), prompt: prompt.into(), images: vec![], files: vec![],
     }));
+    complete_session_archive_reads(&mut app);
     let ctx = app.backend.context().clone();
     let mut drawn = Vec::new();
     for _ in 0..3 {
@@ -518,6 +519,7 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
     let snapshot = app.snapshot.clone().unwrap();
     let project = app.settings.project.unwrap();
     app.open_intent_execution(project, root, root);
+    complete_session_archive_reads(&mut app);
     let ctx = app.backend.context().clone();
     let render = |app: &mut App, events| {
         let output = ctx.run(egui::RawInput {
@@ -689,7 +691,8 @@ fn settled_manual_prompts_remain_in_history_after_later_turns_and_gui_restart() 
             let mut archive = vec![answer.clone()];
             if native_loaded { archive.push(native.clone()); }
             reopened.tabs[0].archives.insert(completed.id, archive);
-            let ctx = reopened.backend.context().clone();
+        complete_session_archive_reads(&mut reopened);
+        let ctx = reopened.backend.context().clone();
             let mut text = vec![];
             for _ in 0..3 {
                 let output = ctx.run(egui::RawInput {
