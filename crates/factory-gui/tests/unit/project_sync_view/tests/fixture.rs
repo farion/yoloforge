@@ -14,7 +14,7 @@ fn fixture() -> App {
 }
 
 #[test]
-fn validation_and_repairs_report_actual_work_wait_or_failure_without_changing_factory_reference() {
+fn validation_and_repairs_do_not_change_checkout_navigation_or_factory_reference() {
     let mut app=fixture();
     let project=app.settings.project.unwrap();
     for phase in ["queued","running","failed","script_error","interrupted","succeeded"] {
@@ -23,15 +23,16 @@ fn validation_and_repairs_report_actual_work_wait_or_failure_without_changing_fa
             *activity=wire::IntegrationActivity {waiting:7,working:true,blocked:true,
                 check:Some(wire::IntegrationCheck {integration:380,state:phase.into(),exit_code:Some(1),
                     repair_command:Some(CommandId::new()),repair_role:Some("merger".into()),repair_state:Some(repair.into())})};
-            let expected=match (phase,repair) {
-                ("running",_) | ("failed"|"script_error","accepted")=>Status::Syncing,
-                ("queued",_) | ("failed"|"script_error","pending")=>Status::IntegrationWaiting,
-                ("failed"|"script_error",_)=>Status::CheckFailed,
-                _=>Status::Current,
-            };
-            assert_eq!(summary(&app),expected,"{phase}/{repair}");
+            assert_eq!(summary(&app),Status::Current,"{phase}/{repair}");
+            assert!(matches!(rail_indicator(&app),design::RowIndicator::Status(
+                egui_phosphor::regular::CHECK_CIRCLE,color,_) if color==GREEN),"{phase}/{repair}");
             for size in [egui::vec2(820.0,720.0),egui::vec2(1440.0,1000.0)] {
                 let output=frame(&mut app,size,vec![]);
+                let menu=app.backend.context().data(|d|d.get_temp::<egui::Rect>(
+                    egui::Id::new(("test-project-navigation",Page::Synchronization)))).unwrap();
+                assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(text)
+                    if menu.contains(text.pos) && text.galley.job.text==egui_phosphor::regular::CHECK_CIRCLE
+                        && text.fallback_color==GREEN)),"{phase}/{repair}");
                 let (tile,color)=app.backend.context().data(|d|d.get_temp::<(egui::Rect,Color32)>(
                     egui::Id::new(("test-sync-tile",crate::tr!("Projektstand"))))).unwrap();
                 assert_eq!(color,GREEN,"{phase}/{repair}");
@@ -51,6 +52,39 @@ fn validation_and_repairs_report_actual_work_wait_or_failure_without_changing_fa
     assert_eq!(app.tabs[app.active_tab-1].project,project);
     assert_eq!(app.backend.context().data(|d| d.get_temp::<(ProjectId, u64)>(egui::Id::new("validation-log-project"))),
         Some((project, 380)));
+}
+
+#[test]
+fn integrator_questions_and_checks_do_not_override_status_view_checkout_receipts() {
+    let mut app=fixture();
+    let project=app.settings.project.unwrap();
+    let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.server_capabilities.push(wire::STATUS_CAPABILITY.into());
+    let mut view=wire::StatusView {
+        boot_id:snapshot.boot_id,state:snapshot.project_sync.get(&project).cloned(),
+        runners:snapshot.runners.clone(),runner_checkouts:vec![],requires_input:true,comparison:None,
+    };
+    app.sync_status.scope=scope(&app);
+    for (phase,repair) in [("queued",None),("running",None),("failed",Some("accepted")),
+        ("failed",Some("pending")),("failed",Some("failed"))] {
+        view.state.as_mut().unwrap().integration.check=Some(wire::IntegrationCheck {
+            integration:380,state:phase.into(),exit_code:Some(1),
+            repair_command:None,repair_role:None,repair_state:repair.map(str::to_owned),
+        });
+        receive_status(&mut app,project,0,Some(view.clone()));
+        assert_eq!(summary(&app),Status::Current,"{phase}/{repair:?}");
+        assert_eq!(integrator_status(&app,project),
+            Some((crate::tr!("Eingabe erforderlich"),crate::app::PURPLE)));
+        view.runners[0].project_sync_status.get_mut(&project).unwrap().syncing=true;
+        receive_status(&mut app,project,0,Some(view.clone()));
+        assert_eq!(summary(&app),Status::Syncing);
+        view.runners[0].project_sync_status.get_mut(&project).unwrap().syncing=false;
+        let runner=view.runners[0].id.to_string();
+        view.state.as_mut().unwrap().blocked.insert(runner,"Git fetch failed".into());
+        receive_status(&mut app,project,0,Some(view.clone()));
+        assert_eq!(summary(&app),Status::Retrying);
+        view.state.as_mut().unwrap().blocked.clear();
+    }
 }
 
 #[test]

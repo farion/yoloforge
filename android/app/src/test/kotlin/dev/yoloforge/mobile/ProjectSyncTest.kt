@@ -239,7 +239,7 @@ class ProjectSyncTest {
     }
 
     @Test
-    fun validationAndRepairsReportWorkWaitAndFailureWithoutChangingFactoryReference() {
+    fun validationAndRepairsDoNotChangeCheckoutNavigationOrFactoryReference() {
         val check = JSONObject().put("integration", 380).put("state", "failed").put("exit_code", 1)
             .put("repair_role", "engineer").put("repair_state", "accepted")
         val state = JSONObject().put("head", "a".repeat(40)).put(
@@ -266,16 +266,7 @@ class ProjectSyncTest {
                         ProjectSync.Status.CURRENT,
                         sync.factoryStatus(true)
                     )
-                    var expected = ProjectSync.Status.CURRENT
-                    if (phase == "running" || ((phase == "failed" || phase == "script_error") && repair == "accepted")) expected =
-                        ProjectSync.Status.RUNNING
-                    else if (phase == "queued" || ((phase == "failed" || phase == "script_error") && repair == "pending")) expected =
-                        ProjectSync.Status.INTEGRATION_WAITING
-                    else if (phase == "failed" || phase == "script_error") expected =
-                        ProjectSync.Status.CHECK_FAILED
-                    if (input && expected != ProjectSync.Status.CURRENT) expected =
-                        ProjectSync.Status.NEEDS_INPUT
-                    assertEquals(phase + "/" + repair, expected, sync.summary)
+                    assertEquals(phase + "/" + repair, ProjectSync.Status.CURRENT, sync.summary)
                     assertEquals(ProjectSync.Status.OFFLINE, sync.factoryStatus(false))
                 }
             }
@@ -452,19 +443,19 @@ class ProjectSyncTest {
     }
 
     @Test
-    fun failedCandidateOverridesAStaleBusyCopyUntilRepairActuallyStarts() {
+    fun candidateValidationDoesNotOverrideActualCopySynchronization() {
         val check = JSONObject().put("integration", 1714).put("state", "failed").put("exit_code", 1)
         val state = JSONObject().put("head", "main")
             .put("local_targets", JSONObject().put("working", true))
             .put("integration", JSONObject().put("check", check))
         val response = JSONObject().put("state", state).put("runners", JSONArray())
         val sync = ProjectSync.fromStatus(response, "p", true)
-        assertEquals(ProjectSync.Status.CHECK_FAILED, sync.summary)
-        assertEquals(FactoryStyle.RED.toLong(), sync.summary.color().toLong())
+        assertEquals(ProjectSync.Status.RUNNING, sync.summary)
+        assertEquals(FactoryStyle.BLUE.toLong(), sync.summary.color().toLong())
         assertTrue(sync.validationMessages().get(0).contains("#1714"))
         check.put("repair_state", "pending")
         assertEquals(
-            ProjectSync.Status.INTEGRATION_WAITING,
+            ProjectSync.Status.RUNNING,
             ProjectSync.fromStatus(response, "p", true).summary
         )
         check.put("repair_state", "accepted")
