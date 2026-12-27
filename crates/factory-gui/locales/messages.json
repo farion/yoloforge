@@ -1,4 +1,5 @@
 {
+  "Antwort (durch {agent})": ["Antwort (durch {agent})", "Answer (by {agent})"],
   "Benötigte MCPs": ["Benötigte MCPs", "Required MCPs"],
   "Subagent · Rückmeldung": ["Subagent · Rückmeldung", "Subagent · Result"],
   "Subagent · Start": ["Subagent · Start", "Subagent · Start"],

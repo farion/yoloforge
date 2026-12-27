@@ -244,6 +244,23 @@ fn painted(mut draw: impl FnMut(&mut egui::Ui),size: egui::Vec2) -> Vec<egui::ep
 }
 
 #[test]
+fn native_question_answer_names_only_the_recorded_answering_agent() {
+    let mut part=serde_json::json!({"type":"tool","name":"question","state":{
+        "status":"completed","input":{"questions":[{"question":"Which?","options":[{"label":"A"}]}]},
+        "metadata":{"answers":[["A"]]},"output":"Additional native output"}});
+    for agent in [None,Some(""),Some("Orchestrator")] {
+        if let Some(agent)=agent {part["factory_answer_agent"]=agent.into();}
+        let text=painted(|ui|assert!(question(ui,&part)),egui::vec2(820.0,900.0));
+        let heading=if agent==Some("Orchestrator") {
+            crate::tr!("Antwort (durch {agent})",agent="Orchestrator")
+        } else {crate::tr!("Antwort").to_owned()};
+        assert_eq!(text.iter().filter(|shape|shape.galley.job.text==heading).count(),1);
+        assert!(text.iter().any(|shape|shape.galley.job.text=="Additional native output"));
+        assert!(text.iter().any(|shape|shape.galley.job.text=="A"));
+    }
+}
+
+#[test]
 fn native_question_structures_heading_options_and_answer_without_losing_content() {
     let question_text="Offene Fälle nach dem Umstieg anzeigen?";
     let answer="Nur neue Fälle anzeigen";

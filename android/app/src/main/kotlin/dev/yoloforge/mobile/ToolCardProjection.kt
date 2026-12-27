@@ -142,7 +142,10 @@ internal object ToolCardProjection {
             if (answers != null) {
                 val answer = answers[i]
                 lines.add(ToolCardLine(" "))
-                lines.add(ToolCardLine(label(R.string.question_answer), if (answer.isEmpty()) FactoryStyle.MUTED else FactoryStyle.GREEN, bold = true))
+                val agent = (part.opt("factory_answer_agent") as? String)?.takeIf { it.isNotBlank() }
+                val heading = if (agent == null) label(R.string.question_answer)
+                    else label(R.string.question_answer_by_agent).replace("%1\$s", agent)
+                lines.add(ToolCardLine(heading, if (answer.isEmpty()) FactoryStyle.MUTED else FactoryStyle.GREEN, bold = true))
                 if (answer.isEmpty()) lines.add(ToolCardLine(label(R.string.question_no_answer), indent = 18))
                 for (entry in answer) lines.add(ToolCardLine(entry, FactoryStyle.TEXT, bold = true, indent = 18))
                 pairs.add("\"$question\"=\"${if (answer.isEmpty()) "Unanswered" else answer.joinToString(", ")}\"")

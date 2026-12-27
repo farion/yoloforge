@@ -683,5 +683,6 @@ mod event_history_tests;
 
 #[path = "desktop/conversation.rs"]
 mod conversation;
+mod answer_provenance;
 #[path = "desktop/activity.rs"]
 mod activity;

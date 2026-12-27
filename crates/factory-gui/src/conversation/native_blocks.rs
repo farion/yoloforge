@@ -328,7 +328,10 @@ pub(super) fn question(ui: &mut egui::Ui,part: &Value) -> bool {
             if let Some(answers)=&answers {
                 let answer=&answers[index];
                 ui.add_space(8.0);
-                question_text(ui,crate::tr!("Antwort"),if answer.is_empty() {MUTED} else {GREEN},true);
+                let heading=part["factory_answer_agent"].as_str().filter(|name|!name.trim().is_empty())
+                    .map(|name|crate::tr!("Antwort (durch {agent})",agent=name))
+                    .unwrap_or_else(||crate::tr!("Antwort").to_owned());
+                question_text(ui,&heading,if answer.is_empty() {MUTED} else {GREEN},true);
                 ui.indent(("question-answer",index),|ui| {
                     if answer.is_empty() {question_text(ui,crate::tr!("Keine Antwort gespeichert."),MUTED,false);}
                     for text in answer {question_text(ui,text,Color32::WHITE,true);}

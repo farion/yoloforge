@@ -72,6 +72,7 @@
     <string name="question_reply_ready">Bereit</string>
     <string name="question_options">Optionen</string>
     <string name="question_answer">Antwort</string>
+    <string name="question_answer_by_agent">Antwort (durch %1$s)</string>
     <string name="question_no_answer">Keine Antwort gespeichert.</string>
     <string name="question_reply_open">Offen</string>
     <string name="question_reply_optional">Optional</string>

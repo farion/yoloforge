@@ -353,8 +353,9 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
         // The native question already appears in the conversation.
         "question.created" => None,
         "question.updated" => match row.entity_state.as_deref()? {
-            "answered" => line("Rückfrage beantwortet", Success),
-            "answer_queued" => line("Antwort eingereiht", Info),
+            "answered" => None,
+            // The question itself displays the saved answer and delivery state.
+            "answer_queued" => None,
             "rejected" | "unknown" => line("Antwort nicht bestätigt", Error),
             _ => None,
         },

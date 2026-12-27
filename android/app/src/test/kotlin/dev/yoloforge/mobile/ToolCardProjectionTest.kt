@@ -115,6 +115,31 @@ class ToolCardProjectionTest {
     }
 
     @Test
+    fun questionAnswerNamesOnlyTheRecordedAnsweringAgent() {
+        for (agent in listOf(null, "", "Orchestrator")) {
+            val part = tool("question", JSONObject().put("status", "completed")
+                .put("input", JSONObject("""{"questions":[{"question":"Which?","options":[{"label":"A"}]}]}"""))
+                .put("metadata", JSONObject("""{"answers":[["A"]]}""")).put("output", "Additional native output"))
+            if (agent != null) part.put("factory_answer_agent", agent)
+            val original = part.toString()
+            val lines = ToolCardProjection.from(
+                OpenCodeTranscript.Activity("tool", part, "", null, "key", null), false
+            ) {
+                when (it) {
+                    R.string.question_answer -> "Antwort"
+                    R.string.question_answer_by_agent -> "Antwort (durch %1\$s)"
+                    else -> "label:$it"
+                }
+            }.lines
+            val heading = if (agent.isNullOrEmpty()) "Antwort" else "Antwort (durch $agent)"
+            assertEquals(1, lines.count { it.text == heading })
+            assertTrue(lines.any { it.text == "Additional native output" })
+            assertTrue(lines.any { it.text == "A" })
+            assertEquals(original, part.toString())
+        }
+    }
+
+    @Test
     fun questionProjectionRetainsOptionsFlagsAnswersAndNoncanonicalOutput() {
         val question = JSONObject("""{"question":"Which?","header":"Choice","options":[{"label":"A","description":"Details"}],"multiple":true,"custom":false}""")
         val part = tool("question", JSONObject().put("status", "completed")
