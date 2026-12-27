@@ -244,7 +244,7 @@ impl App {
         let size=design::wide_dialog_content_size(ctx.content_rect().size());
         let modal=egui::Modal::new(egui::Id::new("native-shell-dialog"))
             .frame(egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING)).show(ctx,|ui|{
-                ui.set_width(size.x);ui.set_max_height(size.y);
+                ui.set_width(size.x);ui.set_height(size.y);
                 let close=design::dialog_header(ui,crate::tr!("Shell"));
                 #[cfg(test)]
                 ui.data_mut(|d|d.insert_temp(egui::Id::new("test-native-shell-close"),close.rect));
@@ -254,10 +254,24 @@ impl App {
                 let retry=if let Some(error)=&view.shell_error {
                     ui.colored_label(RED,error);ui.button(crate::tr!("Erneut versuchen")).clicked()
                 }else{false};
-                egui::ScrollArea::vertical().id_salt(("native-shell-output",&shell.id)).stick_to_bottom(true)
-                    .show(ui,|ui|{ui.add(egui::Label::new(egui::RichText::new(&shell.output).monospace()).wrap().selectable(true));});
+                let output=egui::Frame::new().fill(egui::Color32::BLACK)
+                    .inner_margin(12).show(ui,|ui|{
+                        egui::ScrollArea::vertical().id_salt(("native-shell-output",&shell.id))
+                            .max_height(ui.available_height()).auto_shrink([false,false]).stick_to_bottom(true)
+                            .show(ui,|ui|{
+                                conversation::transcript_style(ui);
+                                ui.add(egui::Label::new(egui::RichText::new(&shell.output)
+                                    .monospace().size(conversation::CLI_FONT_SIZE)).wrap().selectable(true));
+                            })
+                    });
+                #[cfg(test)]
+                ui.data_mut(|d|d.insert_temp(egui::Id::new("test-native-shell-output"),output.response.rect));
+                #[cfg(not(test))]
+                let _=output;
                 (close,retry)
             });
+        #[cfg(test)]
+        ctx.data_mut(|d|d.insert_temp(egui::Id::new("test-native-shell-dialog"),modal.response.rect));
         if modal.inner.1 {view.shell_retry_after=None;view.shell_dirty=true;}
         if modal.inner.0 || modal.should_close(){view.shell=None;view.shell_dirty=false;view.shell_error=None;}
     }

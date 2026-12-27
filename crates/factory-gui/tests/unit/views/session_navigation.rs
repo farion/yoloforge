@@ -166,6 +166,41 @@ fn native_subsession_question_enables_existing_reply_composer_and_uses_purple_st
 }
 
 #[test]
+fn shell_dialog_reserves_a_large_black_cli_viewport_even_without_output() {
+    for viewport in [egui::vec2(900.,700.),egui::vec2(1600.,1000.)] {
+        for output in [String::new(),"short output".into(),"output\n".repeat(300)] {
+            let mut app=crate::tests::fixture();
+            let ctx=app.backend.context().clone();
+            let mut view=SubagentView {shell:Some(NativeShell {
+                id:"sh_running".into(),command:"cargo test".into(),status:"running".into(),
+                output,..Default::default()}),..Default::default()};
+            for frame in 0..3 {
+                let painted=ctx.run(egui::RawInput {
+                    screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,viewport)),
+                    time:Some(frame as f64),
+                    ..Default::default()},|ctx|app.shell_dialog(ctx,&mut view));
+                // egui's first pass is an invisible sizing pass.
+                if frame==0 {continue;}
+                let rect=|key|ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new(key))).unwrap();
+                let dialog=rect("test-native-shell-dialog");
+                let cli=rect("test-native-shell-output");
+                let close=rect("test-native-shell-close");
+                assert!(dialog.height()>=viewport.y-2.*design::DIALOG_OUTER_GAP-2.);
+                assert!(dialog.width()>=viewport.x-2.*design::DIALOG_OUTER_GAP-2.);
+                assert!(cli.height()>viewport.y*0.6,"{cli:?}");
+                assert!(dialog.contains_rect(cli));
+                assert!(dialog.contains_rect(close));
+                assert!(close.bottom()<cli.top());
+                assert!(ctx.content_rect().contains_rect(dialog));
+                assert!(painted.shapes.iter().any(|shape|matches!(&shape.shape,
+                    egui::epaint::Shape::Rect(rect) if rect.fill==egui::Color32::BLACK
+                        && rect.rect.contains_rect(cli))),"CLI background must be black");
+            }
+        }
+    }
+}
+
+#[test]
 fn shell_dialog_dismissal_preserves_the_native_process() {
     let mut app=crate::tests::fixture();
     let ctx=app.backend.context().clone();
