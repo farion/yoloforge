@@ -1,5 +1,5 @@
 #[test]
-fn order_header_has_a_user_icon_and_one_blank_line_before_the_prompt() {
+fn order_header_has_a_user_icon_without_an_extra_blank_line_before_the_prompt() {
     fn marker(shape:&egui::Shape)->Option<egui::Rect> {
         match shape {
             egui::Shape::Vec(shapes)=>shapes.iter().find_map(marker),
@@ -33,8 +33,10 @@ fn order_header_has_a_user_icon_and_one_blank_line_before_the_prompt() {
         let prompt=output.shapes.iter().find_map(|s|marker(&s.shape)).unwrap();
         let heading_bottom=text.iter().filter(|t|t.pos.y<prompt.top())
             .map(|t|t.pos.y+t.galley.size().y).fold(0.0,f32::max);
-        assert!((prompt.top()-heading_bottom-line_height).abs()<1.0,
-            "width {width}: prompt {prompt:?}, heading bottom {heading_bottom}, line {line_height}");
-        assert!(text.iter().any(|t|t.galley.text()=="Unique order body"));
+        assert!((prompt.top()-heading_bottom).abs()<1.0,
+             "width {width}: prompt {prompt:?}, heading bottom {heading_bottom}, line {line_height}");
+        let body=text.iter().find(|t|t.galley.text()=="Unique order body").unwrap();
+        assert!((body.pos.y-prompt.top()-line_height).abs()<1.0,
+            "width {width}: the prompt must retain exactly one background-filled blank line");
     }
 }
