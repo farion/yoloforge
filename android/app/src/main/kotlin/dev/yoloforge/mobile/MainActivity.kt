@@ -236,6 +236,7 @@ class MainActivity : ComponentActivity() {
     internal var releaseOutput: ReleaseOutputDialog? = null
 
     internal var releaseList: LinearLayout? = null
+    internal var releaseListProject: String? = null
 
     internal var newReleaseButton: NavigationActionView? = null
 
