@@ -130,8 +130,7 @@ internal fun MainActivity.renderReleases(data: JSONObject?, failed: Boolean) {
         }
     }
     if (!failed) {
-        if (data.optBoolean("busy")) releaseText(list, ProjectRelease.busyReason(data))
-        else if (online && definition == null) releaseText(
+        if (online && definition == null) releaseText(
             list,
             "Das Release-Skript kann in einem neuen Chat eingerichtet werden."
         )

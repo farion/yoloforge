@@ -154,7 +154,8 @@ internal fun WorkCardScreen(
                             }
                         }
                     }
-                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (card.footer.isNotEmpty() || card.milestones.isNotEmpty()) Row(
+                        Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(card.footer, Modifier.weight(1f), color = Color(FactoryStyle.MUTED), fontSize = 12.sp,
                             maxLines = if (card.wrapFooter) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
                         for (milestone in card.milestones) Icon(painterResource(milestone.icon), milestone.description,
