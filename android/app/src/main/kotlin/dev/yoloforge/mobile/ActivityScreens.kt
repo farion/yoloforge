@@ -96,6 +96,7 @@ internal fun MainActivity.screen(
         releaseOutput = null
     }
     releaseList = null
+    releaseListProject = null
     chatListShell = null
     intentListShell = null
     agentsPage = null
