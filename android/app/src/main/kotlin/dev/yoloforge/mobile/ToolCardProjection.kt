@@ -61,7 +61,11 @@ internal object ToolCardProjection {
             (metadata?.optJSONArray("files")?.length() ?: 0) == 0
         lines.add(ToolCardLine(budget.take(heading.text()), active = activity.background == null))
         if (subagent && input != null) {
-            for (key in input.keys()) add("$key: ${value(input.opt(key))}")
+            for (key in input.keys()) when (key) {
+                "description", "sessionID" -> Unit
+                "prompt" -> add(value(input.opt(key)))
+                else -> add("$key: ${value(input.opt(key))}")
+            }
         } else if (genericJson && !absent(inputValue)) {
             val raw = value(inputValue)
             val json = ToolJson.pretty(raw)
@@ -91,7 +95,9 @@ internal object ToolCardProjection {
         val output = outputValue(state, part)
         val error = value(field(state, part, "error"))
         if (!budget.cut) {
-            val rendered = output(output)
+            val rendered = if (subagent) TranscriptSubagentResult.startOutput(output(output))
+                .takeUnless { it == TranscriptSubagentResult.startSession(part, output(output)) }.orEmpty()
+                else output(output)
             val json = if (genericJson) ToolJson.pretty(rendered) else null
             if (fileRead(heading.name(), rendered)) {
                 lines.add(ToolCardLine(label(R.string.open_code_file_read), FactoryStyle.BLUE))

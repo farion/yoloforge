@@ -100,18 +100,24 @@ internal class TranscriptPanelView(
                 "failed", "error", "cancelled", "interrupted" -> FactoryStyle.RED
                 else -> FactoryStyle.SUBAGENT_ACCENT
             }
-            return TranscriptPanelView(context, listOf(
-                TranscriptPanelPart.Text(context.getString(R.string.open_code_subagent_result), color),
-                TranscriptPanelPart.Text(result.metadata, FactoryStyle.MUTED),
-                TranscriptPanelPart.Rich(TranscriptRichTextProjection.markdown(result.body))
-            ), fileDialog, subagent = true)
+            return TranscriptPanelView(context, buildList {
+                add(TranscriptPanelPart.Text(result.heading(context.getString(R.string.open_code_subagent_result)), color))
+                if (result.extraMetadata.isNotEmpty()) add(TranscriptPanelPart.Text(result.extraMetadata, FactoryStyle.MUTED))
+                add(TranscriptPanelPart.Rich(TranscriptRichTextProjection.markdown(result.body)))
+            }, fileDialog, subagent = true)
         }
 
         fun subagentStart(context: Context, activity: OpenCodeTranscript.Activity, open: (() -> Unit)? = null): TranscriptPanelView {
             val failed = ProjectAutomation.toolStatus(activity.value()) in listOf("error", "failed")
             val details = ToolCardProjection.from(activity, false) { context.getString(it) }.lines.drop(1)
+            val input = TranscriptSubagentResult.startInput(activity.value())
+            val state = activity.value().optJSONObject("state")
+            val output = state?.optString("output") ?: activity.value().optString("output")
+            val session = TranscriptSubagentResult.startSession(activity.value(), output)
+            val title = TranscriptSubagentResult.heading(input?.optString("description").orEmpty(), session,
+                context.getString(R.string.open_code_subagent_start))
             val parts = buildList {
-                add(TranscriptPanelPart.Text(context.getString(R.string.open_code_subagent_start),
+                add(TranscriptPanelPart.Text(title,
                     if (failed) FactoryStyle.RED else FactoryStyle.SUBAGENT_ACCENT))
                 if (failed) add(TranscriptPanelPart.Text(context.getString(R.string.open_code_tool_error), FactoryStyle.RED))
                 addAll(details.map { TranscriptPanelPart.Text(it.text, it.color) })
@@ -177,7 +183,7 @@ internal fun TranscriptPanelScreen(parts: List<TranscriptPanelPart>, fileDialog:
     } else Modifier.fillMaxWidth()
     Column(surface) {
         if (subagent) {
-            val headerSize = if (subagentStart) 1 else 2
+            val headerSize = 1
             Column(Modifier.then(if (open == null) Modifier else Modifier.clickable(onClick = open))) {
                 TranscriptPanelScreen(parts.take(headerSize), fileDialog)
             }

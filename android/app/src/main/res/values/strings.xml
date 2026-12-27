@@ -3,8 +3,8 @@
     <string name="orchestrator_required_mcps">Benötigte MCPs</string>
     <string name="orchestrator_no_mcps">Keine</string>
     <string name="user_action_required">Nutzeraktion erforderlich</string>
-    <string name="open_code_subagent_result">Subagent · Rückmeldung</string>
-    <string name="open_code_subagent_start">Subagent · Start</string>
+    <string name="open_code_subagent_result">Rückmeldung</string>
+    <string name="open_code_subagent_start">Start</string>
     <string name="open_code_subagent_prompt">Prompt</string>
     <string name="open_code_subagent_answer">Antwort</string>
     <string name="preview_save">Speichern …</string>

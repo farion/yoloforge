@@ -64,7 +64,7 @@ fn subagent_results_preserve_markdown_metadata_and_native_message() {
             for shape in &frame.shapes { collect(&shape.shape, &mut texts); }
             assert!(texts.iter().any(|text| text.contains("Seven tests passed")));
             assert!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
-                egui::Shape::Text(text) if text.galley.text() == crate::tr!("Subagent · Rückmeldung")
+                egui::Shape::Text(text) if text.galley.text() == format!("Subagent \"Check > build\" ses_one {}: completed",crate::tr!("Rückmeldung"))
                     && text.galley.job.sections.iter().all(|section| section.format.color == subagent_results::ACCENT))));
             let header=ctx.data_mut(|data|data.get_temp::<egui::Rect>(
                 egui::Id::new("test-subagent-disclosure")).unwrap());
@@ -136,7 +136,8 @@ fn subagent_start_uses_the_same_green_turquoise_block_as_results_without_a_compl
     for status in ["completed","running","failed"] {
         let tool=json!({"type":"tool","name":"subagent","state":{"status":status,
             "input":{"description":"Check build","prompt":"Preserve this entire task","agent":"explore"},
-            "output":"Started ses_one","error":if status=="failed" {json!("Start rejected")}else{Value::Null}}});
+            "output":"sessionID: ses_one\nThe subagent is working in the background (sessionID: ses_one). You will receive a <background-result kind=\"subagent\"> message.",
+            "error":if status=="failed" {json!("Start rejected")}else{Value::Null}}});
         let original=tool.clone();
         let ctx=egui::Context::default();
         let frame=disclosure_frame(&ctx,"Preserve this entire task",|ctx| {
@@ -159,17 +160,27 @@ fn subagent_start_uses_the_same_green_turquoise_block_as_results_without_a_compl
         let text=texts.join("\n");
         let title_color=if status=="failed" {RED}else{subagent_results::ACCENT};
         assert!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
-            egui::Shape::Text(text) if text.galley.text() == crate::tr!("Subagent · Start")
+            egui::Shape::Text(text) if text.galley.text() == format!("Subagent \"Check build\" ses_one {}",crate::tr!("Start"))
                 && text.galley.job.sections.iter().all(|section| section.format.color == title_color))));
-        for expected in [crate::tr!("Subagent · Start"),"Check build","Preserve this entire task","Started ses_one"] {
+        for expected in [crate::tr!("Start"),"Check build","Preserve this entire task"] {
             assert!(text.contains(expected),"{expected}: {text}");
         }
-        for expected in ["agent: explore", "description: Check build", "prompt: Preserve this entire task"] {
+        for expected in ["agent: explore", "Preserve this entire task"] {
             assert!(texts.iter().any(|text| text == expected), "{expected}: {text}");
         }
         assert!(!text.contains("\"prompt\""));
+        assert!(!text.contains("<background-result"));
+        assert!(!text.contains("The subagent is working"));
+        assert!(!text.contains("sessionID:"));
+        assert_eq!(texts.iter().filter(|text|text.contains("ses_one")).count(),1);
+        let disclosure=ctx.data_mut(|data|data.get_temp::<egui::Rect>(
+            egui::Id::new("test-subagent-disclosure")).unwrap());
+        assert_eq!(frame.shapes.iter().filter(|shape|matches!(&shape.shape,
+            egui::Shape::Text(text) if text.pos.y+text.galley.rect.height()<=disclosure.top()
+                && text.galley.text().chars().any(|c|c.is_ascii_alphanumeric()))).count(),1,
+            "only one heading above Prompt");
         assert!(!text.contains(egui_phosphor::regular::CHECK));
-        assert!(!text.contains(crate::tr!("Subagent · Rückmeldung")));
+        assert!(!text.contains(crate::tr!("Rückmeldung")));
         if status=="failed" {assert!(text.contains("Start rejected"));}
         let panel=rects.iter().find(|r|r.fill==subagent_results::BACKGROUND).unwrap();
         assert_eq!(panel.stroke.width,0.0);
@@ -187,8 +198,8 @@ fn subagent_start_formats_encoded_fields_and_preserves_unknown_and_partial_input
         "model":"provider/model", "custom":{"enabled":true}, "empty":"", "flag":false});
     for input in [input.clone(), json!(input.to_string())] {
         let fields = subagent_results::start_input(&input);
-        for expected in ["agent: general", "description: Check \"build\"",
-            "prompt: First line\nSecond line\twith \"quotes\" and \\path",
+        for expected in ["agent: general",
+            "First line\nSecond line\twith \"quotes\" and \\path",
             "model: provider/model", "custom: {\n  \"enabled\": true\n}", "empty: ", "flag: false"] {
             assert!(fields.iter().any(|field| field == expected), "{fields:?}");
         }
@@ -214,4 +225,17 @@ fn subagent_delivery_is_not_a_new_user_turn() {
         assert!(matches!(&display[0], DisplayRow::Activity(items) if items[0].running()));
         assert!(ordering::completed_activity_turns(&rows).iter().all(|completed| !completed));
     }
+}
+
+#[test]
+fn subagent_start_projects_transport_metadata_without_xml_guidance() {
+    let output="sessionID: ses_123456\nThe subagent is working in the background (sessionID: ses_123456). You will receive a\n<background-result kind=\"subagent\"> message when it goes idle.";
+    let input=json!({"description":"bla blupp","prompt":"Keep <custom>literal</custom>"});
+    assert_eq!(subagent_results::start_session(&input,output),"ses_123456");
+    assert_eq!(subagent_results::start_output(output),"ses_123456");
+    assert_eq!(subagent_results::heading("bla blupp","ses_123456","Start"),
+        "Subagent \"bla blupp\" ses_123456 Start");
+    assert_eq!(subagent_results::start_input(&input),vec!["Keep <custom>literal</custom>"]);
+    assert_eq!(subagent_results::start_output("Unknown native output"),"Unknown native output");
+    assert_eq!(subagent_results::start_session(&json!({"sessionID":"ses_existing"}),output),"ses_existing");
 }
