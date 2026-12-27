@@ -30,8 +30,10 @@ class CollectionsComposeTest {
     @Test fun releaseFixIsInsideTheRightEdgeAndDoesNotOpenTheLog() {
         var opens = 0
         var fixes = 0
-        val card = WorkCard("v1.2.3", "", "Fehlgeschlagen", FactoryStyle.RED, canFixRelease = true)
-        compose.setContent { YoloTheme { WorkCardScreen(card, open = { opens++ }, fixRelease = { fixes++ }) } }
+        compose.setContent { YoloTheme {
+            ReleaseCard("v1.2.3", "Fehlgeschlagen", FactoryStyle.RED, "27.12.2026 · 2 min",
+                canFix = true, fixBlocked = null, open = { opens++ }, fix = { fixes++ })
+        } }
         val action = compose.onNodeWithContentDescription("Release im Chat reparieren")
         val tile = compose.onNodeWithContentDescription("v1.2.3")
         assertTrue(action.getUnclippedBoundsInRoot().right <= tile.getUnclippedBoundsInRoot().right)
