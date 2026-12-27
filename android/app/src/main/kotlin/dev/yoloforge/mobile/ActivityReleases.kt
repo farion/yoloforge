@@ -21,6 +21,16 @@ import kotlin.math.max
 import org.json.JSONObject
 
 internal fun MainActivity.releases() {
+    if (releaseList != null && releaseListProject == projectId && projectId != null) {
+        loading(false)
+        val before = releaseHistoryBefore
+        readRelease(
+            releasesPath(projectId!!) + (before?.let { "?before=$it" } ?: ""),
+            Consumer { data -> if (releaseHistoryBefore == before) renderReleases(data, false) },
+            Consumer { data -> if (releaseHistoryBefore == before) renderReleases(data, true) },
+            showLoading = false)
+        return
+    }
     releaseHistoryBefore = null
     if (showEmptyProjectPage()) return
     section = Section.RELEASES
@@ -33,6 +43,7 @@ internal fun MainActivity.releases() {
     newReleaseButton = navigationIcon(header, R.drawable.ic_plus, "Neues Release",
         "Die Release-Konfiguration liegt noch nicht vor.") {}
     releaseList = LinearLayout(this)
+    releaseListProject = projectId
     releaseList!!.setOrientation(LinearLayout.VERTICAL)
     addControl(page!!, releaseList, true)
     readRelease(
@@ -44,7 +55,8 @@ internal fun MainActivity.releases() {
 internal fun MainActivity.readRelease(
     path: String,
     render: Consumer<JSONObject>,
-    renderFailure: Consumer<JSONObject?>? = null
+    renderFailure: Consumer<JSONObject?>? = null,
+    showLoading: Boolean = true
 ) {
     val started = generation
     try {
@@ -55,14 +67,14 @@ internal fun MainActivity.readRelease(
             if (cached != null) render.accept(cached)
             return
         }
-        contentLoading("Die Release-Daten werden gerade geladen.")
+        if (showLoading) contentLoading("Die Release-Daten werden gerade geladen.")
         navigationRead(MainActivity.Work {
             try {
                 val data = client.request("GET", path, null)
                 ui(Runnable ui@{
                     if (generation == started) {
                         releaseCache.put(key, data)
-                        loading(false)
+                        if (showLoading) loading(false)
                         render.accept(data)
                     }
                 })
@@ -70,7 +82,7 @@ internal fun MainActivity.readRelease(
                 Log.w("YoloForge", "Release data read failed", failure)
                 ui(Runnable ui@{
                     if (generation == started) {
-                        loading(false)
+                        if (showLoading) loading(false)
                         val cached = releaseCache.get(key)
                         if (renderFailure != null) renderFailure.accept(cached)
                         else {
@@ -94,7 +106,10 @@ internal fun MainActivity.renderReleases(data: JSONObject?, failed: Boolean) {
     if (releaseList == null) return
     releaseOverviewFailed = failed
     val list = releaseList
-    list!!.removeAllViews()
+    val renderKey = listOf(data?.toString(), failed, online, projectId, releaseHistoryBefore)
+    if (list!!.tag == renderKey) return
+    list.tag = renderKey
+    list.removeAllViews()
     if (failed) releaseText(
         list,
         "Release-Übersicht konnte nicht geladen werden. Öffne Releases erneut."
