@@ -117,10 +117,8 @@ internal class ProjectSync private constructor(
 
     private fun summarize(online: Boolean): Status {
         if (!online) return Status.OFFLINE
-        if (!conflict && rows.none { it.status == Status.RETRYING }) {
-            checkStatus()?.let { return if (requiresInput) Status.NEEDS_INPUT else it }
-        }
-        // General Integrator jobs are independent of candidate validation.
+        // Candidate validation and its repairs belong to the Integrator, not
+        // synchronization of the confirmed reference and registered checkouts.
         val copies = child(state, "local_targets")
         return when {
             flag(copies, "blocked") -> Status.NEEDS_INPUT
