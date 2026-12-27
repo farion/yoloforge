@@ -158,7 +158,7 @@ internal fun MainActivity.sessionList() {
     val flow = intentFlow()
     val list = shell.rows
     var empty = true
-    for (direct in directs) {
+    for (direct in ChatListOrdering.ordered(directs)) {
         if (sessionArchive != ("archived" == direct.optString("state"))) continue
         val run = find("commands", IntentFlow.field(direct, "current_command_id"))
         val status = flow.directActivity(direct, run, online, false, false)
