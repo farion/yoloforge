@@ -146,13 +146,10 @@ fn stateless_history_preserves_actual_execution_and_question_transitions() {
     row.kind = "question.created".into();
     assert_eq!(summarize(&row), None, "The native question must not receive a redundant creation notice");
     row.kind = "question.updated".into();
-    for (state, message) in [
-        ("answer_queued", "Antwort eingereiht"),
-        ("answered", "Rückfrage beantwortet"),
-    ] {
-        row.entity_state = Some(state.into());
-        assert_eq!(summarize(&row).unwrap().0, message);
-    }
+    row.entity_state = Some("answer_queued".into());
+    assert_eq!(summarize(&row), None, "The question already displays its saved answer");
+    row.entity_state = Some("answered".into());
+    assert_eq!(summarize(&row), None, "The question already displays its completed answer");
 }
 
 #[test]

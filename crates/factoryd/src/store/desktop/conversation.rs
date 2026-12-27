@@ -40,6 +40,7 @@ impl Store {
         let (rows,latest)=super::super::conversation_order::headers(&tx,&sources,None,None,None,latest,true)?;
         let seqs=rows.iter().map(|row|row.0).collect::<Vec<_>>();
         let mut bodies=super::super::structured_storage::archive_messages_by_sequences(&tx,&seqs)?;
+        super::answer_provenance::attach(&tx,&sources,&mut bodies)?;
         let physical=tx.prepare("SELECT sequence,command_id FROM archive_messages WHERE sequence=ANY($1::text[]::bigint[])")?
             .query_map([seqs.iter().map(ToString::to_string).collect::<Vec<_>>()],
                 |r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?)))?.collect::<pg::Result<BTreeMap<_,_>>>()?;
@@ -91,6 +92,7 @@ impl Store {
         }
         let seqs: Vec<u64> = chosen.iter().map(|(s, _, _)| *s).collect();
         let mut bodies = super::super::structured_storage::archive_messages_by_sequences(&tx, &seqs)?;
+        super::answer_provenance::attach(&tx,&sources,&mut bodies)?;
         let mut entries = Vec::with_capacity(chosen.len());
         for (sequence, sample_revision, captured_unix_ms) in chosen {
             entries.push(ArchivedMessage {
