@@ -4,12 +4,18 @@ import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -19,6 +25,8 @@ import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -165,10 +173,28 @@ internal fun TranscriptPanelScreen(parts: List<TranscriptPanelPart>, fileDialog:
         Modifier.fillMaxWidth().testTag(if (subagentStart) "subagent-start-box" else "subagent-result-box")
             .background(Color(FactoryStyle.SUBAGENT_BACKGROUND))
             .drawBehind { drawRect(Color(FactoryStyle.SUBAGENT_ACCENT), size = Size(6.dp.toPx(), size.height)) }
-            .then(if (open == null) Modifier else Modifier.clickable(onClick = open))
             .padding(horizontal = 16.dp, vertical = padding)
     } else Modifier.fillMaxWidth()
     Column(surface) {
+        if (subagent) {
+            val headerSize = if (subagentStart) 1 else 2
+            Column(Modifier.then(if (open == null) Modifier else Modifier.clickable(onClick = open))) {
+                TranscriptPanelScreen(parts.take(headerSize), fileDialog)
+            }
+            var expanded by rememberSaveable { mutableStateOf(false) }
+            val caption = stringResource(if (subagentStart) R.string.open_code_subagent_prompt else R.string.open_code_subagent_answer)
+            TranscriptDisclosureScreen(TranscriptDisclosureState(
+                AnnotatedString(caption), expanded, false, false, null, caption,
+            )) { expanded = !expanded }
+            if (expanded) {
+                val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false))
+                val height = rememberTextMeasurer().measure("M", style).size.height
+                Spacer(Modifier.height(with(LocalDensity.current) { height.toDp() }))
+                TranscriptPanelScreen(parts.drop(headerSize), fileDialog)
+            }
+            return@Column
+        }
         for (part in parts) when (part) {
             is TranscriptPanelPart.Rich -> TranscriptRichText(part.blocks, fileDialog)
             is TranscriptPanelPart.Text -> {

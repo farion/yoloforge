@@ -1,6 +1,38 @@
 use super::*;
 use serde_json::json;
 
+fn disclosure_frame(ctx:&egui::Context,hidden:&str,mut render:impl FnMut(&egui::Context))->egui::FullOutput {
+    ctx.style_mut(|style|style.animation_time=0.0);
+    let input=||egui::RawInput {screen_rect:Some(egui::Rect::from_min_size(
+        egui::Pos2::ZERO,egui::vec2(1400.,1400.))),..Default::default()};
+    fn text(shape:&egui::Shape)->String {
+        match shape {
+            egui::Shape::Text(text)=>text.galley.text().to_owned(),
+            egui::Shape::Vec(shapes)=>shapes.iter().map(text).collect::<Vec<_>>().join("\n"),
+            _=>String::new(),
+        }
+    }
+    let collapsed=ctx.run(input(),&mut render);
+    assert!(!collapsed.shapes.iter().any(|shape|text(&shape.shape).contains(hidden)));
+    let toggle=|render:&mut dyn FnMut(&egui::Context)| {
+        let rect=ctx.data_mut(|data|data.get_temp::<egui::Rect>(egui::Id::new("test-subagent-disclosure")).unwrap());
+        for pressed in [true,false] {
+            let mut input=input();
+            input.events=vec![egui::Event::PointerMoved(rect.center()),egui::Event::PointerButton {
+                pos:rect.center(),button:egui::PointerButton::Primary,pressed,modifiers:Default::default(),
+            }];
+            let _=ctx.run(input,&mut *render);
+        }
+    };
+    toggle(&mut render);
+    let expanded=ctx.run(input(),&mut render);
+    assert!(expanded.shapes.iter().any(|shape|text(&shape.shape).contains(hidden)));
+    toggle(&mut render);
+    let collapsed=ctx.run(input(),&mut render);
+    assert!(!collapsed.shapes.iter().any(|shape|text(&shape.shape).contains(hidden)));
+    expanded
+}
+
 #[test]
 fn subagent_results_preserve_markdown_metadata_and_native_message() {
     let text = "<background-result state='completed' kind=\"subagent\" sessionID=\"ses_one\" description=\"Check > build\" extra=\"native\">\n**Seven tests passed**\n\n- `cargo check`\n</background-result>";
@@ -15,7 +47,7 @@ fn subagent_results_preserve_markdown_metadata_and_native_message() {
             assert_eq!(body, "**Seven tests passed**\n\n- `cargo check`");
             let mut app = crate::tests::fixture();
             let ctx = egui::Context::default();
-            let frame = ctx.run(egui::RawInput::default(), |ctx| {
+            let frame = disclosure_frame(&ctx,"Seven tests passed", |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     transcript_style(ui);
                     assert!(subagent_results::render(ui, &mut app, &value));
@@ -34,6 +66,13 @@ fn subagent_results_preserve_markdown_metadata_and_native_message() {
             assert!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
                 egui::Shape::Text(text) if text.galley.text() == crate::tr!("Subagent · Rückmeldung")
                     && text.galley.job.sections.iter().all(|section| section.format.color == subagent_results::ACCENT))));
+            let header=ctx.data_mut(|data|data.get_temp::<egui::Rect>(
+                egui::Id::new("test-subagent-disclosure")).unwrap());
+            let body_top=frame.shapes.iter().filter_map(|shape|match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text().contains("Seven tests passed")=>Some(text.pos.y),
+                _=>None,
+            }).next().unwrap();
+            assert!(body_top-header.bottom()>=header.height()-1.0,"one blank line before the reply");
             fn rectangles(shape:&egui::Shape,rects:&mut Vec<egui::epaint::RectShape>) {
                 match shape {
                     egui::Shape::Rect(rect)=>rects.push(rect.clone()),
@@ -100,8 +139,7 @@ fn subagent_start_uses_the_same_green_turquoise_block_as_results_without_a_compl
             "output":"Started ses_one","error":if status=="failed" {json!("Start rejected")}else{Value::Null}}});
         let original=tool.clone();
         let ctx=egui::Context::default();
-        let frame=ctx.run(egui::RawInput {screen_rect:Some(egui::Rect::from_min_size(
-            egui::Pos2::ZERO,egui::vec2(1000.,1000.))),..Default::default()},|ctx| {
+        let frame=disclosure_frame(&ctx,"Preserve this entire task",|ctx| {
             egui::CentralPanel::default().show(ctx,|ui| {
                 transcript_style(ui);
                 render_tool_row_active(ui,&tool,None,TOOL_BACKGROUND,false);
