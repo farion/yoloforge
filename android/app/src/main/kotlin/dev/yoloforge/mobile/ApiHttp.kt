@@ -90,7 +90,8 @@ internal class ApiHttp(private val base: String, private val token: String?) {
 
     companion object {
         internal fun responseLimit(path: String, body: Any?): Int? =
-            if (path != Api.VIEW_PATH) 16 * 1024 * 1024
+            if (path.matches(Regex("/v1/desktop/intents/[^/?]+/context\\?complete=true"))) null
+            else if (path != Api.VIEW_PATH) 16 * 1024 * 1024
             else if ((body as? JSONObject)?.optString("view") == "overview") null else 200_000
 
         fun read(input: InputStream, maximum: Int?): ByteArray {

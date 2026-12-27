@@ -70,7 +70,7 @@ class LocHistogramTests(unittest.TestCase):
             ValueError("invalid JSON"),
         ]
         for error in errors:
-            with self.subTest(error=error), patch.object(hist, "count_files", side_effect=error):
+            with self.subTest(error=error), patch.object(hist, "file_report", side_effect=error):
                 with contextlib.redirect_stderr(io.StringIO()) as output:
                     with self.assertRaises(SystemExit) as failure:
                         hist.main([])
@@ -78,7 +78,10 @@ class LocHistogramTests(unittest.TestCase):
                 self.assertIn("error:", output.getvalue())
 
     def test_cli_can_select_languages_or_all_formats(self):
-        with patch.object(hist, "count_files", return_value={"SQL": [2], "Rust": [3]}):
+        with patch.object(hist, "file_report", return_value={
+            "schema.sql": {"language": "SQL", "code": 2},
+            "lib.rs": {"language": "Rust", "code": 3},
+        }):
             with contextlib.redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(0, hist.main(["--all-languages"]))
             self.assertIn("SQL:", output.getvalue())
@@ -90,7 +93,7 @@ class LocHistogramTests(unittest.TestCase):
     def test_invalid_width_and_directory_are_rejected_before_counting(self):
         for arguments in (["--width", "0"], ["--width", "121"], [str(Path(__file__))],
                           ["--all-languages", "--languages", "Rust"]):
-            with self.subTest(arguments=arguments), patch.object(hist, "count_files") as count:
+            with self.subTest(arguments=arguments), patch.object(hist, "file_report") as count:
                 with contextlib.redirect_stderr(io.StringIO()):
                     with self.assertRaises(SystemExit):
                         hist.main(arguments)
@@ -111,9 +114,57 @@ class LocHistogramTests(unittest.TestCase):
             ({"Rust": [801]}, ["--languages", "Rust"], 0),
         ):
             with self.subTest(arguments=arguments, values=values):
-                with patch.object(hist, "count_files", return_value=values):
+                report = {
+                    f"{language}/{index}": {"language": language, "code": code}
+                    for language, counts in values.items() for index, code in enumerate(counts)
+                }
+                with patch.object(hist, "file_report", return_value=report):
                     with contextlib.redirect_stdout(io.StringIO()):
-                        self.assertEqual(expected, hist.main(arguments))
+                        with contextlib.redirect_stderr(io.StringIO()):
+                            self.assertEqual(expected, hist.main(arguments))
+
+    def test_limit_failure_names_each_file_and_checks_identical_tests_and_vendor(self):
+        report = {
+            "src/lib.rs": {"language": "Rust", "code": 800},
+            "tests/cases.rs": {"language": "Rust", "code": 801},
+            "tests/identical.rs": {"language": "Rust", "code": 801},
+            "vendor/bindings.rs": {"language": "Rust", "code": 900},
+            "other.py": {"language": "Python", "code": 901},
+        }
+        with patch.object(hist, "file_report", return_value=report), \
+                contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(1, hist.main(["--languages", "Rust", "--check-limit"]))
+        self.assertEqual(errors.getvalue().splitlines(), [
+            "tests/cases.rs: 801 Codezeilen (maximal 800)",
+            "tests/identical.rs: 801 Codezeilen (maximal 800)",
+            "vendor/bindings.rs: 900 Codezeilen (maximal 800)",
+        ])
+
+    def test_real_cloc_counts_comments_raw_strings_tests_and_vendor(self):
+        import shutil
+        import tempfile
+        if not shutil.which("cloc"):
+            self.skipTest("cloc is not installed")
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            for name in ("src/main.rs", "tests/cases.rs", "vendor/bindings.rs"):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(
+                    "// comment\n\n/* outer /* nested */ comment */\n"
+                    'const TEXT: &str = r###"\n// raw string content\n"###;\n'
+                    + "fn item() {}\n" * 798, encoding="utf-8",
+                )
+            (root / "node_modules").mkdir()
+            (root / "node_modules/dependency.rs").write_text("fn item() {}\n" * 1000)
+            with contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()) as errors:
+                self.assertEqual(1, hist.main([raw, "--languages", "Rust", "--check-limit"]))
+            diagnostics = errors.getvalue()
+            for name in ("src/main.rs", "tests/cases.rs", "vendor/bindings.rs"):
+                self.assertIn(f"{root / name}: 801 Codezeilen", diagnostics)
+            self.assertNotIn("dependency.rs", diagnostics)
 
 
 if __name__ == "__main__":

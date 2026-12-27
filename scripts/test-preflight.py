@@ -232,6 +232,7 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual([cmd[1] for cmd in fast], [
             "android/tools/check_kotlin_size.py", "-m",
             "scripts/test-loc-histogram.py",
+            "scripts/loc-histogram.py",
             "scripts/test-event-replay-rust.py",
             "scripts/generate-event-replay-storage.py",
             "scripts/test-read-boundaries.py", "docs/api/generate.py", "-m", "scripts/generate-intent-states.py",
@@ -242,7 +243,20 @@ class PreflightTests(unittest.TestCase):
         self.assertIn((False, fast[-1]), preflight.checks(preflight.SCOPES))
         self.assertFalse(any("--verify-java" in command
                              for _, command in preflight.checks(("source", "native"))),
-                         "Native releases must not require Android's Java toolchain")
+                          "Native releases must not require Android's Java toolchain")
+
+    def test_source_gate_enforces_rust_size_in_quick_integration_and_ci_checks(self):
+        gate = [preflight.sys.executable, "scripts/loc-histogram.py",
+                "--languages", "Rust", "--check-limit"]
+        self.assertIn(gate, preflight.source_checks())
+        self.assertIn((False, gate), preflight.checks(["source"]))
+        self.assertIn((False, gate), preflight.checks(preflight.SCOPES, release=True))
+        # Quick and integration paths both execute this same source plan.
+        with patch.object(preflight.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            with patch("sys.stdout", new_callable=io.StringIO):
+                self.assertEqual(preflight.integration_source(Path("."), {}), 0)
+            self.assertIn(gate, [call.args[0] for call in run.call_args_list])
 
     def test_integration_requires_both_branches_to_pass(self):
         for source, contracts in [(0, 0), (1, 0), (0, 1), (1, 2)]:

@@ -696,7 +696,7 @@ fn repeated_native_archives_keep_the_original_turn_owner_and_full_text() {
 }
 
 #[test]
-fn section_menu_jumps_without_loading_intervening_native_sessions() {
+fn section_menu_scrolls_within_the_complete_document_without_archive_requests() {
     let (mut app,_,root)=setup();
     let mut target=app.tabs[0].intent_history.commands[&root].clone();
     target.id=CommandId::new();
@@ -706,23 +706,23 @@ fn section_menu_jumps_without_loading_intervening_native_sessions() {
     gap.created_unix_ms+=50;
     app.tabs[0].intent_history.commands.insert(target.id,target.clone());
     app.tabs[0].intent_history.commands.insert(gap.id,gap.clone());
+    for command in [target.id,gap.id] {app.tabs[0].initialized.insert(command);}
+    app.tabs[0].archives.insert(target.id,vec![message("target-answer",1,"Target answer")]);
+    app.tabs[0].archives.insert(gap.id,vec![message("gap-answer",2,"Gap answer")]);
     for _ in 0..3 {draw(&mut app,vec![]);}
     let ctx=app.backend.context().clone();
     let menu=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-intent-jump-menu"))).unwrap();
     draw(&mut app,crate::tests::click_events(menu.center()));
     draw(&mut app,vec![]);
     let option=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new(("test-intent-section-choice",target.id)))).unwrap();
+    let request=app.next_request;
     draw(&mut app,crate::tests::click_events(option.center()));
-    assert!(app.tabs[0].loading.contains_key(&target.id));
-    assert!(!app.tabs[0].loading.contains_key(&gap.id));
-    assert_eq!(app.tabs[0].intent_history.jump,Some(target.id));
-    app.tabs[0].initialized.insert(target.id);
-    app.tabs[0].loading.remove(&target.id);
-    app.tabs[0].archives.insert(target.id,vec![message("target-answer",1,"Target answer")]);
     for _ in 0..5 {draw(&mut app,vec![]);}
+    assert_eq!(app.next_request,request);
+    assert!(app.tabs[0].loading.is_empty());
     assert_eq!(app.tabs[0].intent_history.jump,None);
     assert!(!app.tabs[0].follow);
-    assert!(!app.tabs[0].initialized.contains(&gap.id));
+    assert!(app.tabs[0].initialized.contains(&gap.id));
 }
 
 #[test]

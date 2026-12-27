@@ -134,11 +134,17 @@ Voraussetzung ist `cloc` (Debian/Ubuntu: `sudo apt install cloc`).
 python3 scripts/loc-histogram.py
 python3 scripts/loc-histogram.py --languages Rust Kotlin Python
 python3 scripts/loc-histogram.py --all-languages
+python3 scripts/loc-histogram.py --languages Rust --check-limit
 ```
 
 Standardmäßig werden Rust, Kotlin, Python, Java und JavaScript ausgewertet.
 Build-/Cache-Verzeichnisse sind ausgeschlossen; Vendor-Code und identische
 Dateien sind enthalten. Alternativ lässt sich `--cloc /pfad/zu/cloc.pl` angeben.
+Der gemeinsame Source-Preflight prüft die 800-Codezeilen-Grenze für sämtliche
+Rust-Dateien einschließlich Tests und Vendor-Code. Überschreitungen nennen
+Dateipfad und Codezeilenzahl und lassen den Preflight fehlschlagen.
+Auch für den lokalen Preflight muss `cloc` installiert sein
+(macOS: `brew install cloc`, Windows: `winget install AlDanial.Cloc`).
 
 ## Architektur und Planung
 

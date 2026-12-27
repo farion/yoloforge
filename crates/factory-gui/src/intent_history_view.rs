@@ -39,6 +39,7 @@ pub(crate) fn receive_document(app:&mut App,id:TicketId,document:factory_protoco
 
 #[derive(Default)]
 pub(crate) struct State {
+    transcript_cache: conversation::TranscriptCache,
     pub commands: BTreeMap<CommandId,RunnerCommand>,
     pub inputs: BTreeMap<u64,Input>,
     events: BTreeMap<u64,TaskHistoryEntry>,
@@ -302,11 +303,6 @@ pub(crate) fn navigation(app:&mut App,ui:&mut egui::Ui,index:usize,menu:&egui::R
             ui.data_mut(|d|d.insert_temp(egui::Id::new(("test-intent-section-choice",c.id)),option.rect));
             if option.clicked() {jump=Some(c.id);ui.close();}
         }
-        if let Some(before)=app.intent_context_next.get(&id).copied() {
-            if ui.button(crate::tr!("Ältere Abschnitte")).clicked() && app.intent_context_pending.insert(id) {
-                app.backend.intent_context(id,Some(before));
-            }
-        }
     });
     #[cfg(test)]
     ui.data_mut(|d|{
@@ -380,18 +376,6 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     let mut commands=state.commands.values().cloned().collect::<Vec<_>>();
     if !commands.is_empty() {app.tabs[index].awaiting_session=false;}
     commands.sort_by_key(|c|(c.created_unix_ms,c.id));
-    if let Some(target)=state.jump {
-        if !app.tabs[index].initialized.contains(&target) && !app.tabs[index].loading.contains_key(&target) {
-            let request=app.next_request;app.next_request+=1;
-            app.tabs[index].loading.insert(target,(request,ArchiveRead::Latest));
-            if state.commands.get(&target).is_some_and(|c|c.kind==CommandKind::RunAgent) {
-                app.backend.archive(target,ArchiveRead::Latest,request,false);
-            } else {
-                app.tabs[index].loading.remove(&target);
-                app.backend.session_execution(app.tabs[index].root,target);
-            }
-        }
-    }
     let mode=factory_protocol::intent_history::composer_mode(ticket.status);
     let stable=CommandId(id.0);
     let questions=snapshot.questions.iter().filter(|q|question_blocks_prompt(q))
@@ -463,13 +447,22 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     ui.data_mut(|d|d.insert_temp(egui::Id::new("test-intent-composer-panel"),panel.response.rect));
     let _=panel;
     let tab=&app.tabs[index];
-    let mut entries=conversation::ordered_messages(tab.archives.iter()
+    let archives=tab.archives.iter()
         .filter(|(cmd,_)|state.commands.contains_key(cmd))
-        .flat_map(|(cmd,values)|values.iter().map(move|v|(*cmd,v.clone()))),false,Some(&tab.message_positions));
-    assign_owners(&state.commands,&mut entries);
-    conversation::fold_turn_outcomes(&mut entries);
-    let native_positions=entries.iter().enumerate().filter_map(|(n,(cmd,m))|
-        Some((m.message["id"].as_str()?.to_owned(),(*cmd,n as u64)))).collect::<BTreeMap<_,_>>();
+        .flat_map(|(cmd,values)|values.iter().map(move|v|(*cmd,v.clone()))).collect::<Vec<_>>();
+    let sources=state.commands.keys().copied().collect();
+    let prepared=state.transcript_cache.prepare(Some(&snapshot),archives.clone(),&tab.message_positions,
+        &tab.question_details,(tab.root,None,Some(id),false),||{
+            let mut entries=conversation::ordered_messages(archives.into_iter(),false,Some(&tab.message_positions));
+            assign_owners(&state.commands,&mut entries);
+            conversation::fold_turn_outcomes(&mut entries);
+            conversation::transcript_rows_for_sources(entries,Some(&snapshot),tab.root,None,
+                &tab.question_details,Some(&sources))
+        });
+    let native_positions=prepared.iter().enumerate().filter_map(|(n,row)|{
+        let conversation::TranscriptRow::Message(cmd,m)=row else{return None;};
+        Some((m.message["id"].as_str()?.to_owned(),(*cmd,n as u64)))
+    }).collect::<BTreeMap<_,_>>();
     let oldest=commands.iter().filter(|c|tab.initialized.contains(&c.id)).map(|c|c.created_unix_ms).min().unwrap_or(u64::MAX);
     let mut rows=Vec::new();
     if let Some(payload)=&state.payload.value {rows.push(Row::Order(payload.clone()));}
@@ -509,9 +502,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
             }
         }
     }
-    let sources=state.commands.keys().copied().collect();
-    let mut native=conversation::transcript_rows_for_sources(entries,Some(&snapshot),app.tabs[index].root,None,
-        &app.tabs[index].question_details,Some(&sources));
+    let mut native=prepared.as_ref().clone();
     // Open questions use the shared controls below the history, not a second
     // inline editor at their archived position. Keep the native tool call.
     native.retain(|row|!matches!(row,conversation::TranscriptRow::Question(q)
@@ -658,7 +649,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
         state.presented=at_end && state.prepared_layout==Some(layout);
         state.prepared_layout=at_end.then_some(layout);
         if state.presented && state.jump.is_none() {app.tabs[index].follow=true;}
-        ui.ctx().request_repaint();
+        ui.ctx().request_discard("complete Intent layout before its first visible frame");
     }
     conversation::show_tool_dialog(ui.ctx(),&native,app.online);
     #[cfg(test)]

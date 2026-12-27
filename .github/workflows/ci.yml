@@ -29,6 +29,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Install source size checker
+        run: sudo apt-get update && sudo apt-get install -y cloc
       - name: Shared source preflight
         run: python3 scripts/preflight.py --scope source
   build:

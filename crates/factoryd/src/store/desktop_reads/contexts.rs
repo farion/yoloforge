@@ -42,13 +42,12 @@ impl Store {
 
     pub fn intent_document(&self, ticket: TicketId) -> Result<IntentDocument> {
         let mut context=self.intent_context_read(ticket,None,true)?;
-        let mut archives=std::collections::BTreeMap::new();
         for command in &mut context.commands {
             *command=self.command_payload(command.id)?;
-            if command.kind==CommandKind::RunAgent && command.state!=CommandState::Pending {
-                archives.insert(command.id,self.complete_conversation(command.id)?);
-            }
         }
+        let ids=context.commands.iter().filter(|c|c.kind==CommandKind::RunAgent && c.state!=CommandState::Pending)
+            .map(|c|c.id).collect::<Vec<_>>();
+        let archives=self.complete_intent_conversations(&ids)?;
         Ok(IntentDocument {context,archives,payload:self.task_payload(ticket)?,
             inputs:self.intent_inputs_read(ticket,None,true)?,
             history:self.complete_task_history(ticket)?,settings:self.intent_settings(ticket)?})

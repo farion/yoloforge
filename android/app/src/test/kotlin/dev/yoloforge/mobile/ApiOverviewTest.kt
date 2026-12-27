@@ -67,6 +67,13 @@ class ApiOverviewTest {
     }
 
     @Test
+    fun completeIntentTransportDoesNotCutOffAnOtherwiseCompleteHistory() {
+        assertNull(ApiHttp.responseLimit("/v1/desktop/intents/intent-id/context?complete=true", null))
+        assertEquals(16 * 1024 * 1024, ApiHttp.responseLimit("/v1/desktop/intents/intent-id/context", null))
+        assertEquals(16 * 1024 * 1024, ApiHttp.responseLimit("/v1/commands/run/archive/window", null))
+    }
+
+    @Test
     fun overviewTransportIsNotLimitedByTheOldPageByteBudget() {
         assertNull(ApiHttp.responseLimit(Api.VIEW_PATH, JSONObject().put("view", "overview")))
         for (view in listOf("tasks", "sessions", "intent", "infrastructure")) {

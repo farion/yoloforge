@@ -14,6 +14,7 @@ from collections import defaultdict
 import json
 from pathlib import Path
 import subprocess
+import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,7 +33,7 @@ def positive_width(value):
     return width
 
 
-def count_files(root, cloc="cloc"):
+def file_report(root, cloc="cloc"):
     """Delegate language detection and comment/string handling to cloc."""
     executable = ["perl", cloc] if Path(cloc).suffix.lower() == ".pl" else [cloc]
     result = subprocess.run(
@@ -42,11 +43,14 @@ def count_files(root, cloc="cloc"):
         ],
         check=True, capture_output=True, text=True, encoding="utf-8",
     )
-    return group_files(json.loads(result.stdout))
+    return json.loads(result.stdout)
 
 
-def group_files(report):
-    languages = defaultdict(list)
+def count_files(root, cloc="cloc"):
+    return group_files(file_report(root, cloc))
+
+
+def file_counts(report):
     for path, entry in report.items():
         if path in ("header", "SUM"):
             continue
@@ -54,6 +58,12 @@ def group_files(report):
         code = entry["code"]
         if not isinstance(language, str) or type(code) is not int or code < 0:
             raise ValueError(f"Ungültige cloc-Dateistatistik für {path}.")
+        yield path, language, code
+
+
+def group_files(report):
+    languages = defaultdict(list)
+    for _, language, code in file_counts(report):
         languages[language].append(code)
     return dict(languages)
 
@@ -131,7 +141,8 @@ def main(argv=None):
     if not args.root.is_dir():
         parser.error(f"Kein Projektverzeichnis: {args.root}")
     try:
-        languages = count_files(args.root.resolve(), args.cloc)
+        report = file_report(args.root.resolve(), args.cloc)
+        languages = group_files(report)
     except FileNotFoundError as error:
         parser.error(f"Programm fehlt: {error.filename}. cloc installieren oder --cloc /pfad/zu/cloc.pl angeben; .pl benötigt Perl.")
     except OSError as error:
@@ -142,9 +153,13 @@ def main(argv=None):
         parser.error(f"Ungültige cloc-Ausgabe: {error}")
     selected = sorted(languages) if args.all_languages else args.languages
     print(render(languages, selected, args.width))
-    return int(args.check_limit and any(
-        value > LIMIT for language in selected for value in languages.get(language, [])
-    ))
+    oversized = sorted(
+        (path, code) for path, language, code in file_counts(report)
+        if language in selected and code > LIMIT
+    ) if args.check_limit else []
+    for path, code in oversized:
+        print(f"{path}: {code} Codezeilen (maximal {LIMIT})", file=sys.stderr)
+    return int(bool(oversized))
 
 
 if __name__ == "__main__":

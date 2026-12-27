@@ -18,14 +18,43 @@ impl Store {
     }
 
     pub(super) fn scoped_conversation_window(&self, id: CommandId, after: Option<u64>, before: Option<u64>, child: Option<&str>) -> Result<factory_protocol::subagents::SubagentWindow> {
-        self.conversation_read(id,after,before,child,false)
+        self.conversation_read(id,after,before,child)
     }
 
-    pub fn complete_conversation(&self,id:CommandId)->Result<ArchiveWindow> {
-        Ok(self.conversation_read(id,None,None,None,true)?.history)
+    /// One current native identity across the selected Intent, using the same
+    /// relational ordering query as session windows. Never transfer each
+    /// continuation's duplicate copy of the same native message.
+    pub fn complete_intent_conversations(&self,ids:&[CommandId])->Result<BTreeMap<CommandId,ArchiveWindow>> {
+        let mut db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let tx=db.read_transaction()?;
+        let mut owners=BTreeMap::new();
+        let mut windows=BTreeMap::new();
+        for id in ids {
+            for source in engineer_archive_sources(&tx,*id)? {owners.insert(source,*id);}
+            windows.insert(*id,ArchiveWindow {status:super::super::archive_state_storage::status(&tx,*id)?,
+                entries:vec![],positions:BTreeMap::new(),next_after:0,next_before:None,latest_sequence:0,more_newer:false});
+        }
+        if ids.is_empty() {return Ok(windows);}
+        let sources=owners.keys().cloned().collect::<Vec<_>>();
+        let latest=latest_archive_sequence(&tx,&sources,None)?;
+        let (rows,latest)=super::super::conversation_order::headers(&tx,&sources,None,None,None,latest,true)?;
+        let seqs=rows.iter().map(|row|row.0).collect::<Vec<_>>();
+        let mut bodies=super::super::structured_storage::archive_messages_by_sequences(&tx,&seqs)?;
+        let physical=tx.prepare("SELECT sequence,command_id FROM archive_messages WHERE sequence=ANY($1::text[]::bigint[])")?
+            .query_map([seqs.iter().map(ToString::to_string).collect::<Vec<_>>()],
+                |r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?)))?.collect::<pg::Result<BTreeMap<_,_>>>()?;
+        for (sequence,sample_revision,captured_unix_ms,_,position,_) in rows.into_iter().rev() {
+            let source=physical.get(&sequence).and_then(|id|owners.get(id)).ok_or(StoreError::Internal)?;
+            let window=windows.get_mut(source).ok_or(StoreError::Internal)?;
+            window.positions.insert(sequence,position);
+            window.entries.push(ArchivedMessage {sequence,sample_revision,captured_unix_ms,
+                message:bodies.remove(&sequence).ok_or(StoreError::Internal)?});
+        }
+        for window in windows.values_mut() {window.latest_sequence=latest;window.next_after=latest;}
+        Ok(windows)
     }
 
-    fn conversation_read(&self, id: CommandId, after: Option<u64>, before: Option<u64>, child: Option<&str>, complete:bool) -> Result<factory_protocol::subagents::SubagentWindow> {
+    fn conversation_read(&self, id: CommandId, after: Option<u64>, before: Option<u64>, child: Option<&str>) -> Result<factory_protocol::subagents::SubagentWindow> {
         use factory_protocol::subagents::SubagentWindow;
         if after.is_some() && before.is_some() || after.into_iter().chain(before).any(|v| v > i64::MAX as u64) {
             return Err(StoreError::Invalid("Invalid conversation cursor"));
@@ -49,12 +78,12 @@ impl Store {
         let status = if child.is_none() { super::super::archive_state_storage::status(&tx, id)? } else { None };
         let sources=if let Some((_,sources))=&family {sources.clone()} else {engineer_archive_sources(&tx,id)?};
         let latest_content=latest_archive_sequence(&tx,&sources,child)?;
-        let (rows,latest_sequence)=super::super::conversation_order::headers(&tx,&sources,child,after,before,latest_content,complete)?;
+        let (rows,latest_sequence)=super::super::conversation_order::headers(&tx,&sources,child,after,before,latest_content,false)?;
         let rows=rows.into_iter().map(
             |(sequence,revision,captured,bytes,position,cursor)|factory_core::conversation_order::PageRow {
                 sequence,revision,captured,bytes,position,cursor,
             });
-        let plan=factory_core::conversation_order::plan_read(rows,after,latest_sequence,complete);
+        let plan=factory_core::conversation_order::plan_page(rows,after,latest_sequence);
         let chosen=plan.rows.iter().map(|row|(row.sequence,row.revision,row.captured)).collect::<Vec<_>>();
         let mut positions = std::collections::BTreeMap::new();
         for row in &plan.rows {

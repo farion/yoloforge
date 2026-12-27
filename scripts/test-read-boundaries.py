@@ -300,6 +300,18 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("ROOT_ARCHIVE_LATEST", helper)
         self.assertIn("CHILD_ARCHIVE_LATEST", helper)
 
+    def test_complete_intent_reuses_one_current_message_query_across_all_runs(self):
+        context = function("crates/factoryd/src/store/desktop_reads.rs", "intent_document")
+        self.assertIn("complete_intent_conversations(&ids)", context)
+        self.assertNotIn("conversation_window(", context)
+        body = function("crates/factoryd/src/store/desktop.rs", "complete_intent_conversations")
+        self.assertEqual(body.count("conversation_order::headers("), 1)
+        self.assertEqual(body.count("archive_messages_by_sequences("), 1)
+        self.assertIn("headers(&tx,&sources,None,None,None,latest,true)", body)
+        self.assertIn("window.positions.insert(sequence,position)", body)
+        self.assertNotIn("INSERT ", body)
+        self.assertNotIn("UPDATE ", body)
+
     def test_wait_retries_keep_canonical_time_and_views_use_only_local_deadlines(self):
         relational = source("crates/factoryd/src/store/relational.rs")
         # Both unconditional scheduler saves and revision-fenced user edits derive

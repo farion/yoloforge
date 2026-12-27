@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import androidx.core.database.sqlite.transaction
 
 /** Private, bounded diagnostics. Access only from the process log queue, never the UI thread. */
 internal class AppLogStore(context: Context) :
@@ -16,17 +17,13 @@ internal class AppLogStore(context: Context) :
 
     fun append(entry: ComponentLog.Entry) {
         val db = writableDatabase
-        db.beginTransaction()
-        try {
+        db.transaction {
             val values = ContentValues().apply {
                 put("time", entry.time)
                 put("message", entry.message)
             }
             db.insertOrThrow("app_log", null, values)
             db.execSQL("DELETE FROM app_log WHERE id <= (SELECT id FROM app_log ORDER BY id DESC LIMIT 1 OFFSET ${ComponentLog.LOCAL_LIMIT})")
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
         }
     }
 

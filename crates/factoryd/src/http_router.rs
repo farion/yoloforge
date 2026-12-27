@@ -1,6 +1,10 @@
 //! Factory http router.
 use super::*;
 
+#[cfg(test)]
+#[path = "../tests/unit/intent_transport.rs"]
+mod intent_transport_tests;
+
 pub fn router(token: &str, store: Store) -> Router {
     router_with_shutdown(
         token,
@@ -33,7 +37,9 @@ pub fn router_with_shutdown(
     Router::new()
         .route("/v1/desktop/projects/{id}/intents", get(indexed_intents))
         .route("/v1/desktop/projects/{id}/intent-counts", get(indexed_intent_counts))
-        .route("/v1/desktop/intents/{id}/context", get(indexed_intent_context))
+        .route("/v1/desktop/intents/{id}/context", get(indexed_intent_context)
+            .layer(tower_http::compression::CompressionLayer::new()
+                .quality(tower_http::CompressionLevel::Fastest)))
         .route("/v1/desktop/view", get(indexed_desktop_view).post(indexed_desktop_view_json))
         .route("/v1/desktop/activity-count", get(activity_count))
         .route("/v1/desktop/projects/{id}/detail", get(indexed_project_detail))

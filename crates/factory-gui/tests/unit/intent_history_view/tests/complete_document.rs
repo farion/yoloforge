@@ -1,4 +1,52 @@
 #[test]
+fn captured_complete_intent_meets_the_first_visible_frame_budget() {
+    let Some(path)=std::env::var_os("YOLOFORGE_INTENT_DOCUMENT_FIXTURE") else{return;};
+    let raw=std::fs::read(path).unwrap();
+    let started=Instant::now();
+    let document:factory_protocol::desktop_reads::IntentDocument=serde_json::from_slice(&raw).unwrap();
+    assert_document_visible_within_budget(document,started);
+}
+
+#[test]
+fn live_complete_intent_meets_the_request_to_visible_frame_budget() {
+    let Some(connection)=std::env::var_os("YOLOFORGE_INTENT_LIVE_CONNECTION") else{return;};
+    let value:serde_json::Value=serde_json::from_slice(&std::fs::read(connection).unwrap()).unwrap();
+    let value=&value["data"];
+    let token=std::fs::read_to_string(value["credential_file"].as_str().unwrap()).unwrap();
+    let client=factory_protocol::client::FactoryClient::new(value["server"].as_str().unwrap(),token.trim()).unwrap();
+    let runtime=tokio::runtime::Runtime::new().unwrap();
+    let id:TicketId=std::env::var("YOLOFORGE_INTENT_LIVE_ID").unwrap().parse().unwrap();
+    let started=Instant::now();
+    let document=runtime.block_on(client.intent_document(id)).unwrap();
+    eprintln!("Complete Intent HTTP and decode: {} ms",started.elapsed().as_millis());
+    assert_document_visible_within_budget(document,started);
+}
+
+fn assert_document_visible_within_budget(document:factory_protocol::desktop_reads::IntentDocument,started:Instant) {
+    assert!(document.is_complete());
+    let mut app=crate::tests::fixture();
+    let id=document.payload.id;
+    let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.server_capabilities.push(factory_protocol::intent_history::CAPABILITY.into());
+    snapshot.tickets=vec![document.context.intent.list_ticket()];
+    snapshot.commands=document.context.commands.clone();
+    snapshot.streams=document.context.streams.clone();
+    snapshot.questions=document.context.questions.clone();
+    app.view_intent(id);
+    app.backend.emit_for_test(crate::backend::Event::IntentDocument(id,Ok(Box::new(document))));
+    app.receive();
+    let mut frames=0;
+    while frames<120 && !app.tabs[0].intent_history.presented {
+        draw(&mut app,vec![]);frames+=1;
+    }
+    let elapsed=started.elapsed();
+    eprintln!("Complete Intent: {} frames, {} ms through first visible layout",frames,elapsed.as_millis());
+    assert!(app.tabs[0].intent_history.presented,"complete document never became visible");
+    assert!(elapsed+Duration::from_secs_f64(frames as f64/60.)<Duration::from_secs(1),
+        "decoding and first visible layout exceed the one-second budget: {elapsed:?}, {frames} frames");
+}
+
+#[test]
 fn complete_document_publishes_all_runs_and_subagents_without_scroll_reads() {
     let (mut app,intent,root)=setup();
     app.tabs[0].intent_history.presented=false;
