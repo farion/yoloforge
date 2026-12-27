@@ -149,14 +149,14 @@ internal fun MainActivity.renderReleases(data: JSONObject?, failed: Boolean) {
         val status = ProjectRelease.status(release)
         val color = IntentFlow.pillColor(status)
         val title = ProjectRelease.title(release)
-        val card = WorkCardView(this)
         val metadata = listOfNotNull(date(release.optLong("started_unix_ms")), ProjectRelease.duration(release)).joinToString(" · ")
-        card.show(WorkCard(title, "", status, color, metadata = metadata,
-            canFixRelease = release.optString("status") == "failed",
-            fixReleaseBlocked = if (online) null else "Keine Verbindung zur Factory."),
-            { openRelease(release.optString("id"), release) },
-            fixRelease = { fixReleaseInChat(project!!, release.optString("id")) })
-        list.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        collectionContent(list, listOf(title, status, metadata)) {
+            ReleaseCard(title, status, color, metadata,
+                canFix = release.optString("status") == "failed",
+                fixBlocked = if (online) null else "Keine Verbindung zur Factory.",
+                open = { openRelease(release.optString("id"), release) },
+                fix = { fixReleaseInChat(project!!, release.optString("id")) })
+        }.layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }
     }
     if (releaseHistoryBefore != null) collectionAction(list, "Neueste Releases", Runnable {
         releaseHistoryBefore = null

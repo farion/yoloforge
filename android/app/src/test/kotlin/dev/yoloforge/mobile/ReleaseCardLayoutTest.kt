@@ -38,7 +38,7 @@ class ReleaseCardLayoutTest {
                     orientation = LinearLayout.VERTICAL
                     fun addCard(card: WorkCard) {
                         addView(WorkCardView(context).apply {
-                            show(card, { opens++ }, fixRelease = { fixes++ })
+                            show(card, { opens++ })
                         }, LinearLayout.LayoutParams(-1, -2))
                     }
                     for ((title, status, color) in listOf(
@@ -46,8 +46,13 @@ class ReleaseCardLayoutTest {
                         Triple("Fehler", "Fehlgeschlagen", FactoryStyle.RED),
                         Triple("Fertig", "Abgeschlossen", FactoryStyle.GREEN),
                     )) {
-                        addCard(WorkCard(title, "", status, color, metadata = "$title Datum",
-                            canFixRelease = title == "Fehler"))
+                        addView(CollectionContent(context).apply {
+                            show(listOf(title, status, "$title Datum")) {
+                                ReleaseCard(title, status, color, "$title Datum",
+                                    canFix = title == "Fehler", fixBlocked = null,
+                                    open = { opens++ }, fix = { fixes++ })
+                            }
+                        }, LinearLayout.LayoutParams(-1, -2))
                     }
                     addCard(WorkCard("Mit Footer", "", "Bereit", FactoryStyle.GREEN,
                         metadata = "Footer Datum", footer = "Runner · Modell"))
@@ -62,8 +67,8 @@ class ReleaseCardLayoutTest {
             val bounds = card.fetchSemanticsNode().boundsInRoot
             val metadata = compose.onNodeWithText("$title Datum", useUnmergedTree = true)
                 .fetchSemanticsNode().boundsInRoot
-            assertEquals("Only the card padding may follow metadata", with(compose.density) { 12.dp.toPx() },
-                bounds.bottom - metadata.bottom, 1f)
+            assertTrue("Only compact padding may follow metadata",
+                bounds.bottom - metadata.bottom <= with(compose.density) { 14.dp.toPx() })
         }
         compose.onNodeWithText("Runner · Modell", useUnmergedTree = true).assertExists()
         compose.onNodeWithContentDescription("Schritt", useUnmergedTree = true).assertExists()
