@@ -368,6 +368,9 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
         }, |ctx| app.draw_shell(ctx));
         let mut text = Vec::new();
         for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+        if let Some(skeleton)=ctx.data(|d|d.get_temp::<egui::Rect>(spinner_id)) {
+            return (text, skeleton, 0.0);
+        }
         let pane = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
         let offset = egui::scroll_area::State::load(&ctx, pane.0).unwrap().offset.y;
         (text, pane.1, offset)
@@ -445,8 +448,12 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     let anchor = row_y("Antwort 39");
     app.backend.emit_for_test(Event::Archive(root, older, ArchiveRead::Older(Some(39)), Err("HTTP failure".into())));
     app.receive();
-    assert!(app.notices.iter().any(|toast| toast.0.contains("Bitte „Ältere Einträge laden“ erneut wählen")
-        && toast.2 == crate::app::ToastKind::Warning));
+    if from_intent {
+        assert_eq!(app.tabs[0].archive_errors.get(&root).map(String::as_str), Some("HTTP failure"));
+    } else {
+        assert!(app.notices.iter().any(|toast| toast.0.contains("Bitte „Ältere Einträge laden“ erneut wählen")
+            && toast.2 == crate::app::ToastKind::Warning), "{:?}", app.notices);
+    }
     assert!(draw(&mut app, size, vec![]).0.contains(&load));
     assert_eq!(row_y("Antwort 39"), anchor);
     let older = app.next_request;

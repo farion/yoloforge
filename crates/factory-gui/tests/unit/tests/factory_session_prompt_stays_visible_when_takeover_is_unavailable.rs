@@ -184,7 +184,8 @@ fn sending_followup_keeps_automatic_ownership_and_the_prompt_box_position() {
         let ticket = s.tickets[0].id;
         if from_intent { app.view_intent(ticket); } else { app.open_session(app.settings.project.unwrap(), root); }
 
-        let ctx = app.backend.context().clone();
+    complete_session_archive_reads(&mut app);
+    let ctx = app.backend.context().clone();
         let draw = |app: &mut App, events| {
             let output = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                 events, ..Default::default() }, |ctx| app.draw_shell(ctx));
@@ -444,7 +445,8 @@ fn completed_discussion_needs_a_decision_and_keeps_explicit_menu_actions() {
         ticket.routing_note = DISCUSSION_OPEN_NOTE.into();
         let ticket = ticket.id;
         app.view_intent(ticket);
-        let ctx = app.backend.context().clone();
+    complete_session_archive_reads(&mut app);
+    let ctx = app.backend.context().clone();
         let draw = |app: &mut App, events| ctx.run(egui::RawInput {
             events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             ..Default::default()

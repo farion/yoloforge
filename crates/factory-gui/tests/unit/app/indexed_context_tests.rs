@@ -110,6 +110,7 @@ fn open_intent_follows_continuation_for_both_answer_and_composer() {
     let source = source.clone();
     let intent = snapshot.tickets[0].id;
     app.view_intent_run(intent, Some(source.id));
+    crate::tests::complete_session_archive_reads(&mut app);
     let ctx = app.backend.context().clone();
     let frame = |app: &mut App| {
         let output = ctx.run(egui::RawInput {

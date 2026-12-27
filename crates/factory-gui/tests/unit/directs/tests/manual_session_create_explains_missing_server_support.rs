@@ -139,6 +139,7 @@ fn direct_intent_is_visible_in_its_tab_and_linked_from_the_inbox() {
     snapshot.session_titles.insert(agent_session_id(direct.root_command_id.unwrap()), title.into());
     assert_eq!(card_title(snapshot, &direct), title);
     assert_eq!(app.tabs[index].display_title(Some(snapshot)), title);
+    crate::tests::complete_session_archive_reads(&mut app);
     let ctx = app.backend.context().clone();
     let output = ctx.run(egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 700.0))),

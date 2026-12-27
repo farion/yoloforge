@@ -97,6 +97,7 @@ fn opencode_session_view_shows_automatic_answers_without_native_messages() {
     snapshot.questions[0].orchestration_note = "answer queued: automatic response".into();
     app.open_session(app.settings.project.unwrap(), root);
     assert!(app.tabs[0].archives.is_empty());
+    complete_session_archive_reads(&mut app);
     let ctx = app.backend.context().clone();
     let mut text = vec![];
     for _ in 0..3 {
@@ -278,6 +279,7 @@ fn opencode_keeps_an_open_question_pinned_during_archive_updates() {
             message: json!({"id":format!("message-{sequence}"),"type":"assistant","text":text}),
         });
         app.tabs[0].archives.insert(root, (1..=40).map(|n| message(n, 1, format!("Antwort {n}"))).collect());
+        complete_session_archive_reads(&mut app);
         let ctx = app.backend.context().clone();
         let draw = |app: &mut App, events| ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), events, ..Default::default()
@@ -338,6 +340,7 @@ fn opencode_question_controls_follow_the_whole_virtual_history() {
             message:json!({"id":format!("history-{sequence}"),"type":"assistant",
                 "text":"Historie\n".repeat(if sequence > 95 { 1 } else { 10 })}),
         })).collect());
+        complete_session_archive_reads(&mut app);
         let ctx = app.backend.context().clone();
         let render = |app: &mut App, events| ctx.run(egui::RawInput {
             screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1000.0,650.0))),
@@ -397,6 +400,7 @@ fn opencode_radio_question_previews_choices_and_keeps_a_separate_custom_draft() 
         composer.draft.prompt = "Unsent session prompt".into();
         app.session_prompts.insert(root, composer);
         app.navigate(Target::Questions(project, question.session_id.clone()));
+        complete_session_archive_reads(&mut app);
         let ctx = app.backend.context().clone();
         let submit_rect = egui::Id::new(("test-session-prompt-submit", root));
         let editor_rect = egui::Id::new(("test-session-radio-editor", root));
@@ -560,6 +564,7 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     composer.draft.prompt = "Nicht gesendeter Prompt".into();
     app.session_prompts.insert(root, composer);
     app.navigate(Target::Questions(project, question.session_id.clone()));
+    complete_session_archive_reads(&mut app);
     let ctx = app.backend.context().clone();
     let submit_id = egui::Id::new(("test-session-prompt-submit", root));
     let inline_id = egui::Id::new(("test-inline-question-submit", question.id));
@@ -749,4 +754,3 @@ fn opencode_keeps_answered_forms_before_the_response_even_when_tool_and_form_ids
     use crate::conversation::TranscriptRow;
     assert!(matches!(rows.as_slice(), [TranscriptRow::Message(_, _), TranscriptRow::Question(_), TranscriptRow::Message(_, _)]));
 }
-

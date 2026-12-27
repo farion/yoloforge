@@ -30,6 +30,7 @@ fn intent_integrator_uses_one_project_task_with_its_owned_native_history() {
         // Inspect the complete timeline from the beginning, not the live tail.
         app.tabs[app.active_tab - 1].follow = false;
         app.tabs[app.active_tab - 1].scroll_to_end = false;
+        complete_session_archive_reads(&mut app);
         let ctx = app.backend.context().clone();
         let draw = |app: &mut App, events| ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
@@ -173,6 +174,7 @@ fn opencode_tab_switches_runs_without_opening_another_tab() {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             events, ..Default::default()
         }, |ctx| {
+            complete_session_archive_reads(app);
             if app.active_tab > 0 { app.draw_shell(ctx); }
             app.draw_dialog(ctx);
         });
@@ -641,4 +643,3 @@ fn non_cancelled_task_archive_requires_confirmed_success_and_no_unresolved_quest
         "A successful preparation does not fulfill the task"
     );
 }
-
