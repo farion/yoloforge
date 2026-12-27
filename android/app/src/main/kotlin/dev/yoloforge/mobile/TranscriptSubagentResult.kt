@@ -7,7 +7,32 @@ internal object TranscriptSubagentResult {
         val metadata: String get() = attributes.filter { it.first != "kind" }
             .joinToString(" · ") { "${it.first}: ${it.second}" }
         val state: String? get() = attributes.find { it.first == "state" }?.second
+        val extraMetadata: String get() = attributes.filter {
+            it.first !in listOf("kind", "description", "sessionID", "state")
+        }.joinToString(" · ") { "${it.first}: ${it.second}" }
+        fun heading(event: String): String = heading(
+            attributes.find { it.first == "description" }?.second.orEmpty(),
+            attributes.find { it.first == "sessionID" }?.second.orEmpty(),
+            event + (state?.let { ": $it" } ?: ""),
+        )
     }
+
+    fun heading(description: String, session: String, event: String): String =
+        listOf("Subagent", description.takeIf { it.isNotEmpty() }?.let { "\"$it\"" },
+            session.takeIf { it.isNotEmpty() }, event).filterNotNull().joinToString(" ")
+
+    fun startInput(part: JSONObject): JSONObject? {
+        val raw = part.optJSONObject("state")?.opt("input") ?: part.opt("input")
+        return raw as? JSONObject ?: (raw as? String)?.let { runCatching { JSONObject(it) }.getOrNull() }
+    }
+
+    fun startSession(part: JSONObject, output: String): String =
+        startInput(part)?.optString("sessionID")?.takeIf { it.isNotEmpty() }
+            ?: Regex("(?<![A-Za-z0-9_])ses_[A-Za-z0-9_]+").find(output)?.value.orEmpty()
+
+    fun startOutput(output: String): String = output
+        .substringBefore("The subagent is working in the background (sessionID:")
+        .trim().removePrefix("sessionID:").trim()
 
     fun parse(message: JSONObject): Result? {
         if (message.optString("type", message.optString("role")) !in listOf("synthetic", "user")) return null

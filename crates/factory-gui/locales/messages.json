@@ -1,8 +1,8 @@
 {
   "Antwort (durch {agent})": ["Antwort (durch {agent})", "Answer (by {agent})"],
   "Benötigte MCPs": ["Benötigte MCPs", "Required MCPs"],
-  "Subagent · Rückmeldung": ["Subagent · Rückmeldung", "Subagent · Result"],
-  "Subagent · Start": ["Subagent · Start", "Subagent · Start"],
+  "Rückmeldung": ["Rückmeldung", "Result"],
+  "Start": ["Start", "Start"],
   "Native Session entfernt": ["Native Session entfernt", "Native session removed"],
   "Hauptsession": ["Hauptsession", "Main session"],
   "Subagents": ["Subagents", "Subagents"],

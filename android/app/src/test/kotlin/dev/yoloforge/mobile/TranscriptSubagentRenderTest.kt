@@ -28,10 +28,12 @@ class TranscriptSubagentRenderTest {
             val original = part.toString()
             val activity = OpenCodeTranscript.Activity("tool", part, "", null, "spawn", null)
             val blocks = TranscriptPanelView.subagentStart(context, activity).textBlocks()
+            assertEquals("Subagent \"Check \"build\"\" ses_one " + context.getString(R.string.open_code_subagent_start), blocks.first())
             for (key in input.keys()) {
+                if (key == "description") continue
                 val value = input.get(key)
                 val expected = if (value is JSONObject) value.toString(2) else value.toString()
-                assertTrue("$key: $blocks", blocks.contains("$key: $expected"))
+                assertTrue("$key: $blocks", blocks.contains(if (key == "prompt") expected else "$key: $expected"))
             }
             assertTrue(blocks.contains("Started ses_one"))
             assertFalse(blocks.any { it.contains("\"prompt\":") })
@@ -56,7 +58,7 @@ class TranscriptSubagentRenderTest {
         val original = part.toString()
         val activity = OpenCodeTranscript.Activity("tool", part, "", null, "spawn", null)
         val blocks = TranscriptPanelView.subagentStart(context, activity).textBlocks()
-        assertTrue(blocks.contains(context.getString(R.string.open_code_subagent_start)))
+        assertEquals("Subagent \"Check build\" " + context.getString(R.string.open_code_subagent_start), blocks.first())
         assertTrue(blocks.contains(context.getString(R.string.open_code_tool_error)))
         assertTrue(blocks.any { it.contains("Start rejected") })
         assertFalse(blocks.contains(context.getString(R.string.open_code_subagent_result)))
@@ -76,7 +78,7 @@ class TranscriptSubagentRenderTest {
         assertTrue(rows.getChildAt(0) is TranscriptDisclosure)
         val spawn = rows.getChildAt(2) // One normal transcript spacer separates blocks.
         val start = descendants(spawn).filterIsInstance<TranscriptPanelView>().single()
-        assertTrue(start.textBlocks().contains(context.getString(R.string.open_code_subagent_start)))
+        assertEquals("Subagent \"Check build\" " + context.getString(R.string.open_code_subagent_start), start.textBlocks().first())
         assertTrue(start.textBlocks().any { it.contains("Check build") })
         assertFalse(descendants(spawn).any { it is ToolCardView })
         assertFalse(descendants(spawn).any { it is TranscriptDisclosure })
@@ -89,9 +91,10 @@ class TranscriptSubagentRenderTest {
         assertFalse(preview.contains("<background-result"))
         assertFalse(preview.contains("**Seven"))
         val result = descendants(rows).filterIsInstance<TranscriptPanelView>()
-            .single { it.textBlocks().any { text -> text.contains("sessionID: ses_one") } }
+            .single { it.textBlocks().any { text -> text.contains("ses_one") } }
         assertTrue(result.textBlocks().any { it.contains("Seven tests passed") })
-        assertTrue(result.textBlocks().contains(context.getString(R.string.open_code_subagent_result)))
+        assertEquals("Subagent \"Check build\" ses_one " + context.getString(R.string.open_code_subagent_result) + ": completed",
+            result.textBlocks().first())
         transcript.append(JSONObject().put("type", "assistant").put("text", "Parent reply outside"))
         assertFalse(result.textBlocks().any { it.contains("Parent reply outside") })
     }
