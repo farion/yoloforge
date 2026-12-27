@@ -143,7 +143,9 @@ internal fun MainActivity.showLog() {
             menu.action("Ältere Einträge laden", 0, blocked,
                 Runnable { loadLog(componentLog.before(), true) })
         }
-        menu.action(getString(R.string.component_log_export), Runnable { chooseLogExport() })
+        menu.action(getString(R.string.component_log_export), 0,
+            if (appLogsLoading) "Gespeicherte App-Logs werden geladen." else null,
+            Runnable { chooseLogExport() })
     })
     logView = ComponentLogView(this, componentLog)
     page!!.addView(logView!!.root, LinearLayout.LayoutParams(-1, -1))
@@ -153,6 +155,7 @@ internal fun MainActivity.showLog() {
 }
 
 internal fun MainActivity.chooseLogExport() {
+    if (appLogsLoading) return
     documents.chooseLogExport(componentLog)
 }
 

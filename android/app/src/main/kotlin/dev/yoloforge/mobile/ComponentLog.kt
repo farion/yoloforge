@@ -14,7 +14,7 @@ import java.util.TreeSet
 import java.util.UUID
 import org.json.JSONObject
 
-/** Factory history for the current sign-in and local diagnostics for this app run. */
+/** Factory history for the current sign-in and persistent local app diagnostics. */
 internal class ComponentLog {
     data class Source(val key: String, val label: String) {
         fun key() = key
@@ -58,6 +58,7 @@ internal class ComponentLog {
     private var before = 0L
     private var latest = 0L
     private var guiSequence = 0L
+    private var persistGui: (Entry) -> Unit = {}
     private var cachedSources: List<Source>? = null
     private var serverRows: List<Entry>? = null
     private var cachedEntries: List<Entry>? = null
@@ -65,9 +66,11 @@ internal class ComponentLog {
     @JvmField var selected: String = ALL
 
     constructor()
+    constructor(persist: (Entry) -> Unit) { persistGui = persist }
     constructor(previous: ComponentLog) {
         gui.addAll(previous.gui)
         guiSequence = previous.guiSequence
+        persistGui = previous.persistGui
     }
 
     fun before() = before
@@ -108,9 +111,21 @@ internal class ComponentLog {
         return changed
     }
 
-    fun gui(message: String) {
-        while (gui.size >= 200) gui.removeLast()
-        gui.addFirst(Entry(System.currentTimeMillis(), GUI, message, ++guiSequence, "log.message"))
+    fun gui(message: String, vararg secrets: String?) {
+        while (gui.size >= LOCAL_LIMIT) gui.removeLast()
+        val row = Entry(System.currentTimeMillis(), GUI, AppLogPrivacy.clean(message, secrets.filterNotNull()),
+            ++guiSequence, "log.message")
+        gui.addFirst(row)
+        persistGui(row)
+        if (cachedSelection == ALL || cachedSelection == GUI) cachedEntries = null
+    }
+
+    /** Restore once after startup; newer messages may already have arrived while disk was read. */
+    fun restoreGui(rows: List<Entry>) {
+        for (row in rows.asReversed()) {
+            if (gui.size >= LOCAL_LIMIT) break
+            gui.addLast(row)
+        }
         if (cachedSelection == ALL || cachedSelection == GUI) cachedEntries = null
     }
 
@@ -161,6 +176,7 @@ internal class ComponentLog {
         const val ALL = ""
         const val GUI = "GUI"
         const val FACTORY = "Factory"
+        const val LOCAL_LIMIT = 2000
         private const val RUNNER = "runner:"
         private val TIME = DateTimeFormatter.ofPattern("dd.MM.uuuu HH:mm:ss", Locale.ROOT)
         private val NEWEST = compareByDescending<Entry> { it.time }
