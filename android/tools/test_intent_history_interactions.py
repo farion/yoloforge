@@ -21,9 +21,10 @@ class IntentHistoryInteractionsTest(unittest.TestCase):
         controller = (SOURCES / "IntentHistoryController.kt").read_text(encoding="utf-8")
         view = (SOURCES / "IntentHistoryActivityView.kt").read_text(encoding="utf-8")
         self.assertIn('"user_action" -> FactoryStyle.PURPLE', controller)
-        self.assertIn("val userAction = color == FactoryStyle.PURPLE", view)
-        self.assertIn("if (userAction) R.drawable.ic_user else R.drawable.ic_factory", view)
-        self.assertIn("context.getString(R.string.user_action_required)", view)
+        self.assertIn("val userIcon = orderHeader || color == FactoryStyle.PURPLE", view)
+        self.assertIn("if (userIcon) R.drawable.ic_user else R.drawable.ic_factory", view)
+        self.assertIn("if (orderHeader) context.getString(R.string.intent_history_order)", view)
+        self.assertIn('else if (userIcon) context.getString(R.string.user_action_required) else "Factory"', view)
         import xml.etree.ElementTree as ET
         main = SOURCES.parents[3]
         for folder in ("values", "values-en"):

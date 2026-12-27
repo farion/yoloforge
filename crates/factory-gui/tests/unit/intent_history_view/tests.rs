@@ -4,3 +4,4 @@ include!("tests/composer_surface.rs");
 include!("tests/acceptance_user_action.rs");
 include!("tests/initial_load.rs");
 include!("tests/question_order.rs");
+include!("tests/order_header.rs");

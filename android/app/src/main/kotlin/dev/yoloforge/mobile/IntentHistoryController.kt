@@ -256,7 +256,8 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
         val commands = state.commands.values.sortedWith(compareBy({ it.optLong("created_unix_ms") }, { it.optString("id") }))
         val visible = owned.map { it.source() }.toSet()
         state.details.payload?.let { payload ->
-            val header = TranscriptPanelView.plain(this, getString(R.string.intent_history_order), FactoryStyle.MUTED, true)
+            val header = IntentHistoryActivityView(this, getString(R.string.intent_history_order),
+                color = FactoryStyle.MUTED, orderHeader = true)
             header.tag = "intent-order"
             messages.addView(header)
             val renderer = OpenCodeTranscript(messages)
