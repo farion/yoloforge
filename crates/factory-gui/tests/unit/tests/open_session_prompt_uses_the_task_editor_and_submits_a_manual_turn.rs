@@ -190,16 +190,24 @@ fn factory_handoff_receipt_names_the_next_role_only_after_command_completion() {
     command.agent_spec.as_mut().unwrap().role = "implementer".into();
     let mut question = question.clone();
     question.answer = Some(json!({"decision":"once"}));
+    question.state = QuestionState::Answered;
+    let target = crate::tr!("Reviewer über Factory");
     for (state, expected) in [
-        (CommandState::Accepted, format!("{} Reviewer · {}", crate::tr!("Übergabe an"), crate::tr!("wird vorbereitet"))),
-        (CommandState::Failed, format!("{} Reviewer · {}", crate::tr!("Übergabe an"), crate::tr!("Agent-Ausführung fehlgeschlagen"))),
-        (CommandState::Succeeded, format!("{} Reviewer", crate::tr!("Übergeben an"))),
+        (CommandState::Accepted, format!("{} {target} · {}", crate::tr!("Übergabe an"), crate::tr!("wird vorbereitet"))),
+        (CommandState::Failed, format!("{} {target} · {}", crate::tr!("Übergabe an"), crate::tr!("Agent-Ausführung fehlgeschlagen"))),
+        (CommandState::Succeeded, format!("{} {target}", crate::tr!("Übergeben an"))),
     ] {
         command.state = state;
         assert_eq!(factory_handoff_receipt(&question,Some(&command),state==CommandState::Succeeded),expected);
     }
     assert_eq!(factory_handoff_receipt(&question,Some(&command),false),
-        format!("{} Reviewer · {}",crate::tr!("Übergabe an"),crate::tr!("wird vorbereitet")));
+        format!("{} {target} · {}",crate::tr!("Übergabe an"),crate::tr!("wird vorbereitet")));
+    for state in [QuestionState::Pending, QuestionState::AnswerQueued, QuestionState::Rejected, QuestionState::Unknown] {
+        question.state = state;
+        assert_eq!(factory_handoff_receipt(&question,Some(&command),false), factory_handoff_status(&question));
+        assert_ne!(factory_handoff_receipt(&question,Some(&command),true), factory_handoff_status(&question),
+            "The actual Reviewer successor is stronger evidence than a stale delivery receipt");
+    }
     question.answer = Some(json!({"decision":"reject"}));
     assert_eq!(factory_handoff_receipt(&question,Some(&command),true),factory_handoff_status(&question));
 }

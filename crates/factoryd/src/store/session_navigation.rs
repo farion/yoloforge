@@ -101,7 +101,9 @@ impl Store {
             tx.execute("UPDATE native_shells SET observed_ms=$3 WHERE root_command_id=$1 AND id=$2 AND observed_ms<$3",
                 params![root,shell.id,body.observed_unix_ms])?;
         }
-        if changed {event(&tx,"archive.subagents",id.to_string(),&Revision(1))?;}
+        // Navigation belongs to the whole session, not the reporting turn.
+        // Chat snapshots need not contain that continuation's command header.
+        if changed {event(&tx,"archive.subagents",root,&Revision(1))?;}
         tx.commit()?;
         Ok(true)
     }

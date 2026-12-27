@@ -151,6 +151,20 @@ pub(super) fn response_footer(message: &Value, content: &[Part<'_>]) -> Option<S
     Some(fields.join(" · "))
 }
 
+/// Reuse the native turn marker/footer for a successful Factory command.
+/// Only presentation copies are changed; the original event/archive survives.
+pub(crate) fn command_completion_footer(message: &mut Arc<ArchivedMessage>) -> bool {
+    let value=&message.message;
+    if response_footer(value,&parts(value)).is_none() { return false; }
+    if !value["_factory_turn_marker"].is_null() {
+        return native_blocks::turn_outcome(&value["_factory_turn_marker"]) == Some("succeeded");
+    }
+    let marker=serde_json::json!({"id":format!("factory-command-completion-{}",value["id"].as_str().unwrap_or_default()),
+        "type":"idle","outcome":"succeeded","time":{"created":value["time"]["completed"]}});
+    Arc::make_mut(message).message["_factory_turn_marker"]=marker;
+    true
+}
+
 pub(crate) fn fold_turn_outcomes(entries: &mut Vec<(CommandId,Arc<ArchivedMessage>)>) {
     native_blocks::fold_recovered_notices(entries);
     let mut footers=BTreeMap::new();

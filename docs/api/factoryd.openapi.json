@@ -44343,6 +44343,16 @@
               }
             ]
           },
+          "command_state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.CommandState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "factory_order": {
             "anyOf": [
               {

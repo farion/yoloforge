@@ -3,7 +3,7 @@ fn acceptance_history_is_a_purple_user_action_including_its_details() {
     let (mut app,_,_)=setup();
     let event=TaskHistoryEntry {sequence:1,created_unix_ms:1798067298000,
         message:"Warten auf Abnahme".into(),level:factory_protocol::TaskHistoryLevel::UserAction,
-        log:Some("Acceptance details".into()),command_id:None,factory_order:None};
+        log:Some("Acceptance details".into()),command_id:None,factory_order:None,command_state:None};
     let ctx=app.backend.context().clone();
     let output=ctx.run(egui::RawInput::default(),|ctx|{
         egui::CentralPanel::default().show(ctx,|ui|{Row::Event(event.clone()).show(ui,&mut app,0);});

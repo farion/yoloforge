@@ -57,6 +57,7 @@ pub(super) async fn agent(State(app): State<App>, Path((actor, command)): Path<(
                  "location": entry.map(|e| &e.input.location),
                  "capabilities": entry.map(|e| &e.input.capabilities),
                  "opencode": entry.map(|e| &e.input.opencode),
+                 "issues": diagnostic_issues(entry.map(|e| e.issues.as_slice()).unwrap_or_default()),
                  "resources": entry.filter(|e| e.connection()==ConnectionState::Online)
                      .and_then(|e|e.resources.as_ref())
                      .filter(|usage|unix_ms().saturating_sub(usage.captured_unix_ms)<RUNNER_LEASE_MS),
@@ -66,6 +67,14 @@ pub(super) async fn agent(State(app): State<App>, Path((actor, command)): Path<(
         }).collect();
         ([(axum::http::header::CACHE_CONTROL, "no-store")], Json(serde_json::json!({"runners": runners}))).into_response()
     }
+}
+
+fn diagnostic_issues(issues: &[RunnerIssue]) -> Vec<RunnerIssue> {
+    issues.iter().map(|issue| RunnerIssue {
+        operation: factory_protocol::runner_diagnostics::redact(&issue.operation),
+        message: factory_protocol::runner_diagnostics::redact(&issue.message),
+        retrying: issue.retrying,
+    }).collect()
 }
 
 async fn read(app: &App, runner: RunnerId, query: Query) -> Response {
@@ -132,3 +141,7 @@ pub(super) async fn report(State(app): State<App>, Path((runner, id)): Path<(Run
 
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/runner_diagnostics/support/stateless_diagnostics_pin_registration_and_clean_cancelled_requests.rs"));
+
+#[cfg(test)]
+#[path = "../tests/unit/runner_diagnostics/issues.rs"]
+mod issues_tests;

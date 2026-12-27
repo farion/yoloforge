@@ -12,6 +12,17 @@ const HISTORY_EVENT_LOOKUP: &str = "FROM relevant_sequences relevant
         FROM events WHERE sequence=relevant.event_sequence OFFSET 0
     ) e";
 
+// Read the actual predecessor outside the displayed page. Adjacent rendered
+// rows can belong to other commands, and a repeated receipt can be on page 2.
+const HISTORY_REPEATED_ACCEPTANCE: &str = "CASE
+    WHEN e.kind='command.updated' AND e.entity_state='accepted' THEN (
+        SELECT prior.entity_state='accepted' FROM events prior
+        WHERE prior.aggregate_id=e.aggregate_id
+          AND prior.kind IN ('command.created','command.updated')
+          AND prior.sequence<e.sequence
+        ORDER BY prior.sequence DESC LIMIT 1
+    ) ELSE false END";
+
 impl Store {
     pub fn task_history(&self, id: TicketId, before: Option<u64>) -> Result<TaskHistoryPage> {
         self.history(id, before, "", false)
@@ -123,10 +134,13 @@ impl Store {
                         CASE WHEN $3='integrator' THEN COALESCE(
                             NULLIF(hc.result_agent_summary_value,''::bytea),
                              NULLIF(hc.agent_progress_summary_value,''::bytea)) END,
-                         ts.title_runner, ts.title_routing_reason
-                   {HISTORY_EVENT_LOOKUP}
-                 LEFT JOIN history_runner_command hc ON hc.event_sequence=e.sequence AND $3='integrator'
-                 LEFT JOIN title_step ts ON ts.title_sequence=e.sequence
+                          ts.title_runner, ts.title_routing_reason,
+                          {HISTORY_REPEATED_ACCEPTANCE},
+                           hq.external_kind_value, hq.external_payload_action_value
+                    {HISTORY_EVENT_LOOKUP}
+                  LEFT JOIN history_runner_command hc ON hc.event_sequence=e.sequence AND $3='integrator'
+                  LEFT JOIN history_question hq ON hq.event_sequence=e.sequence
+                  LEFT JOIN title_step ts ON ts.title_sequence=e.sequence
                WHERE sequence<$2
                   AND sequence >= (SELECT sequence FROM history_start)
                AND (($3='' AND kind IN ('ticket.created','ticket.updated','task.saved','task.edit_started',
@@ -173,8 +187,13 @@ impl Store {
                  log: row.get::<_,Option<Vec<u8>>>(16)?
                      .map(String::from_utf8).transpose().map_err(|_|pg::Error::Conversion)?,
                  title_runner: row.get(17)?,
-                 title_routing_reason: row.get::<_,Option<Vec<u8>>>(18)?
-                     .map(String::from_utf8).transpose().map_err(|_|pg::Error::Conversion)?,
+                  title_routing_reason: row.get::<_,Option<Vec<u8>>>(18)?
+                      .map(String::from_utf8).transpose().map_err(|_|pg::Error::Conversion)?,
+                repeated_acceptance: row.get::<_,Option<bool>>(19)?.unwrap_or(false),
+                question_kind: row.get::<_,Option<Vec<u8>>>(20)?
+                    .map(String::from_utf8).transpose().map_err(|_|pg::Error::Conversion)?,
+                question_action: row.get::<_,Option<Vec<u8>>>(21)?
+                    .map(String::from_utf8).transpose().map_err(|_|pg::Error::Conversion)?,
             }),
         )?.collect::<std::result::Result<Vec<_>, _>>()?;
         let next_before = (!complete && rows.len() > 100).then(|| rows[99].sequence);
@@ -206,7 +225,7 @@ impl Store {
                 entries.push(TaskHistoryEntry { sequence: row.sequence, created_unix_ms: row.created_unix_ms,
                     message, level, log,
                     command_id: if role.is_empty() {command_id} else {None},
-                    factory_order: factory_order(&row) });
+                    factory_order: factory_order(&row), command_state: command_event_state(&row) });
             }
         }
         Ok(TaskHistoryPage { entries, next_before })
@@ -233,6 +252,20 @@ struct HistoryRow {
     log: Option<String>,
     title_runner: Option<String>,
     title_routing_reason: Option<String>,
+    repeated_acceptance: bool,
+    question_kind: Option<String>,
+    question_action: Option<String>,
+}
+
+fn command_event_state(row: &HistoryRow) -> Option<CommandState> {
+    if !matches!(row.kind.as_str(), "command.created" | "command.updated") { return None; }
+    match row.entity_state.as_deref()? {
+        "pending" => Some(CommandState::Pending),
+        "accepted" => Some(CommandState::Accepted),
+        "succeeded" => Some(CommandState::Succeeded),
+        "failed" => Some(CommandState::Failed),
+        _ => None,
+    }
 }
 
 fn title_event_log(row: &HistoryRow) -> Option<String> {
@@ -313,7 +346,9 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
         "validation.rework_queued" => line("Reviewer hat Nacharbeit mit Vorrang eingereiht", Warning),
         "validation.snapshot_recovered" => line("Review-Snapshot nachträglich gesichert", Success),
         "validation.retry_queued" => line("Factory wiederholt den Review automatisch", Info),
-        "validation.approved" => line("Reviewer hat die Erfüllung anhand des Textes bestätigt", Success),
+        // The native review response owns the verdict. Processing that verdict
+        // is internal bookkeeping, not a second successful review.
+        "validation.approved" => None,
         "validation.failed" => line("Reviewer konnte kein gültiges Urteil abgeben", Error),
         "validation.uncertain" => line("Reviewer konnte die Erfüllung anhand des Textes nicht beurteilen", Warning),
         "validation.limit" => line("Limit für automatische Nacharbeit erreicht", Warning),
@@ -343,27 +378,25 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
             "done" | "accepted" => line("Aufgabe abgeschlossen", Success),
             "target_main_confirmed" | "waiting_acceptance" => line("Warten auf Abnahme", UserAction),
             "review" => line("Ergebnis liegt vor", Success),
-            "validating" => line("Intent wartet auf Textprüfung durch den Reviewer", Info),
+            // The review command reports the actual start once.
+            "validating" => None,
             "blocked" => line("Aufgabe blockiert", Error),
             "cancelled" => line("Aufgabe abgebrochen", Warning),
             // Internal bookkeeping is not a user-visible lifecycle event.
             // Commands and questions report their own concrete transitions.
             _ => None,
         },
-        // The native question already appears in the conversation.
-        "question.created" => None,
-        "question.updated" => match row.entity_state.as_deref()? {
-            "answered" => None,
-            // The question itself displays the saved answer and delivery state.
-            "answer_queued" => None,
-            "rejected" | "unknown" => line("Antwort nicht bestätigt", Error),
-            _ => None,
-        },
+        "question.created" | "question.updated" => question_event(row),
         "command.created" | "command.updated" => {
             // Enqueueing is represented by creation, not by later metadata
             // updates while the same command is still pending. This also keeps
             // its original Factory prompt/order and works across history pages.
             if row.kind == "command.updated" && row.entity_state.as_deref() == Some("pending") {
+                return None;
+            }
+            // The section and native Factory prompt already identify this run.
+            // Its visible lifecycle starts when the reviewer actually checks.
+            if row.agent_role.as_deref() == Some("reviewer") && row.entity_state.as_deref() == Some("pending") {
                 return None;
             }
             // Runner acceptance alone says nothing about what the Orchestrator checked.
@@ -387,6 +420,10 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
                 _ => None,
             };
             if let Some((pending, accepted, succeeded, failed)) = labels {
+                // Compare with the actual preceding command event, not the
+                // adjacent displayed row. Metadata updates, interleaved events
+                // and history page boundaries do not start a second review.
+                if row.repeated_acceptance { return None; }
                 return match row.entity_state.as_deref()? {
                     "pending" => line(pending, Info),
                     "accepted" => line(accepted, Info),
@@ -423,6 +460,43 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
         }
         _ => None,
     }
+}
+
+fn question_event(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
+    use TaskHistoryLevel::*;
+    // Classify the original event, not the current question or a translated
+    // message. The same delivery protocol carries three different meanings.
+    let permission = row.question_kind.as_deref() == Some("permission");
+    let handoff = permission && row.question_action.as_deref() == Some(FACTORY_HANDOFF_ACTION);
+    let state = row.entity_state.as_deref()?;
+    let message = if handoff {
+        match state {
+            "pending" if row.kind == "question.created" => "Übergabe an Factory zum Review durch den Reviewer angefordert",
+            "answer_queued" => "Factory-Bestätigung der Review-Übergabe wartet auf Zustellung an OpenCode",
+            "answered" => "Factory-Bestätigung der Review-Übergabe an OpenCode zugestellt",
+            "rejected" => "OpenCode hat die Factory-Bestätigung der Review-Übergabe zurückgewiesen",
+            "unknown" => "Zustellabgleich der Factory-Bestätigung mit OpenCode erforderlich",
+            _ => return None,
+        }
+    } else if permission {
+        match state {
+            "pending" if row.kind == "question.created" => "Freigabe angefordert",
+            "answer_queued" => "Freigabeentscheidung wartet auf Zustellung an OpenCode",
+            "answered" => "Freigabeentscheidung an OpenCode zugestellt",
+            "rejected" => "OpenCode hat die Freigabeentscheidung zurückgewiesen",
+            "unknown" => "Zustellabgleich der Freigabeentscheidung mit OpenCode erforderlich",
+            _ => return None,
+        }
+    } else {
+        // The native form displays the question, answer and delivery state.
+        // Do not add a redundant notice, or invent a question without a form.
+        return match (row.question_kind.as_deref(), state) {
+            (Some("form"), "rejected") => Some(("OpenCode hat die Antwort zurückgewiesen".into(), Error)),
+            (Some("form"), "unknown") => Some(("Zustellabgleich der Antwort mit OpenCode erforderlich".into(), Info)),
+            _ => None,
+        };
+    };
+    Some((message.into(), if state == "rejected" { Error } else { Info }))
 }
 
 fn git_merge_labels() -> (&'static str, &'static str, &'static str, &'static str) {

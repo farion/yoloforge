@@ -150,8 +150,8 @@ fn ignored_directories(path: &Path) -> Result<String> {
 fn generated_cache(path: &Path) -> Result<bool> {
     let Some(parent)=path.parent() else {return Ok(false)};
     let name=path.file_name().and_then(|name|name.to_str()).unwrap_or_default();
-    let gradle=||["settings.gradle","settings.gradle.kts","build.gradle","build.gradle.kts"]
-        .iter().any(|name|parent.join(name).is_file());
+    let gradle=|directory:&Path|["settings.gradle","settings.gradle.kts","build.gradle","build.gradle.kts"]
+        .iter().any(|name|directory.join(name).is_file());
     Ok(match name {
         "target"=>parent.join("Cargo.toml").is_file(),
         // Repository-local SDK/compiler/test fixtures, explicitly ignored by
@@ -160,7 +160,10 @@ fn generated_cache(path: &Path) -> Result<bool> {
             || parent.join("settings.gradle").is_file() || parent.join("settings.gradle.kts").is_file()
             || parent.join("android/settings.gradle").is_file()
             || parent.join("android/settings.gradle.kts").is_file(),
-        ".gradle" | "build"=>gradle(),
+        ".gradle" | ".kotlin" | "build"=>gradle(parent),
+        // Git may report only this ignored child, not the enclosing .kotlin directory.
+        "sessions"=>parent.file_name()==Some(std::ffi::OsStr::new(".kotlin"))
+            && parent.parent().is_some_and(gradle),
         "node_modules"=>parent.join("package.json").is_file(),
         "__pycache__"=>fs::read_dir(path)?.all(|entry|entry.is_ok_and(|entry|
             entry.file_type().is_ok_and(|kind|kind.is_file())

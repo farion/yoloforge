@@ -6,6 +6,79 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class IntentHistoryProjectionTest {
+    @Test fun factGapsRespectCompletionWithoutReorderingNativePositionsOrUnfinishedResponses() {
+        val cases = listOf(
+            """{"type":"assistant","time":{"created":100,"completed":300}}""" to true,
+            """{"info":{"role":"assistant","time":{"created":100,"completed":300}}}""" to true,
+            """{"type":"assistant","time":{"created":100}}""" to false,
+            """{"type":"assistant","time":{"created":100,"completed":0}}""" to false,
+            """{"type":"user","time":{"created":100,"completed":300}}""" to false)
+        for ((json, complete) in cases) {
+            val value = JSONObject(json).put("id", "answer")
+            val native = listOf(ConversationHistory.Message("run", value, 1, 1),
+                message("run", "earlier-clock", 50))
+            val result = IntentHistoryProjection.merge(native,
+                listOf(IntentHistoryProjection.Fact(200, 1, 1, "event", source = "run")))
+            assertEquals(if (complete) listOf("event", "answer", "earlier-clock")
+                else listOf("answer", "earlier-clock", "event"),
+                result.map { it.native?.value()?.optString("id") ?: it.fact!!.key })
+            assertEquals(native, result.mapNotNull { it.native })
+        }
+    }
+
+    @Test fun delayedReviewerStartPrecedesTheReviewResult() {
+        val run = command("reviewer").put("created_unix_ms", 50)
+        val start = JSONObject().put("command_state", "accepted")
+        val facts = IntentHistoryProjection.sections(listOf(run)) + listOf(
+            IntentHistoryProjection.Fact(500, 1, 1, "review-start", entry = start, source = "reviewer"),
+            IntentHistoryProjection.Fact(600, 1, 2, "rework-queued", source = "reviewer"))
+        val rows = IntentHistoryProjection.merge(listOf(message("reviewer", "prompt", 100),
+            message("reviewer", "rework", 200)), facts)
+        assertEquals(listOf("intent-section/reviewer", "review-start", "prompt", "rework", "rework-queued"),
+            rows.map { it.native?.value()?.optString("id") ?: it.fact!!.key })
+    }
+
+    @Test fun reviewCompletionUsesTheNativeFooterWithoutChangingTheArchive() {
+        val reply = message("reviewer", "review", 100)
+        reply.value().put("type", "assistant").put("text", "Nacharbeit erforderlich").put("finish", "stop")
+            .put("model", JSONObject().put("id", "review-model"))
+            .getJSONObject("time").put("completed", 200)
+        val entry = JSONObject().put("command_state", "succeeded")
+        val completed = IntentHistoryProjection.Fact(300, 1, 1, "completed", entry = entry, source = "reviewer")
+        val queued = IntentHistoryProjection.Fact(400, 1, 2, "rework-queued", source = "reviewer")
+        val rows = IntentHistoryProjection.merge(listOf(reply), listOf(completed, queued))
+        assertEquals(listOf("review", "rework-queued"), rows.map { it.native?.value()?.optString("id") ?: it.fact!!.key })
+        val marker = rows.first().native!!.value().getJSONObject("_factory_turn_marker")
+        assertEquals("succeeded", TranscriptFooterProjection.turnOutcome(marker))
+        assertFalse(reply.value().has("_factory_turn_marker"))
+        assertEquals("Nacharbeit erforderlich", rows.first().native!!.value().getString("text"))
+        assertEquals(listOf(completed), IntentHistoryProjection.merge(emptyList(), listOf(completed)).mapNotNull { it.fact })
+        val idle = message("reviewer", "native-idle", 250)
+        idle.value().put("type", "idle").put("outcome", "succeeded")
+        val withIdle = IntentHistoryProjection.merge(listOf(reply, idle), listOf(completed))
+        assertEquals(listOf(reply, idle), withIdle.mapNotNull { it.native })
+        assertFalse("The native idle must retain ownership of the footer marker",
+            withIdle.first().native!!.value().has("_factory_turn_marker"))
+    }
+
+    @Test fun yolo739PlacesReviewActivityBeforeTheCompletedApproval() {
+        val answer = message("reviewer", "approval", 1798291523722)
+        answer.value().put("type", "assistant")
+            .getJSONObject("time").put("completed", 1798291526356)
+        val original = answer.value().toString()
+        val facts = listOf(645357L to 1798291524001L, 645361L to 1798291524931L,
+            645376L to 1798291528684L, 645381L to 1798291529362L).map { (sequence, at) ->
+            IntentHistoryProjection.Fact(at, 1, sequence, "event/$sequence",
+                entry = JSONObject().put("command_id", "reviewer"), source = "reviewer")
+        }
+        val rows = IntentHistoryProjection.merge(
+            listOf(message("reviewer", "prompt", 1798291523702), answer), facts)
+        assertEquals(listOf("prompt", "event/645357", "event/645361", "approval",
+            "event/645376", "event/645381"),
+            rows.map { it.native?.value()?.optString("id") ?: it.fact!!.key })
+        assertEquals(original, answer.value().toString())
+    }
+
     @Test fun olderRoleBoundariesDoNotDependOnTheLoadedArchiveWindow() {
         val commands = listOf(command("orchestrator").put("created_unix_ms", 100),
             command("implementer").put("created_unix_ms", 200), command("reviewer").put("created_unix_ms", 300))

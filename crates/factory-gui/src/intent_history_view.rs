@@ -112,7 +112,7 @@ impl Row {
                      factory_protocol::TaskHistoryLevel::UserAction=>crate::app::PURPLE,
                     _=>crate::app::PETROL,
                 };
-                conversation::factory_action_colored(ui,&e.message,e.log.as_deref(),color);
+                conversation::factory_action_colored(ui,crate::i18n::label(&e.message),e.log.as_deref(),color);
             }
             Self::Input(i,show_body)=>{
                 if *show_body {
@@ -197,13 +197,35 @@ fn document_rows<'a>(rows:&'a [Row],native:&'a [conversation::TranscriptRow],sna
     result.into_iter().map(|(_,row)|row).collect()
 }
 
-fn merge_rows(native:Vec<conversation::TranscriptRow>,facts:Vec<Row>)->Vec<Row> {
+fn merge_rows(mut native:Vec<conversation::TranscriptRow>,mut facts:Vec<Row>)->Vec<Row> {
+    // Lifecycle completion is the response footer, not a second result below
+    // it. Keep failures/details and commands without a renderable answer.
+    facts.retain(|row| {
+        let Row::Event(event)=row else {return true;};
+        if event.command_state!=Some(CommandState::Succeeded) || event.log.is_some() {return true;}
+        !native.iter_mut().rev().find_map(|row|match row {
+            conversation::TranscriptRow::Message(id,message) if Some(*id)==event.command_id
+                && matches!(message.message["type"].as_str().or(message.message["role"].as_str()),
+                    Some("assistant"|"user")) =>
+                Some(conversation::command_completion_footer(message)),
+            _=>None,
+        }).unwrap_or(false)
+    });
     // Separately loaded questions can precede every loaded message. They own
     // their clock and command scope; inheriting zero puts startup facts after them.
     let times=native.iter().scan(0,|at,row|{
         match row {
             conversation::TranscriptRow::Message(_,m)=>{
-                *at=conversation::automation_message_time(m);
+                // A response's result exists at completion, not when its
+                // empty assistant envelope was created. Only select fact gaps;
+                // the authoritative native sequence remains untouched.
+                let value=&m.message;
+                let assistant=value["type"].as_str().or(value["role"].as_str())
+                    .or(value["info"]["role"].as_str())==Some("assistant");
+                *at=assistant.then(||value["time"]["completed"].as_u64()
+                    .or_else(||value["info"]["time"]["completed"].as_u64()))
+                    .flatten().filter(|at|*at>0)
+                    .unwrap_or_else(||conversation::automation_message_time(m));
                 Some(*at)
             }
             conversation::TranscriptRow::Question(q)=>Some(q.observed_unix_ms.unwrap_or(*at)),
@@ -242,6 +264,8 @@ fn merge_rows(native:Vec<conversation::TranscriptRow>,facts:Vec<Row>)->Vec<Row> 
             Row::Section(c,_)=>bounds(c.id).map(|r|r.start).unwrap_or_else(||factory_protocol::intent_history::causal_slot(&times,scope,at)),
             // A late completion can belong after the next role's start. Keep
             // its lower causal bound, but do not clamp it to its own run's end.
+            Row::Event(e) if matches!(e.command_state,Some(CommandState::Pending|CommandState::Accepted))
+                && command.and_then(bounds).is_some()=>scope.start,
             Row::Event(_)=>factory_protocol::intent_history::causal_slot(&times,scope.start..native.len(),at),
             Row::Input(i,false)=>ids.get(&factory_protocol::queued_prompt_message_id(i.request_id)).map(|n|n+1)
                 .unwrap_or_else(||factory_protocol::intent_history::causal_slot(&times,scope,at)),

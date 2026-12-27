@@ -26,13 +26,14 @@ pub fn question_blocks_prompt(q: &Question) -> bool {
 
 pub(crate) fn factory_handoff_status(q: &Question) -> &'static str {
     if q.answer.as_ref().is_some_and(|a| a["decision"] == "reject") {
-        crate::tr!("Factory hat Übergabe zurückgestellt")
+        crate::tr!("Factory hat die Übergabe zum Review durch den Reviewer zurückgestellt")
     } else {
         match q.state {
-            QuestionState::AnswerQueued => crate::tr!("Factory bestätigt die Übergabe an OpenCode"),
-            QuestionState::Answered => crate::tr!("Übergabe an Factory angefordert"),
-            QuestionState::Rejected => crate::tr!("Factory-Übergabe wird erneut zugestellt"),
-            _ => crate::tr!("Factory-Übergabe wird verarbeitet"),
+            QuestionState::AnswerQueued => crate::tr!("Factory-Bestätigung der Review-Übergabe wartet auf Zustellung an OpenCode"),
+            QuestionState::Answered => crate::tr!("Factory-Bestätigung der Review-Übergabe an OpenCode zugestellt"),
+            QuestionState::Rejected => crate::tr!("OpenCode hat die Factory-Bestätigung der Review-Übergabe zurückgewiesen"),
+            QuestionState::Unknown => crate::tr!("Zustellabgleich der Factory-Bestätigung mit OpenCode erforderlich"),
+            QuestionState::Pending => crate::tr!("Übergabe an Factory zum Review durch den Reviewer angefordert"),
         }
     }
 }
@@ -42,13 +43,14 @@ pub(crate) fn factory_handoff_receipt(q: &Question, command: Option<&RunnerComma
         return factory_handoff_status(q).into();
     }
     let target = command.and_then(|c| c.agent_spec.as_ref()).and_then(|spec| match spec.role.as_str() {
-        "" | "implementer" => Some("Reviewer"),
+        "" | "implementer" => Some(crate::tr!("Reviewer über Factory")),
         _ => None,
     });
     let Some(target) = target else { return factory_handoff_status(q).into(); };
     match command.map(|c| c.state) {
         Some(CommandState::Succeeded) if transferred => format!("{} {target}", crate::tr!("Übergeben an")),
         Some(CommandState::Failed) => format!("{} {target} · {}", crate::tr!("Übergabe an"), crate::tr!("Agent-Ausführung fehlgeschlagen")),
+        _ if q.state != QuestionState::Answered => factory_handoff_status(q).into(),
         _ => format!("{} {target} · {}", crate::tr!("Übergabe an"), crate::tr!("wird vorbereitet")),
     }
 }

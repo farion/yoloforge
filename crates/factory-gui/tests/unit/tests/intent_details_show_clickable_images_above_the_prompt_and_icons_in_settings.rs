@@ -379,7 +379,7 @@ fn intent_tab_has_a_separate_history_dialog_and_is_reused() {
             entries: vec![TaskHistoryEntry {
                 sequence: 1, created_unix_ms: 0, message: "Intent wurde eingeplant".into(),
                 level: TaskHistoryLevel::Info, command_id: None,
-                factory_order: None, log: None,
+                factory_order: None, log: None, command_state: None,
             }],
         }));
         app.backend.emit_for_test(event);

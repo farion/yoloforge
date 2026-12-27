@@ -40,6 +40,44 @@ fn chat_navigation_uses_the_stored_session_root_without_snapshot_command_headers
 }
 
 #[test]
+fn shell_counter_refreshes_for_session_root_events_without_continuation_headers() {
+    let mut app=crate::tests::fixture();
+    let project=app.settings.project.unwrap();
+    let root=CommandId::new();
+    let direct:factory_protocol::directs::Direct=serde_json::from_value(json!({
+        "id":CommandId::new(),"project_id":project,"state":"open","created_unix_ms":1,
+        "root_command_id":root,"current_command_id":CommandId::new(),"selection":null,
+        "stream_id":null,"preparation_failed":false
+    })).unwrap();
+    let snapshot=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.server_capabilities.push(CAPABILITY.into());
+    snapshot.commands.clear();
+    snapshot.directs.push(direct.clone());
+    app.open_direct(&direct);
+    app.subagents=SubagentView {owner:Some((app.server.to_string(),root)),list:Some(roster()),..Default::default()};
+    let event=factory_protocol::FactoryEvent {sequence:1,kind:"archive.subagents".into(),
+        aggregate_id:root.to_string(),created_unix_ms:1,payload:json!(1)};
+    subagents_changed(&mut app,Some(&event));
+    assert!(app.subagents.list_dirty);
+    let ctx=app.backend.context().clone();
+    let draw=|app:&mut App| {
+        let _=ctx.run(egui::RawInput::default(),|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{app.session_subagents(ui,0,700.);});
+        });
+    };
+    draw(&mut app);
+    let request=app.subagents.request.as_ref().unwrap().0;
+    let mut page=roster();
+    page.shells.push(NativeShell {id:"sh_background".into(),session_id:"ses_main".into(),
+        status:"running".into(),command:"long test".into(),..Default::default()});
+    app.responses.insert(request,Ok(serde_json::to_value(&page).unwrap()));
+    draw(&mut app);
+    let controls=ctx.data(|d|d.get_temp::<conversation::NavigationControls>(conversation::navigation_key(root))).unwrap();
+    assert_eq!(controls.page.shells,page.shells);
+    assert!(app.subagents.request.is_none(),"No polling after the event's stored inventory was loaded");
+}
+
+#[test]
 fn yolo_739_rendered_counters_keep_completed_and_repeated_native_sessions() {
     let trace:serde_json::Value=serde_json::from_str(include_str!("../../../../../shared/session-navigation-yolo-739.json")).unwrap();
     let root=CommandId::new();

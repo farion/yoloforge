@@ -663,6 +663,7 @@ internal class IntentFlow(snapshot: JSONObject?, internal val view: ApiView? = n
                 "answer_queued" -> R.string.open_code_handoff_confirming
                 "answered" -> R.string.open_code_handoff_requested
                 "rejected" -> R.string.open_code_handoff_retrying
+                "unknown" -> R.string.open_code_handoff_reconcile
                 else -> R.string.open_code_handoff_processing
             }
         }
@@ -697,10 +698,14 @@ internal class IntentFlow(snapshot: JSONObject?, internal val view: ApiView? = n
                 factoryHandoffStatus(q)
             )
             val target = if (spec == null) null else when (field(spec, "role")) {
-                "", "implementer" -> "Reviewer"
+                "", "implementer" -> context.getString(R.string.open_code_handoff_reviewer_via_factory)
                 else -> null
             }
             if (target == null) return context.getString(factoryHandoffStatus(q))
+            if (field(command, "state") != "failed"
+                && !(field(command, "state") == "succeeded" && transferred)
+                && field(q, "state") != "answered"
+            ) return context.getString(factoryHandoffStatus(q))
             return context.getString(
                 when (field(command, "state")) {
                     "succeeded" -> if (transferred) R.string.open_code_handoff_to else R.string.open_code_handoff_preparing

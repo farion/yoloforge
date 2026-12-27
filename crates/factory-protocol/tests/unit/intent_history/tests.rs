@@ -1,5 +1,15 @@
 use super::*;
 #[test]
+fn command_history_state_is_typed_and_legacy_entries_still_load() {
+    let legacy=serde_json::json!({"sequence":1,"created_unix_ms":1,"message":"Original event","level":"info"});
+    let mut entry:crate::TaskHistoryEntry=serde_json::from_value(legacy).unwrap();
+    assert_eq!(entry.command_state,None);
+    entry.command_state=Some(factory_core::CommandState::Accepted);
+    let json=serde_json::to_value(&entry).unwrap();
+    assert_eq!(json["command_state"],"accepted");
+    assert_eq!(serde_json::from_value::<crate::TaskHistoryEntry>(json).unwrap(),entry);
+}
+#[test]
 fn external_clocks_choose_gaps_without_sorting_native_positions() {
     let native=[100,300,200,500];
     assert_eq!(causal_slot(&native,0..4,250),1);
@@ -11,7 +21,7 @@ fn external_clocks_choose_gaps_without_sorting_native_positions() {
 fn result_anchor_uses_the_first_terminal_event_not_dispatch_or_later_validation() {
     use crate::{TaskHistoryEntry,TaskHistoryLevel,FactoryOrderKind};
     let command=CommandId::new();
-    let event=|sequence,at,level,factory_order|TaskHistoryEntry {sequence,created_unix_ms:at,level,factory_order,
+    let event=|sequence,at,level,factory_order|TaskHistoryEntry {sequence,created_unix_ms:at,level,factory_order,command_state:None,
         command_id:Some(command),message:String::new(),log:None};
     let events=vec![event(1,100,TaskHistoryLevel::Info,Some(FactoryOrderKind::Deterministic)),
         event(3,500,TaskHistoryLevel::Success,None),event(2,300,TaskHistoryLevel::Success,None)];

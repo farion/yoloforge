@@ -78,6 +78,9 @@ pub struct TaskHistoryEntry {
     pub log: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command_id: Option<CommandId>,
+    /// State of a command lifecycle event, not of a later validation decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_state: Option<factory_core::CommandState>,
     /// Marks the dispatch, independently of subsequent execution results.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub factory_order: Option<FactoryOrderKind>,

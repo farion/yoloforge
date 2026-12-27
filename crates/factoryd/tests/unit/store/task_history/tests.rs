@@ -14,6 +14,17 @@ fn stateless_history_event_lookup_cannot_scan_unrelated_events() {
     }
 }
 
+#[test]
+fn stateless_history_acceptance_uses_command_predecessor_outside_the_displayed_page() {
+    let sql=HISTORY_REPEATED_ACCEPTANCE.split_whitespace().collect::<Vec<_>>().join(" ");
+    for constraint in ["e.kind='command.updated'", "e.entity_state='accepted'",
+        "prior.aggregate_id=e.aggregate_id", "prior.kind IN ('command.created','command.updated')",
+        "prior.sequence<e.sequence", "ORDER BY prior.sequence DESC LIMIT 1"] {
+        assert!(sql.contains(constraint),"{constraint}");
+    }
+    assert!(!sql.contains("$2"),"The displayed page cursor must not limit predecessor lookup");
+}
+
 fn history_row() -> HistoryRow {
     HistoryRow {
         sequence: 1,
@@ -35,6 +46,9 @@ fn history_row() -> HistoryRow {
         log: None,
         title_runner: None,
         title_routing_reason: None,
+        repeated_acceptance: false,
+        question_kind: None,
+        question_action: None,
     }
 }
 
@@ -70,6 +84,29 @@ fn stateless_orchestrator_history_reports_each_enqueue_once() {
 }
 
 #[test]
+fn stateless_reviewer_start_is_a_transition_not_a_metadata_update() {
+    let mut row=history_row();
+    row.agent_role=Some("reviewer".into());
+    row.entity_state=Some("accepted".into());
+    assert_eq!(command_event_state(&row),Some(CommandState::Accepted));
+    assert_eq!(summarize(&row),Some(("Reviewer prüft".into(),TaskHistoryLevel::Info)));
+    // The SQL predecessor lookup is per command, before pagination. Neither
+    // an interleaved event nor a page break makes acceptance a new transition.
+    row.repeated_acceptance=true;
+    for reason in [None,Some("Session verbunden"),Some("Fortschritt aktualisiert")] {
+        row.reason=reason.map(str::to_owned);
+        assert_eq!(summarize(&row),None);
+    }
+    row.repeated_acceptance=false;
+    row.entity_state=Some("succeeded".into());
+    assert_eq!(command_event_state(&row),Some(CommandState::Succeeded));
+    assert_eq!(summarize(&row),Some(("Reviewer-Lauf abgeschlossen".into(),TaskHistoryLevel::Success)));
+    row.kind="validation.rework_queued".into();
+    assert_eq!(command_event_state(&row),None,"Review decisions must not masquerade as run completion");
+    assert_eq!(summarize(&row).unwrap().0,"Reviewer hat Nacharbeit mit Vorrang eingereiht");
+}
+
+#[test]
 fn stateless_history_reports_each_command_enqueue_only_on_creation() {
     let mut row = history_row();
     row.entity_state = Some("pending".into());
@@ -79,7 +116,6 @@ fn stateless_history_reports_each_command_enqueue_only_on_creation() {
         ("run_agent", None),
         ("run_agent", Some("orchestrator")),
         ("run_agent", Some("orchestrator-question")),
-        ("run_agent", Some("reviewer")),
         ("run_agent", Some(MERGER_ROLE)),
         ("run_agent", Some(APPROVED_PUBLICATION_ROLE)),
         ("prepare_workspace", None),
@@ -110,7 +146,7 @@ fn stateless_history_reports_each_command_enqueue_only_on_creation() {
 fn stateless_history_omits_generic_ticket_updates_but_keeps_lifecycle_events() {
     let mut row = history_row();
     row.kind = "ticket.updated".into();
-    for state in ["draft", "open", "queued", "running", "waiting", "unknown"] {
+    for state in ["draft", "open", "queued", "running", "waiting", "unknown", "validating"] {
         row.entity_state = Some(state.into());
         assert_eq!(summarize(&row), None, "{state}");
     }
@@ -119,7 +155,6 @@ fn stateless_history_omits_generic_ticket_updates_but_keeps_lifecycle_events() {
         ("accepted", "Aufgabe abgeschlossen", TaskHistoryLevel::Success),
         ("waiting_acceptance", "Warten auf Abnahme", TaskHistoryLevel::UserAction),
         ("review", "Ergebnis liegt vor", TaskHistoryLevel::Success),
-        ("validating", "Intent wartet auf Textprüfung durch den Reviewer", TaskHistoryLevel::Info),
         ("blocked", "Aufgabe blockiert", TaskHistoryLevel::Error),
         ("cancelled", "Aufgabe abgebrochen", TaskHistoryLevel::Warning),
     ] {
@@ -128,6 +163,40 @@ fn stateless_history_omits_generic_ticket_updates_but_keeps_lifecycle_events() {
     }
     row.reason = Some("Neuer Titel".into());
     assert_eq!(summarize(&row).unwrap().0, "Titel erzeugt: Neuer Titel");
+}
+
+#[test]
+fn stateless_reviewer_history_has_one_start_and_one_terminal_event_not_bookkeeping() {
+    let mut row=history_row();
+    row.agent_role=Some("reviewer".into());
+    row.command_kind=Some("run_agent".into());
+    let mut visible=Vec::new();
+    for (kind,state,repeated) in [
+        ("command.created","pending",false),
+        ("command.updated","accepted",false),
+        ("ticket.updated","validating",false),
+        ("command.updated","accepted",true),
+        ("command.updated","succeeded",false),
+        ("validation.approved","",false),
+    ] {
+        row.kind=kind.into();
+        row.entity_state=Some(state.into());
+        row.repeated_acceptance=repeated;
+        if let Some((message,_))=summarize(&row) {visible.push(message);}
+    }
+    // The terminal event folds into the native answer's footer on both clients;
+    // without an answer it remains the necessary completion fallback.
+    assert_eq!(visible,["Reviewer prüft","Reviewer-Lauf abgeschlossen"]);
+    assert_eq!(row.kind,"validation.approved","the original event is not changed");
+    for (kind,state,expected) in [
+        ("command.updated","failed","Reviewer-Lauf fehlgeschlagen"),
+        ("validation.failed","","Reviewer konnte kein gültiges Urteil abgeben"),
+        ("validation.rework_queued","","Reviewer hat Nacharbeit mit Vorrang eingereiht"),
+    ] {
+        row.kind=kind.into();
+        row.entity_state=Some(state.into());
+        assert_eq!(summarize(&row).unwrap().0,expected);
+    }
 }
 
 #[test]
@@ -144,12 +213,53 @@ fn stateless_history_preserves_actual_execution_and_question_transitions() {
         assert_eq!(summarize(&row).unwrap().0, message);
     }
     row.kind = "question.created".into();
+    row.question_kind = Some("form".into());
     assert_eq!(summarize(&row), None, "The native question must not receive a redundant creation notice");
     row.kind = "question.updated".into();
     row.entity_state = Some("answer_queued".into());
     assert_eq!(summarize(&row), None, "The question already displays its saved answer");
     row.entity_state = Some("answered".into());
     assert_eq!(summarize(&row), None, "The question already displays its completed answer");
+}
+
+#[test]
+fn stateless_history_distinguishes_handoff_permission_and_form_delivery() {
+    let mut row = history_row();
+    row.question_kind = Some("permission".into());
+    row.question_action = Some(FACTORY_HANDOFF_ACTION.into());
+    for (state, handoff, permission) in [
+        ("pending", "Übergabe an Factory zum Review durch den Reviewer angefordert", "Freigabe angefordert"),
+        ("answer_queued", "Factory-Bestätigung der Review-Übergabe wartet auf Zustellung an OpenCode",
+            "Freigabeentscheidung wartet auf Zustellung an OpenCode"),
+        ("answered", "Factory-Bestätigung der Review-Übergabe an OpenCode zugestellt",
+            "Freigabeentscheidung an OpenCode zugestellt"),
+        ("rejected", "OpenCode hat die Factory-Bestätigung der Review-Übergabe zurückgewiesen",
+            "OpenCode hat die Freigabeentscheidung zurückgewiesen"),
+        ("unknown", "Zustellabgleich der Factory-Bestätigung mit OpenCode erforderlich",
+            "Zustellabgleich der Freigabeentscheidung mit OpenCode erforderlich"),
+    ] {
+        row.kind = if state == "pending" { "question.created" } else { "question.updated" }.into();
+        row.entity_state = Some(state.into());
+        row.question_kind = Some("permission".into());
+        row.question_action = Some(FACTORY_HANDOFF_ACTION.into());
+        let expected_level = if state == "rejected" {TaskHistoryLevel::Error} else {TaskHistoryLevel::Info};
+        assert_eq!(summarize(&row), Some((handoff.into(), expected_level)));
+        assert!(!handoff.contains("Rückfrage") && !handoff.contains("Antwort"));
+        assert!(!handoff.starts_with("Übergeben an"), "A permission receipt is not a Reviewer handoff");
+        row.question_action = Some("shell".into());
+        assert_eq!(summarize(&row), Some((permission.into(), expected_level)));
+        row.question_kind = Some("form".into());
+        // An action string alone must not turn a native form into control traffic.
+        row.question_action = Some(FACTORY_HANDOFF_ACTION.into());
+        let form = summarize(&row);
+        match state {
+            "rejected" => assert_eq!(form, Some(("OpenCode hat die Antwort zurückgewiesen".into(), TaskHistoryLevel::Error))),
+            "unknown" => assert_eq!(form, Some(("Zustellabgleich der Antwort mit OpenCode erforderlich".into(), TaskHistoryLevel::Info))),
+            _ => assert_eq!(form, None, "The original form and saved answer remain in the native transcript"),
+        }
+        row.question_kind = None;
+        assert_eq!(summarize(&row), None, "Never invent a user question from missing event data");
+    }
 }
 
 #[test]

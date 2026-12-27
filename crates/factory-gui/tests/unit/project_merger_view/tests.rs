@@ -580,7 +580,7 @@ fn intent_git_history_row_expands_and_opens_unabridged_log() {
     let log = "Git output\n".repeat(21) + "End of recorded output";
     let entry = factory_protocol::TaskHistoryEntry {
         sequence: 17, created_unix_ms: 5, message: "Git Merge abgeschlossen".into(),
-        level: factory_protocol::TaskHistoryLevel::Success, command_id: None, factory_order: None,
+        level: factory_protocol::TaskHistoryLevel::Success, command_id: None, factory_order: None, command_state: None,
         log: Some(log.clone()),
     };
     let time = std::cell::Cell::new(0.0);

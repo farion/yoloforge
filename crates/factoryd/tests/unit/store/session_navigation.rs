@@ -1,6 +1,14 @@
 use super::*;
 
 #[test]
+fn stateless_navigation_notifications_use_the_same_session_root_as_shell_storage() {
+    let source=include_str!("../../../src/store/session_navigation.rs");
+    assert!(source.contains("let root=command.session_root().to_string();"));
+    assert!(source.contains("event(&tx,\"archive.subagents\",root,&Revision(1))"));
+    assert!(!source.contains("event(&tx,\"archive.subagents\",id.to_string()"));
+}
+
+#[test]
 fn stateless_navigation_rejects_invented_end_times_and_foreign_statuses() {
     let mut body=NavigationReport {ownership_epoch:1,observed_unix_ms:20,sessions:vec![Subagent {
         session_id:"ses_child".into(),parent_session_id:"ses_main".into(),title:"Task".into(),

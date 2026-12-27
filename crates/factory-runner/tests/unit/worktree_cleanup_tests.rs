@@ -296,6 +296,47 @@ fn generated_ignored_build_outputs_are_removed_but_unknown_ignored_files_are_pre
 }
 
 #[test]
+fn kotlin_build_caches_allow_cleanup_for_directory_and_sessions_only_ignore_rules() {
+    for manifest in ["settings.gradle","settings.gradle.kts","build.gradle","build.gradle.kts"] {
+        for ignored in ["android/.kotlin/","android/.kotlin/sessions/"] {
+            let f=fixture();
+            let path=&f.worktree.path;
+            fs::create_dir_all(path.join("android/.kotlin/sessions")).unwrap();
+            fs::write(path.join("android").join(manifest),"// Gradle project").unwrap();
+            fs::write(path.join(".gitignore"),format!("{ignored}\n.env\n")).unwrap();
+            fs::write(path.join("android/.kotlin/sessions/kotlin-compiler.salive"),"generated").unwrap();
+            fs::write(path.join(".env"),"private").unwrap();
+            let error=retire(&f.journal,&f.root,&f.worktree).unwrap_err();
+            assert!(error.to_string().contains("Ignored user files"),"{error:#}");
+            assert!(!path.join("android/.kotlin/sessions").exists(),"{manifest}: {ignored}");
+            assert_eq!(fs::read_to_string(path.join(".env")).unwrap(),"private");
+            fs::remove_file(path.join(".env")).unwrap();
+            retire(&f.journal,&f.root,&f.worktree).unwrap();
+            assert!(!path.exists(),"{manifest}: {ignored}");
+        }
+    }
+}
+
+#[test]
+fn kotlin_named_user_directories_and_sessions_outside_kotlin_remain_protected() {
+    for (directory,manifest,ignored) in [
+        ("android/.kotlin/sessions",None,"android/.kotlin/"),
+        ("android/.kotlin/sessions",None,"android/.kotlin/sessions/"),
+        ("android/sessions",Some("android/settings.gradle.kts"),"android/sessions/"),
+        ("android/.kotlin/notes",Some("android/settings.gradle.kts"),"android/.kotlin/sessions/"),
+    ] {
+        let f=fixture();
+        let path=&f.worktree.path;
+        fs::create_dir_all(path.join(directory)).unwrap();
+        if let Some(manifest)=manifest {fs::write(path.join(manifest),"// Gradle project").unwrap();}
+        fs::write(path.join(".gitignore"),format!("{ignored}\n")).unwrap();
+        fs::write(path.join(directory).join("user-notes"),"preserve").unwrap();
+        cleanup_generated(path).unwrap();
+        assert_eq!(fs::read_to_string(path.join(directory).join("user-notes")).unwrap(),"preserve");
+    }
+}
+
+#[test]
 fn unknown_pycache_content_and_unconfigured_output_names_are_not_disposable() {
     let f=fixture();
     let path=&f.worktree.path;

@@ -45,7 +45,7 @@ fn native(command:CommandId,id:&str,time:u64)->conversation::TranscriptRow {
 }
 fn event(sequence:u64,time:u64,command:CommandId)->Row {
     Row::Event(TaskHistoryEntry {sequence,created_unix_ms:time,message:sequence.to_string(),
-        level:factory_protocol::TaskHistoryLevel::Info,log:None,command_id:Some(command),factory_order:None})
+        level:factory_protocol::TaskHistoryLevel::Info,log:None,command_id:Some(command),factory_order:None,command_state:None})
 }
 fn labels(rows:&[Row])->Vec<String> {rows.iter().map(|row|match row {
     Row::Native(conversation::TranscriptRow::Message(_,m))=>m.message["id"].as_str().unwrap().into(),
@@ -407,7 +407,7 @@ fn factory_actions_are_plain_icon_rows_not_prompt_blocks() {
     let (mut app,_,_)=setup();
     let event=TaskHistoryEntry {sequence:1,created_unix_ms:1798067298000,
         message:"Aufgabe eingereiht".into(),level:factory_protocol::TaskHistoryLevel::Info,
-        log:Some("Original detail".into()),command_id:None,factory_order:None};
+        log:Some("Original detail".into()),command_id:None,factory_order:None,command_state:None};
     let ctx=app.backend.context().clone();
     let output=ctx.run(egui::RawInput::default(),|ctx|{
         egui::CentralPanel::default().show(ctx,|ui|{Row::Event(event.clone()).show(ui,&mut app,0);});
@@ -730,7 +730,7 @@ fn full_history_keeps_factory_events_before_the_first_execution() {
         sequence:1,created_unix_ms:created.saturating_sub(1),
         message:"Factory admission before native execution".into(),
         level:factory_protocol::TaskHistoryLevel::Info,log:Some("Full original Factory detail".into()),
-        command_id:None,factory_order:None,
+        command_id:None,factory_order:None,command_state:None,
     });
     let mut text=vec![];
     for _ in 0..4 {text=draw(&mut app,vec![]);}

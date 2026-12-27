@@ -550,7 +550,7 @@ fn published_intent_opens_the_implementer_history_and_can_page_back() {
     app.backend.emit_for_test(Event::Request(request, Ok(json!(TaskHistoryPage {
         entries: vec![TaskHistoryEntry {
             sequence: 1, created_unix_ms: 1, message: "Integration blockiert: test.rs".into(),
-             level: TaskHistoryLevel::Error, command_id: Some(merger), factory_order: None, log: None,
+             level: TaskHistoryLevel::Error, command_id: Some(merger), factory_order: None, log: None, command_state: None,
         }],
         next_before: None,
     }))));

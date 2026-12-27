@@ -75,7 +75,7 @@ fn unchanged_poll_pages_do_not_invalidate_measured_layout() {
 fn repeated_reader_responses_keep_the_document_layout_revision() {
     let (mut app,_,root)=setup();
     let entry=TaskHistoryEntry {sequence:1,created_unix_ms:1,message:"Existing event".into(),
-        level:factory_protocol::TaskHistoryLevel::Info,log:None,command_id:Some(root),factory_order:None};
+        level:factory_protocol::TaskHistoryLevel::Info,log:None,command_id:Some(root),factory_order:None,command_state:None};
     let input=Input {sequence:1,request_id:RequestId::new(),command_id:Some(root),accepted_unix_ms:1,
         delivered_unix_ms:None,processed_unix_ms:None,prompt:"Existing input".into(),attachments:vec![],images:vec![]};
     for pass in 0..4 {

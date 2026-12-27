@@ -141,6 +141,7 @@ class ApiIntentStateTest {
                 "answer_queued" -> R.string.open_code_handoff_confirming
                 "answered" -> R.string.open_code_handoff_requested
                 "rejected" -> R.string.open_code_handoff_retrying
+                "unknown" -> R.string.open_code_handoff_reconcile
                 else -> R.string.open_code_handoff_processing
             }
             assertEquals(expected.toLong(), IntentFlow.factoryHandoffStatus(q).toLong())

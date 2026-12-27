@@ -60,6 +60,35 @@ internal object IntentHistoryProjection {
                 after[index].orEmpty().forEach { add(Row(question = it)) }
             }
             after[-1].orEmpty().forEach { add(Row(question = it)) }
+        }.toMutableList()
+        val visibleFacts = facts.filter { fact ->
+            if (fact.order != 1 || fact.entry?.optString("command_state") != "succeeded" ||
+                !fact.entry.isNull("log")) return@filter true
+            val index = native.indexOfLast { row -> row.native?.let {
+                it.source() == fact.source &&
+                    it.value().optString("type", it.value().optString("role")) in listOf("assistant", "user")
+            } == true }
+            val message = native.getOrNull(index)?.native ?: return@filter true
+            val value = message.value()
+            val marker = value.optJSONObject("_factory_turn_marker")
+            if (value.optString("type", value.optString("role")) != "assistant" || !value.isNull("error") ||
+                value.optString("finish") == "error" || TranscriptFooterProjection.footer(value).isEmpty() ||
+                marker != null && TranscriptFooterProjection.turnOutcome(marker) != "succeeded") return@filter true
+            if (marker != null) return@filter false
+            val nativeOutcome = native.asSequence().drop(index + 1).mapNotNull { it.native }
+                .filter { it.source() == fact.source }
+                .mapNotNull { TranscriptFooterProjection.turnOutcome(it.value()) }.firstOrNull()
+            // The existing streaming renderer folds a native idle into this
+            // footer itself. Do not mark the footer twice or orphan its idle.
+            if (nativeOutcome != null) return@filter nativeOutcome != "succeeded"
+            // Same native footer mechanism, on a presentation copy only.
+            val copy = JSONObject(value.toString()).put("_factory_turn_marker",
+                JSONObject().put("id", "factory-command-completion-${value.optString("id")}")
+                    .put("type", "idle").put("outcome", "succeeded")
+                    .put("time", JSONObject().put("created", value.getJSONObject("time").get("completed"))))
+            native[index] = native[index].copy(native = ConversationHistory.Message(message.source(), copy,
+                message.sequence(), message.position(), message.capturedMs(), message.positionRevision()))
+            false
         }
         fun rowSource(row: Row): String? = row.native?.source() ?: row.question?.command()
         var previousTime = 0L
@@ -67,7 +96,12 @@ internal object IntentHistoryProjection {
             row.native?.let {
                 val value = it.value()
                 val time = value.optJSONObject("time") ?: value.optJSONObject("info")?.optJSONObject("time")
-                previousTime = time?.optLong("created", it.capturedMs()) ?: it.capturedMs()
+                // The result exists at completion, not at creation of the
+                // empty assistant envelope. Never sort the native sequence.
+                val assistant = value.optString("type", value.optString("role",
+                    value.optJSONObject("info")?.optString("role").orEmpty())) == "assistant"
+                previousTime = time?.optLong("completed")?.takeIf { completed -> assistant && completed > 0 }
+                    ?: time?.optLong("created", it.capturedMs()) ?: it.capturedMs()
             }
             row.question?.row()?.optLong("observed_unix_ms", previousTime) ?: previousTime
         }
@@ -77,12 +111,14 @@ internal object IntentHistoryProjection {
             return if (first < 0) null else first..native.indexOfLast { rowSource(it) == source }
         }
         val gaps = sortedMapOf<Int, MutableList<Fact>>()
-        for (fact in facts) {
+        for (fact in visibleFacts) {
             val scope = bounds(fact.source)
             val first = scope?.first ?: 0
             val end = scope?.let { it.last + 1 } ?: native.size
             val slot = when {
                 fact.command != null && fact.order == 0 && scope != null -> first
+                fact.order == 1 && scope != null &&
+                    fact.entry?.optString("command_state") in listOf("pending", "accepted") -> first
                 fact.order == 3 && scope != null -> end
                 fact.order == 2 && fact.entry != null && native.any { row -> row.native?.let {
                     val id = inputMessageId(fact.entry.optString("request_id"))

@@ -171,8 +171,9 @@ pub(super) fn reviewer_requeues_remaining_work(interrupted: bool) {
         "A Runner publication alone cannot invent the Factory integration record");
     let history = s.task_history(intent.id, None).unwrap();
     assert!(history.entries.iter().any(|e| e.message.contains("Nacharbeit")));
-    assert!(history.entries.iter().any(|e| e.message == "Reviewer hat die Erfüllung anhand des Textes bestätigt"
+    assert!(history.entries.iter().any(|e| e.command_state == Some(CommandState::Succeeded)
         && e.command_id == Some(new_review.id)));
+    assert!(!history.entries.iter().any(|e| e.message == "Reviewer hat die Erfüllung anhand des Textes bestätigt"));
     for command in [first.id, rework.id, reviewer.id, new_review.id] {
         assert!(history.entries.iter().any(|e| e.command_id == Some(command)), "Missing {command}");
         assert!(!s.task_history(fresh.id, None).unwrap().entries.iter().any(|e| e.command_id == Some(command)));

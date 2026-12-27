@@ -11,3 +11,4 @@ include!("tests/footer.rs");
 include!("tests/complete_document.rs");
 include!("tests/jump_end.rs");
 include!("tests/archive_delivery.rs");
+include!("tests/reviewer_lifecycle.rs");
