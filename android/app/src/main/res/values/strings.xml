@@ -5,6 +5,8 @@
     <string name="user_action_required">Nutzeraktion erforderlich</string>
     <string name="open_code_subagent_result">Subagent · Rückmeldung</string>
     <string name="open_code_subagent_start">Subagent · Start</string>
+    <string name="open_code_subagent_prompt">Prompt</string>
+    <string name="open_code_subagent_answer">Antwort</string>
     <string name="preview_save">Speichern …</string>
     <string name="preview_share">Teilen …</string>
     <string name="intent_jump_section">Zu Abschnitt springen</string>

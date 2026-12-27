@@ -17,6 +17,36 @@ pub(super) fn start_input(input: &Value) -> Vec<String> {
     }
 }
 
+fn disclosure(ui:&mut egui::Ui,label:&str,body:impl FnOnce(&mut egui::Ui)) {
+    let panel=egui::CollapsingHeader::new(RichText::new(label).monospace().color(MUTED))
+        .default_open(false)
+        .icon(|ui,open,response| {
+            let glyph=if open>0.5 {egui_phosphor::regular::MINUS} else {egui_phosphor::regular::PLUS};
+            ui.painter().text(response.rect.center(),egui::Align2::CENTER_CENTER,glyph,
+                FontId::proportional(CLI_FONT_SIZE),MUTED);
+        }).show(ui,|ui| {
+            ui.add_space(line_height(ui));
+            body(ui);
+        });
+    let height=panel.body_response.as_ref().map_or(0.0,|body|body.rect.height());
+    let clicked=panel.header_response.clicked();
+    let changed=ui.data_mut(|data| {
+        let id=panel.header_response.id.with("body-height");
+        let previous=data.get_temp::<f32>(id);
+        data.insert_temp(id,height);
+        clicked || previous.is_some_and(|old|(old-height).abs()>0.5)
+    });
+    if changed {ui.data_mut(|data|data.insert_temp(resize_id(),true));}
+    #[cfg(test)]
+    ui.data_mut(|data|data.insert_temp(egui::Id::new("test-subagent-disclosure"),panel.header_response.rect));
+}
+
+fn resize_id()->egui::Id {egui::Id::new("subagent-disclosure-resized")}
+
+pub(super) fn take_resized(ui:&mut egui::Ui)->bool {
+    ui.data_mut(|data|data.remove_temp::<bool>(resize_id()).unwrap_or(false))
+}
+
 fn marked_block(ui:&mut egui::Ui,fill:Color32,marker:Color32,body:impl FnOnce(&mut egui::Ui))->egui::Response {
     let background=ui.painter().add(egui::epaint::Shape::Noop);
     let response=transcript_block(ui,Color32::TRANSPARENT,body);
@@ -31,22 +61,24 @@ pub(super) fn render_start(ui:&mut egui::Ui,tool:&Value,source:Option<ToolSelect
     let error=tool["state"].get("error").or_else(||tool.get("error")).filter(|v|!v.is_null());
     let failed=matches!(tool_status(tool),"error"|"failed");
     let response=marked_block(ui,BACKGROUND,ACCENT,|ui| {
-        ui.colored_label(if failed {RED}else{ACCENT},title);
-        for field in start_input(input) {read_text(ui,&field,true);}
-        if !output.is_empty() {read_text(ui,&output,true);}
-        if failed || error.is_some() {
-            ui.colored_label(RED,crate::tr!("Toolfehler"));
-            if let Some(error)=error {read_text(ui,&pretty_tool_value(error),true);}
+        let heading=ui.colored_label(if failed {RED}else{ACCENT},title);
+        if let Some(source)=source {
+            if heading.interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                ui.data_mut(|data|data.insert_temp(tool_dialog_id(),source));
+            }
         }
-        if input.is_null() && output.is_empty() && error.is_none() {
-            read_text(ui,&pretty_tool_value(tool),true);
-        }
+        disclosure(ui,crate::tr!("Prompt"),|ui| {
+            for field in start_input(input) {read_text(ui,&field,true);}
+            if !output.is_empty() {read_text(ui,&output,true);}
+            if failed || error.is_some() {
+                ui.colored_label(RED,crate::tr!("Toolfehler"));
+                if let Some(error)=error {read_text(ui,&pretty_tool_value(error),true);}
+            }
+            if input.is_null() && output.is_empty() && error.is_none() {
+                read_text(ui,&pretty_tool_value(tool),true);
+            }
+        });
     });
-    if let Some(source)=source {
-        if response.clone().interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            ui.data_mut(|data|data.insert_temp(tool_dialog_id(),source));
-        }
-    }
     copy_block(ui,&response,||format!("{title}\n{}",pretty_tool_value(tool)));
 }
 
@@ -91,7 +123,7 @@ pub(super) fn render(ui: &mut egui::Ui, app: &mut App, value: &Value) -> bool {
     let response=marked_block(ui,BACKGROUND,ACCENT,|ui| {
         ui.colored_label(color, crate::tr!("Subagent · Rückmeldung"));
         ui.add(egui::Label::new(RichText::new(&metadata).monospace().color(MUTED)).wrap().selectable(true));
-        markdown(ui, app, body);
+        disclosure(ui,crate::tr!("Antwort"),|ui|markdown(ui, app, body));
     });
     copy_block(ui,&response,||format!("{}\n{metadata}\n\n{body}",crate::tr!("Subagent · Rückmeldung")));
     true

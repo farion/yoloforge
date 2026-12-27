@@ -12,11 +12,13 @@ pub(super) fn message_content(
 ) -> egui::Response {
     let value = &entry.message;
     if subagent_results::result(value).is_some() {
-        return ui.scope(|ui| {
+        let mut response=ui.scope(|ui| {
             transcript_style(ui);
             subagent_results::render(ui, app, value);
             if versions { revision_label(ui, entry); }
         }).response;
+        if subagent_results::take_resized(ui) {response.mark_changed();}
+        return response;
     }
     if empty_user(value) && value.as_object().is_some_and(|object|object.keys().all(|key|
         matches!(key.as_str(),"id"|"type"|"role"|"time"|"text"|"content"|"parts"|"error"))) {
@@ -251,6 +253,7 @@ pub(super) fn message_content(
             copy_block(ui, &response, || texts().collect::<Vec<_>>().join("\n"));
         }
     }
+    resized |= subagent_results::take_resized(ui);
     if resized { response.mark_changed(); }
     response
 }
