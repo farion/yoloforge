@@ -130,7 +130,7 @@ internal fun NavigationRowScreen(item: NavigationItem, open: () -> Unit, add: ()
                     Button(onClick = add, enabled = item.addBlocked == null,
                         colors = ButtonDefaults.buttonColors(containerColor = Color(FactoryStyle.PRIMARY),
                             contentColor = Color(FactoryStyle.TEXT)),
-                        shape = RoundedCornerShape(4.dp), contentPadding = PaddingValues(horizontal = 4.dp),
+                        shape = FactoryControlShape, contentPadding = PaddingValues(horizontal = 4.dp),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) { Text(label, maxLines = 1) }
                 }
             }

@@ -104,5 +104,5 @@ internal fun CollectionMessage(text: String) {
 
 @Composable
 internal fun CollectionAction(label: String, action: () -> Unit) {
-    Button(onClick = action, modifier = Modifier.fillMaxWidth()) { Text(label) }
+    Button(onClick = action, shape = FactoryControlShape, modifier = Modifier.fillMaxWidth()) { Text(label) }
 }

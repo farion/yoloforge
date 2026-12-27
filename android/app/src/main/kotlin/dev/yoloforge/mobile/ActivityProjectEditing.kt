@@ -86,7 +86,7 @@ internal fun MainActivity.projectCreateFooter(
             Row(Modifier.fillMaxWidth().background(Color(FactoryStyle.SHELL)).padding(horizontal = 14.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.End) {
                 if (back != null) TextButton(onClick = back::run) { Text("Zurück") }
-                Button(onClick = next::run, enabled = enabled()) { Text(caption) }
+                Button(onClick = next::run, shape = FactoryControlShape, enabled = enabled()) { Text(caption) }
             }
         }
     }
