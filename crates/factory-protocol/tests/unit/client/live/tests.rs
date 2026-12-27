@@ -1,5 +1,16 @@
 use super::*;
 #[test]
+fn archive_frames_allow_the_native_batch_limit_and_its_envelope() {
+    let event=FactoryEvent {sequence:2,kind:"archive.updated".into(),aggregate_id:"command".into(),
+        created_unix_ms:1,payload:serde_json::json!({"archive":{"entries":[{"message":{
+            "id":"large-native-output","type":"assistant","text":"x".repeat(8*1024*1024)
+        }}]}})};
+    let bytes=format!("id: 2\ndata: {}\n\n",serde_json::to_string(&event).unwrap());
+    assert!(bytes.len()<MAX_EVENT_FRAME_BYTES);
+    assert!(bytes.len()>2*1024*1024);
+    assert_eq!(parse(bytes.trim_end().as_bytes(),1).unwrap().unwrap().kind,"archive.updated");
+}
+#[test]
 fn frames_handle_split_crlf_unicode_heartbeats_and_invalid_replay() {
     let event = FactoryEvent {
         sequence: 2,

@@ -202,7 +202,6 @@ impl App {
             tab.selected_execution = None;
             tab.scroll_to_end = true;
             tab.follow = true;
-            tab.next_poll = Instant::now();
         }
     }
 
@@ -353,7 +352,6 @@ impl App {
             if tab.selected_execution != execution {
                 tab.selected_execution = execution;
                 tab.follow = true;
-                tab.next_poll = Instant::now();
             }
             self.active_tab = index + 1;
             return;
@@ -453,8 +451,8 @@ impl App {
             archive_errors: BTreeMap::new(),
             follow: true,
             show_versions: false,
-            next_poll: Instant::now(),
-            archive_poll_offset: 0,
+            archive_refresh: BTreeSet::new(),
+            archive_retry: None,
         }
     }
 }

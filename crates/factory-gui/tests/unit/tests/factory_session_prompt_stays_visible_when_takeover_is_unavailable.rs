@@ -715,7 +715,6 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
         assert_eq!(displayed_root(&app), waiting_root);
 
         updated.commands.last_mut().unwrap().state = CommandState::Accepted;
-        app.tabs[0].next_poll=std::time::Instant::now();
         app.backend.emit_for_test(Event::Snapshot(Ok(updated)));
         let _ = draw(&mut app, vec![]);
         assert_eq!(displayed_root(&app), discussion_root,"Acceptance alone is not native output");
@@ -730,7 +729,7 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
         let text=draw(&mut app,vec![]);
         assert_eq!(displayed_root(&app),discussion_root,"An empty initial archive is not a reason to clear history");
         assert!(text.iter().any(|text|text==discussion_history));
-        app.tabs[0].next_poll=std::time::Instant::now();
+        app.archive_event(None);
         let _=draw(&mut app,vec![]);
         let (archive_request,mode)=app.tabs[0].loading[&implementation_root];
         assert_eq!(mode,ArchiveRead::Newer(0));

@@ -2,6 +2,7 @@ package dev.yoloforge.mobile
 
 import java.io.IOException
 import java.net.HttpURLConnection
+import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
@@ -23,13 +24,15 @@ internal class SnapshotEvents(
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val statisticsChanged: java.util.function.Consumer<String> = java.util.function.Consumer {},
     private val modelSettingsChanged: () -> Unit = {},
+    private val archiveChanged: (String, JSONObject) -> Unit = { _, _ -> },
 ) : AutoCloseable {
     constructor(api: Api, cursor: Long, changed: Runnable) :
         this(cursor, changed, { api.open("/v1/desktop/events/stream") }, modelSettingsChanged = { api.invalidateModelCatalog() })
 
-    constructor(api: Api, cursor: Long, changed: Runnable, statisticsChanged: java.util.function.Consumer<String>) :
+    constructor(api: Api, cursor: Long, changed: Runnable, statisticsChanged: java.util.function.Consumer<String>,
+        archiveChanged: (String, JSONObject) -> Unit = { _, _ -> }) :
         this(cursor, changed, { api.open("/v1/desktop/events/stream") }, statisticsChanged = statisticsChanged,
-            modelSettingsChanged = { api.invalidateModelCatalog() })
+            modelSettingsChanged = { api.invalidateModelCatalog() }, archiveChanged = archiveChanged)
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val closed = AtomicBoolean()
@@ -84,7 +87,9 @@ internal class SnapshotEvents(
                     if (next != null && next > sequence && !closed.get()) {
                         sequence = next
                         if (decoder.kind.startsWith("models.")) modelSettingsChanged()
-                        if (decoder.kind == "statistics.updated") statisticsChanged.accept(decoder.aggregateId)
+                        if (decoder.kind == "archive.updated") {
+                            decoder.payload?.optJSONObject("archive")?.let { archiveChanged(decoder.aggregateId, it) }
+                        } else if (decoder.kind == "statistics.updated") statisticsChanged.accept(decoder.aggregateId)
                         else changed.run()
                     }
                 }

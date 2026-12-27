@@ -35,6 +35,8 @@ internal object ConversationHistory {
     /** One reader owns one conversation's cursor and metadata caches. */
     class Reader @JvmOverloads constructor(readPrompts: Boolean = false, unified: Boolean = false) {
         private val reader = ConversationArchiveReader(readPrompts, unified)
+        fun push(id: String, archive: JSONObject) = reader.push(id, archive)
+        fun cached(): Page? = reader.cached()
 
         fun finalScanComplete(source: String): Boolean = reader.finalScanComplete(source)
         fun loadedSources(): Set<String> = reader.loadedSources()

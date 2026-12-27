@@ -33,7 +33,7 @@ fn event_schema(kind: &str, value: &V) -> Result<&'static Schema> {
         "validation.snapshot_recovered" => &["ReportRecoveredReviewSnapshot"],
         "publication.reconciled" => &["ReconcilePublication"],
         "task.session_recovered"|"task.retried" => &["TaskRetryEvidence"],
-        "mcp.catalog"|"project.sync"|"statistics.updated"|"desktop.aggregates"|"direct.attention"|"archive.subagents" => &["Revision"],
+        "mcp.catalog"|"project.sync"|"statistics.updated"|"desktop.aggregates"|"direct.attention"|"archive.subagents"|"archive.updated" => &["Revision"],
         "project.mcp.local" => &["ProjectLocalMcps"],
         "intent.draft_reset_requested" => &["DraftReset"],
         "memory.evaluation" => &["MemoryEvaluation"],

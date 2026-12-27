@@ -354,6 +354,18 @@ class MainActivity : ComponentActivity() {
         override fun statisticsChanged(id: String) {
             statisticsDialog?.changed(id)
         }
+        override fun archiveChanged(id: String, archive: JSONObject) {
+            val base = activeApiBase ?: return
+            conversationModel.archiveChanged(base, id, archive)
+            liveConversation?.let { live ->
+                val reader = live.unifiedHistory?.reader ?: live.history
+                val page = if (id in reader.loadedSources()) reader.cached() else null
+                if (page != null) {
+                    if (live.unifiedHistory != null) live.unifiedHistory!!.page = page
+                    live.applyHistory(page)
+                }
+            }
+        }
         override fun snapshot(): JSONObject? {
             return snapshot
         }

@@ -98,7 +98,7 @@ internal class ActivityConversation(
 
     internal val olderLink = ConversationActionView(owner, link = true)
 
-    internal val history =
+    internal var history =
         with(owner) { with(this@ActivityConversation) { ConversationHistory.Reader(true) } }
 
     internal val questionDetails =

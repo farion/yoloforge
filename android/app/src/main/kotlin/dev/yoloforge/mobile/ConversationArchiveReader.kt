@@ -18,10 +18,34 @@ internal class ConversationArchiveReader(readPrompts: Boolean, private val unifi
     private val promptDetails = if (readPrompts) ConversationPromptDetails() else null
     // The serial reader writes windows; the UI also reads final-scan completion.
     private val cache = ConcurrentHashMap<String, Window>()
-    private val emptyWindowExcerpts = HashMap<String, List<Message>>()
-    private var sources: List<String> = emptyList()
-    private var liveSource = ""
-    private var liveTail: List<Message> = emptyList()
+    private val emptyWindowExcerpts = ConcurrentHashMap<String, List<Message>>()
+    @Volatile private var sources: List<String> = emptyList()
+    @Volatile private var liveSource = ""
+    @Volatile private var liveTail: List<Message> = emptyList()
+    @Volatile private var ready = false
+    @Volatile private var prompts: Map<String, TranscriptPrompt.Metadata> = emptyMap()
+
+    fun cached(): Page? = if (ready) cachedPage(true) else null
+
+    fun push(id: String, archive: JSONObject) {
+        if (id !in sources) return
+        val changes = messages(id, archive)
+        cache.compute(id) { _, previous ->
+            Window(maxOf(previous?.sequence ?: 0, archive.optLong("next_after")), previous?.before ?: 0,
+                archive.optJSONObject("status")?.optBoolean("final_scan_complete") ?: (previous?.complete == true),
+                ConversationHistory.orderedWindow(listOf(previous?.messages.orEmpty(), changes)))
+        }
+        emptyWindowExcerpts.remove(id)
+        if (liveSource == id) liveTail = emptyList()
+    }
+
+    private fun merge(id: String, window: Window) {
+        cache.compute(id) { _, pushed ->
+            if (pushed == null) window else Window(maxOf(window.sequence, pushed.sequence), window.before,
+                window.complete || pushed.complete,
+                ConversationHistory.orderedWindow(listOf(window.messages, pushed.messages)))
+        }
+    }
 
     fun finalScanComplete(source: String): Boolean = cache[source]?.complete == true
     fun loadedSources(): Set<String> = cache.keys.toSet()
@@ -34,9 +58,9 @@ internal class ConversationArchiveReader(readPrompts: Boolean, private val unifi
             check(archive.optLong("next_before") == 0L && !archive.optBoolean("more_newer")) {
                 "Incomplete Intent document"
             }
-            cache[id] = Window(archive.getLong("next_after"), 0,
+            merge(id, Window(archive.getLong("next_after"), 0,
                 archive.optJSONObject("status")?.optBoolean("final_scan_complete") == true,
-                messages(id, archive))
+                messages(id, archive)))
             emptyWindowExcerpts.remove(id)
         }
         liveTail = emptyList()
@@ -70,7 +94,7 @@ internal class ConversationArchiveReader(readPrompts: Boolean, private val unifi
                             else -> delta(client, id, previous)
                         },
                     )
-                    emptyArchive(previous) && id !in emptyWindowExcerpts -> remember(client, id, previous)
+                    emptyArchive(previous) && !emptyWindowExcerpts.containsKey(id) -> remember(client, id, previous)
                 }
             } catch (cancelled: InterruptedException) {
                 throw cancelled
@@ -107,8 +131,8 @@ internal class ConversationArchiveReader(readPrompts: Boolean, private val unifi
     }
 
     private fun remember(client: Api, id: String, window: Window) {
-        cache[id] = window
-        if (emptyArchive(window)) {
+        merge(id, window)
+        if (cache[id]?.let(::emptyArchive) == true) {
             val sample = try {
                 excerpt(client, id).messages
             } catch (failure: Api.HttpFailure) {
@@ -160,10 +184,17 @@ internal class ConversationArchiveReader(readPrompts: Boolean, private val unifi
     }
 
     private fun page(client: Api, readSucceeded: Boolean): Page {
+        val page = cachedPage(readSucceeded)
+        prompts = promptDetails?.read(client, sources, page.messages()) ?: emptyMap()
+        ready = true
+        return Page(page.messages(), page.hasOlder(), page.confirmedEmpty(), prompts)
+    }
+
+    private fun cachedPage(readSucceeded: Boolean): Page {
         // Excerpts have native page order but no archive order key/revision.
         // Merge their live suffix by identity instead of sorting their local
         // array offsets together with authoritative archive positions.
-        val batches = sources.mapNotNull { id -> cache[id]?.takeIf { id !in emptyWindowExcerpts }?.messages }
+        val batches = sources.mapNotNull { id -> cache[id]?.takeIf { !emptyWindowExcerpts.containsKey(id) }?.messages }
         val rows = ConversationHistory.ordered(batches)
         for (id in sources) emptyWindowExcerpts[id]?.let { mergeSample(rows, it) }
         if (liveTail.isNotEmpty() && liveSource in sources) {
@@ -172,7 +203,7 @@ internal class ConversationArchiveReader(readPrompts: Boolean, private val unifi
         val hasOlder = olderTarget() != null
         return Page(
             rows, hasOlder, readSucceeded && sources.isNotEmpty() && !hasOlder && rows.isEmpty(),
-            promptDetails?.read(client, sources, rows) ?: emptyMap(),
+            prompts,
         )
     }
 

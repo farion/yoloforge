@@ -303,7 +303,7 @@ impl CommonReads {
                             wake_local_sync(&sync, &event);
                             if event.kind == "command.updated" { presence_changed.notify_one(); }
                             each_reader(&subscribers, |reader| {
-                                if crate::tab_activity::event_relevant(&event.kind) || matches!(event.kind.as_str(),"archive.subagents"|"archive.file") {
+                                if crate::tab_activity::event_relevant(&event.kind) || matches!(event.kind.as_str(),"archive.updated"|"archive.subagents"|"archive.file") {
                                     reader.sender.send(Event::SessionDataChanged(Some(event.clone())));
                                 }
                                 if event.kind.starts_with("models.") {
@@ -311,7 +311,7 @@ impl CommonReads {
                                 }
                                 if event.kind == "statistics.updated" {
                                     reader.sender.send(Event::StatisticsChanged(event.aggregate_id.clone()));
-                                } else if event.kind!="archive.subagents" && desktop_event_relevant(&reader.scope.borrow(), &event) {
+                                } else if !matches!(event.kind.as_str(),"archive.updated"|"archive.subagents") && desktop_event_relevant(&reader.scope.borrow(), &event) {
                                     reader.dirty.send_modify(|v| *v = v.wrapping_add(1));
                                 }
                             });

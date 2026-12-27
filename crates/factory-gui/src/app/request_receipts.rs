@@ -632,7 +632,7 @@ if let Some(request) = self
                                             self.queued_session_prompts.insert((root, id), (Some(ticket.id), ticket.execution_command, prompt));
                                         }
                                         if let Some(tab) = self.tabs.iter_mut().find(|tab| Some(tab.root) == ticket.requested_session) {
-                                            tab.next_poll = Instant::now();
+                                            tab.archive_refresh.extend(tab.initialized.iter().copied());
                                         }
                                     }
                                 }

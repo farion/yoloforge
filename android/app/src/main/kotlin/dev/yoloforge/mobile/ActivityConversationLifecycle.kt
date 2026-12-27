@@ -114,6 +114,11 @@ internal fun ActivityConversation.bindState() {
                 activeApiBase + "/" + (if (unifiedHistory != null) "intent-history/" + openTicket
                     else if (directId != null) "direct/" + directId else "intent/" + openTicket + "/" + selected + "/" + intentPane + "/" + integrator)
             savedViewport = conversationModel.activate(requireNotNull(conversationKey))
+            if (unifiedHistory != null) {
+                unifiedHistory = conversationModel.intentHistory(requireNotNull(conversationKey))
+            } else {
+                history = conversationModel.history(requireNotNull(conversationKey))
+            }
             expandedTranscriptBlocks.addAll(savedViewport!!.expanded)
             if (!savedViewport!!.following) scroll.pauseFollowing()
 

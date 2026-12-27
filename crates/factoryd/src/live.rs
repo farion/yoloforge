@@ -101,7 +101,7 @@ async fn stream_response(
                 let headers_only = feed.headers_only;
                 let page = tokio::task::spawn_blocking(move || {
                     if headers_only {
-                        store.event_headers(cursor, 100)
+                        store.desktop_stream_events(cursor, 100)
                     } else {
                         store.events(cursor, 100)
                     }

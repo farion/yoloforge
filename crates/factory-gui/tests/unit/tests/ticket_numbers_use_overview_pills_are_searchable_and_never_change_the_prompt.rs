@@ -303,7 +303,7 @@ fn opencode_does_not_flash_the_initial_skeleton_during_archive_retries() {
         draw(&mut app);
         assert!(!loading());
 
-        app.tabs[0].next_poll = std::time::Instant::now();
+        app.archive_event(None);
         app.poll_tabs();
         assert!(app.tabs[0].loading.contains_key(&root), "Background retries must continue");
         draw(&mut app);
@@ -385,7 +385,6 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     let request = app.next_request;
     app.poll_tabs();
     assert_eq!(app.tabs[0].loading.get(&root), Some(&(request, ArchiveRead::Latest)));
-    app.tabs[0].next_poll = std::time::Instant::now();
     app.poll_tabs();
     assert_eq!(app.next_request, request + 1, "Do not start a second initial read while one is in flight");
     let _ = draw(&mut app, size, vec![]);
@@ -416,7 +415,7 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     assert!(text.contains(&load), "{text:?}");
     let link = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-opencode-older-link"))).unwrap();
     let background = app.next_request;
-    app.tabs[0].next_poll = std::time::Instant::now();
+    app.archive_event(None);
     app.poll_tabs();
     assert_eq!(app.tabs[0].loading.get(&root), Some(&(background, ArchiveRead::Newer(70))));
     assert!(draw(&mut app, size, vec![]).0.contains(&load));
@@ -467,7 +466,7 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     assert!(app.tabs[0].older_archive(app.snapshot.as_ref().unwrap()).is_none());
 
     let refresh = app.next_request;
-    app.tabs[0].next_poll = std::time::Instant::now();
+    app.archive_event(None);
     app.poll_tabs();
     assert_eq!(app.tabs[0].loading.get(&root), Some(&(refresh, ArchiveRead::Newer(70))));
     let (text, pending_pane, pending_offset) = draw(&mut app, size, vec![]);
@@ -482,7 +481,7 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     let (text, failed_pane, failed_offset) = draw(&mut app, size, vec![]);
     assert_eq!((failed_pane, failed_offset), (pane, offset));
     assert!(!text.iter().any(|s| s.contains("HTTP failure")));
-    app.tabs[0].next_poll = std::time::Instant::now();
+    app.archive_event(None);
     app.poll_tabs();
     assert_eq!(app.tabs[0].loading.get(&root), Some(&(refresh + 1, ArchiveRead::Newer(70))));
     app.backend.emit_for_test(Event::Archive(root, refresh + 1, ArchiveRead::Newer(70), page(72, None, vec![])));

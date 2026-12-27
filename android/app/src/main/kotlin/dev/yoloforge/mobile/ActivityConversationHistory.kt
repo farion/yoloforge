@@ -27,6 +27,7 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
             forceNext = forceNext or force
             if (!foreground || archiveImageDialog != null) return
             if (inFlight) return
+            history.cached()?.let { if (!historyReady) applyHistory(it) }
             if (olderRequested) {
                 readOlder()
                 return
@@ -399,10 +400,7 @@ internal fun ActivityConversation.finish() {
             inFlight = false
             if (liveConversation != this || !foreground) return
             if (unifiedHistory == null && showingOrchestrator()) renderPassive()
-            if (olderRequested) readOlder() else if (forceNext || snapshotNext) request(false) else if (online) connectionHandler.postDelayed(
-                poll,
-                2000
-            )
+            if (olderRequested) readOlder() else if (forceNext || snapshotNext) request(false)
 
         }
     }

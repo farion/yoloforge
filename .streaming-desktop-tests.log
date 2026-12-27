@@ -1,0 +1,9 @@
+---- tests::opencode_does_not_flash_the_initial_skeleton_during_archive_retries stdout ----
+
+thread 'tests::opencode_does_not_flash_the_initial_skeleton_during_archive_retries' (709731) panicked at crates/factory-gui/src/../tests/unit/tests/ticket_numbers_use_overview_pills_are_searchable_and_never_change_the_prompt.rs:310:9:
+assertion failed: !loading()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+test result: FAILED. 54 passed; 1 failed; 0 ignored; 0 measured; 1108 filtered out; finished in 0.55s
+[full output: rtk recall 3f118b74c7dbc3d0]

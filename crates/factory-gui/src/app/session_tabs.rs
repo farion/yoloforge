@@ -217,7 +217,6 @@ impl SessionTab {
             self.intent = Some(intent);
             self.selected_execution = execution;
             self.follow = true;
-            self.next_poll = Instant::now();
         }
     }
 }

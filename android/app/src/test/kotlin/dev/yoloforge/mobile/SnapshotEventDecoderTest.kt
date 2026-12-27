@@ -5,6 +5,17 @@ import org.junit.Test
 
 class SnapshotEventDecoderTest {
     @Test
+    fun nativeBatchLimitLeavesRoomForTheStreamingEnvelope() {
+        val decoder = SnapshotEventDecoder()
+        val event = org.json.JSONObject().put("sequence", 1).put("kind", "archive.updated")
+            .put("aggregate_id", "run").put("payload", org.json.JSONObject().put("archive",
+                org.json.JSONObject().put("text", "x".repeat(8 * 1024 * 1024))))
+        assertNull(decoder.line("data: $event"))
+        assertEquals(1L, decoder.line(""))
+        assertEquals(8 * 1024 * 1024, decoder.payload!!.getJSONObject("archive").getString("text").length)
+    }
+
+    @Test
     fun completeEventsArePublishedOnlyAfterBlankLineAndSupportMultilineData() {
         val decoder = SnapshotEventDecoder()
         assertNull(decoder.line(": heartbeat"))

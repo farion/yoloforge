@@ -482,7 +482,6 @@ fn published_intent_opens_the_implementer_history_and_can_page_back() {
         "The initial read replaces result previews with the skeleton");
     assert!(!before_archive.iter().any(|s| s.contains(PUBLICATION_PREPARED_PREFIX)), "{before_archive:?}");
 
-    app.tabs[0].next_poll = std::time::Instant::now();
     app.poll_tabs();
     for (index, &id) in executions.iter().rev().enumerate() {
             if index > 0 { app.load_older_archive(0); }
