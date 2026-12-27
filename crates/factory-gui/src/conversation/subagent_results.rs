@@ -1,8 +1,8 @@
 use super::*;
 use super::tools::pretty_tool_value;
 
-pub(super) const BACKGROUND:Color32=Color32::from_rgb(17,35,31);
-pub(super) const START_BACKGROUND:Color32=Color32::from_rgb(17,35,38);
+pub(super) const BACKGROUND:Color32=Color32::from_rgb(17,35,35);
+pub(super) const ACCENT:Color32=Color32::from_rgb(79,188,159);
 
 pub(super) fn start_input(input: &Value) -> Vec<String> {
     let decoded = input.as_str().and_then(|text| serde_json::from_str::<Value>(text).ok())
@@ -30,8 +30,8 @@ pub(super) fn render_start(ui:&mut egui::Ui,tool:&Value,source:Option<ToolSelect
     let output=tool_output(tool);
     let error=tool["state"].get("error").or_else(||tool.get("error")).filter(|v|!v.is_null());
     let failed=matches!(tool_status(tool),"error"|"failed");
-    let response=marked_block(ui,START_BACKGROUND,PETROL,|ui| {
-        ui.colored_label(if failed {RED}else{PETROL},title);
+    let response=marked_block(ui,BACKGROUND,ACCENT,|ui| {
+        ui.colored_label(if failed {RED}else{ACCENT},title);
         for field in start_input(input) {read_text(ui,&field,true);}
         if !output.is_empty() {read_text(ui,&output,true);}
         if failed || error.is_some() {
@@ -84,12 +84,11 @@ pub(super) fn render(ui: &mut egui::Ui, app: &mut App, value: &Value) -> bool {
     let state = attributes.iter().find(|(key, _)| *key == "state").map(|(_, value)| *value);
     let color = match state {
         Some("failed" | "error" | "cancelled" | "interrupted") => RED,
-        Some("completed") => GREEN,
-        _ => BLUE,
+        _ => ACCENT,
     };
     let metadata = attributes.iter().filter(|(key, _)| *key != "kind")
         .map(|(key, value)| format!("{key}: {value}")).collect::<Vec<_>>().join(" · ");
-    let response=marked_block(ui,BACKGROUND,GREEN,|ui| {
+    let response=marked_block(ui,BACKGROUND,ACCENT,|ui| {
         ui.colored_label(color, crate::tr!("Subagent · Rückmeldung"));
         ui.add(egui::Label::new(RichText::new(&metadata).monospace().color(MUTED)).wrap().selectable(true));
         markdown(ui, app, body);

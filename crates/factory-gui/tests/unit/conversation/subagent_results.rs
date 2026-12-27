@@ -31,6 +31,9 @@ fn subagent_results_preserve_markdown_metadata_and_native_message() {
             let mut texts = Vec::new();
             for shape in &frame.shapes { collect(&shape.shape, &mut texts); }
             assert!(texts.iter().any(|text| text.contains("Seven tests passed")));
+            assert!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Text(text) if text.galley.text() == crate::tr!("Subagent · Rückmeldung")
+                    && text.galley.job.sections.iter().all(|section| section.format.color == subagent_results::ACCENT))));
             fn rectangles(shape:&egui::Shape,rects:&mut Vec<egui::epaint::RectShape>) {
                 match shape {
                     egui::Shape::Rect(rect)=>rects.push(rect.clone()),
@@ -41,10 +44,10 @@ fn subagent_results_preserve_markdown_metadata_and_native_message() {
             let mut rects=Vec::new();
             for shape in &frame.shapes {rectangles(&shape.shape,&mut rects);}
             let panel=rects.iter().find(|r|r.fill==subagent_results::BACKGROUND)
-                .expect("one green-tinted box around the complete Subagent result");
+                .expect("one green-turquoise box around the complete Subagent result");
             let background=panel.rect;
             assert_eq!(panel.stroke.width,0.0,"no surrounding frame");
-            let marker=rects.iter().find(|r|r.fill==GREEN && r.rect.width()==USER_MARKER_WIDTH)
+            let marker=rects.iter().find(|r|r.fill==subagent_results::ACCENT && r.rect.width()==USER_MARKER_WIDTH)
                 .expect("existing left-marker style");
             assert_eq!(marker.rect.left_top(),background.left_top());
             assert_eq!(marker.rect.bottom(),background.bottom());
@@ -90,7 +93,7 @@ fn subagent_spawn_is_visible_between_collapsed_tool_groups() {
 }
 
 #[test]
-fn subagent_start_uses_a_turquoise_marked_block_without_a_completion_check() {
+fn subagent_start_uses_the_same_green_turquoise_block_as_results_without_a_completion_check() {
     for status in ["completed","running","failed"] {
         let tool=json!({"type":"tool","name":"subagent","state":{"status":status,
             "input":{"description":"Check build","prompt":"Preserve this entire task","agent":"explore"},
@@ -116,6 +119,10 @@ fn subagent_start_uses_a_turquoise_marked_block_without_a_completion_check() {
         let mut rects=vec![];
         for shape in &frame.shapes {collect(&shape.shape,&mut texts,&mut rects);}
         let text=texts.join("\n");
+        let title_color=if status=="failed" {RED}else{subagent_results::ACCENT};
+        assert!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Text(text) if text.galley.text() == crate::tr!("Subagent · Start")
+                && text.galley.job.sections.iter().all(|section| section.format.color == title_color))));
         for expected in [crate::tr!("Subagent · Start"),"Check build","Preserve this entire task","Started ses_one"] {
             assert!(text.contains(expected),"{expected}: {text}");
         }
@@ -126,9 +133,9 @@ fn subagent_start_uses_a_turquoise_marked_block_without_a_completion_check() {
         assert!(!text.contains(egui_phosphor::regular::CHECK));
         assert!(!text.contains(crate::tr!("Subagent · Rückmeldung")));
         if status=="failed" {assert!(text.contains("Start rejected"));}
-        let panel=rects.iter().find(|r|r.fill==subagent_results::START_BACKGROUND).unwrap();
+        let panel=rects.iter().find(|r|r.fill==subagent_results::BACKGROUND).unwrap();
         assert_eq!(panel.stroke.width,0.0);
-        let marker=rects.iter().find(|r|r.fill==PETROL && r.rect.width()==USER_MARKER_WIDTH).unwrap();
+        let marker=rects.iter().find(|r|r.fill==subagent_results::ACCENT && r.rect.width()==USER_MARKER_WIDTH).unwrap();
         assert_eq!(marker.rect.left_top(),panel.rect.left_top());
         assert_eq!(marker.rect.bottom(),panel.rect.bottom());
         assert_eq!(tool,original);

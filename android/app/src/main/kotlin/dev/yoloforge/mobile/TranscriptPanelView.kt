@@ -90,8 +90,7 @@ internal class TranscriptPanelView(
         fun subagent(context: Context, result: TranscriptSubagentResult.Result, fileDialog: Consumer<String>?): TranscriptPanelView {
             val color = when (result.state) {
                 "failed", "error", "cancelled", "interrupted" -> FactoryStyle.RED
-                "completed" -> FactoryStyle.GREEN
-                else -> FactoryStyle.BLUE
+                else -> FactoryStyle.SUBAGENT_ACCENT
             }
             return TranscriptPanelView(context, listOf(
                 TranscriptPanelPart.Text(context.getString(R.string.open_code_subagent_result), color),
@@ -105,7 +104,7 @@ internal class TranscriptPanelView(
             val details = ToolCardProjection.from(activity, false) { context.getString(it) }.lines.drop(1)
             val parts = buildList {
                 add(TranscriptPanelPart.Text(context.getString(R.string.open_code_subagent_start),
-                    if (failed) FactoryStyle.RED else FactoryStyle.PETROL))
+                    if (failed) FactoryStyle.RED else FactoryStyle.SUBAGENT_ACCENT))
                 if (failed) add(TranscriptPanelPart.Text(context.getString(R.string.open_code_tool_error), FactoryStyle.RED))
                 addAll(details.map { TranscriptPanelPart.Text(it.text, it.color) })
             }
@@ -164,8 +163,8 @@ internal fun TranscriptPanelScreen(parts: List<TranscriptPanelPart>, fileDialog:
         val line = rememberTextMeasurer().measure("M", style).size.height
         val padding = with(LocalDensity.current) { line.toDp() }
         Modifier.fillMaxWidth().testTag(if (subagentStart) "subagent-start-box" else "subagent-result-box")
-            .background(Color(if (subagentStart) FactoryStyle.SUBAGENT_START_BACKGROUND else FactoryStyle.SUBAGENT_BACKGROUND))
-            .drawBehind { drawRect(Color(if (subagentStart) FactoryStyle.PETROL else FactoryStyle.GREEN), size = Size(6.dp.toPx(), size.height)) }
+            .background(Color(FactoryStyle.SUBAGENT_BACKGROUND))
+            .drawBehind { drawRect(Color(FactoryStyle.SUBAGENT_ACCENT), size = Size(6.dp.toPx(), size.height)) }
             .then(if (open == null) Modifier else Modifier.clickable(onClick = open))
             .padding(horizontal = 16.dp, vertical = padding)
     } else Modifier.fillMaxWidth()

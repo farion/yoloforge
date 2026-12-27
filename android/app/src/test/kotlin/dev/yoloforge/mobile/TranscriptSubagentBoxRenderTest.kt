@@ -4,7 +4,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -25,6 +28,26 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class TranscriptSubagentBoxRenderTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun startAndResultUseTheSameGreenTurquoiseSurfaceAndMarker() {
+        compose.setContent {
+            YoloTheme {
+                Column(Modifier.width(220.dp)) {
+                    for (start in listOf(true, false)) {
+                        TranscriptPanelScreen(
+                            listOf(TranscriptPanelPart.Text("Subagent", FactoryStyle.SUBAGENT_ACCENT)),
+                            null, subagent = true, subagentStart = start,
+                        )
+                    }
+                }
+            }
+        }
+        for (tag in listOf("subagent-start-box", "subagent-result-box")) {
+            val pixels = compose.onNodeWithTag(tag).captureToImage().toPixelMap()
+            assertEquals(Color(0xFF4FBC9F), pixels[0, 0])
+            assertEquals(Color(0xFF112323), pixels[pixels.width - 1, 0])
+        }
+    }
 
     @Test fun spawnUsesTheMarkedBoxWithoutACompletedToolIcon() {
         val part = JSONObject("""{"type":"tool","name":"subagent","state":{"status":"completed",
