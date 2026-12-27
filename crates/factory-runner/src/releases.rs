@@ -401,12 +401,15 @@ async fn execute(client: &FactoryClient, runner: RunnerId, registration: Registr
     let inspect = job.clone();
     let workspace_root = cache_root.to_owned();
     let result = async {
-        client.sync_git_tags(job.run.project,Some((runner,registration)),
-            &crate::project_sync::repo(cache_root,job.run.project),git_bulk).await?;
-        // The pre-upgrade Factory already pins the source commit. Its Runner
-        // cache is sufficient; installing the server must not call new APIs.
-        let job = crate::lifecycle::spawn_blocking(move ||snapshot_job(&inspect,&workspace_root)).await??;
-        let cache = crate::project_checks::cache(cache_root, job.run.project)?;
+        let Some((job, cache)) = prepare_with_reports(&report, async {
+            client.sync_git_tags(job.run.project,Some((runner,registration)),
+                &crate::project_sync::repo(cache_root,job.run.project),git_bulk).await?;
+            // The pre-upgrade Factory already pins the source commit. Its Runner
+            // cache is sufficient; installing the server must not call new APIs.
+            let job = crate::lifecycle::spawn_blocking(move ||snapshot_job(&inspect,&workspace_root)).await??;
+            let cache = crate::project_checks::cache(cache_root, job.run.project)?;
+            Ok((job, cache))
+        }).await? else { return Ok(()); };
         execute_inner_in(&job, report, Some(&cache)).await
     }.await;
     if let Err(error) = result {
@@ -419,6 +422,38 @@ async fn execute(client: &FactoryClient, runner: RunnerId, registration: Registr
             ..Default::default()
         })
         .await;
+    }
+}
+
+// Preparation is part of execution ownership, not a gap before its first
+// heartbeat. Use the same reporting protocol and cancellation directives as
+// script execution; never start preparation before admission is acknowledged.
+async fn prepare_with_reports<T, F, Fut>(
+    report: &F, preparation: impl std::future::Future<Output = Result<T>>,
+) -> Result<Option<T>>
+where
+    F: Fn(Update) -> Fut,
+    Fut: std::future::Future<Output = Result<Directive, factory_protocol::client::ClientError>>,
+{
+    tokio::pin!(preparation);
+    let period = Duration::from_millis(500);
+    let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        match report(Update::default()).await? {
+            Directive::Continue => {}
+            Directive::Stop => return Ok(None),
+            Directive::Cancel => {
+                report(Update { finish: Some(Status::Cancelled), ..Default::default() }).await?;
+                return Ok(None);
+            }
+        }
+        tokio::select! {
+            biased;
+            // Even slow reports must give preparation a chance to progress.
+            result = &mut preparation => return result.map(Some),
+            _ = interval.tick() => {}
+        }
     }
 }
 
@@ -457,8 +492,9 @@ where
     Fut: std::future::Future<Output = Result<Directive, factory_protocol::client::ClientError>>,
 {
     let inspect = job.clone();
-    let (path, commit, dirty, file) =
-        crate::lifecycle::spawn_blocking(move || prepare(&inspect)).await??;
+    let Some((path, commit, dirty, file)) = prepare_with_reports(&report, async {
+        crate::lifecycle::spawn_blocking(move || prepare(&inspect)).await?
+    }).await? else { return Ok(()); };
     match report(Update {
         checkout: Some((commit.clone(), dirty)),
         ..Default::default()
@@ -633,6 +669,10 @@ async fn copy_output(mut pipe: impl AsyncRead + Unpin, tx: mpsc::Sender<String>)
 #[cfg(test)]
 #[path = "../tests/unit/releases/script_tests.rs"]
 mod script_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/releases/preparation_tests.rs"]
+mod preparation_tests;
 
 #[cfg(all(test, unix))]
 #[path = "../tests/unit/releases/tests.rs"]

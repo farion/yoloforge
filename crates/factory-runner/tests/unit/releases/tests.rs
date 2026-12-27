@@ -151,7 +151,8 @@ async fn releases_discover_and_execute_the_confirmed_snapshot_without_personal_f
         std::future::ready(Ok(Directive::Continue))
     }).await.unwrap();
     let updates = updates.into_inner().unwrap();
-    assert_eq!(updates[0].checkout, Some((commit, false)));
+    assert!(updates[0].checkout.is_none(), "Acknowledge before checkout inspection");
+    assert_eq!(updates.iter().find_map(|u| u.checkout.as_ref()), Some(&(commit, false)));
     assert_eq!(updates.last().unwrap().finish, Some(Status::Succeeded));
     assert!(updates.iter().any(|u| u.log.contains("project snapshot")));
     assert!(snapshot_job(&job, &workspace).is_err(), "never overwrite an earlier release execution");
@@ -321,8 +322,10 @@ async fn releases_run_committed_script_once_despite_transient_reporting_errors_i
     }
     assert_eq!(std::fs::read_to_string(path.join("launches")).unwrap(), "launched\n");
     let updates = updates.into_inner().unwrap();
-    assert_eq!(updates[0].checkout, Some((commit, true)));
-    assert!(updates.iter().any(|u| u.checkout.is_none() && u.finish.is_none()),
+    assert!(updates[0].checkout.is_none(), "Acknowledge before checkout inspection");
+    let inspected = updates.iter().position(|u| u.checkout.is_some()).unwrap();
+    assert_eq!(updates[inspected].checkout, Some((commit, true)));
+    assert!(updates[inspected + 1..].iter().any(|u| u.checkout.is_none() && u.finish.is_none()),
         "exercise a progress report while the release script is running");
     assert_eq!(updates.last().unwrap().finish, Some(Status::Succeeded));
     let log: String = updates.iter().map(|u| u.log.as_str()).collect();
