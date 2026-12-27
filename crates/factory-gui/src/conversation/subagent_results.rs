@@ -1,8 +1,21 @@
 use super::*;
-use super::tools::{pretty_tool_json_value,pretty_tool_value};
+use super::tools::pretty_tool_value;
 
 pub(super) const BACKGROUND:Color32=Color32::from_rgb(17,35,31);
 pub(super) const START_BACKGROUND:Color32=Color32::from_rgb(17,35,38);
+
+pub(super) fn start_input(input: &Value) -> Vec<String> {
+    let decoded = input.as_str().and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .filter(Value::is_object);
+    let input = decoded.as_ref().unwrap_or(input);
+    if let Some(fields) = input.as_object() {
+        fields.iter().map(|(key, value)| format!("{key}: {}", pretty_tool_value(value))).collect()
+    } else if input.is_null() {
+        Vec::new()
+    } else {
+        vec![pretty_tool_value(input)]
+    }
+}
 
 fn marked_block(ui:&mut egui::Ui,fill:Color32,marker:Color32,body:impl FnOnce(&mut egui::Ui))->egui::Response {
     let background=ui.painter().add(egui::epaint::Shape::Noop);
@@ -19,7 +32,7 @@ pub(super) fn render_start(ui:&mut egui::Ui,tool:&Value,source:Option<ToolSelect
     let failed=matches!(tool_status(tool),"error"|"failed");
     let response=marked_block(ui,START_BACKGROUND,PETROL,|ui| {
         ui.colored_label(if failed {RED}else{PETROL},title);
-        if !input.is_null() {read_text(ui,&pretty_tool_json_value(input),true);}
+        for field in start_input(input) {read_text(ui,&field,true);}
         if !output.is_empty() {read_text(ui,&output,true);}
         if failed || error.is_some() {
             ui.colored_label(RED,crate::tr!("Toolfehler"));

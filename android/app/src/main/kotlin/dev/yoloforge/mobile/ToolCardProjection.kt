@@ -46,7 +46,13 @@ internal object ToolCardProjection {
         val prompts = OpenCodeQuestion.presentationPrompts(part)
         if (prompts.isNotEmpty()) return questions(part, prompts, label)
 
-        val inputValue = field(state, part, "input")
+        val rawInput = field(state, part, "input")
+        val subagent = TranscriptToolHeading.name(part) == "subagent"
+        val inputValue = if (subagent && rawInput is String) {
+            ToolJson.pretty(rawInput)?.let { json ->
+                if (json.startsWith("{")) JSONObject(json) else rawInput
+            } ?: rawInput
+        } else rawInput
         val input = inputValue as? JSONObject
         val heading = OpenCodeTranscript.toolHeading(part, inputValue, java.util.function.IntFunction { label(it) })
         val metadata = state?.optJSONObject("metadata")
@@ -54,7 +60,9 @@ internal object ToolCardProjection {
             text(input, "patchText").isEmpty() && text(metadata, "diff").isEmpty() &&
             (metadata?.optJSONArray("files")?.length() ?: 0) == 0
         lines.add(ToolCardLine(budget.take(heading.text()), active = activity.background == null))
-        if (genericJson && !absent(inputValue)) {
+        if (subagent && input != null) {
+            for (key in input.keys()) add("$key: ${value(input.opt(key))}")
+        } else if (genericJson && !absent(inputValue)) {
             val raw = value(inputValue)
             val json = ToolJson.pretty(raw)
             code(json ?: raw, "json", json != null)

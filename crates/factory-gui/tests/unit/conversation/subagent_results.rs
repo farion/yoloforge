@@ -119,6 +119,10 @@ fn subagent_start_uses_a_turquoise_marked_block_without_a_completion_check() {
         for expected in [crate::tr!("Subagent · Start"),"Check build","Preserve this entire task","Started ses_one"] {
             assert!(text.contains(expected),"{expected}: {text}");
         }
+        for expected in ["agent: explore", "description: Check build", "prompt: Preserve this entire task"] {
+            assert!(texts.iter().any(|text| text == expected), "{expected}: {text}");
+        }
+        assert!(!text.contains("\"prompt\""));
         assert!(!text.contains(egui_phosphor::regular::CHECK));
         assert!(!text.contains(crate::tr!("Subagent · Rückmeldung")));
         if status=="failed" {assert!(text.contains("Start rejected"));}
@@ -129,6 +133,25 @@ fn subagent_start_uses_a_turquoise_marked_block_without_a_completion_check() {
         assert_eq!(marker.rect.bottom(),panel.rect.bottom());
         assert_eq!(tool,original);
     }
+}
+
+#[test]
+fn subagent_start_formats_encoded_fields_and_preserves_unknown_and_partial_input() {
+    let input = json!({"agent":"general", "description":"Check \"build\"",
+        "prompt":"First line\nSecond line\twith \"quotes\" and \\path",
+        "model":"provider/model", "custom":{"enabled":true}, "empty":"", "flag":false});
+    for input in [input.clone(), json!(input.to_string())] {
+        let fields = subagent_results::start_input(&input);
+        for expected in ["agent: general", "description: Check \"build\"",
+            "prompt: First line\nSecond line\twith \"quotes\" and \\path",
+            "model: provider/model", "custom: {\n  \"enabled\": true\n}", "empty: ", "flag: false"] {
+            assert!(fields.iter().any(|field| field == expected), "{fields:?}");
+        }
+    }
+    for text in ["{\"prompt\":\"partial", "native input", "\"quoted text\""] {
+        assert_eq!(subagent_results::start_input(&json!(text)), vec![text]);
+    }
+    assert!(subagent_results::start_input(&Value::Null).is_empty());
 }
 
 #[test]
