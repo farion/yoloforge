@@ -60,6 +60,12 @@ fn intent_details_show_clickable_images_above_the_prompt_and_icons_in_settings()
 
 #[test]
 fn waiting_intent_tab_reuses_the_assigned_session_without_closing_a_dialog() {
+    for focus in ["session", "other", "overview"] {
+        assert_waiting_intent_reuses_assigned_session(focus);
+    }
+}
+
+fn assert_waiting_intent_reuses_assigned_session(focus: &str) {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let project = snapshot.projects[0].id;
@@ -121,20 +127,38 @@ fn waiting_intent_tab_reuses_the_assigned_session_without_closing_a_dialog() {
     app.open_session(project, root);
     assert_eq!(app.tabs.len(), 2);
     app.tabs[1].sidebar_visible = true;
+    app.tabs[1].cursors.insert(root, 42);
+    if focus == "other" {
+        let mut other = run.clone();
+        other.id = CommandId::new();
+        other.agent_spec.as_mut().unwrap().continuation = None;
+        let other_root = other.session_root();
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.push(other);
+        app.open_session(project, other_root);
+        assert_eq!(app.tabs.len(), 3);
+    } else if focus == "overview" {
+        app.active_tab = 0;
+    }
+    let selected_root = app.active_tab.checked_sub(1).map(|index| app.tabs[index].root);
     Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].execution_command = Some(run.id);
     app.poll_tabs();
-    assert_eq!(app.active_tab, 2, "Assignment must not take focus from another tab");
+    assert_eq!(app.active_tab.checked_sub(1).map(|index| app.tabs[index].root), selected_root,
+        "Assignment must preserve the selected view when merging duplicate tabs");
+    let remaining_tabs = if focus == "other" { 2 } else { 1 };
+    assert_eq!(app.tabs.len(), remaining_tabs, "Assignment must merge the placeholder immediately");
+    assert_eq!(app.tabs.iter().filter(|tab| tab.root == root).count(), 1);
 
     app.active_tab = 1;
     app.dialog = Some(Dialog::ConnectionInfo);
     app.poll_tabs();
-    assert_eq!(app.tabs.len(), 1);
+    assert_eq!(app.tabs.len(), remaining_tabs);
     let tab = &app.tabs[app.active_tab - 1];
     assert_eq!(tab.root, root);
     assert_eq!(tab.intent, Some(intent));
     assert!(!tab.awaiting_session);
     assert_eq!(tab.phase_log, Some("intent"), "Assignment must not replace the chosen view");
     assert!(tab.sidebar_visible, "Preserve the existing session tab state");
+    assert_eq!(tab.cursors.get(&root), Some(&42), "Preserve the destination archive state");
     assert!(matches!(app.dialog, Some(Dialog::ConnectionInfo)));
     app.dialog = None;
     for _ in 0..3 { let _ = draw(&mut app, vec![]); }
