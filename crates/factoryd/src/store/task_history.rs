@@ -1,6 +1,17 @@
 use super::*;
 use super::command_storage::AGENT_WITHOUT_USER_INPUT;
 
+// Keep the final event lookup parameterized by the Intent's selected sequence.
+// Materializing relevant_sequences alone does not stop PostgreSQL from hashing
+// the whole event history on the other side of a join. OFFSET 0 is the same
+// pull-up fence used by the aggregate lookups below; it does not skip any rows.
+const HISTORY_EVENT_LOOKUP: &str = "FROM relevant_sequences relevant
+    CROSS JOIN LATERAL (
+        SELECT sequence,kind,created_unix_ms,aggregate_id,command_id,retry_of_command_id,
+            entity_state,command_kind,agent_role,agent_phase,direct_merge,action,outcome,reason,bool_flag
+        FROM events WHERE sequence=relevant.event_sequence OFFSET 0
+    ) e";
+
 impl Store {
     pub fn task_history(&self, id: TicketId, before: Option<u64>) -> Result<TaskHistoryPage> {
         self.history(id, before, "")
@@ -109,7 +120,7 @@ impl Store {
                             NULLIF(hc.result_agent_summary_value,''::bytea),
                              NULLIF(hc.agent_progress_summary_value,''::bytea)) END,
                          ts.title_runner, ts.title_routing_reason
-                  FROM relevant_sequences relevant JOIN events e ON e.sequence=relevant.event_sequence
+                   {HISTORY_EVENT_LOOKUP}
                  LEFT JOIN history_runner_command hc ON hc.event_sequence=e.sequence AND $3='integrator'
                  LEFT JOIN title_step ts ON ts.title_sequence=e.sequence
                WHERE sequence<$2

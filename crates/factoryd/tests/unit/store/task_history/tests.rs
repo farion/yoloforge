@@ -1,5 +1,19 @@
 use super::*;
 
+#[test]
+fn stateless_history_event_lookup_cannot_scan_unrelated_events() {
+    let sql = HISTORY_EVENT_LOOKUP.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(sql.starts_with("FROM relevant_sequences relevant CROSS JOIN LATERAL ("));
+    assert!(sql.ends_with("FROM events WHERE sequence=relevant.event_sequence OFFSET 0 ) e"),
+        "Each lookup must retain its selected-sequence predicate and planner pull-up fence");
+    assert!(!sql.contains("SELECT *"), "History reads only its typed event columns");
+    for column in ["sequence", "kind", "created_unix_ms", "aggregate_id", "command_id",
+        "retry_of_command_id", "entity_state", "command_kind", "agent_role", "agent_phase",
+        "direct_merge", "action", "outcome", "reason", "bool_flag"] {
+        assert!(sql.split([' ', ',']).any(|token| token == column), "{column}");
+    }
+}
+
 fn history_row() -> HistoryRow {
     HistoryRow {
         sequence: 1,
