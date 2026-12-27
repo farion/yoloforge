@@ -43,6 +43,7 @@ internal class SerialOperations(scope: CoroutineScope) {
 internal object FactoryOperations {
     private val process = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val mutations = SerialOperations(process)
+    val logs = SerialOperations(process)
     val reads = Dispatchers.IO.limitedParallelism(1)
     val previews = Dispatchers.IO.limitedParallelism(2)
 }

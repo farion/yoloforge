@@ -325,6 +325,7 @@ class MainActivity : ComponentActivity() {
 
     @Volatile
     internal var componentLog = ComponentLog()
+    internal var appLogsLoading = false
 
     internal lateinit var documents: ActivityDocuments
 
@@ -461,6 +462,7 @@ class MainActivity : ComponentActivity() {
     public override fun onCreate(saved: Bundle?) {
         var saved = saved
         super.onCreate(saved)
+        installAppLogs()
         vault = Vault(this)
         install(this)
         McpObservation.install(this)
@@ -506,7 +508,7 @@ class MainActivity : ComponentActivity() {
                 this@MainActivity.message(message)
             }
         })
-        // The ViewModel retains exports across rotation without persisting raw logs.
+        // The ViewModel retains the selected export across rotation.
         backNavigation = ActivityBackNavigation(this, Runnable { this.dismissFlyout() })
         if (saved != null) {
             selectProject(saved.getString("project"))

@@ -113,7 +113,7 @@ internal fun MainActivity.ui(action: Runnable) {
 
 internal fun MainActivity.recordGuiLog(log: ComponentLog, line: String) {
     if (componentLog != log) return
-    log.gui(line)
+    log.gui(line, activeApiToken, signInAttempt?.secret)
     if (logView != null) logView!!.show(log, online, logLoading)
 }
 

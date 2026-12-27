@@ -4,6 +4,8 @@ import android.app.Application
 import android.app.NotificationManager
 
 class YoloApplication : Application() {
+    internal val appLogs by lazy { AppLogStore(this) }
+
     override fun onCreate() {
         super.onCreate()
         // Local documents are imported only at the Vault boundary. Application

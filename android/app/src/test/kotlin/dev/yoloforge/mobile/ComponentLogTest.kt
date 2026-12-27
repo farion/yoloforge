@@ -155,7 +155,7 @@ class ComponentLogTest {
         log.selected = ComponentLog.ALL
         val allRaw = StringWriter()
         log.export(false).writeTo(allRaw)
-        assertTrue(allRaw.toString().contains("[GUI]  first line\n" + secret))
+        assertTrue(allRaw.toString().contains("[GUI]  first line\n" + AppLogPrivacy.clean(secret)))
         val anonymous = StringWriter()
         all.writeTo(anonymous)
         assertEquals(
