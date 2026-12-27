@@ -287,8 +287,7 @@ fn assign_owners(commands:&BTreeMap<CommandId,RunnerCommand>,entries:&mut [(Comm
     }
 }
 
-pub(crate) fn navigation(app:&mut App,ui:&mut egui::Ui,index:usize,menu:&egui::Response,current:&egui::Response) {
-    let Some(id)=app.tabs[index].intent else{return};
+pub(crate) fn navigation(app:&mut App,ui:&mut egui::Ui,index:usize,menu:&egui::Response) {
     let mut commands=app.tabs[index].intent_history.commands.values().cloned().collect::<Vec<_>>();
     for command in app.tabs[index].phase_commands.values() {
         if !commands.iter().any(|c|c.id==command.id) {commands.push(command.clone());}
@@ -307,13 +306,7 @@ pub(crate) fn navigation(app:&mut App,ui:&mut egui::Ui,index:usize,menu:&egui::R
     #[cfg(test)]
     ui.data_mut(|d|{
         d.insert_temp(egui::Id::new("test-intent-jump-menu"),menu.rect);
-        d.insert_temp(egui::Id::new("test-intent-current-step"),current.rect);
     });
-    if current.clicked() {
-        jump=app.snapshot.as_deref().and_then(|s|app.ticket_for_view(s,id)
-            .and_then(|ticket|crate::tab_activity::current_run(s,ticket))).map(|c|c.id)
-            .or_else(||commands.last().map(|c|c.id));
-    }
     if let Some(jump)=jump {app.tabs[index].intent_history.jump=Some(jump);}
 }
 
@@ -517,6 +510,8 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
         conversation::TranscriptRow::Factory(_)=>(2,0,0),
     }).collect::<Vec<_>>());
     let rows=document_rows(&rows,&native,&snapshot);
+    let jump_to_end=std::mem::take(&mut app.tabs[index].scroll_to_end);
+    if jump_to_end {state.jump=None;state.anchor=None;app.tabs[index].follow=true;}
     let follow=(preparing || app.tabs[index].follow) && state.jump.is_none();
     let history_changed=app.tabs[index].history_prepended;
     app.tabs[index].history_prepended=false;
@@ -625,7 +620,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
                 ui.add_space(height);
             }
             if selection_delta!=0. {ui.scroll_with_delta(egui::vec2(0.,-selection_delta));}
-            if preparing {ui.scroll_to_cursor(Some(egui::Align::BOTTOM));}
+            if preparing || jump_to_end {ui.scroll_to_cursor(Some(egui::Align::BOTTOM));}
             });
             viewport.top()
         });
@@ -638,6 +633,24 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     }
     ui.data_mut(|d|d.insert_temp(selection_id,selection));
     app.put_list(list_key,list);
+    let at_bottom=scroll.state.offset.y+scroll.inner_rect.height()>=scroll.content_size.y-1.;
+    #[cfg(test)]
+    ui.data_mut(|d|d.remove::<egui::Rect>(egui::Id::new("test-intent-jump-end")));
+    if !preparing && !at_bottom {
+        egui::Area::new(egui::Id::new(("intent-jump-end",id)))
+            .order(egui::Order::Foreground)
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(egui::pos2(scroll.inner_rect.center().x,scroll.inner_rect.bottom()-8.))
+            .show(ui.ctx(),|ui|{
+                let button=design::button(ui,egui::Button::new(crate::tr!("Zum Ende springen")),None);
+                #[cfg(test)]
+                ui.data_mut(|d|d.insert_temp(egui::Id::new("test-intent-jump-end"),button.rect));
+                if button.clicked() {
+                    app.tabs[index].scroll_to_end=true;
+                    ui.ctx().request_repaint();
+                }
+            });
+    }
     if preparing {
         let at_end=measured_to_end && (scroll.inner-scroll.state.offset.y).abs()<0.5
             && scroll.state.offset.y+scroll.inner_rect.height()>=scroll.content_size.y-1.;

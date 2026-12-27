@@ -42,16 +42,15 @@ class IntentHistoryHeaderTest {
         compose.runOnIdle { assertEquals(layouts.single().size.height * 2, header.height) }
     }
 
-    @Test fun narrowHeaderKeepsBothActionsImmediatelyAfterTheStatus() {
+    @Test fun narrowHeaderKeepsOnlySectionNavigationAfterTheStatus() {
         val width = mutableStateOf(320)
         var jumps = 0
-        var current = 0
         compose.setContent {
             YoloTheme {
                 Box(Modifier.width(width.value.dp)) {
                     IntentHeaderTitleScreen("A long Intent title", null,
                         PhasePill("Waiting for acceptance", FactoryStyle.PURPLE, visible = true),
-                        { jumps++ }, { current++ })
+                        { jumps++ })
                 }
             }
         }
@@ -59,15 +58,10 @@ class IntentHistoryHeaderTest {
             compose.runOnIdle { width.value = size }
             val status = compose.onNodeWithTag("intent-header-status").fetchSemanticsNode().boundsInRoot
             val jump = compose.onNodeWithTag("intent-header-action/${R.string.intent_jump_section}")
-            val next = compose.onNodeWithTag("intent-header-action/${R.string.intent_current_step}")
             val jumpBounds = jump.fetchSemanticsNode().boundsInRoot
-            val nextBounds = next.fetchSemanticsNode().boundsInRoot
             assertTrue(status.right <= jumpBounds.left)
-            assertTrue(jumpBounds.right <= nextBounds.left)
-            assertEquals(jumpBounds.center.y, nextBounds.center.y, 1f)
             jump.performClick()
-            next.performClick()
         }
-        compose.runOnIdle { assertEquals(2, jumps); assertEquals(2, current) }
+        compose.runOnIdle { assertEquals(2, jumps) }
     }
 }

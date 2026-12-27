@@ -32,7 +32,9 @@ impl App {
 
     pub(super) fn receive_archive(&mut self, id: CommandId, request: u64, mode: ArchiveRead, result: Result<Box<ArchiveWindow>, String>) {
                     let mut failed_history = None;
-                    if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.loading.get(&id) == Some(&(request, mode))) {
+                    if let Some(index) = self.tabs.iter().position(|tab| tab.loading.get(&id) == Some(&(request, mode))) {
+                        let unified_history = crate::intent_history_view::enabled(self, index);
+                        let tab = &mut self.tabs[index];
                         tab.loading.remove(&id);
                         let validated = result.and_then(|p| {
                             let valid_cursor = match mode {
@@ -67,7 +69,7 @@ impl App {
                                     tab.older_cursors.remove(&id);
                                     if let Some(before) = p.next_before { tab.older_cursors.insert(id, before); }
                                 }
-                                if matches!(mode, ArchiveRead::Older(_)) && tab.intent.is_none() {
+                                if matches!(mode, ArchiveRead::Older(_)) && !unified_history {
                                     tab.history_prepended = true;
                                 }
                                 // An older page can observe a newer server revision. Never advance
@@ -112,7 +114,7 @@ impl App {
                                 }
                             }
                             Err(e) => {
-                                if matches!(mode, ArchiveRead::Older(_)) && tab.intent.is_none() {
+                                if matches!(mode, ArchiveRead::Older(_)) && !unified_history {
                                     self.action_errors.push((crate::overview::now_ms(), e));
                                     if self.action_errors.len() > 50 { self.action_errors.remove(0); }
                                     failed_history = Some(tab.project);

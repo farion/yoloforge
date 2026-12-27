@@ -6,6 +6,19 @@ SOURCES = Path(__file__).resolve().parents[1] / "app/src/main/kotlin/dev/yolofor
 
 
 class IntentHistoryInteractionsTest(unittest.TestCase):
+    def test_section_menu_has_no_date_and_header_has_no_current_step(self):
+        labels = (SOURCES / "IntentHistoryLabels.kt").read_text(encoding="utf-8")
+        label = labels.split("fun Context.intentHistorySectionLabel(", 1)[1].split("\n}", 1)[0]
+        self.assertIn("return intentHistorySectionTitle(command, number)", label)
+        self.assertNotIn("created_unix_ms", label)
+        header = (SOURCES / "HeaderTitleView.kt").read_text(encoding="utf-8")
+        self.assertNotIn("intent_current_step", header)
+        viewport = (SOURCES / "ConversationViewport.kt").read_text(encoding="utf-8")
+        self.assertIn("Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL", viewport)
+        self.assertIn("R.string.conversation_jump_end", viewport)
+        self.assertIn("onClick = { scroll.jumpToEnd() }", viewport)
+        self.assertIn("if (following || loading.isVisible) View.INVISIBLE else View.VISIBLE", viewport)
+
     def test_subagent_box_reuses_the_left_marker_style_without_a_frame(self):
         source = (SOURCES / "TranscriptPanelView.kt").read_text(encoding="utf-8")
         self.assertIn(".drawBehind", source)

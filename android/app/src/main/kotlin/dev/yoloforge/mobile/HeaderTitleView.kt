@@ -36,27 +36,26 @@ internal class HeaderTitleView(context: Context) : AbstractComposeView(context) 
     init { setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool) }
     fun show(title: String, tooltip: String? = title) { this.title = title; this.tooltip = tooltip }
     fun textBlocks() = listOf(title)
-    fun intentNavigation(status: PhaseStatusState, jump: () -> Unit, current: () -> Unit) {
-        navigation = IntentHeaderNavigation(status, jump, current)
+    fun intentNavigation(status: PhaseStatusState, jump: () -> Unit) {
+        navigation = IntentHeaderNavigation(status, jump)
     }
     @Composable override fun Content() { YoloTheme {
         val nav = navigation
         if (nav == null) HeaderTitleScreen(title, tooltip)
-        else IntentHeaderTitleScreen(title, tooltip, nav.status.value, nav.jump, nav.current)
+        else IntentHeaderTitleScreen(title, tooltip, nav.status.value, nav.jump)
     } }
 }
 
 @Composable
-internal fun IntentHeaderTitleScreen(title: String, tooltip: String?, pill: PhasePill, jump: () -> Unit, current: () -> Unit) {
+internal fun IntentHeaderTitleScreen(title: String, tooltip: String?, pill: PhasePill, jump: () -> Unit) {
     BoxWithConstraints {
-        val statusWidth = (maxWidth - 112.dp).coerceIn(28.dp, 130.dp)
+        val statusWidth = (maxWidth - 72.dp).coerceIn(28.dp, 130.dp)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f).testTag("intent-header-title")) { HeaderTitleScreen(title, tooltip) }
             if (pill.visible) ComposeStatusPill(pill.text, intentWaitColor(pill.intentState, pill.stateSince, pill.color),
                 Modifier.widthIn(max = statusWidth).testTag("intent-header-status"), icon = pill.icon)
             for ((icon, label, action) in listOf(
-                Triple(R.drawable.ic_list_checks, R.string.intent_jump_section, jump),
-                Triple(R.drawable.ic_caret_down, R.string.intent_current_step, current))) {
+                Triple(R.drawable.ic_list_checks, R.string.intent_jump_section, jump))) {
                 val description = stringResource(label)
                 ActionHelp(description, null) {
                     IconButton(onClick = action, modifier = Modifier.size(40.dp).testTag("intent-header-action/$label")) {
@@ -68,7 +67,7 @@ internal fun IntentHeaderTitleScreen(title: String, tooltip: String?, pill: Phas
     }
 }
 
-private data class IntentHeaderNavigation(val status: PhaseStatusState, val jump: () -> Unit, val current: () -> Unit)
+private data class IntentHeaderNavigation(val status: PhaseStatusState, val jump: () -> Unit)
 
 @Composable
 internal fun HeaderTitleScreen(title: String, tooltip: String? = title) {
