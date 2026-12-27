@@ -559,7 +559,7 @@ impl App {
                 }
                 if self.connecting && self.error.is_none() && self.snapshot.is_none() && self.page()!=Page::Diagnostics {
                     use crate::skeleton::{self, Kind};
-                    skeleton::show(ui, if session_visible { Kind::History } else { skeleton::for_page(self.page()) });
+                    skeleton::show(ui, if session_visible { Kind::Conversation } else { skeleton::for_page(self.page()) });
                     return;
                 }
                 if !self.online && self.page() != Page::Diagnostics {
@@ -583,7 +583,7 @@ impl App {
                         return;
                     }
                     use crate::skeleton::{self, Kind};
-                    skeleton::show(ui, if session_visible { Kind::History } else { skeleton::for_page(self.page()) });
+                    skeleton::show(ui, if session_visible { Kind::Conversation } else { skeleton::for_page(self.page()) });
                     return;
                 }
                 if self.active_tab > 0 {

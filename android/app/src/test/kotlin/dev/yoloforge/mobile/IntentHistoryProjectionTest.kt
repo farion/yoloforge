@@ -6,6 +6,39 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class IntentHistoryProjectionTest {
+    @Test fun olderRoleBoundariesDoNotDependOnTheLoadedArchiveWindow() {
+        val commands = listOf(command("orchestrator").put("created_unix_ms", 100),
+            command("implementer").put("created_unix_ms", 200), command("reviewer").put("created_unix_ms", 300))
+        val sections = IntentHistoryProjection.sections(commands)
+        assertEquals(listOf("intent-section/orchestrator", "intent-section/implementer", "intent-section/reviewer"),
+            sections.map { it.key })
+        assertEquals(commands, sections.map { it.command })
+        assertEquals(3, sections.map { it.key }.distinct().size)
+    }
+
+    @Test fun delayedCompletionRemainsAfterTheNextRoleStarts() {
+        val first = command("orchestrator").put("created_unix_ms", 100)
+        val second = command("implementer").put("created_unix_ms", 200)
+        val native = listOf(message("orchestrator", "routing", 110),
+            message("implementer", "working", 210), message("implementer", "answer", 300))
+        val facts = listOf(
+            IntentHistoryProjection.Fact(100, 0, 0, "orchestrator-start", command = first),
+            IntentHistoryProjection.Fact(200, 0, 1, "implementer-start", command = second),
+            IntentHistoryProjection.Fact(250, 1, 2, "orchestrator-completed", source = "orchestrator"))
+        val rows = IntentHistoryProjection.merge(native, facts)
+        assertEquals(listOf("orchestrator-start", "routing", "implementer-start", "working",
+            "orchestrator-completed", "answer"), rows.map { it.native?.value()?.optString("id") ?: it.fact!!.key })
+        assertEquals(native, rows.mapNotNull { it.native })
+    }
+
+    @Test fun implementerStatusRetainsItsRoleAndOriginalEventText() {
+        val event = JSONObject().put("command_id", "run").put("message", "Bearbeitung abgeschlossen")
+        val commands = mapOf("run" to command("run"))
+        assertEquals("Implementer · Bearbeitung abgeschlossen", intentHistoryEventMessage(event, commands))
+        assertEquals("Bearbeitung abgeschlossen", event.getString("message"))
+        assertEquals("Bearbeitung abgeschlossen", intentHistoryEventMessage(event, emptyMap()))
+    }
+
     private fun message(source: String, id: String, at: Long) = ConversationHistory.Message(source,
         JSONObject().put("id", id).put("time", JSONObject().put("created", at)), at, at)
 

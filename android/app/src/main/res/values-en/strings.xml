@@ -1,4 +1,7 @@
 <resources>
+    <string name="orchestrator_result_title">Title</string>
+    <string name="orchestrator_required_mcps">Required MCPs</string>
+    <string name="orchestrator_no_mcps">None</string>
     <string name="user_action_required">User action required</string>
     <string name="open_code_subagent_result">Subagent · Result</string>
     <string name="preview_save">Save …</string>
@@ -6,8 +9,8 @@
     <string name="intent_jump_section">Jump to section</string>
     <string name="intent_current_step">Current step</string>
     <string name="intent_older_sections">Older sections</string>
-    <string name="intent_section_open">Open section</string>
     <string name="intent_history_order">Order</string>
+    <string name="intent_history_section_title">%1$s · Run %2$d</string>
     <string name="intent_phase_discussion">Discussion</string>
     <string name="intent_phase_implementation">Implementation</string>
     <string name="intent_phase_review">Review</string>

@@ -2,6 +2,7 @@
 mod markdown_table;
 mod markdown_prepare;
 mod subagent_results;
+mod orchestrator_title;
 #[cfg(test)]
 #[path = "../tests/unit/conversation/subagent_results.rs"]
 mod subagent_results_tests;

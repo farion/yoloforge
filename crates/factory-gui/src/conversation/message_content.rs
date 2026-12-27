@@ -154,6 +154,7 @@ pub(super) fn message_content(
                             }
                         } else {
                             log_line(ui, LOG_INSET, |ui| {
+                                if orchestrator_reply && orchestrator_title::render(ui,text) {return;}
                                 if orchestrator_reply && is_json_document(text) {
                                     // Render the original bytes, including key order and escapes.
                                     code_block(ui, text, Some("json"));
@@ -213,7 +214,7 @@ pub(super) fn message_content(
                         let height = line_height(ui);
                         ui.add_space(height);
                         log_line(ui, LOG_INSET, |ui| {
-                            ui.horizontal_wrapped(|ui| {
+                            ui.horizontal(|ui| {
                                 native_blocks::turn_icon(ui,&value["_factory_turn_marker"]);
                                 ui.add(egui::Label::new(RichText::new(&footer).monospace().color(MUTED))
                                     .truncate()).on_hover_text(footer);

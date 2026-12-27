@@ -268,10 +268,8 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
         }
         ticket?.let { renderIntentSettings(messages, it, state.details.settings, state.details.settingsUnavailable, state.details.mcps) }
         val nativeIds = page.messages().map { it.value().optString("id") }.toSet()
-        val blocks = mutableListOf<IntentHistoryProjection.Fact>()
+        val blocks = IntentHistoryProjection.sections(commands).toMutableList()
         commands.forEachIndexed { n, c ->
-            if (c.optString("id") in state.loadedSources || c.optString("id") in visible || c.optString("state") == "pending" || c.optString("kind") != "run_agent") blocks += IntentHistoryProjection.Fact(
-                c.optLong("created_unix_ms"), 0, n.toLong(), "intent-section/${c.optString("id")}", command = c)
             if (c.optString("kind") != "run_agent" && !c.isNull("result")) {
                 val at = IntentHistoryProjection.completionTime(state.events.values, c)
                     ?: commands.getOrNull(n + 1)?.optLong("created_unix_ms") ?: Long.MAX_VALUE
@@ -279,12 +277,8 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
                     entry = c.getJSONObject("result"), source = c.optString("id"))
             }
         }
-        val oldest = blocks.filter { it.command != null }.minOfOrNull { it.time } ?: Long.MAX_VALUE
-        val newest = blocks.filter { it.command != null }.maxOfOrNull { it.time } ?: 0L
-        commands.filter { it.optString("kind") == "run_agent" && it.optString("id") !in state.loadedSources &&
-            it.optString("state") != "pending" && it.optLong("created_unix_ms") in oldest..newest }.forEach {
-            blocks += IntentHistoryProjection.Fact(it.optLong("created_unix_ms"), 0, 0, "intent-section/${it.optString("id")}", command = it, gap = true)
-        }
+        val oldest = commands.filter { it.optString("id") in state.loadedSources || it.optString("id") in visible }
+            .minOfOrNull { it.optLong("created_unix_ms") } ?: Long.MAX_VALUE
         val eventStart = if (commands.isEmpty() || (!page.hasOlder() && state.nextSection == 0L)) 0L else oldest
         state.events.values.filter { it.optLong("created_unix_ms") >= eventStart }.forEach {
             blocks += IntentHistoryProjection.Fact(it.optLong("created_unix_ms"), 1, it.optLong("sequence"), "intent-event/${it.optLong("sequence")}", entry = it,
@@ -334,17 +328,11 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
                 val c = block.command
                 val role = intentHistoryPhase(c)
                 val n = (counts[role] ?: 0) + 1; counts[role] = n
-                factory(block.key, "$role · $n · ${IntentFlow.runRole(c)} · ${c.optString("state")}")
-                if (block.gap) {
-                    val open = android.widget.Button(this).apply {
-                        setText(R.string.intent_section_open)
-                        setOnClickListener { state.jump = c.optString("id"); requestUnifiedHistory(false) }
-                    }
-                    messages.addView(open)
-                    continue
-                }
+                messages.addView(IntentHistorySectionView(this, intentHistorySectionTitle(c, n),
+                    IntentHistoryProjection.time(c.optLong("created_unix_ms"))).apply { tag = block.key },
+                    LinearLayout.LayoutParams(-1, -2))
             } else if (block.order == 1) {
-                factory(block.key, listOf(block.entry!!.optString("message"), block.entry.optString("log", ""))
+                factory(block.key, listOf(intentHistoryEventMessage(block.entry!!, state.commands), block.entry.optString("log", ""))
                     .filter(String::isNotBlank).joinToString("\n"), level = block.entry.optString("level"))
             } else if (block.order == 3) {
                 factory(block.key, requireNotNull(block.entry).toString(2))

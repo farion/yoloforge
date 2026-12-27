@@ -11,12 +11,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -27,6 +32,7 @@ internal class TranscriptPanelView(
     context: Context,
     private val parts: List<TranscriptPanelPart>,
     private val fileDialog: Consumer<String>?,
+    private val subagent: Boolean = false,
 ) : AbstractComposeView(context) {
     constructor(context: Context) : this(context, emptyList(), null)
 
@@ -66,9 +72,31 @@ internal class TranscriptPanelView(
     }
 
     @Composable
-    override fun Content() { YoloTheme { TranscriptPanelScreen(parts, fileDialog?.let { callback -> { callback.accept(it) } }) } }
+    override fun Content() { YoloTheme { TranscriptPanelScreen(parts, fileDialog?.let { callback -> { callback.accept(it) } }, subagent) } }
 
     companion object {
+        fun orchestratorTitle(context: Context, result: TranscriptOrchestratorTitle.Result): TranscriptPanelView {
+            val mcps = result.mcps.takeIf { it.isNotEmpty() }?.joinToString(", ")
+                ?: context.getString(R.string.orchestrator_no_mcps)
+            return TranscriptPanelView(context, listOf(
+                TranscriptPanelPart.Text(context.getString(R.string.orchestrator_result_title) + ": " + result.title, FactoryStyle.TEXT),
+                TranscriptPanelPart.Text(context.getString(R.string.orchestrator_required_mcps) + ": " + mcps, FactoryStyle.TEXT)
+            ), null)
+        }
+
+        fun subagent(context: Context, result: TranscriptSubagentResult.Result, fileDialog: Consumer<String>?): TranscriptPanelView {
+            val color = when (result.state) {
+                "failed", "error", "cancelled", "interrupted" -> FactoryStyle.RED
+                "completed" -> FactoryStyle.GREEN
+                else -> FactoryStyle.BLUE
+            }
+            return TranscriptPanelView(context, listOf(
+                TranscriptPanelPart.Text(context.getString(R.string.open_code_subagent_result), color),
+                TranscriptPanelPart.Text(result.metadata, FactoryStyle.MUTED),
+                TranscriptPanelPart.Rich(TranscriptRichTextProjection.markdown(result.body))
+            ), fileDialog, subagent = true)
+        }
+
         @JvmStatic
         fun plain(context: Context, text: String, color: Int, selectable: Boolean): TranscriptPanelView =
             TranscriptPanelView(context, listOf(TranscriptPanelPart.Text(text, color, selectable)), null)
@@ -113,8 +141,18 @@ internal class TranscriptPanelView(
 }
 
 @Composable
-internal fun TranscriptPanelScreen(parts: List<TranscriptPanelPart>, fileDialog: ((String) -> Unit)?) {
-    Column(Modifier.fillMaxWidth()) {
+internal fun TranscriptPanelScreen(parts: List<TranscriptPanelPart>, fileDialog: ((String) -> Unit)?, subagent: Boolean = false) {
+    val surface = if (subagent) {
+        val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp,
+            platformStyle = PlatformTextStyle(includeFontPadding = false))
+        val line = rememberTextMeasurer().measure("M", style).size.height
+        val padding = with(LocalDensity.current) { line.toDp() }
+        Modifier.fillMaxWidth().testTag("subagent-result-box")
+            .background(Color(FactoryStyle.SUBAGENT_BACKGROUND))
+            .drawBehind { drawRect(Color(FactoryStyle.GREEN), size = Size(6.dp.toPx(), size.height)) }
+            .padding(horizontal = 16.dp, vertical = padding)
+    } else Modifier.fillMaxWidth()
+    Column(surface) {
         for (part in parts) when (part) {
             is TranscriptPanelPart.Rich -> TranscriptRichText(part.blocks, fileDialog)
             is TranscriptPanelPart.Text -> {

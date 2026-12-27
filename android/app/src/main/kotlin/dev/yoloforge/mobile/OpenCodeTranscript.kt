@@ -207,14 +207,7 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
         val subagent = TranscriptSubagentResult.parse(message)
         if (subagent != null) {
             flushTools()
-            val color = when (subagent.state) {
-                "failed", "error", "cancelled", "interrupted" -> RED
-                "completed" -> GREEN
-                else -> BLUE
-            }
-            addLogBlock(mono(context.getString(R.string.open_code_subagent_result), color))
-            addLogBlock(mono(subagent.metadata, MUTED))
-            markdown(subagent.body)
+            addBlock(TranscriptPanelView.subagent(context, subagent, fileDialog))
             return
         }
         if (role == "idle") {
@@ -499,6 +492,12 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
             return
         }
         flushTools()
+        if (orchestratorReply) {
+            TranscriptOrchestratorTitle.parse(body)?.let {
+                addLogBlock(TranscriptPanelView.orchestratorTitle(context, it))
+                return
+            }
+        }
         if (!orchestratorReply || !TranscriptJson.isDocument(body)) {
             markdown(body)
             return

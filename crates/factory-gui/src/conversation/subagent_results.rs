@@ -1,5 +1,7 @@
 use super::*;
 
+pub(super) const BACKGROUND:Color32=Color32::from_rgb(17,35,31);
+
 /// Background delivery uses synthetic messages or native user-role messages.
 pub(super) fn result(value: &Value) -> Option<(Vec<(&str, &str)>, &str)> {
     if !matches!(value["type"].as_str().or(value["role"].as_str()), Some("synthetic" | "user")) {
@@ -37,13 +39,16 @@ pub(super) fn render(ui: &mut egui::Ui, app: &mut App, value: &Value) -> bool {
         Some("completed") => GREEN,
         _ => BLUE,
     };
-    log_line(ui, LOG_INSET, |ui| {
+    let metadata = attributes.iter().filter(|(key, _)| *key != "kind")
+        .map(|(key, value)| format!("{key}: {value}")).collect::<Vec<_>>().join(" · ");
+    let background=ui.painter().add(egui::epaint::Shape::Noop);
+    let response=transcript_block(ui,Color32::TRANSPARENT,|ui| {
         ui.colored_label(color, crate::tr!("Subagent · Rückmeldung"));
-        let metadata = attributes.iter().filter(|(key, _)| *key != "kind")
-            .map(|(key, value)| format!("{key}: {value}")).collect::<Vec<_>>().join(" · ");
-        read_text(ui, &metadata, true);
+        ui.add(egui::Label::new(RichText::new(&metadata).monospace().color(MUTED)).wrap().selectable(true));
         markdown(ui, app, body);
     });
+    paint_marked_background(ui,background,response.rect,BACKGROUND,GREEN,USER_MARKER_WIDTH);
+    copy_block(ui,&response,||format!("{}\n{metadata}\n\n{body}",crate::tr!("Subagent · Rückmeldung")));
     true
 }
 

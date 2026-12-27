@@ -30,7 +30,7 @@ internal class ConversationViewport(context: Context) : FrameLayout(context) {
     init {
         addView(scroll, LayoutParams(-1, -1))
         loading.visibility = View.VISIBLE
-        addView(loading, LayoutParams(-1, FactoryStyle.dp(context, 144), Gravity.TOP))
+        addView(loading, LayoutParams(-1, -1))
         startPanel.orientation = LinearLayout.VERTICAL
         startPanel.gravity = Gravity.CENTER_HORIZONTAL
         startPanel.visibility = View.GONE

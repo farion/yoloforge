@@ -31,10 +31,17 @@ internal object IntentHistoryProjection {
             .minByOrNull { it.optLong("sequence") }?.optLong("created_unix_ms")
     }
     data class Fact(val time: Long, val order: Int, val sequence: Long, val key: String,
-        val command: JSONObject? = null, val entry: JSONObject? = null, val gap: Boolean = false,
+        val command: JSONObject? = null, val entry: JSONObject? = null,
         val source: String? = command?.optString("id"))
     data class Row(val native: ConversationHistory.Message? = null, val fact: Fact? = null,
         val question: OpenCodeQuestion? = null, val sourceQuestions: List<OpenCodeQuestion> = emptyList())
+
+    /** Execution metadata owns boundaries, even outside the loaded archive window. */
+    fun sections(commands: List<JSONObject>): List<Fact> =
+        commands.mapIndexed { index, command ->
+            val id = command.optString("id")
+            Fact(command.optLong("created_unix_ms"), 0, index.toLong(), "intent-section/$id", command = command)
+        }
 
     /** Same gap contract as intent_history::causal_slot: native positions are
      * authoritative; external clocks select gaps, never reorder messages. */
@@ -84,6 +91,9 @@ internal object IntentHistoryProjection {
                     val id = inputMessageId(fact.entry.optString("request_id"))
                     it.value().optString("parentID") == id || it.value().optJSONObject("info")?.optString("parentID") == id
                 } == true }
+                // Delayed status events may follow the next role's start.
+                // Keep the command's lower bound, not its terminal upper bound.
+                fact.order == 1 -> (first until native.size).firstOrNull { times[it] > fact.time } ?: native.size
                 else -> (first until end).firstOrNull { times[it] > fact.time } ?: end
             }
             gaps.getOrPut(slot) { mutableListOf() }.add(fact)

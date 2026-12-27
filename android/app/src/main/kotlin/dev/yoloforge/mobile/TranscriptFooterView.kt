@@ -64,7 +64,7 @@ internal class TranscriptFooterView @JvmOverloads constructor(context: Context, 
                 val drawable = requireNotNull(context.getDrawable(part.outcome.icon)).mutate()
                 drawable.setTint(part.outcome.color)
                 drawable.setBounds(0, 0, FactoryStyle.dp(context, 16), FactoryStyle.dp(context, 16))
-                val status = SpannableString(if (isEmpty()) "\uFFFC" else "  \uFFFC")
+                val status = SpannableString(if (isEmpty()) context.getString(part.outcome.label) + "  \uFFFC" else "  \uFFFC")
                 status.setSpan(ImageSpan(drawable, ImageSpan.ALIGN_BASELINE), status.length - 1, status.length,
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 append(status)
@@ -99,7 +99,8 @@ internal fun TranscriptFooterScreen(footer: TranscriptFooter) {
             when (part) {
                 is TranscriptFooterPart.Text -> append(part.text)
                 is TranscriptFooterPart.Outcome -> {
-                    if (length > 0) append("  ")
+                    if (length == 0) append(labels.getValue(part.outcome.label))
+                    append("\u00a0\u00a0")
                     appendInlineContent("outcome/$index", labels.getValue(part.outcome.label))
                 }
             }

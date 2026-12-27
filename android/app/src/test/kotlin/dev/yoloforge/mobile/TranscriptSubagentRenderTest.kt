@@ -42,5 +42,11 @@ class TranscriptSubagentRenderTest {
         assertTrue(preview.contains("Seven tests passed"))
         assertFalse(preview.contains("<background-result"))
         assertFalse(preview.contains("**Seven"))
+        val result = descendants(rows).filterIsInstance<TranscriptPanelView>()
+            .single { it.textBlocks().any { text -> text.contains("sessionID: ses_one") } }
+        assertTrue(result.textBlocks().any { it.contains("Seven tests passed") })
+        assertTrue(result.textBlocks().contains(context.getString(R.string.open_code_subagent_result)))
+        transcript.append(JSONObject().put("type", "assistant").put("text", "Parent reply outside"))
+        assertFalse(result.textBlocks().any { it.contains("Parent reply outside") })
     }
 }

@@ -159,7 +159,18 @@ pub(super) fn turn_icon(ui: &mut egui::Ui,value: &Value) -> bool {
 }
 
 pub(super) fn idle(ui: &mut egui::Ui,value: &Value) -> bool {
-    if !turn_icon(ui,value) {return false;}
+    let Some(outcome)=turn_outcome(value) else{return false;};
+    if !(outcome=="interrupted" && value["error"]["message"]=="Step interrupted") {
+        let (label,color)=match outcome {
+            "succeeded"=>(crate::tr!("Turn beendet"),MUTED),
+            "failed"=>(crate::tr!("Turn fehlgeschlagen"),RED),
+            _=>(crate::tr!("Turn unterbrochen"),AMBER),
+        };
+        ui.horizontal(|ui|{
+            turn_icon(ui,value);
+            ui.colored_label(color,label);
+        });
+    }
     if !value["error"].is_null() {
         failure(ui, &value["error"], "idle-error", crate::tr!("Turn fehlgeschlagen"));
     }

@@ -14,6 +14,27 @@ import org.json.JSONObject
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class IntentLoadingViewportTest {
+    @Test fun historySkeletonFillsTheAvailableTranscriptViewport() {
+        val host = org.robolectric.Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).setup()
+        try {
+            val activity = host.get()
+            val viewport = ConversationViewport(activity)
+            activity.setContentView(viewport)
+            viewport.measure(
+                View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(620, View.MeasureSpec.EXACTLY))
+            viewport.layout(0, 0, 480, 620)
+            val loading = viewport.getChildAt(1)
+            assertEquals(480, loading.width)
+            assertEquals(620, loading.height)
+            val shapes = SkeletonGeometry.layout(ContentSkeleton.Kind.HISTORY, 480f, 620f)
+            assertTrue(shapes.all { it.x >= 16f && it.x + it.width <= 464f && it.y >= 20f })
+            assertTrue(shapes.any { it.y > 144f })
+        } finally {
+            host.pause().stop().destroy()
+        }
+    }
+
     @Test fun integrationReadinessBelongsToTheSelectedIntentAndRefreshPropagatesIt() {
         val intent = JSONObject().put("id", "selected")
         val context = JSONObject().put("intent", intent).put("integration_pending", true)

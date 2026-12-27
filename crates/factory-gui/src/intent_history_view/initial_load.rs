@@ -63,7 +63,7 @@ pub(super) fn show_loading(ui:&mut egui::Ui,app:&mut App,index:usize,state:&mut 
     }
     if !app.indexed_contexts.contains(&id) {
         if app.intent_context_errors.contains_key(&id) {crate::intent_details_view::context_read(ui,app,id);}
-        else {crate::skeleton::show(ui,crate::skeleton::Kind::History);}
+        else {crate::skeleton::show(ui,crate::skeleton::Kind::Conversation);}
         return;
     }
     if app.tabs[index].question_details_failed {
@@ -77,7 +77,7 @@ pub(super) fn show_loading(ui:&mut egui::Ui,app:&mut App,index:usize,state:&mut 
     let errors=[state.input_read.error.clone(),state.event_read.error.clone(),state.payload.error.clone()];
     let archives=app.tabs[index].archive_errors.clone();
     if errors.iter().all(Option::is_none) && archives.is_empty() {
-        crate::skeleton::show(ui,crate::skeleton::Kind::History);
+        crate::skeleton::show(ui,crate::skeleton::Kind::Conversation);
         return;
     }
     // A failed dependency is an actionable error, never an endless skeleton or

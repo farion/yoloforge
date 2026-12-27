@@ -31,6 +31,28 @@ fn subagent_results_preserve_markdown_metadata_and_native_message() {
             let mut texts = Vec::new();
             for shape in &frame.shapes { collect(&shape.shape, &mut texts); }
             assert!(texts.iter().any(|text| text.contains("Seven tests passed")));
+            fn rectangles(shape:&egui::Shape,rects:&mut Vec<egui::epaint::RectShape>) {
+                match shape {
+                    egui::Shape::Rect(rect)=>rects.push(rect.clone()),
+                    egui::Shape::Vec(shapes)=>for shape in shapes {rectangles(shape,rects);},
+                    _=>{}
+                }
+            }
+            let mut rects=Vec::new();
+            for shape in &frame.shapes {rectangles(&shape.shape,&mut rects);}
+            let panel=rects.iter().find(|r|r.fill==subagent_results::BACKGROUND)
+                .expect("one green-tinted box around the complete Subagent result");
+            let background=panel.rect;
+            assert_eq!(panel.stroke.width,0.0,"no surrounding frame");
+            let marker=rects.iter().find(|r|r.fill==GREEN && r.rect.width()==USER_MARKER_WIDTH)
+                .expect("existing left-marker style");
+            assert_eq!(marker.rect.left_top(),background.left_top());
+            assert_eq!(marker.rect.bottom(),background.bottom());
+            let visible_text=frame.shapes.iter().filter_map(|s|match &s.shape {
+                egui::Shape::Text(text)=>Some(text.galley.rect.translate(text.pos.to_vec2())),
+                _=>None,
+            });
+            assert!(visible_text.into_iter().all(|rect|background.contains_rect(rect)));
             assert!(!texts.iter().any(|text| text.contains("<background-result") || text.contains("**Seven")));
             assert_eq!(value, original);
         }

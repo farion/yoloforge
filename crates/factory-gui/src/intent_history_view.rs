@@ -5,6 +5,7 @@ use conversation::factory_action;
 use factory_protocol::{intent_history::{Input, InputPage, ComposerMode}, TaskHistoryEntry, TaskHistoryPage};
 use std::{collections::BTreeMap, sync::Arc, time::{Instant,Duration}};
 mod initial_load;
+mod sections;
 
 #[derive(Default)]
 pub(crate) struct State {
@@ -41,7 +42,7 @@ pub(crate) fn enabled(app:&App,index:usize)->bool {
 enum Row {
     Order(Ticket), Settings(Ticket), Section(RunnerCommand,usize), Native(conversation::TranscriptRow),
     Event(TaskHistoryEntry), Input(Input,bool), Pending(RequestId,conversation::SubmittedPrompt),
-    Result(CommandId,CommandOutput,u64), Gap(RunnerCommand),
+    Result(CommandId,CommandOutput,u64),
 }
 impl Row {
     fn key(&self)->egui::Id {
@@ -57,7 +58,6 @@ impl Row {
             Self::Input(i,true)=>egui::Id::new(("intent-input",i.request_id)),
             Self::Pending(id,_)=>egui::Id::new(("intent-input",id)),
             Self::Result(id,_,_)=>egui::Id::new(("intent-result",id)),
-            Self::Gap(c)=>egui::Id::new(("intent-section",c.id)),
         }
     }
     fn show(&self,ui:&mut egui::Ui,app:&mut App,index:usize) {
@@ -74,13 +74,7 @@ impl Row {
                 conversation::SubmittedPrompt::from_inputs(task_intent_source(t),&t.images,&t.files).show(ui,app,crate::app::BLUE);
             }
             Self::Settings(t)=>crate::intent_details_view::settings(ui,app,index,t),
-            Self::Section(c,n)=>{
-                let status=match c.state {
-                    CommandState::Pending=>crate::tr!("Wartet auf Start"),CommandState::Accepted=>crate::tr!("Arbeitet"),
-                    CommandState::Succeeded=>crate::tr!("Abgeschlossen"),CommandState::Failed=>crate::tr!("Fehlgeschlagen"),
-                };
-                factory_action(ui,&format!("{} · {} · {} · {}",phase_label(c),n,agent_role(c),status),None);
-            }
+            Self::Section(c,n)=>{sections::show(ui,c,*n);}
             Self::Native(_)=>unreachable!("native spans use the shared OpenCode display projection"),
             Self::Event(e)=>{
                 let color=match e.level {
@@ -103,22 +97,6 @@ impl Row {
             Self::Pending(_,prompt)=>{prompt.show(ui,app,conversation::PENDING_PROMPT_MARKER);}
             Self::Result(_,result,_)=>{
                 factory_action(ui,&serde_json::to_string_pretty(result).unwrap_or_default(),None);
-            }
-            Self::Gap(c)=>{
-                factory_action(ui,phase_label(c),None);
-                if app.tabs[index].loading.contains_key(&c.id) {
-                    crate::skeleton::tail(ui,crate::skeleton::Kind::History);
-                    return;
-                }
-                if ui.button(crate::tr!("Abschnitt öffnen")).clicked() {
-                    if let Some(index)=app.active_tab.checked_sub(1) {
-                        if !app.tabs[index].loading.contains_key(&c.id) {
-                            let request=app.next_request;app.next_request+=1;
-                            app.tabs[index].loading.insert(c.id,(request,ArchiveRead::Latest));
-                            app.backend.archive(c.id,ArchiveRead::Latest,request,false);
-                        }
-                    }
-                }
             }
         }
         let height=conversation::line_height(ui);
@@ -223,7 +201,6 @@ fn merge_rows(native:Vec<conversation::TranscriptRow>,facts:Vec<Row>)->Vec<Row> 
             Row::Order(t)=>(t.created_unix_ms,0,0,None),
             Row::Settings(t)=>(t.created_unix_ms,0,1,None),
             Row::Section(c,n)=>(c.created_unix_ms,1,*n as u64,Some(c.id)),
-            Row::Gap(c)=>(c.created_unix_ms,1,0,Some(c.id)),
             Row::Event(e)=>(e.created_unix_ms,2,e.sequence,e.command_id),
             Row::Input(i,_)=>(i.delivered_unix_ms.unwrap_or(i.accepted_unix_ms),3,i.sequence,i.command_id),
             Row::Result(id,_,at)=>(*at,4,0,Some(*id)),
@@ -234,6 +211,9 @@ fn merge_rows(native:Vec<conversation::TranscriptRow>,facts:Vec<Row>)->Vec<Row> 
         let slot=match &row {
             Row::Order(_)|Row::Settings(_)=>0,
             Row::Section(c,_)=>bounds(c.id).map(|r|r.start).unwrap_or_else(||factory_protocol::intent_history::causal_slot(&times,scope,at)),
+            // A late completion can belong after the next role's start. Keep
+            // its lower causal bound, but do not clamp it to its own run's end.
+            Row::Event(_)=>factory_protocol::intent_history::causal_slot(&times,scope.start..native.len(),at),
             Row::Input(i,false)=>ids.get(&factory_protocol::queued_prompt_message_id(i.request_id)).map(|n|n+1)
                 .unwrap_or_else(||factory_protocol::intent_history::causal_slot(&times,scope,at)),
             Row::Input(i,true)=>{
@@ -265,15 +245,6 @@ fn merge_rows(native:Vec<conversation::TranscriptRow>,facts:Vec<Row>)->Vec<Row> 
     }
     result
 }
-fn agent_role(c:&RunnerCommand)->&str { c.agent_spec.as_ref().map(|s|s.role.as_str()).filter(|s|!s.is_empty()).unwrap_or("Implementer") }
-fn phase_label(c:&RunnerCommand)->&'static str {
-    match intent_run_stage(c) {
-        "Implementer"=>crate::tr!("Implementierung"),"Discussion"=>crate::tr!("Diskussion"),
-        "Reviewer"=>crate::tr!("Review"),"Integrator"=>"Agent Merge",
-        "Git"=>"Git Merge",other=>other,
-    }
-}
-
 fn assign_owners(commands:&BTreeMap<CommandId,RunnerCommand>,entries:&mut [(CommandId,Arc<ArchivedMessage>)]) {
     let boundaries=commands.values().map(|c|(agent_message_id(c.id),c.id)).collect::<BTreeMap<_,_>>();
     let mut owners=BTreeMap::new();
@@ -295,7 +266,8 @@ pub(crate) fn navigation(app:&mut App,ui:&mut egui::Ui,index:usize,menu:&egui::R
     let mut jump=None;
     egui::Popup::menu(menu).show(|ui|{
         for (i,c) in commands.iter().enumerate() {
-            let option=ui.selectable_label(false,format!("{} · {} · {}",phase_label(c),i+1,timestamp(c.created_unix_ms)));
+            let number=commands[..=i].iter().filter(|previous|intent_run_stage(previous)==intent_run_stage(c)).count();
+            let option=ui.selectable_label(false,sections::label(c,number));
             #[cfg(test)]
             ui.data_mut(|d|d.insert_temp(egui::Id::new(("test-intent-section-choice",c.id)),option.rect));
             if option.clicked() {jump=Some(c.id);ui.close();}
@@ -327,7 +299,8 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     let Some(snapshot)=app.snapshot.clone() else{return};
     let id=app.tabs[index].intent.unwrap();
     let Some(ticket)=app.ticket_for_view(&snapshot,id).cloned() else{
-        crate::intent_details_view::context_read(ui,app,id);
+        if app.intent_context_errors.contains_key(&id) {crate::intent_details_view::context_read(ui,app,id);}
+        else {crate::skeleton::show(ui,crate::skeleton::Kind::Conversation);}
         return;
     };
     let mut state=std::mem::take(&mut app.tabs[index].intent_history);
@@ -362,7 +335,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     }
     let preparing=!state.presented;
     let loading_rect=ui.available_rect_before_wrap();
-    if preparing {crate::skeleton::paint(ui,loading_rect,crate::skeleton::Kind::History);}
+    if preparing {crate::skeleton::paint(ui,loading_rect,crate::skeleton::Kind::Conversation);}
     let mut body=ui.new_child(egui::UiBuilder::new().id_salt("intent-ready").max_rect(loading_rect));
     if preparing {body.set_invisible();}
     let ui=&mut body;
@@ -456,16 +429,19 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
         .filter(|(cmd,_)|state.commands.contains_key(cmd))
         .flat_map(|(cmd,values)|values.iter().map(move|v|(*cmd,v.clone()))),false,Some(&tab.message_positions));
     assign_owners(&state.commands,&mut entries);
+    conversation::fold_turn_outcomes(&mut entries);
     let native_positions=entries.iter().enumerate().filter_map(|(n,(cmd,m))|
         Some((m.message["id"].as_str()?.to_owned(),(*cmd,n as u64)))).collect::<BTreeMap<_,_>>();
     let oldest=commands.iter().filter(|c|tab.initialized.contains(&c.id)).map(|c|c.created_unix_ms).min().unwrap_or(u64::MAX);
-    let newest=commands.iter().filter(|c|tab.initialized.contains(&c.id)).map(|c|c.created_unix_ms).max().unwrap_or(0);
     let mut rows=Vec::new();
     if let Some(payload)=&state.payload.value {rows.push(Row::Order(payload.clone()));}
     rows.push(Row::Settings(ticket.clone()));
     // Archive identity/position is authoritative within a native execution.
     // Only the execution envelopes and Factory events are ordered by time.
-    for c in commands.iter().filter(|c|tab.initialized.contains(&c.id)||c.state==CommandState::Pending||c.kind!=CommandKind::RunAgent) {
+    for c in &commands {
+        // A role boundary belongs to execution metadata, not to the archive
+        // window. Older status events must retain their section before its
+        // native messages have been opened.
         rows.push(Row::Section(c.clone(),0));
         if c.kind!=CommandKind::RunAgent {
             if let Some(result)=tab.execution_details.get(&c.id).and_then(|c|c.result.clone()).or_else(||c.result.clone()) {
@@ -476,13 +452,13 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
             }
         }
     }
-    for c in commands.iter().filter(|c|c.kind==CommandKind::RunAgent && !tab.initialized.contains(&c.id)
-        && c.state!=CommandState::Pending && (oldest==u64::MAX || c.created_unix_ms>=oldest && c.created_unix_ms<=newest)) {
-        rows.push(Row::Gap(c.clone()));
-    }
     // Add complete Factory facts, not another native-session projection.
     let event_start=if commands.is_empty() || (app.intent_context_next.get(&id).is_none() && tab.older_archive(&snapshot).is_none()) {0}else{oldest};
-    for e in state.events.values().filter(|e|e.created_unix_ms>=event_start) {rows.push(Row::Event(e.clone()));}
+    for e in state.events.values().filter(|e|e.created_unix_ms>=event_start) {
+        let mut event=e.clone();
+        event.message=sections::event_message(e,&state.commands);
+        rows.push(Row::Event(event));
+    }
     for input in state.inputs.values() {
         let show_body=!native_positions.contains_key(&factory_protocol::queued_prompt_message_id(input.request_id));
         rows.push(Row::Input(input.clone(),show_body));

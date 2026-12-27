@@ -6,6 +6,20 @@ SOURCES = Path(__file__).resolve().parents[1] / "app/src/main/kotlin/dev/yolofor
 
 
 class IntentHistoryInteractionsTest(unittest.TestCase):
+    def test_subagent_box_reuses_the_left_marker_style_without_a_frame(self):
+        source = (SOURCES / "TranscriptPanelView.kt").read_text(encoding="utf-8")
+        self.assertIn(".drawBehind", source)
+        self.assertIn("Size(6.dp.toPx(), size.height)", source)
+        self.assertNotIn(".border(", source)
+
+    def test_section_boundaries_have_no_archive_open_buttons(self):
+        source = (SOURCES / "IntentHistoryController.kt").read_text(encoding="utf-8")
+        section = source.split("if (block.command != null)", 1)[1].split("else if (block.order == 1)", 1)[0]
+        self.assertIn("IntentHistorySectionView", section)
+        self.assertNotIn("Button(", section)
+        self.assertNotIn("setOnClickListener", section)
+        self.assertNotIn("intent_section_open", source)
+
     def test_initial_history_publishes_all_readers_once_before_reveal(self):
         source = (SOURCES / "IntentHistoryController.kt").read_text(encoding="utf-8")
         request = source.split("internal fun ActivityConversation.requestUnifiedHistory(", 1)[1]

@@ -10,12 +10,13 @@ impl App {
         if let Some(id)=self.tabs[index].intent.filter(|id|
             self.tabs[index].intent_context_placeholder && !self.indexed_contexts.contains(id)
                 && (self.intent_context_pending.contains(id) || self.intent_context_errors.contains_key(id))) {
-            crate::intent_details_view::context_read(ui,self,id);
+            if self.intent_context_errors.contains_key(&id) {crate::intent_details_view::context_read(ui,self,id);}
+            else {crate::skeleton::show(ui,crate::skeleton::Kind::Conversation);}
             return;
         }
         if self.session_context_loading.contains(&context_root)
             && !self.session_context_loaded.contains(&context_root) {
-            crate::skeleton::show(ui, crate::skeleton::Kind::History);
+            crate::skeleton::show(ui, crate::skeleton::Kind::Conversation);
             return;
         }
         if !self.session_context_loaded.contains(&context_root) {

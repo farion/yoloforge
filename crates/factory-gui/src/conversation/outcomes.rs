@@ -1,6 +1,6 @@
 use super::*;
 
-pub fn line_height(ui: &mut egui::Ui) -> f32 {
+pub fn line_height(ui: &egui::Ui) -> f32 {
     ui.fonts_mut(|fonts| fonts.row_height(&FontId::monospace(CLI_FONT_SIZE)))
 }
 

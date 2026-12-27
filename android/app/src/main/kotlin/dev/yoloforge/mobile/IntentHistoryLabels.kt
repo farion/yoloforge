@@ -11,6 +11,26 @@ internal fun Context.intentHistoryPhase(command: JSONObject): String = when {
     else -> IntentFlow.runRole(command)
 }
 
+internal fun Context.intentHistorySectionLabel(command: JSONObject, number: Int): String {
+    return "${intentHistorySectionTitle(command, number)} · ${IntentHistoryProjection.time(command.optLong("created_unix_ms"))}"
+}
+
+internal fun Context.intentHistorySectionTitle(command: JSONObject, number: Int): String {
+    val role = when {
+        IntentFlow.discussion(command) -> getString(R.string.intent_phase_discussion)
+        IntentFlow.runRole(command) == "Integrator" -> "Agent Merge"
+        else -> IntentFlow.runRole(command)
+    }
+    return getString(R.string.intent_history_section_title, role, number)
+}
+
+internal fun intentHistoryEventMessage(event: JSONObject, commands: Map<String, JSONObject>): String {
+    val command = commands[event.optString("command_id")]
+    val message = event.optString("message")
+    return if (command != null && !IntentFlow.discussion(command) && IntentFlow.runRole(command) == "Implementer")
+        "Implementer · $message" else message
+}
+
 internal fun Context.intentHistoryInputStatus(input: JSONObject): String = getString(when (IntentHistoryPolicy.inputState(input)) {
     IntentHistoryPolicy.InputState.QUEUED -> R.string.intent_input_queued
     IntentHistoryPolicy.InputState.DELIVERED -> R.string.intent_input_delivered

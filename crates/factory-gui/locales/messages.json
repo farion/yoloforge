@@ -1,4 +1,5 @@
 {
+  "Benötigte MCPs": ["Benötigte MCPs", "Required MCPs"],
   "Subagent · Rückmeldung": ["Subagent · Rückmeldung", "Subagent · Result"],
   "Native Session entfernt": ["Native Session entfernt", "Native session removed"],
   "Hauptsession": ["Hauptsession", "Main session"],
@@ -11,7 +12,6 @@
   "Status: {}": ["Status: {}", "Status: {}"],
   "Release-Übersicht konnte nicht geladen werden. Öffne Releases erneut.": ["Release-Übersicht konnte nicht geladen werden. Öffne Releases erneut.", "Could not load the release list. Open Releases again."],
   "Runner-Journal oder Runner-Steuerung ist noch belegt; kein zweiter Runner gestartet": ["Runner-Journal oder Runner-Steuerung ist noch belegt; kein zweiter Runner gestartet", "Runner journal or Runner control is still locked; no second Runner started"],
-  "Abschnitt öffnen": ["Abschnitt öffnen", "Open section"],
   "Die Factory-Antwort passt nicht zum gesendeten Prompt.": ["Die Factory-Antwort passt nicht zum gesendeten Prompt.", "The Factory response does not match the submitted prompt."],
   "Ergänzen": ["Ergänzen", "Add requirement"],
   "Verarbeitet": ["Verarbeitet", "Processed"],
@@ -1097,6 +1097,7 @@
   "Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten.": ["Ältere beendete OpenCode-Sessions dieser Rolle werden dauerhaft gelöscht. Die aktuelle Session, laufende Arbeit und Intent-Logs bleiben erhalten.", "Older finished OpenCode sessions for this role will be permanently deleted. The current session, active work and Intent logs are kept."],
   "Alle Rollen": ["Alle Rollen", "All roles"],
   "Keine passende Projektaktivität": ["Keine passende Projektaktivität", "No matching project activity"],
+  "Lauf": ["Lauf", "Run"],
   "Laufdetails …": ["Laufdetails …", "Run details …"],
   "Orchestrator eingereiht": ["Orchestrator eingereiht", "Orchestrator queued"],
   "Orchestrator-Lauf abgeschlossen": ["Orchestrator-Lauf abgeschlossen", "Orchestrator run completed"],

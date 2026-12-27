@@ -1,5 +1,6 @@
 //! Content placeholders only: never use these for writes or background refreshes.
 use egui::{Color32, Rect, Sense, Ui, Vec2};
+mod conversation;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -12,6 +13,7 @@ pub(crate) enum Kind {
     Infrastructure,
     Form,
     History,
+    Conversation,
 }
 
 pub(crate) fn for_page(page: crate::model::Page) -> Kind {
@@ -50,7 +52,7 @@ pub(crate) fn show(ui: &mut Ui, kind: Kind) {
         return;
     }
     let height: f32 = match kind {
-        Kind::Agents => ui.available_height().max(0.0),
+        Kind::Agents | Kind::Conversation => ui.available_height().max(0.0),
         Kind::History => ui.available_height().clamp(0.0, 720.0),
         Kind::Rows => 240.0,
         Kind::Form => 288.0,
@@ -84,6 +86,10 @@ pub(crate) fn paint(ui: &Ui, rect: Rect, kind: Kind) {
     let color = Color32::from_rgb(tone, tone + 5, tone + 12);
     let painter = ui.painter().with_clip_rect(clip);
     if motion { ui.ctx().request_repaint_after(std::time::Duration::from_millis(40)); }
+    if kind == Kind::Conversation {
+        conversation::paint(ui, rect, color);
+        return;
+    }
     if matches!(kind, Kind::Overview | Kind::Infrastructure) {
         paint_structure(&painter, rect, kind, color);
         return;

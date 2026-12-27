@@ -153,16 +153,18 @@ pub(super) fn response_footer(message: &Value, content: &[Part<'_>]) -> Option<S
 
 pub(crate) fn fold_turn_outcomes(entries: &mut Vec<(CommandId,Arc<ArchivedMessage>)>) {
     native_blocks::fold_recovered_notices(entries);
-    let mut footer=None;
+    let mut footers=BTreeMap::new();
     let mut folded=BTreeSet::new();
     for index in 0..entries.len() {
         let value=&entries[index].1.message;
         match value["type"].as_str().or(value["role"].as_str()) {
-            Some("user")=>footer=None,
-            Some("assistant") if response_footer(value,&parts(value)).is_some()=>footer=Some(index),
+            Some("user") if subagent_results::result(value).is_none()=>{footers.remove(&entries[index].0);},
+            Some("assistant") if response_footer(value,&parts(value)).is_some()=>{
+                footers.insert(entries[index].0,index);
+            },
             Some("idle")=>{
                 if native_blocks::turn_outcome(value).is_some() {
-                    if let Some(target)=footer {
+                    if let Some(target)=footers.remove(&entries[index].0) {
                         let marker=value.clone();
                         // Presentation copy only: original archive rows and the
                         // technical revision view retain the native idle entry.
@@ -170,7 +172,7 @@ pub(crate) fn fold_turn_outcomes(entries: &mut Vec<(CommandId,Arc<ArchivedMessag
                         folded.insert(index);
                     }
                 }
-                footer=None;
+                footers.remove(&entries[index].0);
             }
             _=>{}
         }

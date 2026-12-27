@@ -1,4 +1,7 @@
 <resources>
+    <string name="orchestrator_result_title">Titel</string>
+    <string name="orchestrator_required_mcps">Benötigte MCPs</string>
+    <string name="orchestrator_no_mcps">Keine</string>
     <string name="user_action_required">Nutzeraktion erforderlich</string>
     <string name="open_code_subagent_result">Subagent · Rückmeldung</string>
     <string name="preview_save">Speichern …</string>
@@ -6,8 +9,8 @@
     <string name="intent_jump_section">Zu Abschnitt springen</string>
     <string name="intent_current_step">Aktueller Schritt</string>
     <string name="intent_older_sections">Ältere Abschnitte</string>
-    <string name="intent_section_open">Abschnitt öffnen</string>
     <string name="intent_history_order">Auftrag</string>
+    <string name="intent_history_section_title">%1$s · Lauf %2$d</string>
     <string name="intent_phase_discussion">Diskussion</string>
     <string name="intent_phase_implementation">Implementierung</string>
     <string name="intent_phase_review">Review</string>
