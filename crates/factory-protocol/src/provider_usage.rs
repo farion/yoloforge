@@ -41,6 +41,16 @@ pub enum UsageIssue {
 }
 
 impl ProviderUsage {
+    /// Failed refreshes carry their issue, not a replacement for the last sample.
+    /// Call only for the same access/account binding.
+    pub fn retain_last_sample(&mut self, previous: &Self) {
+        if self.issue == Some(UsageIssue::RequestFailed) {
+            self.plan.clone_from(&previous.plan);
+            self.windows.clone_from(&previous.windows);
+            self.checked_unix_ms = previous.checked_unix_ms;
+        }
+    }
+
     /// Bounds runner telemetry before retaining it in the transient registry.
     pub fn valid(&self) -> bool {
         self.windows.len() <= 16 && self.plan.as_ref().is_none_or(|plan| plan.len() <= 120)
@@ -57,7 +67,7 @@ impl ProviderUsage {
     }
 
     pub fn remaining_percent(&self, now: u64) -> Option<f64> {
-        if self.issue.is_some() { return None; }
+        if self.issue.is_some_and(|issue| issue != UsageIssue::RequestFailed) { return None; }
         let windows = self.windows.iter().filter(|window| self.display_window(window)).collect::<Vec<_>>();
         if windows.iter().any(|window| window.resets_unix_ms.is_some_and(|reset| reset <= now)) {
             return None;

@@ -2,6 +2,7 @@ package dev.yoloforge.mobile
 
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -33,6 +34,8 @@ internal class TranscriptPanelView(
     private val parts: List<TranscriptPanelPart>,
     private val fileDialog: Consumer<String>?,
     private val subagent: Boolean = false,
+    private val subagentStart: Boolean = false,
+    private val open: (() -> Unit)? = null,
 ) : AbstractComposeView(context) {
     constructor(context: Context) : this(context, emptyList(), null)
 
@@ -72,7 +75,7 @@ internal class TranscriptPanelView(
     }
 
     @Composable
-    override fun Content() { YoloTheme { TranscriptPanelScreen(parts, fileDialog?.let { callback -> { callback.accept(it) } }, subagent) } }
+    override fun Content() { YoloTheme { TranscriptPanelScreen(parts, fileDialog?.let { callback -> { callback.accept(it) } }, subagent, subagentStart, open) } }
 
     companion object {
         fun orchestratorTitle(context: Context, result: TranscriptOrchestratorTitle.Result): TranscriptPanelView {
@@ -95,6 +98,18 @@ internal class TranscriptPanelView(
                 TranscriptPanelPart.Text(result.metadata, FactoryStyle.MUTED),
                 TranscriptPanelPart.Rich(TranscriptRichTextProjection.markdown(result.body))
             ), fileDialog, subagent = true)
+        }
+
+        fun subagentStart(context: Context, activity: OpenCodeTranscript.Activity, open: (() -> Unit)? = null): TranscriptPanelView {
+            val failed = ProjectAutomation.toolStatus(activity.value()) in listOf("error", "failed")
+            val details = ToolCardProjection.from(activity, false) { context.getString(it) }.lines.drop(1)
+            val parts = buildList {
+                add(TranscriptPanelPart.Text(context.getString(R.string.open_code_subagent_start),
+                    if (failed) FactoryStyle.RED else FactoryStyle.PETROL))
+                if (failed) add(TranscriptPanelPart.Text(context.getString(R.string.open_code_tool_error), FactoryStyle.RED))
+                addAll(details.map { TranscriptPanelPart.Text(it.text, it.color) })
+            }
+            return TranscriptPanelView(context, parts, null, subagent = true, subagentStart = true, open = open)
         }
 
         @JvmStatic
@@ -141,15 +156,17 @@ internal class TranscriptPanelView(
 }
 
 @Composable
-internal fun TranscriptPanelScreen(parts: List<TranscriptPanelPart>, fileDialog: ((String) -> Unit)?, subagent: Boolean = false) {
+internal fun TranscriptPanelScreen(parts: List<TranscriptPanelPart>, fileDialog: ((String) -> Unit)?, subagent: Boolean = false,
+    subagentStart: Boolean = false, open: (() -> Unit)? = null) {
     val surface = if (subagent) {
         val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp,
             platformStyle = PlatformTextStyle(includeFontPadding = false))
         val line = rememberTextMeasurer().measure("M", style).size.height
         val padding = with(LocalDensity.current) { line.toDp() }
-        Modifier.fillMaxWidth().testTag("subagent-result-box")
-            .background(Color(FactoryStyle.SUBAGENT_BACKGROUND))
-            .drawBehind { drawRect(Color(FactoryStyle.GREEN), size = Size(6.dp.toPx(), size.height)) }
+        Modifier.fillMaxWidth().testTag(if (subagentStart) "subagent-start-box" else "subagent-result-box")
+            .background(Color(if (subagentStart) FactoryStyle.SUBAGENT_START_BACKGROUND else FactoryStyle.SUBAGENT_BACKGROUND))
+            .drawBehind { drawRect(Color(if (subagentStart) FactoryStyle.PETROL else FactoryStyle.GREEN), size = Size(6.dp.toPx(), size.height)) }
+            .then(if (open == null) Modifier else Modifier.clickable(onClick = open))
             .padding(horizontal = 16.dp, vertical = padding)
     } else Modifier.fillMaxWidth()
     Column(surface) {

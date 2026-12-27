@@ -288,8 +288,14 @@ impl Gateway {
         }
         let provider = factory_protocol::models::KeyModelProvider::from_access_id(&alias);
         let copilot = is_copilot_access(&alias);
-        let Some(credential_id) = self.binding(store.clone(), alias.clone()).await else {
-            return "not_connected";
+        let credential_id = match tokio::task::spawn_blocking({
+            let store=store.clone();
+            let alias=alias.clone();
+            move ||store.model_binding(&alias)
+        }).await {
+            Ok(Ok(Some(id)))=>id,
+            Ok(Ok(None))=>return "not_connected",
+            _=>return "unavailable",
         };
         let ready = match provider {
             Some(provider) => key_provider::credential(self, provider, &credential_id).await.is_some(),

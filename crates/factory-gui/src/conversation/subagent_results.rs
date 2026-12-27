@@ -1,6 +1,41 @@
 use super::*;
+use super::tools::{pretty_tool_json_value,pretty_tool_value};
 
 pub(super) const BACKGROUND:Color32=Color32::from_rgb(17,35,31);
+pub(super) const START_BACKGROUND:Color32=Color32::from_rgb(17,35,38);
+
+fn marked_block(ui:&mut egui::Ui,fill:Color32,marker:Color32,body:impl FnOnce(&mut egui::Ui))->egui::Response {
+    let background=ui.painter().add(egui::epaint::Shape::Noop);
+    let response=transcript_block(ui,Color32::TRANSPARENT,body);
+    paint_marked_background(ui,background,response.rect,fill,marker,USER_MARKER_WIDTH);
+    response
+}
+
+pub(super) fn render_start(ui:&mut egui::Ui,tool:&Value,source:Option<ToolSelection>) {
+    let title=crate::tr!("Subagent · Start");
+    let input=tool_input(tool);
+    let output=tool_output(tool);
+    let error=tool["state"].get("error").or_else(||tool.get("error")).filter(|v|!v.is_null());
+    let failed=matches!(tool_status(tool),"error"|"failed");
+    let response=marked_block(ui,START_BACKGROUND,PETROL,|ui| {
+        ui.colored_label(if failed {RED}else{PETROL},title);
+        if !input.is_null() {read_text(ui,&pretty_tool_json_value(input),true);}
+        if !output.is_empty() {read_text(ui,&output,true);}
+        if failed || error.is_some() {
+            ui.colored_label(RED,crate::tr!("Toolfehler"));
+            if let Some(error)=error {read_text(ui,&pretty_tool_value(error),true);}
+        }
+        if input.is_null() && output.is_empty() && error.is_none() {
+            read_text(ui,&pretty_tool_value(tool),true);
+        }
+    });
+    if let Some(source)=source {
+        if response.clone().interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            ui.data_mut(|data|data.insert_temp(tool_dialog_id(),source));
+        }
+    }
+    copy_block(ui,&response,||format!("{title}\n{}",pretty_tool_value(tool)));
+}
 
 /// Background delivery uses synthetic messages or native user-role messages.
 pub(super) fn result(value: &Value) -> Option<(Vec<(&str, &str)>, &str)> {
@@ -41,13 +76,11 @@ pub(super) fn render(ui: &mut egui::Ui, app: &mut App, value: &Value) -> bool {
     };
     let metadata = attributes.iter().filter(|(key, _)| *key != "kind")
         .map(|(key, value)| format!("{key}: {value}")).collect::<Vec<_>>().join(" · ");
-    let background=ui.painter().add(egui::epaint::Shape::Noop);
-    let response=transcript_block(ui,Color32::TRANSPARENT,|ui| {
+    let response=marked_block(ui,BACKGROUND,GREEN,|ui| {
         ui.colored_label(color, crate::tr!("Subagent · Rückmeldung"));
         ui.add(egui::Label::new(RichText::new(&metadata).monospace().color(MUTED)).wrap().selectable(true));
         markdown(ui, app, body);
     });
-    paint_marked_background(ui,background,response.rect,BACKGROUND,GREEN,USER_MARKER_WIDTH);
     copy_block(ui,&response,||format!("{}\n{metadata}\n\n{body}",crate::tr!("Subagent · Rückmeldung")));
     true
 }

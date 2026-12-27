@@ -8,9 +8,11 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.junit.Assert.*
+import org.json.JSONObject
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -23,6 +25,37 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class TranscriptSubagentBoxRenderTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun spawnUsesTheMarkedBoxWithoutACompletedToolIcon() {
+        val part = JSONObject("""{"type":"tool","name":"subagent","state":{"status":"completed",
+            "input":{"description":"Check build","prompt":"Preserve this entire task","agent":"explore"},
+            "output":"Started ses_one"}}""")
+        val activity = OpenCodeTranscript.Activity("tool", part, "", null, "spawn", null)
+        var title = ""
+        var opened = 0
+        compose.setContent {
+            YoloTheme {
+                Column(Modifier.width(360.dp)) {
+                    AndroidView(factory = {
+                        title = it.getString(R.string.open_code_subagent_start)
+                        TranscriptPanelView.subagentStart(it, activity) { opened++ }
+                    })
+                    Text("Parent reply outside")
+                }
+            }
+        }
+        val box = compose.onNodeWithTag("subagent-start-box").fetchSemanticsNode().boundsInRoot
+        for (text in listOf(title, "Check build", "Preserve this entire task", "Started ses_one")) {
+            val node = compose.onNodeWithText(text, substring = true, useUnmergedTree = true)
+            node.assertIsDisplayed()
+            val bounds = node.fetchSemanticsNode().boundsInRoot
+            assertTrue(box.left < bounds.left && bounds.right < box.right)
+            assertTrue(box.top < bounds.top && bounds.bottom < box.bottom)
+        }
+        assertTrue(compose.onNodeWithText("Parent reply outside").fetchSemanticsNode().boundsInRoot.top >= box.bottom)
+        compose.onNodeWithTag("subagent-start-box").performClick()
+        assertEquals(1, opened)
+    }
 
     @Test fun oneBoxContainsMetadataAndTheWholeReplyButNotTheParentAnswer() {
         val result = TranscriptSubagentResult.Result(listOf("kind" to "subagent", "sessionID" to "ses_one",

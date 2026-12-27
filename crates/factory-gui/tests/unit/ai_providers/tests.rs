@@ -1,6 +1,50 @@
 use super::*;
 
 #[test]
+fn failed_provider_request_keeps_last_rows_and_quota_until_successful_replacement() {
+    let mut app=crate::tests::fixture();
+    app.models=Default::default();
+    app.ai_providers.scope=app.snapshot.as_ref().map(|snapshot|
+        (app.backend.generation,snapshot.boot_id));
+    let sample=ProviderUsage {access_id:"account".into(),provider_id:"openai".into(),
+        name:"Work".into(),checked_unix_ms:Some(100),windows:vec![
+            factory_protocol::provider_usage::UsageWindow {scope:None,duration_seconds:60,
+                remaining_percent:42.0,resets_unix_ms:None}],..Default::default()};
+    receive(&mut app,0,Ok(vec![sample]));
+    for _ in 0..2 {
+        app.ai_providers.loading=true;
+        receive(&mut app,0,Err(crate::backend::Failure {message:"HTTP 503".into(),uncertain:false}));
+        assert!(!app.ai_providers.loading);
+        assert!(app.ai_providers.polled.is_some(),"Retain the normal retry interval");
+        assert_eq!(app.ai_providers.error.as_deref(),Some("HTTP 503"));
+        let rows=menu_rows(&app);
+        assert_eq!(rows.len(),1);
+        assert_eq!(rows[0].remaining_percent(200),Some(42.0));
+        assert_eq!(rows[0].checked_unix_ms,Some(100));
+        let ctx=egui::Context::default();
+        for collapsed in [false,true] {
+            app.settings.sidebar_collapsed=collapsed;
+            let _=ctx.run(egui::RawInput::default(),|ctx| {
+                egui::CentralPanel::default().show(ctx,|ui|menu(ui,&app));
+            });
+            if collapsed {
+                let rail=ctx.data(|d|d.get_temp::<(egui::Rect,egui::Rect,Option<f64>,String)>(
+                    egui::Id::new(("test-rail-provider","account")))).unwrap();
+                assert_eq!(rail.2,Some(58.0));
+                assert!(rail.3.contains("HTTP 503"));
+            } else {
+                let bar=ctx.data(|d|d.get_temp::<(egui::Rect,Option<f64>,egui::Color32)>(
+                    egui::Id::new(("test-provider-bar","account")))).unwrap();
+                assert_eq!(bar.1,Some(42.0));
+            }
+        }
+    }
+    receive(&mut app,0,Ok(Vec::new()));
+    assert!(menu_rows(&app).is_empty(),"A successful removal remains authoritative");
+    assert!(app.ai_providers.error.is_none());
+}
+
+#[test]
 fn provider_quota_reads_wait_five_minutes_between_requests() {
     assert_eq!(poll_remaining(None),Duration::ZERO);
     assert!(poll_remaining(Some(Instant::now()-Duration::from_secs(299)))>Duration::ZERO);

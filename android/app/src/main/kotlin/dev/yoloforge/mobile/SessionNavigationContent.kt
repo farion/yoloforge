@@ -32,10 +32,11 @@ internal fun SessionNavigationContent(
     var shells by remember { mutableStateOf(false) }
     Row(Modifier.testTag("session-navigation"),
         horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-        Box {
+        Box(Modifier.weight(1f, fill = false)) {
             val title = state.selectedChild?.title
             ActionHelp(title ?: "Subagents", null) {
-            TextButton(onClick = { agents = true }, modifier = Modifier.widthIn(max = 220.dp)
+            TextButton(onClick = { agents = true }, contentPadding = PaddingValues(4.dp),
+                modifier = Modifier.widthIn(max = 220.dp)
                 .testTag("session-navigation-agents").semantics {
                     contentDescription = "Subagents ${state.working}/${state.count}" + (title?.let { " · $it" } ?: "")
                 }) {
@@ -61,9 +62,10 @@ internal fun SessionNavigationContent(
                 if (state.next != null) DropdownMenuItem(text = { Text("Weitere laden") }, onClick = more)
             }
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(4.dp))
         Box {
-            TextButton(onClick = { shells = true }, modifier = Modifier.testTag("session-navigation-shells")
+            TextButton(onClick = { shells = true }, contentPadding = PaddingValues(4.dp),
+                modifier = Modifier.testTag("session-navigation-shells")
                 .semantics { contentDescription = "Shells ${state.shells.size}" }) {
                 Icon(painterResource(R.drawable.ic_terminal_window), null, Modifier.size(18.dp))
                 Text(state.shells.size.toString())

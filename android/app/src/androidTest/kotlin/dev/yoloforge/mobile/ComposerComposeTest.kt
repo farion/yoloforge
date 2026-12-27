@@ -9,11 +9,13 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.TextRange
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -21,6 +23,40 @@ import org.junit.Test
 @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
 class ComposerComposeTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun placeholderAndSingleLineTextAreVerticallyCenteredAndMultilineStillGrows() {
+        val text = ComposerTextState("")
+        compose.setContent {
+            YoloTheme {
+                ComposerBody(text.field, ComposerUiState(), remember { FocusRequester() }, 0, {}, {}, {}, {}, {})
+            }
+        }
+        fun centeredHeight(): Float {
+            val field = compose.onNodeWithTag("prompt-field", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val content = compose.onNodeWithTag("prompt-content", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertEquals(field.center.y, content.center.y, 1f)
+            return field.height
+        }
+        val initialHeight = centeredHeight()
+        compose.onNodeWithContentDescription("OpenCode-Prompt").performTextReplacement("Eine Zeile")
+        assertEquals(initialHeight, centeredHeight(), 1f)
+        compose.onNodeWithContentDescription("OpenCode-Prompt").performTextReplacement("Erste\nZweite\nDritte")
+        assertTrue(centeredHeight() > initialHeight)
+    }
+
+    @Test
+    fun blockedSplitSendDisablesBothSendAndDeliveryMenu() {
+        compose.setContent {
+            YoloTheme {
+                ComposerActions(ComposerUiState(blocked = "Offline", deliveryMenu = true),
+                    { fail("Blocked prompt was sent") }, {})
+            }
+        }
+        compose.onNodeWithContentDescription("Prompt senden").assertIsNotEnabled()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        compose.onNodeWithContentDescription(context.getString(R.string.prompt_delivery_action)).assertIsNotEnabled()
+    }
 
     @Test
     fun composerFocusOwnershipFollowsTheFocusedField() {

@@ -56,10 +56,6 @@ pub(crate) fn receive(app: &mut App, request: u64,
         Ok(rows)=>{state.rows=rows;state.error=None;}
         Err(error)=>{
             state.error=Some(error.message);
-            for row in &mut state.rows {
-                row.windows.clear();
-                row.issue=Some(UsageIssue::RequestFailed);
-            }
         }
     }
 }
@@ -263,7 +259,8 @@ pub(crate) fn menu(ui: &mut egui::Ui, app: &App) {
 fn compact_row(ui: &mut egui::Ui, value: &ProviderUsage, online: bool, now: u64, error: Option<&str>, index: usize) {
     // Unlike the historical account-summary row, the rail covers every known
     // limit window, including model-specific ones. Expired windows are unknown.
-    let binding = online.then_some(value).filter(|value| value.issue.is_none())
+    let binding = online.then_some(value).filter(|value|
+        value.issue.is_none_or(|issue| issue == UsageIssue::RequestFailed))
         .and_then(|value| value.windows.iter().filter(|window|
             window.remaining_percent.is_finite()
                 && window.resets_unix_ms.is_none_or(|reset| reset > now))

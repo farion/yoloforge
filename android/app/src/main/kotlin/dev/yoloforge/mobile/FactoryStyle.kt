@@ -59,6 +59,7 @@ internal object FactoryStyle {
     const val INPUT: Int = -0xedeae5
     const val CELL: Int = -0xe4e0d9
     const val SUBAGENT_BACKGROUND: Int = -0xeedce1
+    const val SUBAGENT_START_BACKGROUND: Int = -0xeedcda
     const val CONTROL: Int = -0xd5cfc5
     const val SELECTED: Int = -0xe1cfbb
     const val HOVER: Int = -0xc9beaf

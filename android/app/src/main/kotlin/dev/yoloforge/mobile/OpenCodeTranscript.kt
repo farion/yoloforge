@@ -296,8 +296,10 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
                     }
                     if (TranscriptToolHeading.name(part) == "subagent") {
                         flushTools()
-                        val block = column()
-                        renderActivity(block, toolActivity(part, key, index), CELL)
+                        val activity = toolActivity(part, key, index)
+                        val block = TranscriptPanelView.subagentStart(context, activity, toolDialog?.let { callback -> {
+                            callback.accept(requireNotNull(activity.toolKey()), activity)
+                        } })
                         addBlock(block)
                     } else addActivity(toolActivity(part, key, index))
                     val question = OpenCodeQuestion.archivedText(part)

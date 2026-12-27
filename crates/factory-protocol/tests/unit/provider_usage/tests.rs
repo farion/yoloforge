@@ -36,7 +36,7 @@ fn remaining_time_tracks_binding_window_and_requires_a_valid_reset() {
     assert_eq!(usage.remaining_time_fraction(100),None);
     usage.windows[2].resets_unix_ms=Some(reset);
     usage.issue=Some(UsageIssue::RequestFailed);
-    assert_eq!(usage.remaining_time_fraction(100),None);
+    assert_eq!(usage.remaining_time_fraction(100),Some(1.0));
 }
 #[test]
 fn runner_quota_rejects_stale_future_or_unbounded_telemetry() {
@@ -68,6 +68,27 @@ fn account_bar_uses_the_binding_window_not_model_specific_limits_or_expired_samp
     assert_eq!(usage.remaining_percent(200),None);
     assert_eq!(usage.resets_unix_ms(200),None);
     usage.issue=Some(UsageIssue::RequestFailed);
-    assert_eq!(usage.remaining_percent(100),None);
-    assert_eq!(usage.resets_unix_ms(100),None);
+    assert_eq!(usage.remaining_percent(100),Some(32.0));
+    assert_eq!(usage.resets_unix_ms(100),Some(300));
+}
+
+#[test]
+fn failed_refresh_retains_sample_timestamp_and_error_until_success_or_auth_failure() {
+    let previous=ProviderUsage {plan:Some("pro".into()),checked_unix_ms:Some(100),
+        windows:vec![UsageWindow {scope:None,duration_seconds:60,
+            remaining_percent:42.0,resets_unix_ms:Some(1000)}],..Default::default()};
+    let mut failed=ProviderUsage {issue:Some(UsageIssue::RequestFailed),
+        checked_unix_ms:Some(200),..Default::default()};
+    failed.retain_last_sample(&previous);
+    assert_eq!(failed.plan,previous.plan);
+    assert_eq!(failed.checked_unix_ms,Some(100));
+    assert_eq!(failed.issue,Some(UsageIssue::RequestFailed));
+    assert_eq!(failed.remaining_percent(200),Some(42.0));
+    assert_eq!(failed.remaining_percent(1000),None,"Expired quotas are not invented");
+    for issue in [None,Some(UsageIssue::AuthenticationRequired),Some(UsageIssue::NotReported)] {
+        let mut next=ProviderUsage {issue,checked_unix_ms:Some(300),..Default::default()};
+        next.retain_last_sample(&previous);
+        assert!(next.windows.is_empty());
+        assert_eq!(next.checked_unix_ms,Some(300));
+    }
 }

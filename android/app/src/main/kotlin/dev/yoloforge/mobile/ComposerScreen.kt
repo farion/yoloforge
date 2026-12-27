@@ -13,14 +13,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,10 +43,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -124,7 +130,7 @@ internal fun ComposerBody(
                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                 ),
                 cursorBrush = SolidColor(Color(FactoryStyle.BLUE)),
-                modifier = Modifier.weight(1f).heightIn(min = 46.dp).padding(start = 18.dp, end = 12.dp, top = 11.dp, bottom = 11.dp)
+                modifier = Modifier.weight(1f)
                     .focusRequester(focus).onFocusChanged { focusChanged(it.isFocused) }.contentReceiver(receiver)
                     .semantics {
                         contentDescription = description
@@ -147,15 +153,21 @@ internal fun ComposerBody(
                         result.consumed
                     },
                 decorator = { input ->
-                    Box {
-                        if (field.text.isEmpty() && (!state.answering || state.editable)) {
-                            Text(
-                                hint ?: if (state.answering) "Antwort eingeben …" else "OpenCode-Prompt",
-                                color = Color(FactoryStyle.HINT),
-                                style = TextStyle(fontFamily = FontFamily.Monospace, fontStyle = FontStyle.Italic, fontSize = 14.sp),
-                            )
+                    Box(Modifier.fillMaxWidth().heightIn(min = 46.dp)
+                        .testTag("prompt-field")
+                        .padding(start = 18.dp, end = 12.dp, top = 11.dp, bottom = 11.dp),
+                        contentAlignment = Alignment.CenterStart) {
+                        Box(Modifier.testTag("prompt-content")) {
+                            if (field.text.isEmpty() && (!state.answering || state.editable)) {
+                                Text(
+                                    hint ?: if (state.answering) "Antwort eingeben …" else "OpenCode-Prompt",
+                                    color = Color(FactoryStyle.HINT),
+                                    style = TextStyle(fontFamily = FontFamily.Monospace, fontStyle = FontStyle.Italic, fontSize = 14.sp,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                )
+                            }
+                            input()
                         }
-                        input()
                     }
                 },
             )
@@ -171,40 +183,56 @@ internal fun ComposerActions(
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        navigation()
+        Box(Modifier.weight(1f)) { navigation() }
         if (state.attachVisible) {
             IconButton(
                 onClick = attach, enabled = state.attachBlocked == null,
                 modifier = Modifier.semantics { stateDescription = state.attachBlocked.orEmpty() },
             ) { Icon(painterResource(R.drawable.ic_paperclip), state.attachLabel) }
         }
-        Button(
-            onClick = { send(state.defaultDelivery) }, enabled = state.blocked == null, shape = FactoryControlShape,
-            modifier = Modifier.semantics {
-                contentDescription = state.actionDescription
-                stateDescription = state.blocked.orEmpty()
-            },
-        ) { Text(state.sendLabel) }
-        if (state.deliveryMenu) {
-            Box {
-                IconButton(
-                    onClick = { menu = true }, enabled = state.blocked == null,
-                    modifier = Modifier.semantics { stateDescription = state.blocked.orEmpty() },
-                ) { Icon(painterResource(R.drawable.ic_caret_down), stringResource(R.string.prompt_delivery_action)) }
-                DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                    for ((mode, label) in listOf(
-                        "queue" to R.string.prompt_delivery_queue,
-                        "steer" to R.string.prompt_delivery_steer,
-                        "interrupt" to R.string.prompt_delivery_interrupt,
-                     )) {
-                        if (state.intentImplementation && mode == "queue") continue
-                        DropdownMenuItem(
-                            text = { Text(stringResource(if (state.intentImplementation && mode == "interrupt")
-                                R.string.prompt_delivery_interrupt_now else label)) },
-                            onClick = { menu = false; send(mode) },
-                        )
+        val enabled = state.blocked == null
+        val colors = ButtonDefaults.buttonColors()
+        Surface(
+            shape = FactoryControlShape,
+            color = if (enabled) colors.containerColor else colors.disabledContainerColor,
+            modifier = Modifier.testTag("prompt-send-group"),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Button(
+                    onClick = { send(state.defaultDelivery) }, enabled = enabled, shape = RectangleShape,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, disabledContainerColor = Color.Transparent),
+                    modifier = Modifier.heightIn(min = 48.dp).semantics {
+                        contentDescription = state.actionDescription
+                        stateDescription = state.blocked.orEmpty()
+                    },
+                ) { Text(state.sendLabel, maxLines = 1) }
+                if (state.deliveryMenu) {
+                    Box {
+                        IconButton(
+                            onClick = { menu = true }, enabled = enabled,
+                            modifier = Modifier.semantics { stateDescription = state.blocked.orEmpty() },
+                        ) {
+                            Icon(painterResource(R.drawable.ic_caret_down), stringResource(R.string.prompt_delivery_action),
+                                tint = if (enabled) MaterialTheme.colorScheme.onPrimary else colors.disabledContentColor)
+                        }
+                        DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                            for ((mode, label) in listOf(
+                                "queue" to R.string.prompt_delivery_queue,
+                                "steer" to R.string.prompt_delivery_steer,
+                                "interrupt" to R.string.prompt_delivery_interrupt,
+                            )) {
+                                if (state.intentImplementation && mode == "queue") continue
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(if (state.intentImplementation && mode == "interrupt")
+                                        R.string.prompt_delivery_interrupt_now else label)) },
+                                    onClick = { menu = false; send(mode) },
+                                )
+                            }
+                        }
                     }
                 }
             }

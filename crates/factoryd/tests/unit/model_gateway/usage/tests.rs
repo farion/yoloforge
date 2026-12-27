@@ -1,6 +1,28 @@
 use super::*;
 
 #[test]
+fn stateless_provider_status_keeps_last_observation_on_transport_failure() {
+    let mut observation=StatusObservation {state:"checking",checked:None,loading:true};
+    observation.finish("ready",100);
+    for now in [200,300] {
+        observation.loading=true;
+        observation.finish("unavailable",now);
+        assert_eq!(observation.state,"ready");
+        assert_eq!(observation.checked,Some(100));
+        assert!(!observation.loading);
+    }
+    observation.finish("not_connected",400);
+    assert_eq!(observation.state,"not_connected");
+    assert_eq!(observation.checked,Some(400));
+    observation.finish("ready",500);
+    assert_eq!(observation.state,"ready");
+    assert_eq!(observation.checked,Some(500));
+    let mut cold=StatusObservation {state:"checking",checked:None,loading:true};
+    cold.finish("unavailable",600);
+    assert_eq!(cold.state,"unavailable","Never invent a successful first observation");
+}
+
+#[test]
 fn stateless_usage_views_do_not_reload_catalogs_or_start_provider_requests() {
     let source=include_str!("../../../../src/model_gateway/usage.rs");
     let read=source.split("pub(crate) async fn provider_usage(").nth(1).unwrap()

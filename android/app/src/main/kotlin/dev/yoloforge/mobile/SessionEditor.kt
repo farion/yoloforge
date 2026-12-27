@@ -49,7 +49,10 @@ internal class SessionEditor(
         setBackgroundColor(android.graphics.Color.BLACK)
         setPadding(FactoryStyle.dp(context, 10), FactoryStyle.dp(context, 8), FactoryStyle.dp(context, 10), FactoryStyle.dp(context, 8))
     }
-    @JvmField val footer = LinearLayout(context).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
+    @JvmField val footer = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.END or Gravity.CENTER_VERTICAL
+    }
     private val textState = ComposerTextState(initialText)
     private val focus = FocusRequester()
     private var focused = false
@@ -89,7 +92,7 @@ internal class SessionEditor(
             ComposerActions(ui, ::send, attach = { if (ui.attachBlocked == null) attach.run() }, navigation = {
                 navigation?.let { SessionNavigationContent(it, selectSession, openShell, moreSessions) }
             })
-        }, LinearLayout.LayoutParams(-2, -2))
+        }, LinearLayout.LayoutParams(-1, -2))
         container.addView(footer, LinearLayout.LayoutParams(-1, -2))
         refreshAttachments()
     }

@@ -20,6 +20,20 @@ class TranscriptSubagentRenderTest {
             descendants(view.getChildAt(it))
         } else emptyList()
 
+    @Test fun failedStartKeepsErrorDetailsWithoutPretendingTheAgentFinished() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val part = JSONObject("""{"type":"tool","name":"subagent","state":{"status":"failed",
+            "input":{"description":"Check build"},"error":"Start rejected"}}""")
+        val original = part.toString()
+        val activity = OpenCodeTranscript.Activity("tool", part, "", null, "spawn", null)
+        val blocks = TranscriptPanelView.subagentStart(context, activity).textBlocks()
+        assertTrue(blocks.contains(context.getString(R.string.open_code_subagent_start)))
+        assertTrue(blocks.contains(context.getString(R.string.open_code_tool_error)))
+        assertTrue(blocks.any { it.contains("Start rejected") })
+        assertFalse(blocks.contains(context.getString(R.string.open_code_subagent_result)))
+        assertEquals(original, part.toString())
+    }
+
     @Test fun spawnIsOutsideCollapsedToolGroupsAndResultsUseMarkdownNotPromptXml() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val rows = LinearLayout(context)
@@ -32,7 +46,10 @@ class TranscriptSubagentRenderTest {
         // The read group is collapsed; the subagent is immediately visible outside it.
         assertTrue(rows.getChildAt(0) is TranscriptDisclosure)
         val spawn = rows.getChildAt(2) // One normal transcript spacer separates blocks.
-        assertTrue(descendants(spawn).any { it is ToolCardView })
+        val start = descendants(spawn).filterIsInstance<TranscriptPanelView>().single()
+        assertTrue(start.textBlocks().contains(context.getString(R.string.open_code_subagent_start)))
+        assertTrue(start.textBlocks().any { it.contains("Check build") })
+        assertFalse(descendants(spawn).any { it is ToolCardView })
         assertFalse(descendants(spawn).any { it is TranscriptDisclosure })
         transcript.append(JSONObject().put("type", "user").put("text",
             "<background-result kind=\"subagent\" sessionID=\"ses_one\" state=\"completed\" description=\"Check build\">\n**Seven tests passed**\n</background-result>"))

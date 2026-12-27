@@ -36,6 +36,10 @@ pub(super) fn render_tool_row(ui: &mut egui::Ui, part: &Value, source: Option<To
 }
 
 pub(super) fn render_tool_row_active(ui: &mut egui::Ui, part: &Value, source: Option<ToolSelection>, fill: Color32, active: bool) {
+    if subagent_results::is_spawn(part) {
+        subagent_results::render_start(ui,part,source);
+        return;
+    }
     if native_blocks::question(ui,part) {return;}
     if !matches!(tool_name(part), "question" | "form" | "permission") {
         if let Some(source) = source {

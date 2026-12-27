@@ -31,6 +31,7 @@ internal object ProviderUsage {
     data class Read(val rows: JSONArray?, val error: String?) {
         fun rows() = rows
         fun error() = error
+        fun rowsOr(previous: JSONArray) = rows ?: previous
     }
 
     @JvmStatic fun read(reader: Reader): Read {
@@ -44,7 +45,7 @@ internal object ProviderUsage {
     }
 
     @JvmStatic fun remaining(row: JSONObject, now: Long, online: Boolean): Double? {
-        if (!online || !row.isNull("issue")) return null
+        if (!online || (!row.isNull("issue") && row.optString("issue") != "request_failed")) return null
         var remaining: Double? = null
         val windows = row.optJSONArray("windows") ?: return null
         for (i in 0 until windows.length()) {

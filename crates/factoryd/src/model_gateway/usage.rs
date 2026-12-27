@@ -24,6 +24,17 @@ pub(super) struct UsageView {
 }
 
 type UsageIdentity=(factory_core::Revision,BTreeMap<String,String>);
+impl StatusObservation {
+    fn finish(&mut self, state: &'static str, now: u64) {
+        // A transport failure/timeout is not a new account state.
+        if state != "unavailable" || self.checked.is_none() {
+            self.state=state;
+            self.checked=Some(now);
+        }
+        self.loading=false;
+    }
+}
+
 impl UsageView {
     fn begin(&mut self, identity: &UsageIdentity) -> bool {
         if self.identity.as_ref()!=Some(identity) {
@@ -139,8 +150,9 @@ impl Gateway {
         if entry.loading || entry.sampled.is_some_and(|sampled|sampled.elapsed()<refresh_interval(&entry.value)) {return;}
         entry.loading=true;
         drop(cache);
-        let value=self.sample_usage(id).await;
+        let mut value=self.sample_usage(id).await;
         if let Some(entry)=self.0.usage_cache.lock().await.get_mut(id) {
+            value.retain_last_sample(&entry.value);
             entry.value=value;
             entry.loading=false;
             entry.sampled=Some(Instant::now());
@@ -204,7 +216,9 @@ impl Gateway {
         let mut cache=self.0.status_observations.lock().await;
         for (alias,state) in results {
             let binding=identity.1.get(&alias).cloned();
-            cache.insert((alias,binding),StatusObservation {state,checked:Some(crate::unix_ms()),loading:false});
+            cache.entry((alias,binding))
+                .or_insert(StatusObservation {state:"checking",checked:None,loading:true})
+                .finish(state,crate::unix_ms());
         }
     }
 

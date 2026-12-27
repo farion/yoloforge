@@ -90,6 +90,48 @@ fn subagent_spawn_is_visible_between_collapsed_tool_groups() {
 }
 
 #[test]
+fn subagent_start_uses_a_turquoise_marked_block_without_a_completion_check() {
+    for status in ["completed","running","failed"] {
+        let tool=json!({"type":"tool","name":"subagent","state":{"status":status,
+            "input":{"description":"Check build","prompt":"Preserve this entire task","agent":"explore"},
+            "output":"Started ses_one","error":if status=="failed" {json!("Start rejected")}else{Value::Null}}});
+        let original=tool.clone();
+        let ctx=egui::Context::default();
+        let frame=ctx.run(egui::RawInput {screen_rect:Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,egui::vec2(1000.,1000.))),..Default::default()},|ctx| {
+            egui::CentralPanel::default().show(ctx,|ui| {
+                transcript_style(ui);
+                render_tool_row_active(ui,&tool,None,TOOL_BACKGROUND,false);
+            });
+        });
+        fn collect(shape:&egui::Shape,texts:&mut Vec<String>,rects:&mut Vec<egui::epaint::RectShape>) {
+            match shape {
+                egui::Shape::Text(text)=>texts.push(text.galley.text().to_owned()),
+                egui::Shape::Rect(rect)=>rects.push(rect.clone()),
+                egui::Shape::Vec(shapes)=>for shape in shapes {collect(shape,texts,rects);},
+                _=>{}
+            }
+        }
+        let mut texts=vec![];
+        let mut rects=vec![];
+        for shape in &frame.shapes {collect(&shape.shape,&mut texts,&mut rects);}
+        let text=texts.join("\n");
+        for expected in [crate::tr!("Subagent · Start"),"Check build","Preserve this entire task","Started ses_one"] {
+            assert!(text.contains(expected),"{expected}: {text}");
+        }
+        assert!(!text.contains(egui_phosphor::regular::CHECK));
+        assert!(!text.contains(crate::tr!("Subagent · Rückmeldung")));
+        if status=="failed" {assert!(text.contains("Start rejected"));}
+        let panel=rects.iter().find(|r|r.fill==subagent_results::START_BACKGROUND).unwrap();
+        assert_eq!(panel.stroke.width,0.0);
+        let marker=rects.iter().find(|r|r.fill==PETROL && r.rect.width()==USER_MARKER_WIDTH).unwrap();
+        assert_eq!(marker.rect.left_top(),panel.rect.left_top());
+        assert_eq!(marker.rect.bottom(),panel.rect.bottom());
+        assert_eq!(tool,original);
+    }
+}
+
+#[test]
 fn subagent_delivery_is_not_a_new_user_turn() {
     let app = crate::tests::fixture();
     let command = app.snapshot.as_ref().unwrap().commands[0].id;

@@ -3,7 +3,6 @@ package dev.yoloforge.mobile
 import android.os.SystemClock
 import android.util.Log
 import android.widget.LinearLayout
-import org.json.JSONArray
 import org.json.JSONObject
 import java.util.function.Consumer
 
@@ -22,11 +21,7 @@ internal fun MainActivity.refreshProviderUsage() {
             if (watch != connectionWatch) return@ui
             providerUsagePolled = SystemClock.elapsedRealtime()
             providerUsageError = observed.error()
-            val rows = observed.rows
-            if (rows != null) providerUsageRows = rows
-            else for (row in records(providerUsageRows)) try {
-                row.put("windows", JSONArray()).put("issue", "request_failed")
-            } catch (ignored: Exception) { }
+            providerUsageRows = observed.rowsOr(providerUsageRows)
             renderProviderUsage()
         })
     })

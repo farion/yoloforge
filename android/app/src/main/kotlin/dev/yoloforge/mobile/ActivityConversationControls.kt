@@ -154,7 +154,7 @@ internal fun ActivityConversation.updateActivityFooter(): Boolean {
                 if (composing) parent!!.addView(
                     activityRow,
                     0,
-                    LinearLayout.LayoutParams(0, -2, 1f)
+                    LinearLayout.LayoutParams(-1, -2)
                 )
                 else surface!!.addView(
                     activityRow,

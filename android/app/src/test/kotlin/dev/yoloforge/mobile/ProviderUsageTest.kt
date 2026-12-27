@@ -9,6 +9,25 @@ import org.junit.Test
 
 class ProviderUsageTest {
     @Test
+    fun failedRefreshKeepsPreviousRowsAndSuccessfulEmptyResponseRemovesThem() {
+        val previous = JSONArray("""[{"access_id":"account","provider_id":"openai","name":"Work",
+            "checked_unix_ms":100,"windows":[{"duration_seconds":60,"remaining_percent":42,
+            "resets_unix_ms":1000}]}]""")
+        val failed = ProviderUsage.read { throw IOException("HTTP 503") }
+        assertSame(previous, failed.rowsOr(previous))
+        assertNotNull(failed.error)
+        val row = previous.getJSONObject(0)
+        assertEquals(42.0, ProviderUsage.remaining(row, 200, true))
+        row.put("issue", "request_failed")
+        assertEquals(42.0, ProviderUsage.remaining(row, 200, true))
+        assertEquals(100L, row.getLong("checked_unix_ms"))
+        assertNull(ProviderUsage.remaining(row, 1000, true))
+        row.put("issue", "authentication_required")
+        assertNull(ProviderUsage.remaining(row, 200, true))
+        assertEquals(0, ProviderUsage.read { JSONArray() }.rowsOr(previous).length())
+    }
+
+    @Test
     fun quotaReadsWaitFiveMinutesBetweenRequestsLikeDesktop() {
         assertEquals(300_000L, ProviderUsage.REFRESH_INTERVAL_MS)
         assertTrue(ProviderUsage.refreshDue(0, 1000))
@@ -145,7 +164,7 @@ class ProviderUsageTest {
         assertNull(ProviderUsage.remainingTimeFraction(row, 100, true))
         binding.put("resets_unix_ms", reset)
         row.put("issue", "request_failed")
-        assertNull(ProviderUsage.remainingTimeFraction(row, 100, true))
+        assertEquals(1.0, requireNotNull(ProviderUsage.remainingTimeFraction(row, 100, true)), 0.000001)
     }
 
     @Test
@@ -262,7 +281,7 @@ class ProviderUsageTest {
         row.put("windows", JSONArray().put(window(0.0, 300L, null)))
         assertEquals(0.0, requireNotNull(ProviderUsage.remaining(row, 100, true)), 0.001)
         row.put("issue", "request_failed")
-        assertNull(ProviderUsage.remaining(row, 100, true))
+        assertEquals(0.0, requireNotNull(ProviderUsage.remaining(row, 100, true)), 0.001)
         assertTrue(ProviderUsage.details(row, true, 100).contains("automatisch"))
         row.put("issue", "not_reported")
         assertTrue(ProviderUsage.details(row, true, 100).contains("kein Restkontingent"))
@@ -290,6 +309,6 @@ class ProviderUsageTest {
         assertNull(ProviderUsage.resetCountdown(row, now, true))
         binding.put("resets_unix_ms", 1000).put("remaining_percent", 0)
         row.put("issue", "request_failed")
-        assertNull(ProviderUsage.resetCountdown(row, now, true))
+        assertEquals("<1m", ProviderUsage.resetCountdown(row, now, true))
     }
 }

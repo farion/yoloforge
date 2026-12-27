@@ -1,6 +1,7 @@
 {
   "Benötigte MCPs": ["Benötigte MCPs", "Required MCPs"],
   "Subagent · Rückmeldung": ["Subagent · Rückmeldung", "Subagent · Result"],
+  "Subagent · Start": ["Subagent · Start", "Subagent · Start"],
   "Native Session entfernt": ["Native Session entfernt", "Native session removed"],
   "Hauptsession": ["Hauptsession", "Main session"],
   "Subagents": ["Subagents", "Subagents"],

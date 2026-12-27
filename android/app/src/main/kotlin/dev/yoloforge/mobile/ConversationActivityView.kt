@@ -3,8 +3,9 @@ package dev.yoloforge.mobile
 import android.content.Context
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
@@ -71,21 +72,20 @@ internal class ConversationActivityView(context: Context) : AbstractComposeView(
 @Composable
 internal fun ConversationActivityScreen(state: ConversationActivityState) {
     val statusColor = intentWaitColor(state.intentState, state.stateSince, state.color)
-    Column(Modifier.background(Color.Black)) {
-        if (state.waveVisible || state.statusVisible) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (state.waveVisible) OpenCodeWave(state.working)
-                if (state.statusVisible) {
-                    Text(
-                        state.label, color = Color(statusColor), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(fontSize = 13.sp, platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                    )
-                }
-            }
+    Row(Modifier.fillMaxWidth().background(Color.Black),
+        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (state.waveVisible) OpenCodeWave(state.working)
+        if (state.statusVisible) {
+            Text(
+                state.label, modifier = Modifier.weight(1f, fill = false),
+                color = Color(statusColor), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = TextStyle(fontSize = 13.sp, platformStyle = PlatformTextStyle(includeFontPadding = false)),
+            )
         }
         if (state.details.isNotEmpty()) {
             Text(
-                state.details, color = Color(FactoryStyle.MUTED), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                state.details, modifier = Modifier.weight(1f),
+                color = Color(FactoryStyle.MUTED), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = TextStyle(fontSize = 10.sp, platformStyle = PlatformTextStyle(includeFontPadding = false)),
             )
         }
