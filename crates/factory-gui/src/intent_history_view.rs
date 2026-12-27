@@ -566,6 +566,12 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     let selection_id=ui.make_persistent_id(("intent-selection",id));
     let mut selection=conversation::TranscriptSelection::load(ui,selection_id);
     let mut selection_delta=0.;
+    // Keep virtual row measurements stable when the scrollbar appears.
+    let scrollbar=&mut ui.style_mut().spacing.scroll;
+    scrollbar.floating=true;
+    scrollbar.floating_allocated_width=0.;
+    scrollbar.floating_width=scrollbar.bar_width;
+    scrollbar.dormant_handle_opacity=scrollbar.active_handle_opacity;
     let scroll=egui::ScrollArea::vertical().id_salt(("intent-document",id)).stick_to_bottom(follow)
         .animated(false).scroll_source(egui::scroll_area::ScrollSource {drag:false,..Default::default()})
         .show_viewport(ui,|ui,viewport|{
@@ -634,14 +640,16 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
                     jumped=target==Some(key);
                 }
             }
-            let measured=list.list.ui_custom_layout(ui,rows.len(),|ui,row_index|{
+            // Advance past the full virtual extent, not only its painted rows,
+            // before laying out questions or targeting the document end.
+            let measured=ui.scope(|ui|list.list.ui_custom_layout(ui,rows.len(),|ui,row_index|{
                 let row=&rows[row_index];
                 let top=ui.next_widget_position().y;
                 row.show(ui,app,index);
                 let bottom=ui.next_widget_position().y;
                 if next_anchor.is_none() && bottom>visible.top() && top<visible.bottom() {next_anchor=Some(row.anchor(ui,top,visible));}
                 1
-            });
+            })).inner;
             measured_to_end=measured.item_range.end==rows.len();
             for q in &questions {
                 let root=commands.iter().find(|c|c.id==q.command_id).map_or(stable,RunnerCommand::session_root);
@@ -658,6 +666,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
             viewport.top()
         });
     if jumped {state.jump=None;}
+    conversation::settle_transcript_end(ui.ctx(),&scroll,follow,passive || jump_to_end);
     state.anchor=next_anchor.map(|(key,y)|(key,y-(scroll.state.offset.y-scroll.inner)));
     let over=ui.ctx().pointer_hover_pos().is_some_and(|p|scroll.inner_rect.contains(p));
     if jumped {app.tabs[index].follow=false;}

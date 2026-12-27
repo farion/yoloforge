@@ -358,6 +358,9 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     } else {
         app.open_session(project, root);
     }
+    // These are paginated native-session tests, including the legacy Intent
+    // entry point. Unified Intent history has a separate complete-document path.
+    assert!(!crate::intent_history_view::enabled(&app, 0));
     let ctx = app.backend.context().clone();
     let spinner_id = egui::Id::new("test-history-skeleton");
     let draw = |app: &mut App, size, events| {
@@ -447,12 +450,10 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     let anchor = row_y("Antwort 39");
     app.backend.emit_for_test(Event::Archive(root, older, ArchiveRead::Older(Some(39)), Err("HTTP failure".into())));
     app.receive();
-    if from_intent {
-        assert_eq!(app.tabs[0].archive_errors.get(&root).map(String::as_str), Some("HTTP failure"));
-    } else {
-        assert!(app.notices.iter().any(|toast| toast.0.contains("Bitte „Ältere Einträge laden“ erneut wählen")
-            && toast.2 == crate::app::ToastKind::Warning), "{:?}", app.notices);
-    }
+    assert!(!app.tabs[0].archive_errors.contains_key(&root),
+        "A failed older-page action must not block native session refreshes");
+    assert!(app.notices.iter().any(|toast| toast.0.contains("Bitte „Ältere Einträge laden“ erneut wählen")
+        && toast.2 == crate::app::ToastKind::Warning), "{:?}", app.notices);
     assert!(draw(&mut app, size, vec![]).0.contains(&load));
     assert_eq!(row_y("Antwort 39"), anchor);
     let older = app.next_request;
