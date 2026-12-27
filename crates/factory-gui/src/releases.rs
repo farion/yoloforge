@@ -523,10 +523,11 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
                 let (status, color) = pill(release.status, release.cancel_requested);
                 let card = ui.push_id(release.id, |ui| {
                     design::intent_list_card(ui, color.gamma_multiply(0.8), true, |ui| {
-                        design::intent_list_header(ui, title, None, release.status == Status::Failed,
+                        design::intent_list_header(ui, title, None,
+                            (release.status == Status::Failed).then_some(design::ICON_BUTTON_SIZE),
                             |ui, width| design::IntentCardPill::status(ui, "", status, color, None, width),
                             |ui| {
-                                if design::intent_card_pill_action(ui, egui_phosphor::regular::CHAT_CIRCLE,
+                                if design::icon_button(ui, egui_phosphor::regular::ROBOT,
                                     crate::tr!("Release im Chat reparieren"), fix_blocked).clicked() {
                                     fix = Some(release.id);
                                 }

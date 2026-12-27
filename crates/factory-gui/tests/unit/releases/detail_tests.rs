@@ -15,7 +15,9 @@ fn failed_release_fix_button_is_right_aligned_and_loads_log_without_opening_outp
     let mut app = crate::tests::fixture();
     std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities
         .extend([CAPABILITY.into(), factory_protocol::directs::CAPABILITY.into()]);
-    let release = failed_release(&app);
+    let mut release = failed_release(&app);
+    release.tag = Some("v1.2.3-with-a-long-release-title-that-must-not-overlap-the-agent-button".into());
+    let title = release.tag.clone().unwrap();
     let project = release.project;
     let id = release.id;
     app.releases.overviews.insert(project, Overview { history: vec![release], ..Default::default() });
@@ -24,14 +26,34 @@ fn failed_release_fix_button_is_right_aligned_and_loads_log_without_opening_outp
     let draw = |app: &mut App, events| ctx.run(egui::RawInput { events,
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(520.0, 400.0))),
         ..Default::default() }, |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| show(ui, app));
+        egui::CentralPanel::default().show(ctx, |ui| {
+            design::icon_button(ui, egui_phosphor::regular::PLUS, "Header reference", None);
+            show(ui, app);
+        });
     });
     let output = draw(&mut app, vec![]);
     let action = output.shapes.iter().find_map(|shape| match &shape.shape {
-        egui::Shape::Text(text) if text.galley.job.text == egui_phosphor::regular::CHAT_CIRCLE =>
+        egui::Shape::Text(text) if text.galley.job.text == egui_phosphor::regular::ROBOT =>
             Some(text.galley.mesh_bounds.translate(text.pos.to_vec2()).center()),
         _ => None,
-    }).expect("Failed release must offer a chat action");
+    }).expect("Failed release must offer an agent action");
+    let button_rect = |label| ctx.data(|data| data.get_temp::<egui::Rect>(
+        egui::Id::new(("test-icon-button", label)))).unwrap();
+    let repair_rect = button_rect(crate::tr!("Release im Chat reparieren"));
+    let header_rect = button_rect("Header reference");
+    assert_eq!(repair_rect.size(), header_rect.size());
+    assert_eq!(repair_rect.size(), egui::Vec2::splat(design::ICON_BUTTON_SIZE));
+    let button_fill = |rect: egui::Rect| output.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Rect(shape) if shape.rect == rect => Some(shape.fill),
+        _ => None,
+    }).expect("Standard button must paint its surface");
+    assert_eq!(button_fill(repair_rect), button_fill(header_rect));
+    let title_rect = output.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(text) if text.galley.job.text == title =>
+            Some(egui::Rect::from_min_size(text.pos, text.galley.size())),
+        _ => None,
+    }).expect("Release title must remain visible");
+    assert!(title_rect.right() <= repair_rect.left(), "{title_rect:?} overlaps {repair_rect:?}");
     assert!(action.x > 450.0, "{action:?}");
     assert!(app.releases.pending.is_empty(), "Rendering must not fetch logs");
     draw(&mut app, crate::tests::click_events(action));
@@ -43,7 +65,7 @@ fn failed_release_fix_button_is_right_aligned_and_loads_log_without_opening_outp
         app.releases.overviews.get_mut(&project).unwrap().history[0].status = status;
         let output = draw(&mut app, vec![]);
         assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
-            egui::Shape::Text(text) if text.galley.job.text == egui_phosphor::regular::CHAT_CIRCLE)));
+            egui::Shape::Text(text) if text.galley.job.text == egui_phosphor::regular::ROBOT)));
     }
 }
 

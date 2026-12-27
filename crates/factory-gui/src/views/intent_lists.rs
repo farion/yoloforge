@@ -150,7 +150,7 @@ impl App {
                             design::intent_list_card(ui, border, true, |ui| {
                                 let status = task_display_status(&s, t);
                                 let tokens = task_tokens(&s, t);
-                                let (_title, _pills) = design::intent_list_header(ui, &task_intent_text(t), tokens, false,
+                                let (_title, _pills) = design::intent_list_header(ui, &task_intent_text(t), tokens, None,
                                     |ui, width| design::IntentCardPill::status(ui, &t.key, status, color, gear_angle, width),
                                     |_| {});
                                 #[cfg(test)]

@@ -84,7 +84,7 @@ pub(crate) fn intent_list_header(
     ui: &mut egui::Ui,
     title: &str,
     tokens: Option<u64>,
-    has_action: bool,
+    action_width: Option<f32>,
     status: impl FnOnce(&egui::Ui, f32) -> IntentCardPill,
     action: impl FnOnce(&mut egui::Ui),
 ) -> (egui::Response, Option<egui::Response>) {
@@ -92,13 +92,13 @@ pub(crate) fn intent_list_header(
     ui.horizontal_top(|ui| {
         let spacing = ui.spacing().item_spacing.x;
         let trailing_width = tokens.as_ref().map_or(0.0, |pill| pill.width() + spacing)
-            + if has_action { FLOW_PILL_ACTION_SIZE.x + spacing } else { 0.0 };
+            + action_width.map_or(0.0, |width| width + spacing);
         let max_width = ((ui.available_width() - trailing_width) * 0.5).max(0.0);
         status(ui, max_width).show(ui);
         let title = intent_list_title(ui, title, ui.available_width() - trailing_width);
-        let trailing = (tokens.is_some() || has_action).then(|| {
+        let trailing = (tokens.is_some() || action_width.is_some()).then(|| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                if has_action { action(ui); }
+                if action_width.is_some() { action(ui); }
                 if let Some(tokens) = tokens { tokens.show(ui); }
             }).response
         });
