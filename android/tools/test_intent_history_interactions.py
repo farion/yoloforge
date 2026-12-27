@@ -35,7 +35,7 @@ class IntentHistoryInteractionsTest(unittest.TestCase):
     def test_native_tool_rows_have_dialog_file_and_live_output_bindings(self):
         source = (SOURCES / "IntentHistoryController.kt").read_text(encoding="utf-8")
         render = source.split("internal fun ActivityConversation.renderUnifiedHistory(", 1)[1]
-        native = render.split("for (row in IntentHistoryProjection.merge(owned, blocks))", 1)[1]
+        native = render.split("for (row in IntentHistoryProjection.merge(owned, blocks, questions))", 1)[1]
         native = native.split("val block = requireNotNull(row.fact)", 1)[0]
         for binding in ("expandedTranscriptBlocks", "toolLinks(source)", "fileLinks(source)", ".execution(state.commands[source])"):
             self.assertIn(binding, native)

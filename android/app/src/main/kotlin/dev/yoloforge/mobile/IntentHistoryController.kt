@@ -296,13 +296,20 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
         }
         val counts = mutableMapOf<String, Int>()
         val questions = displayedQuestions.orEmpty().mapNotNull { OpenCodeQuestion.from(it) }
-        val placements = questions.map { it to it.placement(owned) }
-        val before = placements.filter { it.second.before() }.groupBy({ it.second.index() }, { it.first })
-        val after = placements.filter { !it.second.before() }.groupBy({ it.second.index() }, { it.first })
-        val indices = owned.withIndex().associate { it.value.value().optString("id") to it.index }
         var renderer: OpenCodeTranscript? = null
         var source: String? = null
-        for (row in IntentHistoryProjection.merge(owned, blocks)) {
+        for (row in IntentHistoryProjection.merge(owned, blocks, questions)) {
+            if (row.question != null) {
+                if (renderer == null || source != row.question.command()) {
+                    renderer?.finish(false)
+                    source = row.question.command()
+                    renderer = OpenCodeTranscript(messages, IntentFlow.spec(state.commands[source]), expandedTranscriptBlocks,
+                        Consumer { previewArchiveImage(it) }, false, toolLinks(source), fileLinks(source))
+                        .execution(state.commands[source])
+                }
+                renderQuestions(requireNotNull(renderer), listOf(row.question))
+                continue
+            }
             val m = row.native
             if (m != null) {
                 if (renderer == null || source != m.source()) {
@@ -313,10 +320,7 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
                         .execution(state.commands[source])
                 }
                 val activeRenderer = requireNotNull(renderer)
-                val n = indices.getValue(m.value().optString("id"))
-                renderQuestions(activeRenderer, before[n])
-                activeRenderer.append(m.value(), m.value().optString("id"), after[n].orEmpty(), page.prompts()[m.value().optString("id")])
-                renderQuestions(activeRenderer, after[n])
+                activeRenderer.append(m.value(), m.value().optString("id"), row.sourceQuestions, page.prompts()[m.value().optString("id")])
                 state.inputs.values.find { "msg_factory_queue_" + it.optString("request_id").replace("-", "") == m.value().optString("id") }?.let {
                     activeRenderer.finish(false)
                     factory("intent-receipt/${it.optString("request_id")}", intentHistoryInputStatus(it), true)
@@ -353,7 +357,7 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
                 factory("intent-receipt/${input.optString("request_id")}", intentHistoryInputStatus(input), true)
             }
         }
-        renderer?.let { renderQuestions(it, after[-1]); it.finish() }
+        renderer?.finish()
         val pending = vault.get("pending")
         if (pending?.optString("path") == "/v1/tasks/${ticket?.optString("id")}/inputs") {
             val body = pending.optJSONObject("body")

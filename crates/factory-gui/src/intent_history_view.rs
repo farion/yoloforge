@@ -185,13 +185,27 @@ fn document_rows<'a>(rows:&'a [Row],native:&'a [conversation::TranscriptRow],sna
 }
 
 fn merge_rows(native:Vec<conversation::TranscriptRow>,facts:Vec<Row>)->Vec<Row> {
+    // Separately loaded questions can precede every loaded message. They own
+    // their clock and command scope; inheriting zero puts startup facts after them.
     let times=native.iter().scan(0,|at,row|{
-        if let conversation::TranscriptRow::Message(_,m)=row {*at=conversation::automation_message_time(m);}
-        Some(*at)
+        match row {
+            conversation::TranscriptRow::Message(_,m)=>{
+                *at=conversation::automation_message_time(m);
+                Some(*at)
+            }
+            conversation::TranscriptRow::Question(q)=>Some(q.observed_unix_ms.unwrap_or(*at)),
+            conversation::TranscriptRow::Factory(_)=>Some(*at),
+        }
     }).collect::<Vec<_>>();
     let bounds=|command:CommandId| {
-        let mut positions=native.iter().enumerate().filter_map(|(n,row)|
-            matches!(row,conversation::TranscriptRow::Message(id,_) if *id==command).then_some(n));
+        let mut positions=native.iter().enumerate().filter_map(|(n,row)| {
+            let owner=match row {
+                conversation::TranscriptRow::Message(id,_)=>Some(*id),
+                conversation::TranscriptRow::Question(q)=>Some(q.command_id),
+                conversation::TranscriptRow::Factory(_)=>None,
+            };
+            (owner==Some(command)).then_some(n)
+        });
         positions.next().map(|first|first..positions.last().unwrap_or(first)+1)
     };
     let ids=native.iter().enumerate().filter_map(|(n,row)|match row {
