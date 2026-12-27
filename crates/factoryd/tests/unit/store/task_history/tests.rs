@@ -144,7 +144,7 @@ fn stateless_history_preserves_actual_execution_and_question_transitions() {
         assert_eq!(summarize(&row).unwrap().0, message);
     }
     row.kind = "question.created".into();
-    assert_eq!(summarize(&row).unwrap().0, "Rückfrage eingegangen");
+    assert_eq!(summarize(&row), None, "The native question must not receive a redundant creation notice");
     row.kind = "question.updated".into();
     for (state, message) in [
         ("answer_queued", "Antwort eingereiht"),

@@ -350,7 +350,8 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
             // Commands and questions report their own concrete transitions.
             _ => None,
         },
-        "question.created" => line("Rückfrage eingegangen", Warning),
+        // The native question already appears in the conversation.
+        "question.created" => None,
         "question.updated" => match row.entity_state.as_deref()? {
             "answered" => line("Rückfrage beantwortet", Success),
             "answer_queued" => line("Antwort eingereiht", Info),
