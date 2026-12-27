@@ -9,7 +9,7 @@ fn role(command:&RunnerCommand)->&str {
 }
 
 pub(super) fn label(command:&RunnerCommand,number:usize)->String {
-    format!("{} · {}",title(command,number),timestamp(command.created_unix_ms))
+    title(command,number)
 }
 
 fn title(command:&RunnerCommand,number:usize)->String {

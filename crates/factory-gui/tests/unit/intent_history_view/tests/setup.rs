@@ -198,9 +198,8 @@ fn navigation_actions_are_beside_the_header_status_not_above_the_history() {
     let rect=|name|ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new(name))).unwrap();
     let pill=rect("test-intent-title-pill");
     let jump=rect("test-intent-jump-menu");
-    let current=rect("test-intent-current-step");
     assert!(jump.left()>=pill.right());
-    assert!(current.left()>=jump.right());
+    assert!(ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-intent-current-step"))).is_none());
     assert!((jump.center().y-pill.center().y).abs()<4.);
 }
 
@@ -251,17 +250,15 @@ fn compact_header_keeps_navigation_before_acceptance_in_both_languages() {
             crate::app::configure_style(&ctx);
             let _=ctx.run(egui::RawInput {screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(width,180.))),..Default::default()},|ctx|{
                 egui::CentralPanel::default().show(ctx,|ui|{
-                    let ([more,current,jump],accept)=design::intent_history_content_header(ui,"Long Intent title that must elide",[
+                    let ([more,jump],accept)=design::intent_history_content_header(ui,"Long Intent title that must elide",[
                         (egui_phosphor::regular::DOTS_THREE,crate::tr!("Statistik"),None),
-                        (egui_phosphor::regular::ARROW_DOWN,crate::tr!("Aktueller Schritt"),None),
                         (egui_phosphor::regular::LIST,crate::tr!("Zu Abschnitt springen"),None)],
                         Some((crate::tr!("Warten auf Abnahme"),crate::app::PURPLE)),
                         Some((egui_phosphor::regular::CHECK,crate::tr!("Abgeschlossen"),None)));
                     let pill=ui.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-intent-title-pill"))).unwrap();
                     let accept=accept.unwrap();
                     assert!(pill.right()<=jump.rect.left());
-                    assert!(jump.rect.right()<=current.rect.left());
-                    assert!(current.rect.right()<=accept.rect.left());
+                    assert!(jump.rect.right()<=accept.rect.left());
                     assert!(accept.rect.right()<=more.rect.left());
                     assert!(more.rect.right()<=width);
                     assert!((pill.center().y-jump.rect.center().y).abs()<4.);

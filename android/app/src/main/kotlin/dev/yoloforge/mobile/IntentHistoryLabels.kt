@@ -12,7 +12,7 @@ internal fun Context.intentHistoryPhase(command: JSONObject): String = when {
 }
 
 internal fun Context.intentHistorySectionLabel(command: JSONObject, number: Int): String {
-    return "${intentHistorySectionTitle(command, number)} · ${IntentHistoryProjection.time(command.optLong("created_unix_ms"))}"
+    return intentHistorySectionTitle(command, number)
 }
 
 internal fun Context.intentHistorySectionTitle(command: JSONObject, number: Int): String {

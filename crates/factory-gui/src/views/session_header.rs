@@ -184,14 +184,13 @@ impl App {
                     });
                     Some((more, None, trash.clicked(), false))
                 } else if is_intent && crate::intent_history_view::enabled(self,index) {
-                    let ([more, statistics, current, jump], accept) = design::intent_history_content_header(ui, &title, [
+                     let ([more, statistics, jump], accept) = design::intent_history_content_header(ui, &title, [
                         (more_action.0, more_action.1, None),
                         (egui_phosphor::regular::CHART_BAR, crate::tr!("Statistik"),
                             (!self.online).then_some(crate::tr!("Offline"))),
-                        (egui_phosphor::regular::ARROW_DOWN, crate::tr!("Aktueller Schritt"), None),
                         (egui_phosphor::regular::LIST, crate::tr!("Zu Abschnitt springen"), None),
                     ], status, accept);
-                    crate::intent_history_view::navigation(self,ui,index,&jump,&current);
+                     crate::intent_history_view::navigation(self,ui,index,&jump);
                     open_statistics = statistics.clicked();
                     #[cfg(test)]
                     ui.data_mut(|d| d.insert_temp(egui::Id::new("test-statistics-button"), statistics.rect));

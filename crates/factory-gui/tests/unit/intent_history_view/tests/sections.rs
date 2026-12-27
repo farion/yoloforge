@@ -36,8 +36,8 @@ fn section_headers_are_neutral_full_width_dividers_with_wrapping_and_stable_star
     command.state=CommandState::Succeeded;
     let title=sections::label(&command,2);
     assert!(title.starts_with("Implementer · "));
-    assert!(title.contains(" 2 · "));
-    assert!(title.ends_with(&timestamp(command.created_unix_ms)));
+    assert_eq!(title,format!("Implementer · {} 2",crate::tr!("Lauf")));
+    assert!(!title.contains(&timestamp(command.created_unix_ms)));
     command.state=CommandState::Accepted;
     assert_eq!(title,sections::label(&command,2));
     for width in [180.0,1360.0] {

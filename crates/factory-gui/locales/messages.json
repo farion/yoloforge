@@ -19,7 +19,7 @@
   "Zugestellt": ["Zugestellt", "Delivered"],
   "Vorgemerkt": ["Vorgemerkt", "Queued"],
   "Zu Abschnitt springen": ["Zu Abschnitt springen", "Jump to section"],
-  "Aktueller Schritt": ["Aktueller Schritt", "Current step"],
+  "Zum Ende springen": ["Zum Ende springen", "Jump to end"],
   "Senden ist während Review und Integration gesperrt.": ["Senden ist während Review und Integration gesperrt.", "Sending is disabled during review and integration."],
   "Antwort benötigt": ["Antwort benötigt", "Reply needed"],
   "Reinrufen": ["Reinrufen", "Send to implementer"],
