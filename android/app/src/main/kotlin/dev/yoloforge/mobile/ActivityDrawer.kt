@@ -55,7 +55,7 @@ internal fun MainActivity.openFlyout() {
     if (array("projects").length() == 0) {
         collectionContent(rows, listOf("Projekt anlegen")) {
             ActionHelp("Projekt anlegen", if (online) null else "Keine Verbindung zur Factory.") {
-                androidx.compose.material3.Button(onClick = { projectEditor(null) }, enabled = online) {
+                androidx.compose.material3.Button(onClick = { projectEditor(null) }, shape = FactoryControlShape, enabled = online) {
                     androidx.compose.material3.Text("Projekt anlegen")
                 }
             }

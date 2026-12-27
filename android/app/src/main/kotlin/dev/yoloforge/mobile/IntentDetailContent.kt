@@ -101,7 +101,7 @@ internal fun IntentHistoryScreen(state: IntentDetailReads, rows: List<IntentHist
             val title = if (state.loaded) "Ältere Einträge laden" else "Verlauf laden"
             val blocked = if (state.loading) "Der Intent-Verlauf wird gerade geladen." else null
             ActionHelp(title, blocked) {
-                Button(onClick = load, enabled = !state.loading, modifier = Modifier.semantics {
+                Button(onClick = load, shape = FactoryControlShape, enabled = !state.loading, modifier = Modifier.semantics {
                     contentDescription = title
                     stateDescription = blocked.orEmpty()
                 }) { Text(title) }

@@ -95,6 +95,6 @@ internal fun IntentComposerActions(
                 }
             }
         }
-        Button(onClick = { events.submit(mode) }) { Text(mode.label) }
+        Button(onClick = { events.submit(mode) }, shape = FactoryControlShape) { Text(mode.label) }
     }
 }

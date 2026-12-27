@@ -78,7 +78,7 @@ internal fun LoginScreen(form: LoginFormState, submit: () -> Unit, cancel: () ->
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Zugangsschlüssel" },
         )
         ActionHelp("Anmelden", if (form.active) "Die Anmeldung läuft bereits." else null) {
-            Button(onClick = submit, enabled = !form.active, modifier = Modifier.fillMaxWidth().semantics {
+            Button(onClick = submit, shape = FactoryControlShape, enabled = !form.active, modifier = Modifier.fillMaxWidth().semantics {
                 contentDescription = "Anmelden"
                 stateDescription = if (form.active) "Die Anmeldung läuft bereits." else ""
             }) { Text("Anmelden") }
@@ -95,6 +95,6 @@ internal fun LoginScreen(form: LoginFormState, submit: () -> Unit, cancel: () ->
                 Text(form.notice.text, Modifier.padding(start = 8.dp), color = Color(color), fontSize = 14.sp)
             }
         }
-        if (form.active) OutlinedButton(onClick = cancel, modifier = Modifier.fillMaxWidth()) { Text("Abbrechen") }
+        if (form.active) OutlinedButton(onClick = cancel, shape = FactoryControlShape, modifier = Modifier.fillMaxWidth()) { Text("Abbrechen") }
     }
 }

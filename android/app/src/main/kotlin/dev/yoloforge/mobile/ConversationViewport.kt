@@ -43,7 +43,7 @@ internal class ConversationViewport(context: Context) : FrameLayout(context) {
         addView(latest, overlay)
         latest.setViewCompositionStrategy(androidx.compose.ui.platform.ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
         latest.setContent { YoloTheme {
-            androidx.compose.material3.Button(onClick = { scroll.smoothScrollTo(0, scroll.endOffset()) }) {
+            androidx.compose.material3.Button(onClick = { scroll.smoothScrollTo(0, scroll.endOffset()) }, shape = FactoryControlShape) {
                 androidx.compose.material3.Text("Zum aktuellsten Eintrag")
             }
         } }

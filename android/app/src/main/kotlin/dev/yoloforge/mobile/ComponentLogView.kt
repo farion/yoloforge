@@ -99,7 +99,7 @@ internal fun ComponentLogScreen(state: ComponentLogUiState, select: (String) -> 
     }
     Column(Modifier.fillMaxSize().padding(10.dp)) {
         Box {
-            OutlinedButton(onClick = { menu = true }, modifier = Modifier.fillMaxWidth().semantics {
+            OutlinedButton(onClick = { menu = true }, shape = FactoryControlShape, modifier = Modifier.fillMaxWidth().semantics {
                 contentDescription = "Log-Komponente"
             }) {
                 Text(state.sources.firstOrNull { it.key == state.selected }?.label ?: "Alle Komponenten")

@@ -63,7 +63,7 @@ internal fun ConversationActionScreen(title: String, blocked: String?, link: Boo
                 Text(title, color = Color(if (blocked == null) FactoryStyle.BLUE else FactoryStyle.MUTED),
                     fontFamily = FontFamily.Monospace)
             }
-        } else Button(onClick = action, enabled = blocked == null, modifier = modifier) {
+        } else Button(onClick = action, shape = FactoryControlShape, enabled = blocked == null, modifier = modifier) {
             if (running) CircularProgressIndicator(Modifier.padding(end = 6.dp).size(18.dp), strokeWidth = 2.dp)
             Text(title)
         }
