@@ -14,6 +14,27 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class SnapshotEventsTest {
     @Test
+    fun archiveFramesDeliverTheirContentWithoutSnapshotInvalidationOrATimer() = runTest {
+        var changes = 0
+        val received = mutableListOf<String>()
+        val events = SnapshotEvents(5, { changes++ }, {
+            Connection(text = "data: {\"sequence\":6,\"kind\":\"archive.updated\",\"aggregate_id\":\"run\"," +
+                "\"payload\":{\"archive\":{\"entries\":[{\"text\":\"H\"}]}}}\n\n" +
+                "data: {\"sequence\":7,\"kind\":\"archive.updated\",\"aggregate_id\":\"run\"," +
+                "\"payload\":{\"archive\":{\"entries\":[{\"text\":\"Ha\"}]}}}\n\n")
+        }, StandardTestDispatcher(testScheduler), archiveChanged = { id, archive ->
+            assertEquals("run", id)
+            received.add(archive.getJSONArray("entries").getJSONObject(0).getString("text"))
+        })
+        try {
+            runCurrent()
+            assertEquals(listOf("H", "Ha"), received)
+            assertEquals(0, changes)
+            assertEquals(7L, events.cursor())
+        } finally { events.close() }
+    }
+
+    @Test
     fun completedSubagentArchivesInvalidateTheConversationWithoutASeparatePollingTimer() = runTest {
         var changes = 0
         val statistics = mutableListOf<String>()

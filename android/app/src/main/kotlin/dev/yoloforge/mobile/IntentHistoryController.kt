@@ -120,6 +120,7 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
     with(owner) {
         if (liveConversation !== this@requestUnifiedHistory || !foreground) return
         stop()
+        if (state.page != null && !historyReady) applyHistory(requireNotNull(state.page))
         if (inFlight) { forceNext = forceNext || force; return }
         inFlight = true
         forceNext = false

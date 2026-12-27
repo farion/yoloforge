@@ -322,7 +322,6 @@ impl App {
         let tab = &mut self.tabs[index];
         tab.scroll_to_end = true;
         tab.follow = true;
-        tab.next_poll = Instant::now();
     }
 
     pub(super) fn select_intent_tab(&mut self, id: TicketId, execution: Option<CommandId>) -> bool {
@@ -471,15 +470,16 @@ impl App {
             && tab.archives.get(&execution).is_none_or(Vec::is_empty) {
             // Acceptance is not native content. Read the new phase separately
             // while the completed discussion stays visible in the viewport.
-            if Instant::now()>=tab.next_poll && !tab.loading.contains_key(&execution) {
+            if !tab.loading.contains_key(&execution)
+                && (!tab.initialized.contains(&execution) || tab.archive_refresh.contains(&execution)) {
                 let request=self.next_request;
                 self.next_request+=1;
                 let tab=&mut self.tabs[index];
+                tab.archive_refresh.remove(&execution);
                 let mode=if tab.initialized.contains(&execution) {
                     ArchiveRead::Newer(tab.cursors.get(&execution).copied().unwrap_or(0))
                 } else {ArchiveRead::Latest};
                 tab.loading.insert(execution,(request,mode));
-                tab.next_poll=Instant::now()+Duration::from_secs(2);
                 self.backend.archive(execution,mode,request,tab.show_versions);
             }
             return index;
@@ -518,7 +518,6 @@ impl App {
                 .filter(|command| command.session_root() == placeholder || command.id == execution).cloned());
         }
         tab.select_intent(intent, (!discussion).then_some(execution));
-        tab.next_poll = Instant::now();
         index
     }
 }

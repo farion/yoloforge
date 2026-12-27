@@ -186,6 +186,9 @@ impl Store {
             final_scan_complete: batch.final_scan_complete,
         };
         super::archive_state_storage::save_status(&tx, id, &fingerprint, &status)?;
+        if content_changed || status.final_scan_complete {
+            event(&tx, "archive.updated", id.to_string(), &Revision(status.revision))?;
+        }
         tx.commit()?;
         if titled || status.final_scan_complete { self.wake_scheduler(); }
         Ok(status)

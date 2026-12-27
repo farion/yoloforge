@@ -3,7 +3,7 @@ use crate::{app::{App, MUTED, RED}, backend::ArchiveRead, conversation, design, 
 use factory_core::*;
 use conversation::factory_action;
 use factory_protocol::{intent_history::{Input, InputPage, ComposerMode}, TaskHistoryEntry, TaskHistoryPage};
-use std::{collections::BTreeMap, sync::Arc, time::{Instant,Duration}};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 mod initial_load;
 mod sections;
 
@@ -16,7 +16,8 @@ pub(crate) fn receive_document(app:&mut App,id:TicketId,document:factory_protoco
         state.inputs_loaded=true;state.events_loaded=true;
         state.next_input=None;state.next_event=None;
         state.commands.extend(document.context.commands.iter().map(|c|(c.id,c.clone())));
-        state.poll=Some(Instant::now());
+        state.facts_current=!state.facts_changed_during_document;
+        state.facts_changed_during_document=false;
         state.revision+=1;
         tab.intent_settings.value=Some(Some(document.settings.clone()));
         for (command,window) in &document.archives {
@@ -24,15 +25,7 @@ pub(crate) fn receive_document(app:&mut App,id:TicketId,document:factory_protoco
             tab.archive_errors.remove(command);
             tab.older_cursors.remove(command);
             tab.initialized.insert(*command);
-            tab.cursors.insert(*command,window.next_after);
-            if let Some(status)=&window.status {tab.statuses.insert(*command,status.clone());}
-            tab.archives.insert(*command,window.entries.iter().cloned().map(Arc::new).collect());
-            for entry in &window.entries {
-                if let Some(id)=entry.message["id"].as_str() {
-                    tab.message_positions.insert(id.into(),window.positions.get(&entry.sequence).copied().unwrap_or(entry.sequence));
-                    tab.position_observed_at.insert(id.into(),window.latest_sequence);
-                }
-            }
+            tab.merge_archive_window(*command,window,true);
         }
     }
 }
@@ -52,7 +45,8 @@ pub(crate) struct State {
     event_pages: factory_protocol::intent_history::CursorFrontier,
     input_before: Option<u64>,
     event_before: Option<u64>,
-    poll: Option<Instant>,
+    facts_current: bool,
+    facts_changed_during_document: bool,
     pub jump: Option<CommandId>,
     anchor: Option<(egui::Id,f32)>,
     revision: u64,
@@ -68,6 +62,22 @@ pub(crate) struct State {
 pub(crate) fn enabled(app:&App,index:usize)->bool {
     app.tabs[index].intent.is_some() && app.snapshot.as_deref().is_some_and(|s|
         server_supports(s,factory_protocol::intent_history::CAPABILITY))
+}
+
+pub(crate) fn changed(app:&mut App,event:Option<&factory_protocol::FactoryEvent>) {
+    if event.is_some_and(|event|!crate::tab_activity::event_relevant(&event.kind)) {return;}
+    for tab in &mut app.tabs {
+        let Some(intent)=tab.intent else {continue;};
+        if event.is_none_or(|event|event.aggregate_id==intent.to_string()
+            || event.payload["ticket_id"]==intent.to_string()
+            || event.payload["root_command_id"]==tab.root.to_string()
+            || tab.intent_history.commands.keys().any(|id|event.aggregate_id==id.to_string())) {
+            tab.intent_history.facts_current=false;
+            if !tab.intent_history.inputs_loaded || !tab.intent_history.events_loaded {
+                tab.intent_history.facts_changed_during_document=true;
+            }
+        }
+    }
 }
 
 enum Row {
@@ -366,8 +376,9 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
             state.event_before=Some(before);state.event_read.fetch(app,&format!("/v1/tasks/{id}/history?before={before}"));
         }
     }
-    if app.online && app.indexed_contexts.contains(&id) && state.next_input.is_none() && state.next_event.is_none() && state.poll.is_none_or(|at|at.elapsed()>=Duration::from_secs(2)) {
-        state.poll=Some(Instant::now());
+    if app.online && app.indexed_contexts.contains(&id) && state.next_input.is_none() && state.next_event.is_none()
+        && !state.facts_current && !state.input_read.is_pending() && !state.event_read.is_pending() {
+        state.facts_current=true;
         if !state.input_read.is_pending() {state.input_before=None;state.input_read.fetch(app,&format!("/v1/tasks/{id}/inputs"));}
         if !state.event_read.is_pending() {state.event_before=None;state.event_read.fetch(app,&format!("/v1/tasks/{id}/history"));}
         if state.payload.value.as_ref().is_none_or(|p|p.revision.0<ticket.revision.0) && !state.payload.is_pending() {

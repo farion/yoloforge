@@ -14,6 +14,8 @@ internal class ActivitySnapshotRefresh @JvmOverloads constructor(
     private val streams: StreamFactory = StreamFactory { cursor, changed ->
         val events = SnapshotEvents(host.api(), cursor, changed, java.util.function.Consumer {
             scheduler.ui(Runnable { if (host.view().foreground) host.statisticsChanged(it) })
+        }, { id, archive ->
+            scheduler.ui(Runnable { if (host.view().foreground) host.archiveChanged(id, archive) })
         })
         object : Stream {
             override fun connected(): Boolean = events.connected()
@@ -35,6 +37,7 @@ internal class ActivitySnapshotRefresh @JvmOverloads constructor(
         fun liveSnapshot()
         fun refresh()
         fun statisticsChanged(id: String) {}
+        fun archiveChanged(id: String, archive: JSONObject) {}
     }
 
     interface Stream : AutoCloseable {

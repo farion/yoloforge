@@ -151,8 +151,8 @@ pub struct SessionTab {
     pub(crate) archive_errors: BTreeMap<CommandId, String>,
     pub follow: bool,
     pub show_versions: bool,
-    pub next_poll: Instant,
-    archive_poll_offset: usize,
+    pub(crate) archive_refresh: BTreeSet<CommandId>,
+    pub(crate) archive_retry: Option<Instant>,
 }
 
 // The project Integrator can reuse a session across Intents. Ownership
@@ -477,6 +477,8 @@ impl App {
                 Event::Statistics(target,request,result) => crate::statistics::receive(self,target,request,result),
                 Event::StatisticsChanged(id) => crate::statistics::changed(self,&id),
                 Event::SessionDataChanged(event) => {
+                    self.archive_event(event.as_ref());
+                    crate::intent_history_view::changed(self,event.as_ref());
                     crate::tab_activity::changed(self,event.as_ref());
                     crate::views::subagents_changed(self,event.as_ref());
                 },
@@ -641,6 +643,7 @@ mod intents;
 mod content;
 #[path = "app/archive_poll.rs"]
 mod archive_poll;
+mod archive_stream;
 #[path = "app/window.rs"]
 mod window;
 pub(crate) use window::configure_style;

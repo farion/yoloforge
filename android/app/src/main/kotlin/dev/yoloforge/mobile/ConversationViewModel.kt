@@ -27,7 +27,23 @@ internal class ConversationViewModel(private val saved: SavedStateHandle) : View
     val state = mutableState.asStateFlow()
     private val viewports = LinkedHashMap<String, ChatViewportState>()
     private val replyTabs = LinkedHashMap<String, ReplyTabState>()
+    private val histories = LinkedHashMap<String, ConversationHistory.Reader>()
+    private val intents = LinkedHashMap<String, IntentHistoryState>()
     private var persistedReplyTab = saved.get<String>("chatReplyTab")?.let { ReplyTabState.decode(it) }
+
+    fun history(route: String): ConversationHistory.Reader =
+        histories.getOrPut(route) { ConversationHistory.Reader(true) }
+
+    fun intentHistory(route: String): IntentHistoryState = intents.getOrPut(route) {
+        IntentHistoryState().also { histories[route] = it.reader }
+    }
+
+    fun archiveChanged(base: String, id: String, archive: JSONObject) {
+        for ((route, reader) in histories) if (route.startsWith("$base/")) {
+            reader.push(id, archive)
+            intents[route]?.let { state -> if (state.page != null) state.page = reader.cached() }
+        }
+    }
 
     fun activate(route: String): ChatViewportState {
         if (mutableState.value.route == route) return mutableState.value.viewport
@@ -71,6 +87,8 @@ internal class ConversationViewModel(private val saved: SavedStateHandle) : View
 
     fun clear() {
         viewports.clear()
+        histories.clear()
+        intents.clear()
         replyTabs.clear()
         persistedReplyTab = null
         mutableState.value = ConversationUiState()

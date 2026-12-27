@@ -2,17 +2,20 @@ use super::*;
 use axum::{body::Body, response::Response, routing::get, Json, Router};
 use serde_json::json;
 
+impl Fragments {
+    fn overlay(self,messages:&mut [Value]) {self.overlay_snapshot().overlay(messages);}
+}
+
 #[test]
 fn service_activity_ignores_views_keepalives_and_unrelated_provider_status() {
-    for kind in ["server.heartbeat","server.connected","session.viewed","mcp.status.changed","provider.updated"] {
+    for kind in ["server.heartbeat","server.connected","session.viewed","mcp.status.changed","provider.updated",
+        "session.text.delta","session.reasoning.delta"] {
         assert!(!activity_event(&json!({"type":kind})),"{kind}");
     }
-    for kind in ["session.created","session.step.started","session.text.delta","session.deleted",
+    for kind in ["session.created","session.step.started","session.deleted",
         "message.updated","statistics.updated"] {
         assert!(activity_event(&json!({"type":kind})),"{kind}");
     }
-    assert!(!urgent_event("session.text.delta"));
-    assert!(urgent_event("session.step.ended"));
 }
 
 #[tokio::test]
@@ -53,21 +56,12 @@ fn activity_marks_only_changed_sessions_and_the_parent_of_a_new_child() {
 }
 
 #[test]
-fn text_updates_share_one_deadline_and_execution_boundaries_publish_immediately() {
+fn every_text_update_is_published_without_a_timer_or_execution_boundary() {
     let changes=Changes::default();
-    changes.changed(false);
-    let due=*changes.delta_due.lock().unwrap();
-    assert!(due.is_some());
-    assert_eq!(changes.published.load(Ordering::Acquire),0);
-    for _ in 0..100 {changes.changed(false);}
-    assert_eq!(*changes.delta_due.lock().unwrap(),due);
-    changes.changed(true);
-    assert!(changes.delta_due.lock().unwrap().is_none());
-    assert_eq!(changes.published.load(Ordering::Acquire),102);
-    changes.changed(false);
-    changes.delta_due.lock().unwrap().take();
-    changes.publish();
-    assert_eq!(changes.published.load(Ordering::Acquire),103);
+    for revision in 1..=103 {
+        changes.changed();
+        assert_eq!(changes.published.load(Ordering::Acquire),revision);
+    }
 }
 
 #[tokio::test]
@@ -214,6 +208,41 @@ async fn live_output_uses_deltas_received_during_native_history_read() {
     let live = LiveOutput { endpoint, session:"ses_live".into(), state, task:tokio::spawn(async {}) };
     let messages = live.page(&client, "ses_live").await.unwrap();
     assert_eq!(messages[0]["content"][0]["text"], "Datenbankfreie Tests verwenden.");
+    server.abort();
+}
+
+#[tokio::test]
+async fn text_deltas_extend_the_cached_projection_without_repeated_history_requests() {
+    let reads=Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted=reads.clone();
+    let router=Router::new().route("/api/session/ses_live/message",get(move || {
+        counted.fetch_add(1,Ordering::Relaxed);
+        async {Json(json!({"data":[{"id":"msg_live","type":"assistant",
+            "content":[{"type":"text","text":""}]}],"positions":{"msg_live":7},"cursor":{"next":null}}))}
+    }));
+    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint=format!("http://{}",listener.local_addr().unwrap());
+    let server=tokio::spawn(async move {axum::serve(listener,router).await.unwrap()});
+    let client=OpenCodeClient::from_credentials(endpoint.clone(),"test".into()).unwrap();
+    let state=Arc::new(Mutex::new(Fragments::default()));
+    for kind in ["session.step.started","session.text.started"] {
+        state.lock().unwrap().apply("ses_live",&event(kind,"ses_live","msg_live",0,""));
+    }
+    let live=LiveOutput {endpoint,session:"ses_live".into(),state:state.clone(),task:tokio::spawn(std::future::pending())};
+    live.page(&client,"ses_live").await.unwrap();
+    let mut expected=String::new();
+    for delta in ["H","a","l","l","o"," ✓"] {
+        expected.push_str(delta);
+        let revision=live.revision();
+        state.lock().unwrap().apply("ses_live",&event("session.text.delta","ses_live","msg_live",0,delta));
+        assert!(live.revision()>revision,"Every delta is visible immediately");
+        let page=live.page(&client,"ses_live").await.unwrap();
+        assert_eq!(page[0]["content"][0]["text"],expected);
+        assert_eq!(reads.load(Ordering::Relaxed),1,"Deltas must not poll native history");
+    }
+    state.lock().unwrap().apply("ses_live",&event("session.text.ended","ses_live","msg_live",0,""));
+    live.page(&client,"ses_live").await.unwrap();
+    assert_eq!(reads.load(Ordering::Relaxed),2,"A native boundary reconciles the authoritative projection");
     server.abort();
 }
 

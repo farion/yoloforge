@@ -55,16 +55,7 @@ impl App {
                         });
                         match validated {
                             Ok(p) => {
-                                tab.archive_errors.remove(&id);
                                 tab.initialized.insert(id);
-                                if !matches!(mode, ArchiveRead::Older(_)) && !p.entries.is_empty()
-                                    && tab.archives.values().all(Vec::is_empty)
-                                {
-                                    // A reopened tab can inherit an egui scroll offset. Start at
-                                    // the end again when the first actual messages arrive.
-                                    tab.follow = true;
-                                    tab.scroll_to_end = true;
-                                }
                                 if !matches!(mode, ArchiveRead::Newer(_)) {
                                     tab.older_cursors.remove(&id);
                                     if let Some(before) = p.next_before { tab.older_cursors.insert(id, before); }
@@ -75,43 +66,13 @@ impl App {
                                 // An older page can observe a newer server revision. Never advance
                                 // the forward cursor (or conclude the live scan) from that page.
                                 if !matches!(mode, ArchiveRead::Older(Some(_))) {
-                                    tab.cursors.insert(id, p.next_after);
-                                    if p.more_newer { tab.next_poll = Instant::now(); }
-                                    if let Some(status) = &p.status {
-                                        let mut status = status.clone();
-                                        status.final_scan_complete &= p.next_after >= p.latest_sequence;
-                                        tab.statuses.insert(id, status);
-                                    }
+                                    if p.more_newer { tab.archive_refresh.insert(id); }
                                 }
-                                let values = tab.archives.entry(id).or_default();
-                                let first_load = matches!(mode, ArchiveRead::Latest | ArchiveRead::Older(None)) && values.is_empty();
-                                for entry in p.entries {
-                                    let message_id =
-                                        entry.message["id"].as_str().unwrap_or("").to_string();
-                                    let position = p.positions.get(&entry.sequence).copied().unwrap_or(entry.sequence);
-                                    // A position repair can arrive with the SAME content
-                                    // revision. It is not a new message or a minimum cursor.
-                                    if !tab.show_versions && tab.position_observed_at.get(&message_id).is_none_or(|seen|*seen<=p.latest_sequence) {
-                                        tab.message_positions.insert(message_id.clone(),position);
-                                        tab.position_observed_at.insert(message_id.clone(),p.latest_sequence);
-                                    }
-                                    if first_load {
-                                        values.push(std::sync::Arc::new(entry));
-                                        continue;
-                                    }
-                                    if !tab.show_versions {
-                                        if values.iter().any(|old| {
-                                            old.message["id"] == message_id
-                                                && old.sequence >= entry.sequence
-                                        }) {
-                                            continue;
-                                        }
-                                        values.retain(|old| old.message["id"] != message_id);
-                                    }
-                                    if !values.iter().any(|v| v.sequence == entry.sequence) {
-                                        values.push(std::sync::Arc::new(entry));
-                                    }
+                                let mut p=p;
+                                if let Some(status)=p.status.as_mut() {
+                                    status.final_scan_complete &= p.next_after>=p.latest_sequence;
                                 }
+                                tab.merge_archive_window(id,&p,!matches!(mode,ArchiveRead::Older(Some(_))));
                             }
                             Err(e) => {
                                 if matches!(mode, ArchiveRead::Older(_)) && !unified_history {
@@ -120,6 +81,9 @@ impl App {
                                     failed_history = Some(tab.project);
                                 } else {
                                     tab.archive_errors.insert(id, e);
+                                    let delay=Duration::from_secs(3);
+                                    tab.archive_retry=Some(Instant::now()+delay);
+                                    self.backend.context().request_repaint_after(delay);
                                 }
                             }
                         }

@@ -11,7 +11,6 @@ fn completed_archives_do_not_poll_for_retired_order_repairs() {
     tab.cursors.insert(command.id,100);
     tab.statuses.insert(command.id,ArchiveStatus {session_id:command.session_id(),revision:1,
         captured_unix_ms:1,final_scan_complete:true});
-    tab.next_poll=Instant::now();
     app.poll_tabs();
     assert!(!app.tabs[0].loading.contains_key(&command.id));
 }
@@ -72,7 +71,7 @@ fn historical_implementer_keeps_receiving_the_final_native_archive() {
     tab.archives.insert(command.id, vec![std::sync::Arc::new(ArchivedMessage {
         sequence: 1, sample_revision: 1, captured_unix_ms: 1, message: tool("running"),
     })]);
-    tab.next_poll = Instant::now();
+    tab.archive_refresh.insert(command.id);
     app.poll_tabs();
     let (request, mode) = *app.tabs[0].loading.get(&command.id)
         .expect("Historical phases must keep reading until their final archive arrives");
@@ -92,7 +91,6 @@ fn historical_implementer_keeps_receiving_the_final_native_archive() {
     assert_eq!(app.tabs[0].archives[&command.id][0].message, tool("completed"));
     assert!(crate::conversation::current_turn_ended(&app.tabs[0].archives[&command.id],Some(&app.tabs[0].message_positions)));
     assert_eq!(app.tabs[0].cursors[&command.id], 3);
-    app.tabs[0].next_poll = Instant::now();
     app.poll_tabs();
     assert!(!app.tabs[0].loading.contains_key(&command.id), "A fully read final archive needs no polling");
 }

@@ -1,4 +1,7 @@
 use super::*;
+// An archive batch carries up to 8 MiB of native JSON, plus its SSE/window
+// envelope and position keys. The old header-only feed bound was 2 MiB.
+const MAX_EVENT_FRAME_BYTES:usize=9*1024*1024;
 pub struct EventFeed {
     response: reqwest::Response,
     buffer: Vec<u8>,
@@ -134,7 +137,7 @@ impl EventFeed {
                     Err(ClientError::InvalidResponse)
                 };
             };
-            if self.buffer.len() + chunk.len() > 2 * 1024 * 1024 {
+            if self.buffer.len() + chunk.len() > MAX_EVENT_FRAME_BYTES {
                 return Err(ClientError::InvalidResponse);
             }
             self.buffer.extend_from_slice(&chunk);

@@ -3,7 +3,7 @@ use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 use std::{
     sync::{Arc, Mutex, Weak, atomic::{AtomicU64, Ordering}},
-    time::{Duration,Instant},
+    time::Duration,
 };
 use tokio::{sync::{oneshot, Notify}, task::JoinHandle};
 
@@ -11,18 +11,12 @@ use tokio::{sync::{oneshot, Notify}, task::JoinHandle};
 struct Changes {
     revision: AtomicU64,
     published: AtomicU64,
-    delta_due: Mutex<Option<Instant>>,
     wakeup: Mutex<Option<Weak<Notify>>>,
 }
 
 impl Changes {
-    fn changed(&self,urgent:bool) {
+    fn changed(&self) {
         self.revision.fetch_add(1,Ordering::Release);
-        if !urgent {
-            self.delta_due.lock().unwrap().get_or_insert_with(||Instant::now()+Duration::from_secs(1));
-            return;
-        }
-        self.delta_due.lock().unwrap().take();
         self.publish();
     }
 
@@ -106,10 +100,22 @@ impl LiveOutput {
     }
 
     pub async fn page(&self, client: &OpenCodeClient, session: &str) -> Result<Vec<Value>> {
-        let mut messages = client.live_archive_page(session).await?;
+        let revision=self.state.lock().unwrap().projection_revision;
+        let cached=(self.endpoint==client.endpoint() && self.session==session)
+            .then(||self.state.lock().unwrap().projection.clone()).flatten()
+            .filter(|(observed,_)|*observed==revision);
+        let mut messages=if let Some((_,messages))=cached {messages} else {
+            let messages=client.live_archive_page(session).await?;
+            let mut state=self.state.lock().unwrap();
+            if self.endpoint==client.endpoint() && self.session==session && state.projection_revision==revision
+                && state.projection_ready(&messages) {
+                state.projection=Some((revision,messages.clone()));
+            }
+            messages
+        };
         // Use the newest deltas, including those received during the HTTP read.
         let fragments = (self.endpoint == client.endpoint() && self.session == session)
-            .then(|| self.state.lock().unwrap().clone());
+            .then(|| self.state.lock().unwrap().overlay_snapshot());
         if let Some(fragments) = fragments {
             fragments.overlay(&mut messages);
         }
@@ -147,9 +153,11 @@ async fn observe(
         {
             let mut state = state.lock().unwrap();
             state.connected = false;
+            state.projection=None;
+            state.projection_revision=state.projection_revision.wrapping_add(1);
             state.text.ordinal = None;
             state.reasoning.ordinal = None;
-            if !session.is_empty() {state.changes.changed(true);}
+            if !session.is_empty() {state.changes.changed();}
         }
         drop(ready.take());
         tokio::time::sleep(Duration::from_secs(if session.is_empty() {30} else {1})).await;
@@ -174,23 +182,8 @@ async fn read_feed(
     );
     let mut line = Vec::new();
     let mut data = Vec::new();
-    let changes=state.lock().unwrap().changes.clone();
     loop {
-        // Text fragments are coalesced only while a real update is pending.
-        // Execution/form/permission boundaries publish immediately. The feed
-        // owns this deadline; no detached timer or idle sampling loop is needed.
-        let due=*changes.delta_due.lock().unwrap();
-        let chunk=tokio::select! {
-            chunk=response.chunk()=>chunk?,
-            _=async {
-                if let Some(due)=due {tokio::time::sleep_until(due.into()).await;}
-                else {std::future::pending::<()>().await;}
-            }=>{
-                changes.delta_due.lock().unwrap().take();
-                changes.publish();
-                continue;
-            },
-        };
+        let chunk=response.chunk().await?;
         let Some(chunk)=chunk else {break;};
         // Work in bytes so a split UTF-8 character is decoded only once the
         // complete SSE frame (possibly with several data lines) is available.
@@ -219,7 +212,7 @@ async fn read_feed(
                         let mut state=state.lock().unwrap();
                         let family=state.family.clone();
                         if let Some(dirty)=state.activity_dirty.as_mut() {dirty.extend(family);}
-                        state.changes.changed(true);
+                        state.changes.changed();
                     }
                     if let Some(ready) = ready.take() {
                         let _ = ready.send(());
@@ -245,15 +238,14 @@ async fn read_feed(
 }
 
 fn activity_event(event:&Value)->bool {
-    event["type"].as_str().is_some_and(|kind|kind!="session.viewed" &&
+    event["type"].as_str().is_some_and(|kind|kind!="session.viewed" && !text_delta(kind) &&
         ["session.","message.","form.","permission.","inbox.","statistics."].iter()
             .any(|prefix|kind.starts_with(prefix)))
 }
-
-fn urgent_event(kind:&str)->bool {
-    !matches!(kind,"session.text.delta"|"session.reasoning.delta"|"session.tool.input.delta"|
-        "session.tool.progress"|"session.compaction.delta"|"message.part.delta")
+fn text_delta(kind:&str)->bool {
+    matches!(kind,"session.text.delta"|"session.reasoning.delta")
 }
+
 async fn session_family(client:&OpenCodeClient,root:&str)->Result<std::collections::BTreeSet<String>> {
     let mut family=std::collections::BTreeSet::from([root.to_owned()]);
     let mut pending=std::collections::VecDeque::from([root.to_owned()]);
@@ -286,6 +278,8 @@ struct Fragments {
     changes: Arc<Changes>,
     family: std::collections::BTreeSet<String>,
     activity_dirty:Option<std::collections::BTreeSet<String>>,
+    projection_revision:u64,
+    projection:Option<(u64,Vec<Value>)>,
 }
 
 #[derive(Clone, Default)]
@@ -297,7 +291,24 @@ struct Part {
     value: String,
 }
 
+struct Overlay {
+    message:String,
+    text:Part,
+    reasoning:Part,
+}
+
 impl Fragments {
+    fn overlay_snapshot(&self)->Overlay {
+        Overlay {message:self.message.clone(),text:self.text.clone(),reasoning:self.reasoning.clone()}
+    }
+
+    fn projection_ready(&self,messages:&[Value])->bool {
+        let Some(content)=messages.iter().find(|message|message["id"]==self.message)
+            .and_then(|message|message["content"].as_array()) else {return false;};
+        [("text",&self.text),("reasoning",&self.reasoning)].into_iter().all(|(kind,part)|
+            content.iter().filter(|item|item["type"]==kind).count()>=part.count)
+    }
+
     fn apply(&mut self, session: &str, event: &Value) {
         let data = &event["data"];
         let kind=event["type"].as_str().unwrap_or("");
@@ -310,6 +321,9 @@ impl Fragments {
         let global=matches!(kind,"shell.exited"|"shell.deleted"|"location.shutdown"|"config.updated"|"model.updated"|"provider.updated"|
             "credential.updated"|"credential.switched"|"integration.updated"|"mcp.status.changed");
         if global || (kind!="session.viewed" && target.is_some_and(|id|id==session || self.family.contains(id))) {
+            if !text_delta(kind) {
+                self.projection_revision=self.projection_revision.wrapping_add(1);
+            }
             if let Some(dirty)=self.activity_dirty.as_mut() {
                 if let Some(target)=target {dirty.insert(target.to_owned());}
                 if global {dirty.extend(self.family.iter().cloned());}
@@ -317,7 +331,7 @@ impl Fragments {
                     if let Some(parent)=data["parentID"].as_str() {dirty.insert(parent.to_owned());}
                 }
             }
-            self.changes.changed(urgent_event(kind));
+            self.changes.changed();
         }
         if data["sessionID"] != session {
             return;
@@ -334,6 +348,7 @@ impl Fragments {
                     message: id.to_owned(),
                     changes:self.changes.clone(),
                     family:self.family.clone(),
+                    projection_revision:self.projection_revision,
                     ..Self::default()
                 };
             }
@@ -375,6 +390,9 @@ impl Fragments {
         }
     }
 
+}
+
+impl Overlay {
     fn overlay(self, messages: &mut [Value]) {
         // Keep the entire batch within the existing archive transport limit.
         // JSON can expand a single control byte to six bytes when escaped.

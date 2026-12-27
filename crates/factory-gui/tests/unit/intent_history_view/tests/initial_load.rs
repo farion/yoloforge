@@ -175,7 +175,6 @@ fn unified_initial_poll_leaves_bootstrap_to_the_complete_document_read() {
     app.tabs[0].phase_log=Some("integrator");
     app.tabs[0].initialized.clear();
     app.tabs[0].intent_history.presented=false;
-    app.tabs[0].next_poll=Instant::now();
     app.poll_tabs();
     assert!(!app.tabs[0].loading.contains_key(&root));
     assert!(!app.tabs[0].loading.contains_key(&older.id));

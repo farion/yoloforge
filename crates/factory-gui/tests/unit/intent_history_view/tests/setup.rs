@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::json;
+use std::time::Instant;
 fn setup()->(App,TicketId,CommandId) {
     let mut app=crate::tests::fixture();
     let s=Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -13,14 +14,13 @@ fn setup()->(App,TicketId,CommandId) {
     app.indexed_contexts.insert(ticket.id);
     let tab=&mut app.tabs[0];
     tab.intent_history.commands.insert(command.id,command.clone());
-    tab.intent_history.poll=Some(Instant::now());
+    tab.intent_history.facts_current=true;
     tab.intent_history.payload.value=Some(ticket.clone());
     tab.intent_history.inputs_loaded=true;
     tab.intent_history.events_loaded=true;
     // Interaction tests start with an already published document. Bootstrap
     // tests below explicitly reset publication and complete their own readers.
     tab.intent_history.presented=true;
-    tab.next_poll=Instant::now()+Duration::from_secs(3600);
     tab.awaiting_session=false;
     tab.initialized.insert(command.id);
     tab.archives.insert(command.id,vec![]);
