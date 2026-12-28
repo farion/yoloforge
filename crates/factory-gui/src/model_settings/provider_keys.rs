@@ -131,7 +131,25 @@ impl FactoryPane {
                           }
                           let link = ui.hyperlink_to(crate::tr!("Anleitung: Claude Agent einrichten"), CLAUDE_AGENT_GUIDE);
                           design::action_tooltip(ui, link, None);
-                      } else if self.editing_access.is_none() {
+                       } else if matches!(self.provider, Provider::ChatGpt | Provider::Copilot) {
+                           ui.add(egui::Label::new(crate::tr!("Dieser Zugang verwendet eine Kontoanmeldung, keinen API-Schlüssel. Melde dich erneut mit dem bisherigen Konto an. Für ein anderes Konto lege einen eigenen Zugang an.")).wrap());
+                           let blocked = design::offline(app.online).or(design::saving(pending))
+                               .or(oauth_pending(app, self.editing_access.as_deref()))
+                               .or((!app.access.as_ref().is_some_and(|access| access.role == DeviceRole::Admin))
+                                   .then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")));
+                           let login = design::button(ui, egui::Button::new(crate::tr!("Erneut anmelden")), blocked);
+                           #[cfg(test)]
+                           ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-provider-reauth"), (login.rect, login.enabled())));
+                           if login.clicked() {
+                               if let Some(access) = &self.editing_access {
+                                   let begin = ephemeral(app, "POST", oauth_path(access), Value::Null);
+                                   self.login = Some(Login {
+                                       access: access.clone(), begin, prompt: None, code: String::new(),
+                                       finish: None, cancelling: false, checking: false,
+                                   });
+                               }
+                           }
+                       } else if self.editing_access.is_none() {
                           ui.colored_label(MUTED, crate::tr!("Keine Anmeldung und kein API-Schlüssel nötig. Manche Modelle speichern Eingaben zur Modellverbesserung."));
                      }
                     });
