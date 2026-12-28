@@ -52,6 +52,7 @@ pub enum Event {
     StatisticsChanged(String),
     ModelSettingsChanged(String,String),
     SessionDataChanged(Option<factory_protocol::FactoryEvent>),
+    ReleaseChanged(factory_protocol::FactoryEvent),
     SessionQuestions(CommandId, Vec<QuestionId>, Result<Vec<Question>,String>),
     NotificationRead(u64, Box<Event>),
     UnreadNotifications(Result<NotificationPage, String>, bool),
@@ -303,6 +304,9 @@ impl CommonReads {
                             wake_local_sync(&sync, &event);
                             if event.kind == "command.updated" { presence_changed.notify_one(); }
                             each_reader(&subscribers, |reader| {
+                                if matches!(event.kind.as_str(), "release.started"|"release.finished") {
+                                    reader.sender.send(Event::ReleaseChanged(event.clone()));
+                                }
                                 if crate::tab_activity::event_relevant(&event.kind) || matches!(event.kind.as_str(),"archive.updated"|"archive.subagents"|"archive.file") {
                                     reader.sender.send(Event::SessionDataChanged(Some(event.clone())));
                                 }

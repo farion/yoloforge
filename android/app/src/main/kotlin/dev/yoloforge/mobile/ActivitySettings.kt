@@ -60,6 +60,7 @@ internal fun MainActivity.disconnect(endpoint: String?) {
     connecting = false
     overviewText.clear()
     releaseCache.clear()
+    releaseUpdates.clear()
     sentSessionPrompts.clear()
     preparingDirectPrompts.clear()
     deliveryAuthNotice = null

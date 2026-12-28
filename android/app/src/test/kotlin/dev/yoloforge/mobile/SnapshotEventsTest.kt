@@ -14,6 +14,22 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class SnapshotEventsTest {
     @Test
+    fun releaseFramesDeliverStatusBeforeAnySnapshotOrNavigation() = runTest {
+        val received = mutableListOf<String>()
+        val events = SnapshotEvents(5, {}, {
+            Connection(text = "data: {\"sequence\":6,\"kind\":\"release.started\",\"aggregate_id\":\"run\"," +
+                "\"payload\":{\"release\":{\"id\":\"run\",\"status\":\"running\"}}}\n\n" +
+                "data: {\"sequence\":7,\"kind\":\"release.finished\",\"aggregate_id\":\"run\"," +
+                "\"payload\":{\"release\":{\"id\":\"run\",\"status\":\"succeeded\"}}}\n\n")
+        }, StandardTestDispatcher(testScheduler), releaseChanged = { received.add(it.getString("status")) })
+        try {
+            runCurrent()
+            assertEquals(listOf("running", "succeeded"), received)
+            assertEquals(7L, events.cursor())
+        } finally { events.close() }
+    }
+
+    @Test
     fun archiveFramesDeliverTheirContentWithoutSnapshotInvalidationOrATimer() = runTest {
         var changes = 0
         val received = mutableListOf<String>()
