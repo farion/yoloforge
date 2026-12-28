@@ -173,7 +173,7 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
         bluePromptRendered = null
         if (action != null) {
             flushTools()
-            val title = if (action.kind() == DirectAction.Kind.FOLLOW_UP) "Folge-Intent erstellen …" else "Release anlegen"
+            val title = if (action.kind() == DirectAction.Kind.FOLLOW_UP) "Folge-Intent erstellen …" else "Release vorbereiten"
             addLogBlock(TranscriptActionView(context, title, openAction, action.consumeOnOpen()))
         }
         val openPreview = preview ?: return

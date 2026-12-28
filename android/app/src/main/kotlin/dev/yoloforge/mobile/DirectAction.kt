@@ -9,7 +9,7 @@ internal data class DirectAction(private val kind: Kind, private val source: Str
     fun kind(): Kind = kind
     fun source(): String = source
     fun brief(): String = brief
-    fun consumeOnOpen(): Boolean = kind == Kind.RELEASE
+    fun consumeOnOpen(): Boolean = false
 
     companion object {
         @JvmStatic
@@ -49,6 +49,11 @@ internal data class DirectAction(private val kind: Kind, private val source: Str
 
         @JvmStatic
         fun parse(source: String): DirectAction? {
+            return explicit(source) ?: if (ReleaseContext.pendingRollout(source))
+                DirectAction(Kind.RELEASE, source, source) else null
+        }
+
+        private fun explicit(source: String): DirectAction? {
             val text = TextPolicy.stripTrailing(source)
             val end = text.lastIndexOf('\n')
             if (end < 0) return null
@@ -59,7 +64,7 @@ internal data class DirectAction(private val kind: Kind, private val source: Str
             val destination = actionLine.substring(labelEnd + 2, actionLine.length - 1)
             val kind = when (label) {
                 "Folge-Intent erstellen" -> if (destination == "yoloforge://direct/follow-up") Kind.FOLLOW_UP else null
-                "Release anlegen" -> if (destination == "yoloforge://direct/release") Kind.RELEASE else null
+                "Release anlegen", "Release vorbereiten" -> if (destination == "yoloforge://direct/release") Kind.RELEASE else null
                 else -> null
             } ?: return null
             val blank = text.lastIndexOf('\n', end - 1)

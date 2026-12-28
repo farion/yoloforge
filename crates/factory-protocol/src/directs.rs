@@ -264,12 +264,17 @@ pub enum SuggestedAction { FollowUp, Release }
 
 /// The same actionable Markdown contract as the conversation renderer.
 pub fn suggestion(text: &str) -> Option<(SuggestedAction, &str)> {
+    explicit_suggestion(text).or_else(|| crate::releases::pending_rollout(text)
+        .then_some((SuggestedAction::Release, text)))
+}
+
+fn explicit_suggestion(text: &str) -> Option<(SuggestedAction, &str)> {
     let text = text.trim_end();
     let (body, line) = text.rsplit_once('\n')?;
     let (label, destination) = line.strip_prefix('[')?.strip_suffix(')')?.split_once("](")?;
     let action = match (label.trim(), destination) {
         ("Folge-Intent erstellen", "yoloforge://direct/follow-up") => SuggestedAction::FollowUp,
-        ("Release anlegen", "yoloforge://direct/release") => SuggestedAction::Release,
+        ("Release anlegen" | "Release vorbereiten", "yoloforge://direct/release") => SuggestedAction::Release,
         _ => return None,
     };
     let (brief, blank) = body.rsplit_once('\n')?;

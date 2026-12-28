@@ -428,14 +428,14 @@ internal fun ActivityConversation.renderMessages() {
                     anchored,
                     displayedPrompts.get(messageId),
                     action,
-                    if (localPreferences == null || localPreferences.getBoolean(
+                    if (localPreferences == null || action?.kind() != DirectAction.Kind.RELEASE && localPreferences.getBoolean(
                             actionKey,
                             false
                         )
                     ) null else Runnable {
                         if (!manualDirectActions(direct) || action == null) return@Runnable
                         if (action.kind() == DirectAction.Kind.RELEASE) {
-                            if (DevicePreferences.confirm(owner, actionKey)) directRelease(direct!!)
+                            directRelease(direct!!, action.brief())
                         } else if (online) {
                             openDirectFollowUp(direct!!, "none", action.brief())
                             composeDirectAction = actionKey

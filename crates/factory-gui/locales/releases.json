@@ -1,4 +1,5 @@
 {
+  "Release vorbereiten": ["Release vorbereiten", "Prepare release"],
   "Runner nicht erreichbar. Das Skript kann noch laufen.": ["Runner nicht erreichbar. Das Skript kann noch laufen.", "Runner unreachable. The script may still be running."],
   "Wird abgebrochen …": ["Wird abgebrochen …", "Cancelling …"],
   "Release-Auftrag angenommen.": ["Release-Auftrag angenommen.", "Release request accepted."],

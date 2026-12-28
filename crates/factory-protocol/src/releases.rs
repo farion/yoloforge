@@ -2,6 +2,8 @@ use factory_core::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+mod context;
+pub use context::{context_values, pending_rollout};
 
 pub const CAPABILITY: &str = "project-releases-v1";
 /// Transport keepalive only: a queued release wakes the waiting receiver immediately.

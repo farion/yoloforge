@@ -388,10 +388,16 @@ fn a_direct_release_action_loads_the_form_without_starting_a_release() {
     let runner = snapshot.runners[0].id;
     app.open_direct(&direct);
     let request = app.next_request;
-    open_new_from_direct(&mut app, &direct);
+    let text = "Noch nicht ausgerollt: Factory und Runner benötigen die neue Version.";
+    open_context_from_direct(&mut app, &direct, text);
     assert!(app.releases.pending.get(&request) == Some(&Operation::Overview(project)));
     assert!(app.releases.modal.is_none());
-    let definition = Definition { script: "test-script".into(), manifest_blob: None, manifest: Manifest::default() };
+    let definition = Definition { script: "test-script".into(), manifest_blob: None,
+        manifest: serde_json::from_value(json!({"attributes":[
+            {"key":"DEPLOY_FACTORY","label":"Factory rollout","kind":"checkbox","default":false},
+            {"key":"DEPLOY_RUNNER","label":"Runner rollout","kind":"checkbox","default":false},
+            {"key":"DEPLOY_ANDROID","label":"Android rollout","kind":"checkbox","default":true}
+        ]})).unwrap() };
     let overview = Overview { next_before:None,runners: vec![AvailableRunner {
         checks: Default::default(), id: runner, name: "Runner".into(), agent_ready: true,
         checkout: Checkout { project, branch: "main".into(), path: "/checkout".into() },
@@ -400,6 +406,18 @@ fn a_direct_release_action_loads_the_form_without_starting_a_release() {
     assert!(response(&mut app, request, &Ok(json!(overview))));
     assert_eq!(app.releases.modal, Some(project));
     assert_eq!(app.releases.drafts[&project].definition, definition);
+    assert_eq!(app.releases.drafts[&project].input["DEPLOY_FACTORY"], true);
+    assert_eq!(app.releases.drafts[&project].input["DEPLOY_RUNNER"], true);
+    assert_eq!(app.releases.drafts[&project].input["DEPLOY_ANDROID"], false);
+    // Prefills are ordinary editable inputs; no request is queued by editing.
+    app.releases.drafts.get_mut(&project).unwrap().input.insert("DEPLOY_RUNNER".into(), json!(false));
+    assert_eq!(app.releases.drafts[&project].values().unwrap()["DEPLOY_RUNNER"], false);
+    app.releases.modal = None;
+    let reopen = app.next_request;
+    open_context_from_direct(&mut app, &direct, text);
+    assert!(response(&mut app, reopen, &Ok(json!(overview))));
+    assert_eq!(app.releases.drafts[&project].input["DEPLOY_RUNNER"], false,
+        "Reopening an unconfirmed form must retain the user's edits");
     assert_eq!(app.tabs[app.active_tab - 1].direct_id, Some(direct.id));
     assert!(app.settings.pending.is_empty());
 }

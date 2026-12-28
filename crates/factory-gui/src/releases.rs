@@ -30,6 +30,7 @@ pub(crate) struct State {
     drafts: BTreeMap<ProjectId, Draft>,
     modal: Option<ProjectId>,
     opening_from_direct: Option<(factory_core::CommandId, ProjectId)>,
+    direct_context: Option<String>,
     cancelling: Option<(ProjectId, RequestId)>,
     next: Option<(ProjectId, bool, Instant)>,
     opened_list: Option<ProjectId>,
@@ -80,6 +81,7 @@ struct Draft {
     runner: Option<RunnerId>,
     input: Values,
     numbers: BTreeMap<String, String>,
+    context: Option<String>,
 }
 
 impl Draft {
@@ -101,6 +103,7 @@ impl Draft {
             }
         }
         if next.definition.manifest.runner_selection { next.runner = self.runner; }
+        next.context.clone_from(&self.context);
         *self = next;
     }
 
@@ -110,6 +113,7 @@ impl Draft {
             runner: None,
             input: Values::new(),
             numbers: BTreeMap::new(),
+            context: None,
         };
         for a in &draft.definition.manifest.attributes {
             let value = a.default.clone().unwrap_or_else(|| match a.kind {
@@ -164,9 +168,14 @@ pub(crate) fn blocked(app: &App) -> Option<&'static str> {
 }
 
 pub(crate) fn open_new_from_direct(app: &mut App, direct: &factory_protocol::directs::Direct) {
+    open_context_from_direct(app, direct, "");
+}
+
+pub(crate) fn open_context_from_direct(app: &mut App, direct: &factory_protocol::directs::Direct, context: &str) {
     if !allowed(app) || !crate::directs::accepts_actions(direct) { return; }
     let project = direct.project_id;
     app.releases.opening_from_direct = Some((direct.id, project));
+    app.releases.direct_context = Some(context.to_owned());
     request(app, Operation::Overview(project), "GET", start_path(project), Value::Null);
 }
 
@@ -326,6 +335,7 @@ pub(crate) fn response(
             }
             if let Some((direct, owner)) = app.releases.opening_from_direct.filter(|(_, owner)| *owner == project) {
                 app.releases.opening_from_direct = None;
+                let context = app.releases.direct_context.take().unwrap_or_default();
                 if app.dialog.is_none() && app.active_tab.checked_sub(1).and_then(|i| app.tabs.get(i)).and_then(|tab| tab.direct_id) == Some(direct) {
                     let overview = app.releases.overviews.get(&owner);
                     let issue = blocked(app).or(overview_error(app, owner)).or_else(|| {
@@ -333,7 +343,18 @@ pub(crate) fn response(
                     });
                     let definition = overview.and_then(|o| preferred(app, owner, &o.runners)).cloned();
                     match (issue, definition) {
-                        (None, Some(definition)) => open_new(app, owner, definition),
+                        (None, Some(definition)) => {
+                            let tags = overview.into_iter().flat_map(|o| &o.history)
+                                .filter_map(|r| r.display_tag().map(str::to_owned)).collect::<Vec<_>>();
+                            let values = context_values(&context, &definition.manifest, &tags);
+                            open_new(app, owner, definition);
+                            if let Some(draft) = app.releases.drafts.get_mut(&owner) {
+                                if !context.is_empty() && draft.context.as_ref() != Some(&context) {
+                                    draft.input.extend(values);
+                                    draft.context = Some(context);
+                                }
+                            }
+                        },
                         (issue, _) => app.project_notice(ToastKind::Error, Some(owner), issue.unwrap_or(
                             crate::tr!("Kein erreichbarer Runner meldet eine gültige Release-Konfiguration."))),
                     }
