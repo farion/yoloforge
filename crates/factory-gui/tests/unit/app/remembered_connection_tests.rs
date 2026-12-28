@@ -95,6 +95,7 @@ fn automatic_write_recovery_has_no_toast_but_rejection_does() {
         ("DELETE", format!("/v1/tasks/{target}")),
         ("POST", format!("/v1/commands/{target}/manual")),
         ("POST", format!("/v1/commands/{target}/steer-prompt")),
+        ("POST", format!("/v1/commands/{target}/interrupt")),
         ("POST", format!("/v1/commands/{target}/prompt")),
         ("POST", "/v1/directs".into()),
         ("POST", format!("/v1/questions/{target}/answer")),

@@ -223,6 +223,7 @@ chat_admin_mutation_receipt::HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_ACCESSES
 chat_admin_mutation_receipt::HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_ACCESSES_MODELS,
 chat_admin_mutation_receipt::HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_AC_A8EEA70A97EB,
 chat_admin_mutation_receipt::HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_PERMISSIONS,
+interrupt_session::HISTORY_INTERRUPT_SESSION,
 ];
 pub(super) const SCHEMAS: &[Schema] = &[
 Schema {name:"Project",start:0,end:4},
@@ -303,6 +304,7 @@ Schema {name:"ChatAdminGrant",start:194,end:196},
 Schema {name:"ChatAdminGrantEvent",start:196,end:198},
 Schema {name:"ChatAdminMutationEvent",start:198,end:209},
 Schema {name:"ChatAdminMutationReceipt",start:209,end:222},
+Schema {name:"InterruptSession",start:222,end:223},
 ];
 #[path = "schema/project.rs"]
 mod project;
@@ -460,3 +462,5 @@ mod chat_admin_grant_event;
 mod chat_admin_mutation_event;
 #[path = "schema/chat_admin_mutation_receipt.rs"]
 mod chat_admin_mutation_receipt;
+#[path = "schema/interrupt_session.rs"]
+mod interrupt_session;

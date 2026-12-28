@@ -272,3 +272,35 @@ fn escape_before_factory_receipt_withdraws_only_current_submission_and_preserves
     assert_eq!(stop.body["command_id"],serde_json::json!(CommandId(first.0)));
     assert_eq!(app.settings.pending.len(),2);
 }
+
+#[test]
+fn rejected_double_escape_reports_the_error_and_allows_another_attempt() {
+    let mut app = crate::tests::fixture();
+    let mut command = app.snapshot.as_ref().unwrap().commands[0].clone();
+    command.state = CommandState::Accepted;
+    select_command(&mut app, &command);
+    let ctx = egui::Context::default();
+    let gesture = |app: &mut App, time| {
+        let _ = ctx.run(egui::RawInput { time: Some(time),
+            events: [escape(false), escape(false)].concat(), ..Default::default() }, |ctx| {
+            focus_editor(ctx, app);
+            input(ctx, app);
+        });
+    };
+    gesture(&mut app, 0.1);
+    let request = app.settings.pending[0].clone();
+    app.backend.emit_for_test(crate::backend::Event::Request(request.id, Err(crate::backend::Failure {
+        message: "interrupt transaction rejected".into(), uncertain: false,
+    })));
+    app.receive();
+    assert!(app.settings.pending.is_empty());
+    assert_eq!(app.notices.len(), 1);
+    assert_eq!(app.notices[0].2, crate::app::ToastKind::Error);
+    assert!(app.notices[0].0.contains("interrupt transaction rejected"));
+    assert!(app.action_errors.iter().any(|(_, message)| message.contains("interrupt transaction rejected")));
+    assert_eq!(app.snapshot.as_ref().unwrap().commands[0].state, CommandState::Accepted,
+        "A rejected receipt cannot make the command look stopped");
+    gesture(&mut app, 0.5);
+    assert_eq!(app.settings.pending.len(), 1);
+    assert_ne!(app.settings.pending[0].body["request_id"], request.body["request_id"]);
+}

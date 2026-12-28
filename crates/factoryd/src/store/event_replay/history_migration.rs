@@ -36,5 +36,7 @@ pub(super) const SQL: &str = concat!(
     include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/postgres/event_replay_history/187_history_chat_admin_mutation_receipt_result_accesses_models.sql")),
     include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/postgres/event_replay_history/187_history_chat_admin_mutation_receipt_result_ac_a8eea70a97eb.sql")),
     include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/postgres/event_replay_history/187_history_chat_admin_mutation_receipt_result_permissions.sql")),
+    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/postgres/event_replay_history/187_history_interrupt_session.sql")),
+    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/postgres/event_replay_history/187_history_interrupt_session_guard.sql")),
     include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/postgres/event_replay_history/187_event_source_guard.sql")),
 );

@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn stateless_postgres_bridge_has_a_contiguous_plan_for_every_supported_entry() {
-    for entry in 166..=190 {
+    for entry in 166..=191 {
         let actual=pending_steps(entry).map(|(from,_)|from).collect::<Vec<_>>();
         let expected=(entry..186).collect::<Vec<_>>();
         assert_eq!(actual,expected,"entry {entry}");
@@ -12,6 +12,7 @@ fn stateless_postgres_bridge_has_a_contiguous_plan_for_every_supported_entry() {
     assert!(source.contains("if version == 187"));
     assert!(source.contains("if version == 188"));
     assert!(source.contains("if version == 189"));
+    assert!(source.contains("if version == 190"));
     for (_,sql) in STEPS {
         for forbidden in ["INSERT INTO commands","INSERT INTO tickets","UPDATE commands","UPDATE tickets",
             "DELETE FROM events","DELETE FROM requests","DROP TABLE history_"] {
@@ -32,5 +33,25 @@ fn stateless_postgres_188_repairs_only_missing_attachment_relationships_without_
     for forbidden in ["UPDATE history_","DELETE FROM history_","INSERT INTO commands","INSERT INTO events",
         "DROP COLUMN data_value","clock_timestamp"] {
         assert!(!sql.contains(forbidden),"{forbidden}");
+    }
+}
+
+#[test]
+fn stateless_postgres_interrupt_history_upgrade_matches_the_generated_fresh_contract() {
+    let fresh = include_str!("../../../postgres/current/history/history_interrupt_session.sql");
+    let additive = include_str!("../../../postgres/event_replay_history/187_history_interrupt_session.sql");
+    assert!(fresh.starts_with("CREATE TABLE history_interrupt_session ("));
+    assert_eq!(fresh.split_once("CREATE FUNCTION").unwrap().0,
+        additive.replace("CREATE TABLE IF NOT EXISTS", "CREATE TABLE"));
+    for sql in [fresh, INTERRUPT_HISTORY] {
+        assert!(sql.contains("REFERENCES requests(id) ON DELETE CASCADE"));
+        assert!(sql.contains("history_kind='InterruptSession'"));
+        assert!(sql.contains("request_id_value bytea"));
+        assert!(sql.contains("command_id_value bytea"));
+        assert!(sql.contains("history_interrupt_session_sources_valid()"));
+    }
+    assert!(INTERRUPT_HISTORY.contains("CREATE OR REPLACE FUNCTION factory_guard_event_sources()"));
+    for forbidden in ["UPDATE commands", "DELETE FROM requests", "DROP TABLE", " jsonb", " json"] {
+        assert!(!INTERRUPT_HISTORY.contains(forbidden));
     }
 }
