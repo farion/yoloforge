@@ -1,0 +1,109 @@
+28.12.2026 14:35:36  [GUI]  Verbindung zur Factory hergestellt.
+28.12.2026 14:35:36  [GUI]  Verbindung zur Factory wird aufgebaut …
+28.12.2026 14:35:11  [Factory]  archive.updated · 7f9b4d75-9617-4640-9b3d-c93725ef46ff
+28.12.2026 14:35:11  [Factory]  desktop.aggregates · desktop
+28.12.2026 14:35:11  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:11  [Factory]  desktop.aggregates · desktop
+28.12.2026 14:35:11  [Factory]  direct.attention · 7f9b4d75-9617-4640-9b3d-c93725ef46ff
+28.12.2026 14:35:11  [Factory]  desktop.aggregates · desktop
+28.12.2026 14:35:11  [Factory]  direct.state · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:11  [Factory]  stream.updated · 8e10233d-b4ad-43cb-8f06-80877b745623
+28.12.2026 14:35:11  [Runner · Laptop]  Auftrag abgeschlossen · run_agent · succeeded · 7f9b4d75-9617-4640-9b3d-c93725ef46ff
+28.12.2026 14:35:10  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:10  [Factory]  archive.updated · 7f9b4d75-9617-4640-9b3d-c93725ef46ff
+28.12.2026 14:35:10  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:10  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:10  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:10  [Factory]  archive.updated · 7f9b4d75-9617-4640-9b3d-c93725ef46ff
+28.12.2026 14:35:10  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:09  [Factory]  archive.updated · 7f9b4d75-9617-4640-9b3d-c93725ef46ff
+28.12.2026 14:35:09  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:09  [Factory]  archive.updated · 7f9b4d75-9617-4640-9b3d-c93725ef46ff
+28.12.2026 14:35:08  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:08  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:07  [Factory]  archive.updated · 7f9b4d75-9617-4640-9b3d-c93725ef46ff
+28.12.2026 14:35:07  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:07  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:07  [Factory]  archive.updated · 7f9b4d75-9617-4640-9b3d-c93725ef46ff
+28.12.2026 14:35:07  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:07  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:07  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:06  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:06  [Factory]  archive.updated · 7f9b4d75-9617-4640-9b3d-c93725ef46ff
+28.12.2026 14:35:06  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:06  [Factory]  archive.updated · 7f9b4d75-9617-4640-9b3d-c93725ef46ff
+28.12.2026 14:35:05  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:05  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:04  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:04  [Factory]  archive.updated · 7f9b4d75-9617-4640-9b3d-c93725ef46ff
+28.12.2026 14:35:04  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:04  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:03  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:03  [Factory]  archive.updated · 7f9b4d75-9617-4640-9b3d-c93725ef46ff
+28.12.2026 14:35:02  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:02  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:01  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:01  [Factory]  archive.updated · 7f9b4d75-9617-4640-9b3d-c93725ef46ff
+28.12.2026 14:35:00  [Factory]  stream.updated · 8e10233d-b4ad-43cb-8f06-80877b745623
+28.12.2026 14:35:00  [Runner · Laptop]  Auftrag angenommen · run_agent · running · 7f9b4d75-9617-4640-9b3d-c93725ef46ff
+28.12.2026 14:35:00  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:00  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:35:00  [Factory]  stream.updated · 8e10233d-b4ad-43cb-8f06-80877b745623
+28.12.2026 14:35:00  [Runner · Laptop]  Auftrag angenommen · run_agent · running · 7f9b4d75-9617-4640-9b3d-c93725ef46ff
+28.12.2026 14:34:59  [Factory]  stream.updated · 8e10233d-b4ad-43cb-8f06-80877b745623
+28.12.2026 14:34:59  [Runner · Laptop]  Auftrag angenommen · run_agent · starting · 7f9b4d75-9617-4640-9b3d-c93725ef46ff
+28.12.2026 14:34:59  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:34:59  [Factory]  archive.updated · 7f9b4d75-9617-4640-9b3d-c93725ef46ff
+28.12.2026 14:34:58  [Factory]  project.sync · 19403bcb-cb4d-4856-9fd1-5070362d6b8e
+28.12.2026 14:34:58  [Factory]  stream.updated · 8e10233d-b4ad-43cb-8f06-80877b745623
+28.12.2026 14:34:58  [Runner · Laptop]  Auftrag angenommen · run_agent · starting · 7f9b4d75-9617-4640-9b3d-c93725ef46ff
+28.12.2026 14:34:58  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:34:58  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:34:58  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:34:58  [Runner · Laptop]  Auftrag angenommen · run_agent · starting · 7f9b4d75-9617-4640-9b3d-c93725ef46ff
+28.12.2026 14:34:58  [Factory]  desktop.aggregates · desktop
+28.12.2026 14:34:58  [Factory]  stream.updated · 8e10233d-b4ad-43cb-8f06-80877b745623
+28.12.2026 14:34:58  [Runner · Laptop]  Auftrag angenommen · run_agent · starting · 7f9b4d75-9617-4640-9b3d-c93725ef46ff
+28.12.2026 14:34:57  [Runner · Laptop]  Auftrag angenommen · run_agent · starting · 7f9b4d75-9617-4640-9b3d-c93725ef46ff
+28.12.2026 14:34:57  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:34:57  [Factory]  stream.updated · 8e10233d-b4ad-43cb-8f06-80877b745623
+28.12.2026 14:34:57  [Runner · Laptop]  Auftrag angenommen · run_agent · 7f9b4d75-9617-4640-9b3d-c93725ef46ff
+28.12.2026 14:34:57  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:34:57  [Factory]  direct.attention · 3a46df3b-3b0c-49ba-bce8-6dec7ada3b83
+28.12.2026 14:34:57  [Factory]  desktop.aggregates · desktop
+28.12.2026 14:34:57  [Factory]  desktop.aggregates · desktop
+28.12.2026 14:34:57  [Factory]  direct.prompted · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:34:57  [Factory]  command.updated · run_agent · 7f9b4d75-9617-4640-9b3d-c93725ef46ff
+28.12.2026 14:34:57  [Factory]  Auftrag eingeplant · run_agent · 7f9b4d75-9617-4640-9b3d-c93725ef46ff
+28.12.2026 14:34:57  [Factory]  stream.updated · 8e10233d-b4ad-43cb-8f06-80877b745623
+28.12.2026 14:33:19  [Factory]  archive.updated · 3a46df3b-3b0c-49ba-bce8-6dec7ada3b83
+28.12.2026 14:33:19  [Factory]  desktop.aggregates · desktop
+28.12.2026 14:33:19  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:33:19  [Factory]  direct.attention · 3a46df3b-3b0c-49ba-bce8-6dec7ada3b83
+28.12.2026 14:33:19  [Factory]  desktop.aggregates · desktop
+28.12.2026 14:33:18  [Factory]  direct.state · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:33:18  [Factory]  stream.updated · 8e10233d-b4ad-43cb-8f06-80877b745623
+28.12.2026 14:33:18  [Runner · Laptop]  Auftrag abgeschlossen · run_agent · succeeded · 3a46df3b-3b0c-49ba-bce8-6dec7ada3b83
+28.12.2026 14:33:18  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:33:18  [Factory]  archive.updated · 3a46df3b-3b0c-49ba-bce8-6dec7ada3b83
+28.12.2026 14:33:17  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:33:17  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:33:17  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:33:17  [Factory]  archive.updated · 3a46df3b-3b0c-49ba-bce8-6dec7ada3b83
+28.12.2026 14:33:17  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:33:17  [Factory]  archive.updated · 3a46df3b-3b0c-49ba-bce8-6dec7ada3b83
+28.12.2026 14:33:16  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:33:16  [Factory]  archive.updated · 3a46df3b-3b0c-49ba-bce8-6dec7ada3b83
+28.12.2026 14:33:15  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:33:15  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:33:14  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:33:14  [Factory]  archive.updated · 3a46df3b-3b0c-49ba-bce8-6dec7ada3b83
+28.12.2026 14:33:14  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:33:14  [Factory]  statistics.updated · cba74a18-8f9a-4f69-aff1-5ea8be21b76b
+28.12.2026 14:31:50  [GUI]  Log gespeichert.
+28.12.2026 14:31:27  [GUI]  Verbindung zur Factory hergestellt.
+28.12.2026 14:31:27  [GUI]  Verbindung zur Factory wird aufgebaut …
+28.12.2026 14:31:18  [GUI]  Verbindung zur Factory hergestellt.
+28.12.2026 14:31:18  [GUI]  Verbindung zur Factory wird aufgebaut …
+28.12.2026 14:31:00  [GUI]  Verbindung zur Factory hergestellt.
+28.12.2026 14:30:59  [GUI]  Verbindung zur Factory wird aufgebaut …
