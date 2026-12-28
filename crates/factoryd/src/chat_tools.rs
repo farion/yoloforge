@@ -38,11 +38,9 @@ pub(super) async fn agent(State(app): State<App>,
             "Invalid Chat tool input; read factory_admin_context for administration operation bodies, request IDs and revision fields");
     };
     let guard = app.registry.read().await;
-    let Some(entry) = guard.entries.get(&runner)
-        .filter(|entry| entry.connection() != ConnectionState::Unreachable) else {
+    let Some(registration) = analysis_registration(&guard, runner) else {
         return db_error(StoreError::NotFound, RequestId::new());
     };
-    let registration = entry.registration;
     drop(guard);
     let store=app.store.clone();
     let scope_token=token.clone();
@@ -72,6 +70,13 @@ pub(super) async fn agent(State(app): State<App>,
     response.headers_mut().insert(axum::http::header::CACHE_CONTROL,
         axum::http::HeaderValue::from_static("no-store"));
     response
+}
+
+fn analysis_registration(registry: &Registry, runner: RunnerId) -> Option<RegistrationId> {
+    // The pinned Chat grant authenticates the request below. Losing the
+    // independent presence stream must not turn stored diagnostics into a 404.
+    registry.entries.get(&runner).filter(|entry| !entry.departed)
+        .map(|entry| entry.registration)
 }
 
 pub(super) async fn admin_grant(State(app): State<App>,

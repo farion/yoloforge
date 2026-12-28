@@ -21,6 +21,7 @@ pub fn router_with_shutdown(
     let state = App {
         runner_background: Default::default(),
         runner_catalog_background: Default::default(),
+        runner_mutations: Default::default(),
         registry: Arc::default(),
         token_hash: (!token.is_empty()).then(|| Sha256::digest(token.as_bytes()).into()),
         boot_id: BootId::new(),

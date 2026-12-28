@@ -12,7 +12,7 @@ impl FactoryClient {
         if response.as_ref().is_ok_and(|response|response.status().is_success()
             && response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v|v.to_str().ok())
                 .is_some_and(|v|v.split(';').next()==Some("text/event-stream"))) {
-            return live::queue_value(response.map_err(|_|ClientError::Transport)?).await;
+            return live::queue_value(response.map_err(ClientError::request)?).await;
         }
         Self::decode(response).await
     }
@@ -197,7 +197,7 @@ impl FactoryClient {
 
     pub async fn listen_for_release(&self, runner: RunnerId, registration: RegistrationId, observations: &[releases::Observation]) -> Result<Option<releases::Job>, ClientError> {
         self.waiting_for_work(20).queue_request(
-            self.http.post(format!("{}/v1/runners/{runner}/releases/listen",self.base)).json(observations),
+            self.streams.post(format!("{}/v1/runners/{runner}/releases/listen",self.base)).json(observations),
             registration).await
     }
 

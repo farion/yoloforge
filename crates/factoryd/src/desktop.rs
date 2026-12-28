@@ -27,10 +27,11 @@ pub(super) async fn rename_runner(
     axum::Extension(principal): axum::Extension<Principal>, Json(body): Json<RunnerName>,
 ) -> Response {
     if principal.role != DeviceRole::Admin { return runner_admin_required(); }
-    let mut registry = app.registry.write().await;
+    let _mutation = app.runner_mutations.lock().await;
     let store = app.store.clone();
     match tokio::task::spawn_blocking(move || store.rename_runner(id, &body.name)).await {
         Ok(Ok(Some(name))) => {
+            let mut registry = app.registry.write().await;
             if let Some(entry) = registry.entries.get_mut(&id) { entry.input.name.clone_from(&name); }
             registry.revision.0 += 1;
             Json(RunnerName { name }).into_response()
@@ -45,10 +46,11 @@ pub(super) async fn remove_runner(
     State(app): State<App>, Path(id): Path<RunnerId>, axum::Extension(principal): axum::Extension<Principal>,
 ) -> Response {
     if principal.role != DeviceRole::Admin { return runner_admin_required(); }
-    let mut registry = app.registry.write().await;
+    let _mutation = app.runner_mutations.lock().await;
     let store = app.store.clone();
     match tokio::task::spawn_blocking(move || store.remove_runner(id)).await {
         Ok(Ok(())) => {
+            let mut registry = app.registry.write().await;
             registry.entries.remove(&id);
             registry.instances.remove(&id);
             registry.revision.0 += 1;

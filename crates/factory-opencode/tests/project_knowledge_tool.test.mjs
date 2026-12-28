@@ -132,14 +132,14 @@ test("opt-out hides and rejects the tool; upstream errors differ from empty resu
   assert.match((await disabled.execute(root)).content, /not available/)
   assert.equal(disabled.requests.length, 0)
   for (const options of [{ status: 500 }, { content: "invalid JSON" }, { content: "🌿".repeat(2049) }]) {
-    assert.match((await (await fixture(options)).execute(root)).content, /could not be retrieved/)
+    assert.match((await (await fixture(options)).execute(root)).content, /HTTP (500|200)/)
   }
 })
 
 const list = "factory_list_values", read = "factory_read_value", publish = "factory_publish_github_release"
 const runners = "factory_list_runners", logs = "factory_runner_logs"
 
-async function valuesFixture({ publishAllowed = false, response = () => Response.json({ entries: [] }) } = {}) {
+async function valuesFixture({ publishAllowed = false, analysisAllowed = false, response = () => Response.json({ entries: [] }) } = {}) {
   const tools = {}, calls = []
   const hooks = []
   await registerFactoryValues({
@@ -149,7 +149,8 @@ async function valuesFixture({ publishAllowed = false, response = () => Response
       hook: (_, callback) => { hooks.push(callback) },
     },
   }, {
-    grantFor: id => id === root ? { token: "opaque", endpoint: "https://factory.example/values-runtime/runner/command", publish: publishAllowed } : undefined,
+    grantFor: id => id === root ? { token: "opaque", endpoint: "https://factory.example/values-runtime/runner/command",
+      publish: publishAllowed, analysis: analysisAllowed } : undefined,
     request: (url, options) => { calls.push({ url, options }); return response() },
   })
   return { calls, async visible(sessionID) {
@@ -220,6 +221,41 @@ test("Chat tools are root-only and explicitly listed; visibility does not grant 
   assert.equal(tools.factory_validation_runs.input.properties.run.format, "uuid")
 })
 
+test("every HTTP 4xx stays an HTTP rejection across Factory tools, including malformed error bodies", async () => {
+  let status = 400
+  const f = await valuesFixture({
+    publishAllowed: true, analysisAllowed: true,
+    response: () => new Response("<html>not a JSON error</html>", { status }),
+  })
+  const names = [list, read, publish, runners, logs,
+    "factory_server_logs", "factory_admin_context", "factory_admin_manage"]
+  for (status = 400; status < 500; status++) {
+    for (const name of names) {
+      const { content } = await f.run(name, root)
+      assert.match(content, new RegExp(`HTTP ${status}\\b`), `${name}: ${content}`)
+      assert.doesNotMatch(content, /connection|unreachable|transport|timed out|may have committed/iu,
+        `${name}: HTTP ${status} is not a connection failure`)
+    }
+    const knowledge = await fixture({ status, content: "not JSON" })
+    const { content } = await knowledge.execute(root)
+    assert.match(content, new RegExp(`HTTP ${status}\\b`))
+    assert.doesNotMatch(content, /connection|unreachable|transport|timed out/iu)
+  }
+  assert.equal(f.calls.length, names.length * 100, "No automatic retries after HTTP rejection")
+})
+
+test("Factory analysis separates timeout, transport failure and invalid successful responses", async () => {
+  for (const [response, expected] of [
+    [() => { throw new DOMException("deadline", "TimeoutError") }, /request timed out before an HTTP response/],
+    [() => { throw new TypeError("fetch failed") }, /transport failed before receiving an HTTP response/],
+    [() => new Response("not JSON"), /response.*invalid \(HTTP 200\)/],
+  ]) {
+    const f = await valuesFixture({ analysisAllowed: true, response })
+    assert.match((await f.run("factory_server_logs", root)).content, expected)
+    assert.equal(f.calls.length, 1)
+  }
+})
+
 test("Chat administration uses native scoped transport, concrete errors and identical explicit retries", async () => {
   const tools = {}, hooks = [], calls = []
   let response = () => Response.json({ code: "unauthorized", message: "Explicit Chat administration permission for this resource is missing", request_id: command }, { status: 403 })
@@ -286,7 +322,7 @@ test("server logs enforce the response byte budget and never echo denied log bod
   assert.equal((await run()).content, content)
   assert.deepEqual(JSON.parse(calls[0].options.body), { action: "server_logs" })
   content = JSON.stringify({ lines: ["🌿".repeat(8192)] })
-  assert.match((await run()).content, /connection failed/)
+  assert.match((await run()).content, /response.*invalid \(HTTP 200\)/)
   content = "private log body"
   status = 401
   assert.match((await run()).content, /HTTP 401/)
@@ -342,6 +378,6 @@ test("tool listing projects metadata only and a denied read never echoes its bod
   const f = await valuesFixture({ response: () => Response.json({ entries: [{ key: "TOKEN", kind: "secret", description: "Publish", value: "discard this" }] }) })
   assert.deepEqual(JSON.parse((await f.run(list, root)).content), [{ key: "TOKEN", kind: "secret", description: "Publish" }])
   const denied = await valuesFixture({ response: () => new Response("discard this", { status: 404 }) })
-  assert.equal((await denied.run(read, root, { key: "TOKEN", action: "list" })).content, "Not available for this Factory run or key. Check Values and Secrets grants.")
+  assert.equal((await denied.run(read, root, { key: "TOKEN", action: "list" })).content, "Not available for this Factory run or key. Check Values and Secrets grants. HTTP 404.")
   assert.deepEqual(JSON.parse(denied.calls[0].options.body), { action: "read", key: "TOKEN" })
 })

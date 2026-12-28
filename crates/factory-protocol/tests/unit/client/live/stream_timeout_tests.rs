@@ -39,7 +39,21 @@ async fn queue_stream_without_keepalives_times_out_before_its_hour_deadline() {
     received.await.unwrap();
     advance_past_read_timeout(&task).await;
     assert!(task.is_finished(),"A silent queue must not retain its connection for an hour");
-    assert!(matches!(task.await.unwrap(),Err(ClientError::Transport)));
+    assert!(matches!(task.await.unwrap(),Err(ClientError::RequestTimeout)));
+    server.abort();
+}
+
+#[tokio::test]
+async fn release_listener_uses_the_stream_idle_deadline_not_the_plain_http_client() {
+    let (base, received, server) = silent_peer(true).await;
+    let client = FactoryClient::new(&base, &"t".repeat(32)).unwrap();
+    let task = tokio::spawn(async move {
+        client.listen_for_release(RunnerId::new(), RegistrationId::new(), &[]).await
+    });
+    received.await.unwrap();
+    advance_past_read_timeout(&task).await;
+    assert!(task.is_finished(), "A silent release stream must not hang for an hour");
+    assert!(matches!(task.await.unwrap(), Err(ClientError::RequestTimeout)));
     server.abort();
 }
 
@@ -53,7 +67,7 @@ async fn presence_without_response_headers_times_out_before_its_day_deadline() {
     received.await.unwrap();
     advance_past_read_timeout(&task).await;
     assert!(task.is_finished(),"Presence establishment must not hang for a day");
-    assert!(matches!(task.await.unwrap(),Err(ClientError::Transport)));
+    assert!(matches!(task.await.unwrap(),Err(ClientError::RequestTimeout)));
     server.abort();
 }
 
@@ -99,7 +113,7 @@ async fn presence_with_a_stalled_tls_handshake_uses_the_connect_deadline() {
     tokio::time::advance(Duration::from_secs(6)).await;
     for _ in 0..20 {tokio::task::yield_now().await;}
     assert!(task.is_finished(),"A stream's total deadline must not extend TLS establishment");
-    assert!(matches!(task.await.unwrap(),Err(ClientError::Transport)));
+    assert!(matches!(task.await.unwrap(),Err(ClientError::RequestTimeout)));
     server.abort();
 }
 

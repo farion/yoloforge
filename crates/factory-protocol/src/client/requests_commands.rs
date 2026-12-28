@@ -85,7 +85,7 @@ impl FactoryClient {
             && r.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v|v.to_str().ok())
                 .is_some_and(|v|v.split(';').next()==Some("text/event-stream"))) {
             self.command_changes.publish(runner,registration,revision);
-            let (commands,revision):(Vec<RunnerCommand>,u64)=live::queue_value(response.map_err(|_|ClientError::Transport)?).await?;
+            let (commands,revision):(Vec<RunnerCommand>,u64)=live::queue_value(response.map_err(ClientError::request)?).await?;
             self.command_changes.publish(runner,registration,Some(revision));
             return Ok((commands,Some(revision)));
         }

@@ -681,7 +681,7 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                 if let Err(error) = command_result {
                     match error.downcast_ref::<ClientError>() {
                         Some(client_error) if heartbeat::registration_lost(client_error) => {
-                            eprintln!("Factory command registration expired or returned 404; renewing runner registration, journal retained: {error:#}");
+                            eprintln!("Factory command registration expired; renewing runner registration, journal retained: {error:#}");
                             clear_registration(&mut registration, &mut release_listener).await?;
                         }
                         Some(ClientError::Transport) => {}
@@ -709,15 +709,11 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                 delay = Duration::from_secs(3);
             }
             Err(error) if heartbeat::registration_lost(&error) => {
-                eprintln!("Factory runner registration expired or returned 404; renewing registration: {error}");
+                eprintln!("Factory runner registration expired; renewing registration: {error}");
                 clear_registration(&mut registration, &mut release_listener).await?;
                 delay = Duration::from_secs(3);
             }
             Err(ClientError::Http { status, .. }) if status.is_server_error() => {
-                delay = Duration::from_secs(3);
-            }
-            Err(error) if heartbeat::deployment_route_unavailable(&error) => {
-                eprintln!("Factory registration endpoint returned HTTP 404 without a Factory error code; retaining runner state and retrying: {error}");
                 delay = Duration::from_secs(3);
             }
             Err(error @ ClientError::Http { .. }) | Err(error @ ClientError::InvalidResponse)
@@ -729,8 +725,12 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                     "Factory rejected the runner registration"
                 }));
             }
-            Err(ClientError::Transport | ClientError::RequestTimeout | ClientError::DesktopSnapshotTimeout) => {
-                eprintln!("Factory unavailable; retrying without starting work");
+            Err(error @ (ClientError::RequestTimeout | ClientError::DesktopSnapshotTimeout)) => {
+                eprintln!("{error}; retrying without starting work");
+                delay = Duration::from_secs(3);
+            }
+            Err(ClientError::Transport) => {
+                eprintln!("Factory transport failed before receiving a complete response; retrying without starting work");
                 delay = Duration::from_secs(3);
             }
         }

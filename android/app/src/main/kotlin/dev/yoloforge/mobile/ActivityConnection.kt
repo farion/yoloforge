@@ -78,7 +78,7 @@ internal fun MainActivity.probeConnection() {
                 notificationSnapshot
             val changed = result != online
             internetRoute = viaInternet
-            setOnline(result, !result, reason)
+            setOnline(result, !result && reason?.startsWith("HTTP ") != true, reason)
             if (result) {
                 refreshProjectSync()
                 refreshProviderUsage()
@@ -146,9 +146,7 @@ internal fun MainActivity.setOnline(connected: Boolean, retrying: Boolean, reaso
             if (wasConnected) "Factory-Verbindung wiederhergestellt." else "Verbindung zur Factory hergestellt."
         wasConnected = true
     } else if (!connected && (online || lastConnectionFailure != reason)) {
-        entry =
-            ((if (online) "Factory-Verbindung unterbrochen" else "Factory-Verbindungsaufbau fehlgeschlagen")
-                    + (if (reason == null) "." else ": " + reason))
+        entry = factoryConnectionFailureLog(online, reason)
     }
     lastConnectionFailure = if (connected) null else reason
     // A scheduled retry is still part of the same connection attempt.
@@ -164,11 +162,13 @@ internal fun MainActivity.viaInternet(): Boolean {
 }
 
 internal fun MainActivity.connectionStatus(): String {
-    return if (online) "Verbunden" else if (connecting) "Verbinde..." else "Nicht verbunden"
+    return if (online) "Verbunden" else factoryOfflineCaption(connecting, lastConnectionFailure)
 }
 
 internal fun MainActivity.nodeStatus(): String {
-    return if (viaInternet()) "Online über Internet" else if (online) "Online" else if (connecting) "Verbindung wird aufgebaut …" else "Nicht verbunden"
+    return if (viaInternet()) "Online über Internet" else if (online) "Online"
+    else if (lastConnectionFailure?.startsWith("HTTP ") == true) factoryOfflineCaption(connecting, lastConnectionFailure)
+    else if (connecting) "Verbindung wird aufgebaut …" else "Nicht verbunden"
 }
 
 internal fun MainActivity.connectionColor(): Int {

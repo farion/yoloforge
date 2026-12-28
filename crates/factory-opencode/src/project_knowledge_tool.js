@@ -31,6 +31,15 @@ async function loadGrant(session) {
   return JSON.parse(await readFile(new URL(`./knowledge-grants/${session}.json`, import.meta.url), "utf8"))
 }
 
+function requestFailure(subject, status, error) {
+  // An HTTP response proves that a peer answered, even when its error body is
+  // malformed, too large or lost. Never turn its status into "unreachable".
+  if (status !== undefined) return `${subject} response could not be read or is invalid (HTTP ${status}).`
+  if (error?.name === "TimeoutError") return `${subject} request timed out before an HTTP response.`
+  if (error?.name === "AbortError") return `${subject} request cancelled before an HTTP response.`
+  return `${subject} transport failed before receiving an HTTP response.`
+}
+
 export async function registerProjectKnowledge(ctx, { grantFor = loadGrant, request = fetch } = {}) {
   async function grant(sessionID) {
     try {
@@ -57,6 +66,7 @@ export async function registerProjectKnowledge(ctx, { grantFor = loadGrant, requ
       if (!record) return { content: "Project knowledge is not available for this Factory session." }
       if (Object.hasOwn(input, "query") === Object.hasOwn(input, "id"))
         return { content: "Supply either a query (1–512 UTF-8 bytes) or a valid note ID." }
+      let status
       try {
         const signal = AbortSignal.timeout(8000)
         const response = await request(record.endpoint, {
@@ -64,18 +74,19 @@ export async function registerProjectKnowledge(ctx, { grantFor = loadGrant, requ
           headers: { authorization: `Bearer ${record.token}`, "content-type": "application/json" },
           body: JSON.stringify(input), signal: context.signal ? AbortSignal.any([signal, context.signal]) : signal,
         })
+        status = response.status
         if (response.status === 401 || response.status === 404)
-          return { content: "Project knowledge is not available for this Factory session." }
+          return { content: `Project knowledge is not available for this Factory session (HTTP ${status}).` }
         if (response.status === 400 || response.status === 422)
-          return { content: "Supply either a query (1–512 UTF-8 bytes) or a valid note ID." }
-        if (!response.ok) throw new Error("Project knowledge request failed")
+          return { content: `Supply either a query (1–512 UTF-8 bytes) or a valid note ID (HTTP ${status}).` }
+        if (!response.ok) return { content: `Project knowledge request failed: HTTP ${status}.` }
         const text = await response.text()
         if (new TextEncoder().encode(text).length > 8192) throw new Error("Project knowledge response exceeds budget")
         const references = JSON.parse(text)
         if (!Array.isArray(references) || references.length > 6) throw new Error("Invalid project knowledge response")
         return { content: references.length ? text : "No matching active notes in this Factory session's scope." }
-      } catch {
-        return { content: "Project knowledge could not be retrieved from the Factory. Retry if needed." }
+      } catch (error) {
+        return { content: requestFailure("Project knowledge", status, error) }
       }
     },
   }))
@@ -125,6 +136,7 @@ export async function registerFactoryValues(ctx, { grantFor = loadValuesGrant, r
         const denied = diagnostics ? { content: "Runner diagnostics are not available for this Factory session." } : unavailable
         const record = await grant(context.sessionID)
         if (!record || (action === "publish_github_release" && !record.publish)) return denied
+        let status
         try {
           const signal = AbortSignal.timeout(20000)
           const response = await request(diagnostics ? record.endpoint.replace("/values-runtime/", "/runner-diagnostics-runtime/") : record.endpoint, {
@@ -133,13 +145,17 @@ export async function registerFactoryValues(ctx, { grantFor = loadValuesGrant, r
             body: JSON.stringify({ ...Object.fromEntries(Object.keys(properties).map(k => [k, input[k]])), ...(!diagnostics && { action }) }),
             signal: context.signal ? AbortSignal.any([signal, context.signal]) : signal,
           })
-          if (response.status === 401 || response.status === 403 || response.status === 404) return denied
+          status = response.status
+          if (response.status === 401 || response.status === 403 || response.status === 404)
+            return { content: `${denied.content} HTTP ${status}.` }
           if (!response.ok) {
             if (action === "publish_github_release" && [400, 502].includes(response.status)) {
-              const { message } = await response.json()
-              if (typeof message === "string" && message.length <= 512) return { content: message }
+              try {
+                const { message } = await response.json()
+                if (typeof message === "string" && message.length <= 512) return { content: `HTTP ${status}: ${message}` }
+              } catch { /* The HTTP status remains authoritative without a valid error body. */ }
             }
-            throw new Error("Factory values request failed")
+            return { content: `${diagnostics ? "Runner diagnostics" : "Factory values"} request failed: HTTP ${status}.` }
           }
           // Publishing is status-only: never echo a response body.
           if (action === "publish_github_release") return { content: "GitHub release published." }
@@ -158,9 +174,8 @@ export async function registerFactoryValues(ctx, { grantFor = loadValuesGrant, r
             return { content: JSON.stringify(result.entries.map(({ key, kind, description }) => ({ key, kind, description }))) }
           }
           throw new Error("Invalid response")
-        } catch { return { content: diagnostics
-          ? "Runner diagnostics request failed. Check the Factory connection and retry."
-          : "Factory values request failed. Check the Factory connection and retry." } }
+        } catch (error) { return { content: requestFailure(
+          diagnostics ? "Runner diagnostics" : "Factory values", status, error) } }
       },
     })
   })
@@ -223,6 +238,7 @@ export async function registerChatAnalysisTools(ctx, { grantFor = loadValuesGran
       execute: async (input, context) => {
         const record = await grant(context.sessionID)
         if (!record) return { content: "Not available: active Chat session required." }
+        let status
         try {
           const timeout = AbortSignal.timeout(20000)
           const response = await request(record.endpoint.replace("/values-runtime/", "/chat-runtime/"), {
@@ -231,15 +247,18 @@ export async function registerChatAnalysisTools(ctx, { grantFor = loadValuesGran
             body: JSON.stringify({ ...Object.fromEntries(Object.keys(properties).map(k => [k, input[k]])), action }),
             signal: context.signal ? AbortSignal.any([timeout, context.signal]) : timeout,
           })
+          status = response.status
           if (!response.ok) {
             if (action === "admin_manage" || action === "admin_context") {
-              const text = await response.text()
-              if (new TextEncoder().encode(text).length <= 8192) {
-                const error = JSON.parse(text)
-                if (typeof error.message === "string" && error.message.length <= 2048)
-                  return { content: JSON.stringify({ status: response.status, code: error.code,
-                    message: error.message, request_id: error.request_id, current_revision: error.current_revision }) }
-              }
+              try {
+                const text = await response.text()
+                if (new TextEncoder().encode(text).length <= 8192) {
+                  const error = JSON.parse(text)
+                  if (typeof error.message === "string" && error.message.length <= 2048)
+                    return { content: JSON.stringify({ status: response.status, code: error.code,
+                      message: error.message, request_id: error.request_id, current_revision: error.current_revision }) }
+                }
+              } catch { /* Preserve HTTP rejection even if its body is unavailable or malformed. */ }
               return { content: `Factory administration request failed: HTTP ${response.status}. Read current state before changing the request.` }
             }
             return { content: `Factory analysis request failed: HTTP ${response.status}.` }
@@ -248,9 +267,9 @@ export async function registerChatAnalysisTools(ctx, { grantFor = loadValuesGran
           if (new TextEncoder().encode(text).length > (action === "server_logs" ? 32768 : 1048576)) throw new Error("Response too large")
           JSON.parse(text)
           return { content: text }
-        } catch { return { content: action === "admin_manage"
-          ? "Factory administration response unavailable. The action may have committed. Retry only with the identical request_id and complete input; do not assume failure or success."
-          : "Factory analysis connection failed. Check the Factory connection and retry." } }
+        } catch (error) { return { content: action === "admin_manage"
+          ? `${requestFailure("Factory administration", status, error)} The action may have committed. Retry only with the identical request_id and complete input; do not assume failure or success.`
+          : requestFailure("Factory analysis", status, error) } }
       },
     })
   })

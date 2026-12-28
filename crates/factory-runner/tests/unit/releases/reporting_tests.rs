@@ -56,7 +56,7 @@ async fn release_reporting_deadline_includes_slow_requests_and_retry_delays() {
             }
         };
         assert!(matches!(report_reliably(&report, Update::default(),
-            Duration::from_millis(250)).await, Err(ClientError::Transport)));
+            Duration::from_millis(250)).await, Err(ClientError::RequestTimeout)));
         assert_eq!(start.elapsed(), Duration::from_secs(30));
         let calls = *calls.lock().unwrap();
         if slow { assert_eq!(calls, 1); } else { assert!(calls >= 120); }

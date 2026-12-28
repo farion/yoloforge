@@ -32,6 +32,27 @@ pub(super) fn valid_runner_registration(body: &RegisterRunner) -> bool {
         && body.capabilities.iter().all(|c| valid_text(c, 80))
 }
 
+async fn prepare_registration<T>(
+    registry: &RwLock<Registry>, body: &RegisterRunner,
+    preparation: impl std::future::Future<Output = Result<T, Response>>,
+) -> Result<(RegistrationId, T), Response> {
+    let id = {
+        let registry = registry.read().await;
+        match registry.entries.get(&body.id) {
+            Some(existing) if existing.input.instance_id == body.instance_id => existing.registration,
+            Some(existing) if !existing.departed
+                && ConnectionState::from_age(existing.seen.elapsed()) != ConnectionState::Unreachable => {
+                return Err(error(StatusCode::CONFLICT, ErrorCode::RunnerConflict,
+                    "Runner ID already used by another live instance"));
+            }
+            _ => RegistrationId::new(),
+        }
+    };
+    // The caller serializes identity mutations separately. PostgreSQL waits
+    // must never hold the registry lock used by every Runner and HTTP client.
+    preparation.await.map(|prepared| (id, prepared))
+}
+
 pub(super) async fn register(
     State(app): State<App>,
     axum::Extension(principal): axum::Extension<Principal>,
@@ -60,82 +81,42 @@ pub(super) async fn register(
             "Invalid runner name, version or capabilities",
         );
     }
-    let mut registry = app.registry.write().await;
-    registry.revision.0+=1;
-    let presence_generation=registry.revision.0;
-    let now = Instant::now();
-    let mut id = RegistrationId::new();
-    if let Some(existing) = registry.entries.get(&body.id) {
-        if existing.input.instance_id == body.instance_id {
-            id = existing.registration;
-        } else if !existing.departed
-            && ConnectionState::from_age(now.duration_since(existing.seen)) != ConnectionState::Unreachable
-        {
-            return error(
-                StatusCode::CONFLICT,
-                ErrorCode::RunnerConflict,
-                "Runner ID already used by another live instance",
-            );
-        }
-    }
+    let _mutation = app.runner_mutations.lock().await;
     let workspace = headers.get(RUNNER_WORKSPACE_HEADER)
         .filter(|value| value.as_bytes().len() <= 4096)
         .and_then(|value| serde_json::from_slice::<String>(value.as_bytes()).ok())
         .filter(|value| !value.is_empty() && value.len() <= 2048 && !value.contains('\0'));
     let (store, runner, preferred) = (app.store.clone(), body.id, body.name.clone());
     let no_intents=body.capabilities.iter().any(|c|c==NO_INTENTS_CAPABILITY);
-    body.name = match tokio::task::spawn_blocking(move || {
-        let name=store.identify_runner(runner, &preferred, workspace)?;
-        store.set_runner_intent_policy(runner,no_intents)?;
-        store.set_runner_presence(runner,presence_generation,true)?;
-        store.resume_release_returns(runner)?;
-        Ok::<_,StoreError>(name)
-    }).await {
-        Ok(Ok(name)) => name,
-        Ok(Err(StoreError::NotFound)) => return error(StatusCode::FORBIDDEN, ErrorCode::Unauthorized, "Runner was removed"),
-        Ok(Err(err)) => return db_error(err, RequestId::new()),
-        Err(_) => return db_error(StoreError::Internal, RequestId::new()),
-    };
-    let sync_store = app.store.clone();
-    let sync_runner = body.id;
-    if !matches!(tokio::task::spawn_blocking(move ||sync_store.invalidate_runner_sync(sync_runner)).await, Ok(Ok(()))) {
-        return db_error(StoreError::Internal, RequestId::new());
-    }
-    if body
-        .capabilities
-        .iter()
-        .any(|c| c == TASK_IMAGES_CAPABILITY)
-    {
-        let store = app.store.clone();
-        let runner = body.id;
-        let local = body
-            .capabilities
-            .iter()
-            .any(|c| c == LOCAL_PROJECT_CAPABILITY);
-        let ready = matches!(body.opencode, OpenCodeStatus::Ready { .. })
-            && !body.capabilities.iter().any(|c|c==WORKSPACE_HEALTH_CAPABILITY)
-            && body.capabilities.iter().any(|c|factory_core::supports_intent_state_capability(c));
-        let local_source =
-            local_project_source(&principal, runner, body.location, local, addresses.peer);
-        let checkpoint = body.capabilities.iter().any(|c| c == AUTOMATIC_CHECKPOINT_CAPABILITY);
-        let server_runner = body.location == RunnerLocation::Server;
-        let merger_worker=body.capabilities.iter().any(|c|c==project_sync::MERGER_WORKER_CAPABILITY);
-        let native_boot = (checkpoint && body.location == RunnerLocation::Local
-            && principal.role == DeviceRole::Runner && principal.runner_id == Some(runner))
-            .then(|| headers.get(NATIVE_RUNNER_BOOT_HEADER)?.to_str().ok().and_then(NativeRunnerBoot::from_header))
-            .flatten();
-        if !matches!(
-            tokio::task::spawn_blocking(move || {
-                store.observe_native_runner_boot(runner, native_boot)?;
-                store.observe_runner_hardware(runner, ready && !merger_worker, local_source, checkpoint, server_runner, merger_worker && ready, None)?;
-                Ok::<_, StoreError>(())
-            })
-            .await,
-            Ok(Ok(()))
-        ) {
-            return db_error(StoreError::Internal, RequestId::new());
+    let prepared = prepare_registration(&app.registry, &body, async {
+        let name = match tokio::task::spawn_blocking(move || {
+            let name=store.identify_runner(runner, &preferred, workspace)?;
+            store.set_runner_intent_policy(runner,no_intents)?;
+            store.resume_release_returns(runner)?;
+            Ok::<_,StoreError>(name)
+        }).await {
+            Ok(Ok(name)) => name,
+            Ok(Err(StoreError::NotFound)) => return Err(error(StatusCode::FORBIDDEN, ErrorCode::Unauthorized, "Runner was removed")),
+            Ok(Err(err)) => return Err(db_error(err, RequestId::new())),
+            Err(_) => return Err(db_error(StoreError::Internal, RequestId::new())),
+        };
+        let sync_store = app.store.clone();
+        let sync_runner = body.id;
+        if !matches!(tokio::task::spawn_blocking(move ||sync_store.invalidate_runner_sync(sync_runner)).await, Ok(Ok(()))) {
+            return Err(db_error(StoreError::Internal, RequestId::new()));
         }
-    }
+        Ok(name)
+    }).await;
+    let (id, name) = match prepared {
+        Ok(prepared) => prepared,
+        Err(response) => return response,
+    };
+    body.name = name;
+    let runner = body.id;
+    let observation = body.clone();
+    let mut registry = app.registry.write().await;
+    registry.revision.0 += 1;
+    let presence_generation = registry.revision.0;
     let registered_unix_ms = unix_ms();
     registry.entries.insert(
         body.id,
@@ -146,7 +127,7 @@ pub(super) async fn register(
             ping_ms: None,
             input: body,
             registration: id,
-            seen: now,
+            seen: Instant::now(),
             departed: false,
             unix_ms: registered_unix_ms,
             registered_unix_ms,
@@ -158,6 +139,39 @@ pub(super) async fn register(
         },
     );
     registry.revision.0 += 1;
+    drop(registry);
+    let store = app.store.clone();
+    match tokio::task::spawn_blocking(move ||
+        store.set_runner_presence(runner, presence_generation, true)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => return db_error(err, RequestId::new()),
+        Err(_) => return db_error(StoreError::Internal, RequestId::new()),
+    }
+    // Readiness observes the newly committed presence, not the previous
+    // registration's offline state. Neither persistence step holds Registry.
+    if observation.capabilities.iter().any(|c| c == TASK_IMAGES_CAPABILITY) {
+        let store = app.store.clone();
+        let local = observation.capabilities.iter().any(|c| c == LOCAL_PROJECT_CAPABILITY);
+        let ready = matches!(observation.opencode, OpenCodeStatus::Ready { .. })
+            && !observation.capabilities.iter().any(|c| c == WORKSPACE_HEALTH_CAPABILITY)
+            && observation.capabilities.iter().any(|c| factory_core::supports_intent_state_capability(c));
+        let local_source = local_project_source(&principal, runner, observation.location, local, addresses.peer);
+        let checkpoint = observation.capabilities.iter().any(|c| c == AUTOMATIC_CHECKPOINT_CAPABILITY);
+        let server_runner = observation.location == RunnerLocation::Server;
+        let merger_worker = observation.capabilities.iter().any(|c| c == project_sync::MERGER_WORKER_CAPABILITY);
+        let native_boot = (checkpoint && observation.location == RunnerLocation::Local
+            && principal.role == DeviceRole::Runner && principal.runner_id == Some(runner))
+            .then(|| headers.get(NATIVE_RUNNER_BOOT_HEADER)?.to_str().ok().and_then(NativeRunnerBoot::from_header))
+            .flatten();
+        if !matches!(tokio::task::spawn_blocking(move || {
+            store.observe_native_runner_boot(runner, native_boot)?;
+            store.observe_runner_hardware(runner, ready && !merger_worker, local_source,
+                checkpoint, server_runner, merger_worker && ready, None)?;
+            Ok::<_, StoreError>(())
+        }).await, Ok(Ok(()))) {
+            return db_error(StoreError::Internal, RequestId::new());
+        }
+    }
     app.store.signal_sync_event();
     registration(&app, id).into_response()
 }
@@ -169,6 +183,7 @@ pub(super) async fn depart(
     let (Ok(id), Ok(registration)) = (id.parse::<RunnerId>(), registration.parse::<RegistrationId>()) else {
         return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid runner registration");
     };
+    let _mutation = app.runner_mutations.lock().await;
     let mut registry = app.registry.write().await;
     if let Some(entry) = registry.entries.get_mut(&id)
         .filter(|entry| entry.registration == registration)
@@ -182,6 +197,10 @@ pub(super) async fn depart(
     }
     StatusCode::NO_CONTENT.into_response()
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/runner_registration_tests.rs"]
+mod tests;
 
 pub(super) async fn heartbeat(
     State(app): State<App>,

@@ -49,7 +49,7 @@ impl FactoryClient {
         ->Result<RunnerPresence,ClientError> {
         let response=self.streams.get(format!("{}/v1/runners/{runner}/presence",self.base))
             .header(RUNNER_HEADER,registration.to_string()).header(reqwest::header::ACCEPT,"text/event-stream")
-            .timeout(Duration::from_secs(86_400)).send().await.map_err(|_|ClientError::Transport)?;
+            .timeout(Duration::from_secs(86_400)).send().await.map_err(ClientError::request)?;
         if !response.status().is_success() {
             Self::decode::<serde_json::Value>(Ok(response)).await?;
             return Err(ClientError::InvalidResponse);

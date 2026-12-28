@@ -89,6 +89,10 @@ impl fmt::Display for ClientError {
 impl std::error::Error for ClientError {}
 
 impl ClientError {
+    fn request(error: reqwest::Error) -> Self {
+        if error.is_timeout() { Self::RequestTimeout } else { Self::Transport }
+    }
+
     /// A prepared deletion is an irreversible import fence, not temporary
     /// capacity contention. Retiring imports never acknowledges local deletion.
     pub fn session_purging(&self) -> bool {
@@ -118,6 +122,10 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/client/support/http_re
 
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/client/support/management_timeout_is_not_reported_as_an_unreachable_factory.rs"));
+
+#[cfg(test)]
+#[path = "../tests/unit/client/error_tests.rs"]
+mod error_tests;
 
 #[derive(Debug)]
 pub struct RequestFailure {
@@ -176,7 +184,7 @@ impl FactoryClient {
             && r.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v|v.to_str().ok())
                 .is_some_and(|v|v.split(';').next()==Some("text/event-stream"))) {
             self.observe_queue(QueueObservation::Connected);
-            let value=live::queue_value(response.map_err(|_|ClientError::Transport)?).await?;
+            let value=live::queue_value(response.map_err(ClientError::request)?).await?;
             self.observe_queue(QueueObservation::Received);
             return Ok(value);
         }
@@ -360,7 +368,7 @@ impl FactoryClient {
     async fn decode<T: serde::de::DeserializeOwned>(
         response: Result<reqwest::Response, reqwest::Error>,
     ) -> Result<T, ClientError> {
-        let response = response.map_err(|_| ClientError::Transport)?;
+        let response = response.map_err(ClientError::request)?;
         let status = response.status();
         if !status.is_success() {
             if status == reqwest::StatusCode::FORBIDDEN {
@@ -382,7 +390,7 @@ impl FactoryClient {
         // A lost response body is still a transport failure, even after the
         // server committed the request. Receipt-backed release reports must be
         // able to retry it. Only a fully received, invalid payload is permanent.
-        let body = response.bytes().await.map_err(|_| ClientError::Transport)?;
+        let body = response.bytes().await.map_err(ClientError::request)?;
         serde_json::from_slice(&body).map_err(|_| ClientError::InvalidResponse)
     }
 
@@ -518,7 +526,7 @@ impl FactoryClient {
     /// Releases this instance's registration on shutdown.
     pub async fn depart(&self, id: RunnerId, registration: RegistrationId) -> Result<(), ClientError> {
         let response = self.http.delete(format!("{}/v1/runners/{id}/registrations/{registration}", self.base))
-            .timeout(Duration::from_secs(2)).send().await.map_err(|_| ClientError::Transport)?;
+            .timeout(Duration::from_secs(2)).send().await.map_err(ClientError::request)?;
         let status = response.status();
         if status.is_success() { Ok(()) } else { Err(ClientError::Http { status, code: None, current_revision: None, detail: None }) }
     }

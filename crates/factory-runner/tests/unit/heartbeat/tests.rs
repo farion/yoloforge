@@ -1,15 +1,18 @@
 use super::*;
 #[test]
-fn deployment_route_404_retries_without_weakening_typed_or_authentication_errors() {
-    let error = |status, code| ClientError::Http { status, code, current_revision: None, detail: None };
-    assert!(deployment_route_unavailable(&error(reqwest::StatusCode::NOT_FOUND, None)));
-    assert!(!registration_lost(&error(reqwest::StatusCode::NOT_FOUND, None)));
-    for status in [reqwest::StatusCode::UNAUTHORIZED, reqwest::StatusCode::FORBIDDEN,
-        reqwest::StatusCode::BAD_REQUEST, reqwest::StatusCode::CONFLICT] {
-        assert!(!deployment_route_unavailable(&error(status, None)));
+fn http_client_errors_are_not_connection_outages_or_registration_loss() {
+    for status in 400..500 {
+        let error = ClientError::Http {
+            status: reqwest::StatusCode::from_u16(status).unwrap(),
+            code: None, current_revision: None, detail: None,
+        };
+        assert!(!retryable(&error), "HTTP {status} is not a transport outage");
+        assert!(!registration_lost(&error), "HTTP {status} alone must not revoke the registration");
+        assert!(!error.to_string().contains("nicht erreichbar"));
     }
-    assert!(!deployment_route_unavailable(&error(reqwest::StatusCode::NOT_FOUND,
-        Some(ErrorCode::RegistrationExpired))));
+    let main = include_str!("../../../src/main.rs");
+    assert!(!main.contains("deployment_route_unavailable"));
+    assert!(!main.contains("registration expired or returned 404"));
 }
 
 use tokio::task::JoinHandle;

@@ -63,7 +63,15 @@ internal fun MainActivity.refresh(verified: ApiView?, fromEvent: Boolean = false
 
                 val rejected =
                     failure is HttpFailure && (failure.status == 401 || failure.status == 403)
-                setOnline(false, !rejected, connectionFailureReason(failure))
+                if (failure is HttpFailure && !rejected) {
+                    // A rejected view request does not invalidate transport.
+                    // The independent health monitor owns connection state.
+                    loading(false)
+                    if (snapshot == null) message(factoryFailureMessage(failure))
+                    toast(factoryFailureMessage(failure))
+                    return@ui
+                }
+                setOnline(false, failure !is HttpFailure, connectionFailureReason(failure))
                 if (rejected) {
                     login(activeApiBase ?: "")
                     toast("Zugang abgelehnt. Prüfe den Zugangsschlüssel.")
@@ -78,7 +86,7 @@ internal fun MainActivity.refresh(verified: ApiView?, fromEvent: Boolean = false
                     compose()
                 } else if (snapshot == null) {
                     message("")
-                    toast("Factory nicht erreichbar. Bitte Verbindung prüfen.")
+                    toast(factoryFailureMessage(failure))
                 } else showSection()
             })
             return@Work

@@ -1,6 +1,20 @@
 use super::*;
 use crate::client::snapshot_upload::tests::{server,client};
 
+#[test]
+fn every_sse_http_client_error_keeps_its_status_instead_of_becoming_a_transport_failure() {
+    for status in 400..500 {
+        let failure = serde_json::json!({"status":status,"error":ApiError {
+            code: ErrorCode::InvalidRequest, message: "Request rejected".into(),
+            request_id: RequestId::new(), current_revision: None,
+        }});
+        let frame = format!("event: error\ndata: {failure}");
+        let error = queue_frame::<Vec<u8>>(frame.as_bytes(), "/queue").unwrap_err();
+        assert!(matches!(error, ClientError::Http { status: actual, .. } if actual.as_u16() == status));
+        assert!(!error.to_string().contains("nicht erreichbar"));
+    }
+}
+
 #[tokio::test]
 async fn worktree_batches_never_retry_as_individual_requests() {
     let candidates=vec![

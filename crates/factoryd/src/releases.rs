@@ -24,20 +24,27 @@ impl Listening {
 
     fn dispatch(&mut self, job: Job) {
         self.observed_at = std::time::Instant::now();
-        self.pending = match self.sender.take() {
-            Some(sender) => sender.send(job).err(),
-            None => Some(job),
-        };
-        self.dispatched = self.pending.is_none();
+        // A oneshot send only reaches the HTTP handler, not the Runner.
+        // Keep the admitted payload until its first committed progress report.
+        self.pending = Some(job.clone());
+        if let Some(sender) = self.sender.take() {
+            let _ = sender.send(job);
+        }
+        self.dispatched = true;
     }
 
     fn take_pending(&mut self, registration: RegistrationId) -> Option<Job> {
         if self.registration != registration || self.observed_at.elapsed() >= Duration::from_secs(30) {
             return None;
         }
-        let job = self.pending.take()?;
-        self.dispatched = true;
-        Some(job)
+        self.pending.clone()
+    }
+
+    fn acknowledge(&mut self, registration: RegistrationId, id: RequestId) {
+        if self.registration == registration
+            && self.pending.as_ref().is_some_and(|job| job.run.id == id) {
+            self.pending = None;
+        }
     }
 }
 
@@ -45,7 +52,7 @@ impl Listening {
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/releases/support/stateless_release_observation_survives_listener_turnover_and_expires.rs"));
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/releases/support/stateless_release_dispatch_bridges_closed_poll_exactly_once.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/releases/support/stateless_release_dispatch_acknowledgement.rs"));
 
 // The picker describes online Runners, not release listener/checkout readiness.
 // Observations supply form metadata only; they never decide list membership.
@@ -153,6 +160,7 @@ async fn start_admission(app: App, project: ProjectId, body: Start) -> Response 
             .into_iter()
             .filter_map(|r| Some((listeners.get(&r.id)?.registration, r)))
             .collect();
+        drop(registry);
         let store = app.store.clone();
         let body = body.clone();
         match tokio::task::spawn_blocking(move || {
@@ -167,7 +175,6 @@ async fn start_admission(app: App, project: ProjectId, body: Start) -> Response 
             }
             Ok(Err(StoreError::Invalid(message)))
                 if store::releases::retry_admission(message) && tokio::time::Instant::now() < deadline => {
-                    drop(registry);
                     drop(listeners);
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
@@ -285,8 +292,8 @@ pub(super) async fn listen(
     // Observations describe release availability; polling must not start agents.
     drop(registry);
     let (sender, receiver) = oneshot::channel();
-    // Observations survive poll boundaries; queued admission is bound to the
-    // registration and delivered exactly once by the next poll.
+    // Retry an unacknowledged admission after a lost HTTP/SSE response.
+    // Poll retries never refresh its original admission deadline.
     if let Some(slot) = listeners.get_mut(&runner) {
         if let Some(job) = slot.take_pending(registration) {
             return Json(Some(job)).into_response();
@@ -440,8 +447,18 @@ pub(super) async fn update(
             db_call(id,move || store.update_release(runner,registration,id,body)).await
         }).await.unwrap_or_else(|_| db_error(StoreError::Internal,id));
     }
-    db_call(RequestId::new(), move || {
-        store.update_release(runner, registration, id, body)
-    })
-    .await
+    // Committing progress is the execution acknowledgement. A successful send
+    // to the listen handler is insufficient: that response may never arrive.
+    let result = tokio::task::spawn_blocking(move ||
+        store.update_release(runner, registration, id, body)).await;
+    match result {
+        Ok(Ok(directive)) => {
+            if let Some(slot) = app.releases.lock().await.get_mut(&runner) {
+                slot.acknowledge(registration, id);
+            }
+            Json(directive).into_response()
+        }
+        Ok(Err(error)) => db_error(error, RequestId::new()),
+        Err(_) => db_error(StoreError::Internal, RequestId::new()),
+    }
 }

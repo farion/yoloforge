@@ -19,6 +19,7 @@ async fn client_registry_is_bounded_expires_and_excludes_runner_credentials() {
     let app = App {
         runner_background: Default::default(),
         runner_catalog_background: Default::default(),
+        runner_mutations: Default::default(),
         releases: Default::default(),
         snapshot_work: Default::default(),
         bundle_uploads: Arc::new(tokio::sync::Semaphore::new(1)),

@@ -480,7 +480,7 @@ where
                 result => return result,
             }
         }
-    }).await.unwrap_or(Err(ClientError::Transport))
+    }).await.unwrap_or(Err(ClientError::RequestTimeout))
 }
 
 #[cfg(test)]

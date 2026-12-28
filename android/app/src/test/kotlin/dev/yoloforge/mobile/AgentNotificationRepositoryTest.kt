@@ -53,4 +53,27 @@ class AgentNotificationRepositoryTest {
         val repository = AgentNotificationRepository(store()) { _, _ -> throw CancellationException("stopped") }
         assertThrows(CancellationException::class.java) { repository.read() }
     }
+
+    @Test
+    fun httpClientErrorsAreNeverReportedAsAnUnreachableFactory() {
+        for (status in (400..499) + listOf(500, 503)) {
+            val result = AgentNotificationRepository(store()) { _, _ -> throw Api.HttpFailure(status) }.read()
+            if (status in listOf(401, 403)) {
+                assertSame(AgentNotificationState.Stop, result)
+            } else {
+                assertTrue(result is AgentNotificationState.Failed)
+                assertTrue(result.caption.contains("HTTP $status"))
+                assertFalse(result.caption.contains("nicht erreichbar"))
+            }
+        }
+    }
+
+    @Test
+    fun timeoutsAndInvalidResponsesAreNotTransportFailures() {
+        for (failure in listOf(java.net.SocketTimeoutException(), IllegalArgumentException())) {
+            val result = AgentNotificationRepository(store()) { _, _ -> throw failure }.read()
+            assertTrue(result is AgentNotificationState.Failed)
+            assertFalse(result.caption.contains("nicht erreichbar"))
+        }
+    }
 }

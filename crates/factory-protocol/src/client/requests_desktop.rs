@@ -61,7 +61,7 @@ impl FactoryClient {
             return Err(ClientError::DesktopReadTooLarge);
         }
         let mut body=Vec::new();
-        while let Some(chunk)=response.chunk().await.map_err(|_|ClientError::Transport)? {
+        while let Some(chunk)=response.chunk().await.map_err(ClientError::request)? {
             if limit.is_some_and(|limit|chunk.len()>limit.saturating_sub(body.len())) {
                 return Err(ClientError::DesktopReadTooLarge);
             }

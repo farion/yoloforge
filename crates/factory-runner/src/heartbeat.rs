@@ -292,13 +292,6 @@ pub(crate) fn registration_lost(error: &ClientError) -> bool {
     })
 }
 
-pub(crate) fn deployment_route_unavailable(error: &ClientError) -> bool {
-    // During container replacement the reverse proxy may return its own 404
-    // before the Factory router exists. This is not a credential rejection.
-    matches!(error, ClientError::Http { status, code: None, .. }
-        if *status == reqwest::StatusCode::NOT_FOUND)
-}
-
 #[cfg(test)]
 #[path = "../tests/unit/heartbeat/tests.rs"]
 mod tests;

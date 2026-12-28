@@ -22,7 +22,7 @@ impl FactoryClient {
             .timeout(Duration::from_secs(3600))
             .send()
             .await
-            .map_err(|_| ClientError::Transport)?;
+            .map_err(ClientError::request)?;
         if !response.status().is_success() {
             let status = response.status();
             let error = response.json::<ApiError>().await.ok();
@@ -108,7 +108,7 @@ pub(super) async fn queue_value<T:serde::de::DeserializeOwned>(mut response:reqw
         while let Some(bytes)=frame(&mut buffer) {
             if let Some(value)=queue_frame(&bytes,&path)? {return Ok(value);}
         }
-        let chunk=response.chunk().await.map_err(|_|ClientError::Transport)?
+        let chunk=response.chunk().await.map_err(ClientError::request)?
             .ok_or(ClientError::InvalidResponse)?;
         // As with the JSON queue response, payload size is governed by the
         // existing command limits, not the smaller event-history frame limit.
@@ -129,7 +129,7 @@ impl EventFeed {
                 .response
                 .chunk()
                 .await
-                .map_err(|_| ClientError::Transport)?
+                .map_err(ClientError::request)?
             else {
                 return if self.buffer.is_empty() {
                     Ok(None)

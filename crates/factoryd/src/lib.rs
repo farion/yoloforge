@@ -159,6 +159,8 @@ struct App {
     registry: Arc<RwLock<Registry>>,
     runner_background: runner_background::Queue,
     runner_catalog_background: runner_background::Queue,
+    // Serialize identity changes, never heartbeat/authentication reads.
+    runner_mutations: Arc<tokio::sync::Mutex<()>>,
     token_hash: Option<[u8; 32]>,
     boot_id: BootId,
     store: Store,
