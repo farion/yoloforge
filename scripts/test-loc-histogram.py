@@ -4,7 +4,7 @@ import contextlib
 import importlib.util
 import io
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -52,15 +52,22 @@ class LocHistogramTests(unittest.TestCase):
         result = subprocess.CompletedProcess([], 0, stdout=json.dumps({
             "file.kt": {"language": "Kotlin", "code": 12},
         }))
-        with patch.object(hist.subprocess, "run", return_value=result) as run:
-            self.assertEqual({"Kotlin": [12]}, hist.count_files(Path("/project with spaces"), "/tools/cloc.pl"))
-        args = run.call_args.args[0]
-        self.assertEqual(["perl", "/tools/cloc.pl", "/project with spaces"], args[:3])
-        self.assertIn("--by-file", args)
-        self.assertIn("--skip-uniqueness", args)
-        self.assertIn("--exclude-dir=" + ",".join(hist.EXCLUDED_DIRS), args)
-        self.assertTrue(run.call_args.kwargs["check"])
-        self.assertNotIn("shell", run.call_args.kwargs)
+        native_root = Path("/project with spaces")
+        for root, expected in (
+            (native_root, str(native_root)),
+            (PurePosixPath("/project with spaces"), "/project with spaces"),
+            (PureWindowsPath("C:/project with spaces"), "C:\\project with spaces"),
+        ):
+            with self.subTest(root=root), \
+                    patch.object(hist.subprocess, "run", return_value=result) as run:
+                self.assertEqual({"Kotlin": [12]}, hist.count_files(root, "/tools/cloc.pl"))
+                args = run.call_args.args[0]
+                self.assertEqual(["perl", "/tools/cloc.pl", expected], args[:3])
+                self.assertIn("--by-file", args)
+                self.assertIn("--skip-uniqueness", args)
+                self.assertIn("--exclude-dir=" + ",".join(hist.EXCLUDED_DIRS), args)
+                self.assertTrue(run.call_args.kwargs["check"])
+                self.assertNotIn("shell", run.call_args.kwargs)
 
     def test_missing_cloc_and_failed_or_invalid_output_are_explicit_errors(self):
         errors = [
