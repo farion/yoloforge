@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Service-free checks for the historical schema's modular source layout."""
 import hashlib
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import unittest
 
@@ -10,6 +10,11 @@ from event_replay_evolution import existing_columns, migration_files
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = ROOT / "crates/factoryd/src/store/event_replay"
+
+
+def migration_relative_paths(paths, directory):
+    """Match Rust manifest paths independently of the filesystem's separators."""
+    return {path.relative_to(directory).as_posix() for path in paths}
 
 
 def original_lines():
@@ -106,12 +111,32 @@ class HistoricalSchemaLayoutTests(unittest.TestCase):
         self.assertIn("CREATE OR REPLACE FUNCTION", sql)
         self.assertIn("187_history_ticket.sql", manifest)
 
+    def test_migration_paths_match_manifest_on_posix_and_windows(self):
+        expected = {
+            "event_replay_history/187_history_release.sql",
+            "event_replay_history/187_history_question.sql",
+        }
+        for path_type, root in (
+            (PurePosixPath, "/source/crates/factoryd/postgres"),
+            (PureWindowsPath, r"C:\source\crates\factoryd\postgres"),
+        ):
+            with self.subTest(platform=path_type.__name__):
+                directory = path_type(root)
+                paths = [directory / name for name in expected]
+                self.assertEqual(expected, migration_relative_paths(paths, directory))
+                # Normalization must preserve the exact file inventory.
+                self.assertNotEqual(expected, migration_relative_paths(paths[:1], directory))
+                paths.append(directory / "event_replay_history/187_unregistered.sql")
+                self.assertNotEqual(expected, migration_relative_paths(paths, directory))
+
     def test_generated_history_migration_is_registered_and_uses_no_json_columns(self):
         manifest = (SCHEMA / "history_migration.rs").read_text()
         files = re.findall(r'"/postgres/([^"]+)"', manifest)
         self.assertTrue(files)
-        actual = {str(p.relative_to(ROOT / "crates/factoryd/postgres"))
-                  for p in (ROOT / "crates/factoryd/postgres/event_replay_history").glob("187_*.sql")}
+        directory = ROOT / "crates/factoryd/postgres"
+        actual = migration_relative_paths(
+            (directory / "event_replay_history").glob("187_*.sql"), directory,
+        )
         self.assertEqual(set(files), actual)
         sql = "".join((ROOT / "crates/factoryd/postgres" / p).read_text() for p in files)
         self.assertNotRegex(sql, r"\b(?:json|jsonb)\b")
