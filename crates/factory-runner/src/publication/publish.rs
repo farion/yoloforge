@@ -143,7 +143,6 @@ pub(super) fn publish_or_prepare(j: &Journal, r: &Record, args: &Args, summary: 
             unchanged_target(&target, &spec.base_branch, &current)?;
         }
         let work = Path::new(&workspace.path);
-        crate::input_files::verify_untracked(work)?;
         ensure!(
             git(work, &["ls-files", "--unmerged"])?.is_empty(),
             "Arbeitsbereich enthaelt ungeloeste Konflikte"
@@ -152,8 +151,7 @@ pub(super) fn publish_or_prepare(j: &Journal, r: &Record, args: &Args, summary: 
         let index = temp.path().join("index");
         let index = git_path(&index)?;
         let env = [("GIT_INDEX_FILE", index.as_ref())];
-        git_env(work, &["read-tree", "HEAD"], &env).context("Snapshot-Index konnte nicht initialisiert werden")?;
-        git_env(work, &["add", "--all", "--", "."], &env).context("Dateien konnten nicht in den Snapshot-Index aufgenommen werden")?;
+        crate::input_files::stage_snapshot(work, &env)?;
         ensure!(
             !git_env(work, &["ls-files", "--stage"], &env)?
                 .lines()

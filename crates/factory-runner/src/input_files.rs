@@ -14,6 +14,18 @@ pub fn verify_untracked(workspace: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Build only the publication index. Never alter the agent's index, commits
+/// or attachment files, including when a previous run tracked the cache.
+pub(crate) fn stage_snapshot(workspace: &Path, env: &[(&str, &str)]) -> Result<()> {
+    ensure!(env.iter().any(|(key, value)| *key == "GIT_INDEX_FILE" && !value.is_empty()),
+        "Snapshot benötigt einen eigenen Git-Index");
+    crate::workspace::git_env(workspace, &["read-tree", "HEAD"], env)?;
+    crate::workspace::git_env(workspace, &["add", "--all", "--", "."], env)?;
+    crate::workspace::git_env(workspace,
+        &["rm", "--cached", "-r", "--force", "--ignore-unmatch", "--", ROOT], env)?;
+    Ok(())
+}
+
 fn directory(path: &Path) -> Result<()> {
     match fs::create_dir(path) {
         Ok(()) => {}
@@ -37,7 +49,6 @@ fn prepare_inner(workspace: &Path, command: CommandId, text: &str, files: &[Prom
     if files.is_empty() { return Ok(text.into()); }
     validate_files(files).map_err(anyhow::Error::msg)?;
     let workspace = workspace.canonicalize()?;
-    if factory { verify_untracked(&workspace)?; }
     let root = workspace.join(ROOT);
     match fs::symlink_metadata(&root) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
