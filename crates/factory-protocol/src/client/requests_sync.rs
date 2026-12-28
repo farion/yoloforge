@@ -4,7 +4,7 @@ use super::*;
 impl FactoryClient {
     pub async fn model_catalog_state(&self,runner:RunnerId,registration:RegistrationId,after:Option<RequestId>)
         ->Result<models::CatalogState,ClientError> {
-        let mut request=self.http.get(format!("{}/v1/runners/{runner}/model-catalog/events",self.base))
+        let mut request=self.streams.get(format!("{}/v1/runners/{runner}/model-catalog/events",self.base))
             .header(RUNNER_HEADER,registration.to_string()).header(reqwest::header::ACCEPT,"text/event-stream")
             .timeout(Duration::from_secs(3605));
         if let Some(after)=after {request=request.query(&[("after",after)]);}

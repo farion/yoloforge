@@ -41,6 +41,8 @@ pub(in crate::client) fn client(base: String) -> FactoryClient {
         queue_observer:None,
         command_changes:Default::default(),
         http: Client::builder().no_proxy().timeout(Duration::from_millis(100)).build().unwrap(),
+        streams: Client::builder().no_proxy().connect_timeout(Duration::from_secs(5))
+            .read_timeout(Duration::from_secs(75)).build().unwrap(),
         bundles: Client::builder().no_proxy().build().unwrap(),
         base, ping_ms: Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
         snapshot_uploads: Default::default(),

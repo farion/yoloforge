@@ -36,6 +36,7 @@ impl RunnerPresence {
             match tokio::time::timeout(Duration::from_secs(75),self.response.chunk()).await {
                 Ok(Ok(Some(_)))=>{},
                 Ok(Ok(None))=>return Err(PresenceError::Closed),
+                Ok(Err(error)) if error.is_timeout()=>return Err(PresenceError::IdleTimeout),
                 Ok(Err(error))=>return Err(PresenceError::Read(error.without_url())),
                 Err(_)=>return Err(PresenceError::IdleTimeout),
             }
@@ -46,7 +47,7 @@ impl RunnerPresence {
 impl FactoryClient {
     pub async fn runner_presence(&self,runner:RunnerId,registration:RegistrationId)
         ->Result<RunnerPresence,ClientError> {
-        let response=self.http.get(format!("{}/v1/runners/{runner}/presence",self.base))
+        let response=self.streams.get(format!("{}/v1/runners/{runner}/presence",self.base))
             .header(RUNNER_HEADER,registration.to_string()).header(reqwest::header::ACCEPT,"text/event-stream")
             .timeout(Duration::from_secs(86_400)).send().await.map_err(|_|ClientError::Transport)?;
         if !response.status().is_success() {

@@ -69,7 +69,8 @@ impl FactoryClient {
         known:&[CommandId],after:Option<u64>,
     )->Result<(Vec<RunnerCommand>,Option<u64>),ClientError> {
         let ids = known.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
-        let request = self.http
+        let http=if seconds>0 {&self.streams} else {&self.http};
+        let request = http
                 .get(format!("{}/v1/runners/{runner}/commands", self.base))
                 .header(RUNNER_HEADER, registration.to_string())
                 .query(&[("wait_seconds", seconds)])

@@ -21,3 +21,4 @@ tempfile = { version = "3", optional = true }
 [dev-dependencies]
 axum.workspace = true
 futures-util = "0.3"
+tokio = { workspace = true, features = ["test-util"] }

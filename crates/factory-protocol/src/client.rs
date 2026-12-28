@@ -38,6 +38,7 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/client/support/slow_me
 pub struct FactoryClient {
     queue_wait_seconds:u8,
     http: Client,
+    streams: Client,
     bundles: Client,
     base: String,
     ping_ms: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -151,13 +152,15 @@ impl FactoryClient {
     async fn queue<T:serde::de::DeserializeOwned>(
         &self,path:String,registration:RegistrationId,
     )->Result<T,ClientError> {
-        self.queue_request(self.http.get(format!("{}{path}",self.base)),registration).await
+        let http=if self.queue_wait_seconds>0 {&self.streams} else {&self.http};
+        self.queue_request(http.get(format!("{}{path}",self.base)),registration).await
     }
 
     async fn queue_post<T:serde::de::DeserializeOwned>(
         &self,path:String,registration:RegistrationId,
     )->Result<T,ClientError> {
-        self.queue_request(self.http.post(format!("{}{path}",self.base)),registration).await
+        let http=if self.queue_wait_seconds>0 {&self.streams} else {&self.http};
+        self.queue_request(http.post(format!("{}{path}",self.base)),registration).await
     }
 
     async fn queue_request<T:serde::de::DeserializeOwned>(
@@ -329,14 +332,23 @@ impl FactoryClient {
         let builder = || Client::builder()
                 .default_headers(headers.clone())
                 .no_proxy()
+                // Stream requests override the total deadline, not the limit
+                // for DNS/TCP/TLS establishment.
+                .connect_timeout(Duration::from_secs(5))
                 .redirect(reqwest::redirect::Policy::none());
         Ok(Self {
             queue_wait_seconds:0,
             command_changes:Default::default(),
             queue_observer:None,
             http: builder().timeout(Duration::from_secs(5)).build()?,
+            // Presence sends keepalives every 30 s, queues every 10 s.
+            // A silent stream must reconnect instead of waiting for its
+            // one-hour/day total deadline; each successful read resets this.
+            // Keep this separate from long-running non-streaming management.
+            streams: builder().timeout(Duration::from_secs(5))
+                .read_timeout(Duration::from_secs(75)).build()?,
             // No whole-request deadline: creating or uploading a full pack can take a while.
-            bundles: builder().connect_timeout(Duration::from_secs(5)).build()?,
+            bundles: builder().build()?,
             base: url.trim_end_matches('/').to_owned(),
             ping_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
             snapshot_uploads: Default::default(),

@@ -55,7 +55,19 @@ async fn presence_reconnect_restores_the_same_registration_without_waiting_for_i
     // The negotiated idle cadence is 60 seconds; recovery must not wait for it.
     let (_,reply)=timeout(Duration::from_secs(3),server.requests.recv()).await.unwrap().unwrap();
     reply.send(Ok(registration.clone())).unwrap();
-    let current=timeout(TEST_TIMEOUT,lease.ready()).await.unwrap().unwrap();
+    // Health recovery and resource samples can each wake the heartbeat lane.
+    // Serve those legitimate requests while awaiting readiness; withholding a
+    // second reply would manufacture a transport timeout in the test itself.
+    let current=timeout(TEST_TIMEOUT,async {
+        loop {
+            tokio::select! {
+                ready=lease.ready()=>break ready.unwrap(),
+                request=server.requests.recv()=>{
+                    request.unwrap().1.send(Ok(registration.clone())).unwrap();
+                }
+            }
+        }
+    }).await.unwrap();
     assert_eq!(current.registration_id,registration.registration_id);
     assert_eq!(current.boot_id,registration.boot_id);
     lease.shutdown().await.unwrap();

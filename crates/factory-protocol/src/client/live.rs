@@ -16,7 +16,7 @@ impl FactoryClient {
     }
     async fn feed_at(&self, path: &str, after: u64) -> Result<EventFeed, ClientError> {
         let response = self
-            .http
+            .streams
             .get(format!("{}{path}", self.base))
             .header("last-event-id", after.to_string())
             .timeout(Duration::from_secs(3600))
@@ -150,3 +150,6 @@ mod tests;
 #[cfg(test)]
 #[path = "../../tests/unit/client/live/queue_tests.rs"]
 mod queue_tests;
+#[cfg(test)]
+#[path = "../../tests/unit/client/live/stream_timeout_tests.rs"]
+mod stream_timeout_tests;

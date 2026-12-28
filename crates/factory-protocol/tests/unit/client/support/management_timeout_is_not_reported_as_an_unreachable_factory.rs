@@ -7,6 +7,7 @@ async fn management_timeout_is_not_reported_as_an_unreachable_factory() {
         queue_wait_seconds:0,
         queue_observer:None,
         http: Client::builder().no_proxy().timeout(Duration::from_millis(30)).build().unwrap(),
+        streams: Client::new(),
         bundles: Client::new(),
         base: format!("http://{}", listener.local_addr().unwrap()),
         ping_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
