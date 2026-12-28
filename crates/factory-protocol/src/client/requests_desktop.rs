@@ -224,17 +224,6 @@ impl FactoryClient {
         Self::decode(request.send().await).await
     }
 
-    pub async fn mark_notifications(&self, body: &MarkNotifications) -> Result<(), ClientError> {
-        Self::decode(
-            self.http
-                .post(format!("{}/v1/notifications/read", self.base))
-                .json(body)
-                .send()
-                .await,
-        )
-        .await
-    }
-
     pub async fn submit_task(&self, body: &SubmitTask) -> Result<Ticket, ClientError> {
         Self::decode(
             self.http

@@ -60,6 +60,28 @@ def function(path, name):
 
 
 class ReadBoundaries(unittest.TestCase):
+    def test_retired_store_and_notification_client_entry_points_are_removed(self):
+        retired = {
+            "crates/factoryd/src/store/factory_merger.rs": (
+                "factory_merger_pending_prompt", "factory_merger_assign_prompt",
+                "factory_merger_queued_attempt",
+            ),
+            "crates/factoryd/src/store/desktop.rs": (
+                "mark_notifications", "mark_all_notifications",
+            ),
+            "crates/factoryd/src/store/desktop/activity.rs": ("notification_states",),
+            "crates/factory-protocol/src/client/requests_desktop.rs": ("mark_notifications",),
+        }
+        for path, names in retired.items():
+            text = source(path)
+            for name in names:
+                with self.subTest(path=path, name=name):
+                    self.assertNotRegex(text, rf"\bfn\s+{name}\s*\(")
+        protocol = source("crates/factory-protocol/src/desktop.rs")
+        for name in ("MarkAllNotifications", "NotificationReadQuery", "NotificationReadState"):
+            with self.subTest(name=name):
+                self.assertNotRegex(protocol, rf"\bstruct\s+{name}\b")
+
     def test_android_release_lists_are_read_by_navigation_never_connection_probes(self):
         connection = source("android/app/src/main/kotlin/dev/yoloforge/mobile/ActivityConnection.kt")
         connection = connection.split("internal fun MainActivity.showReleaseFailures", 1)[0]

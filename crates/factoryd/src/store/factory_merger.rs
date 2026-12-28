@@ -420,16 +420,6 @@ impl Store {
         Ok(())
     }
 
-    pub fn factory_merger_pending_prompt(&self, project: ProjectId) -> Result<Option<(RequestId,String,bool,bool)>> {
-        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
-        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
-        db.query_row("SELECT q.request_id,convert_from(q.prompt_utf8,'UTF8'),q.delivery_attempted,q.delivery_retry FROM project_merger_prompts q
-            JOIN active_projects p ON p.id=q.project_id
-            WHERE q.project_id=$1 AND NOT p.paused AND q.command_id IS NULL ORDER BY q.sequence LIMIT 1",
-            [project.to_string()],|r|Ok((r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,r.get(1)?,r.get(2)?,r.get(3)?)))
-            .optional().map_err(Into::into)
-    }
-
     pub fn factory_merger_latest_prompt(&self, command: CommandId) -> Result<Option<RequestId>> {
         let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
         let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
@@ -437,20 +427,5 @@ impl Store {
             WHERE command_id=$1 AND native_queued ORDER BY sequence DESC LIMIT 1",
             [command.to_string()],|r|r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion))
             .optional().map_err(Into::into)
-    }
-
-    pub fn factory_merger_assign_prompt(&self, project: ProjectId, request: RequestId, command: CommandId) -> Result<()> {
-        let db=self.0.get().map_err(|_|StoreError::Internal)?;
-        db.execute("UPDATE project_merger_prompts SET command_id=$1,native_queued=true,blocker=NULL
-            WHERE project_id=$2 AND request_id=$3 AND command_id IS NULL",
-            params![command.to_string(),project.to_string(),request.to_string()])?;
-        Ok(())
-    }
-
-    pub fn factory_merger_queued_attempt(&self, request: RequestId) -> Result<()> {
-        let db=self.0.get().map_err(|_|StoreError::Internal)?;
-        db.execute("UPDATE project_merger_prompts SET delivery_attempted=true,delivery_retry=false
-            WHERE request_id=$1 AND command_id IS NULL",[request.to_string()])?;
-        Ok(())
     }
 }

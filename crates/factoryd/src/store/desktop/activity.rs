@@ -217,30 +217,4 @@ impl Store {
                 WHERE closed.root_command_id=COALESCE(a.continuation_root,c.id))"),
             [online],|row|row.get(0))?)
     }
-
-    pub fn notification_states(
-        &self,
-        owner: &str,
-        ids: &[u64],
-    ) -> Result<Vec<NotificationReadState>> {
-        if ids.len() > 1000 || ids.iter().any(|id| *id > i64::MAX as u64) {
-            return Err(StoreError::Invalid("Too many or invalid notification IDs"));
-        }
-        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
-        let id_strs: Vec<String> = ids.iter().map(ToString::to_string).collect();
-        let mut stmt = db.prepare(
-            "SELECT notification_id FROM notification_reads WHERE owner=$1 AND notification_id=ANY($2::bigint[])",
-        )?;
-        let read_set = stmt
-            .query_map(params![owner, id_strs], |r| r.get::<_, u64>(0))?
-            .collect::<pg::Result<std::collections::BTreeSet<_>>>()?;
-        Ok(ids
-            .iter()
-            .map(|id| NotificationReadState {
-                id: *id,
-                read: read_set.contains(id),
-            })
-            .collect())
-    }
 }

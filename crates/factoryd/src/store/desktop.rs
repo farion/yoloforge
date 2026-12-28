@@ -646,35 +646,6 @@ impl Store {
             next_before,
         })
     }
-    pub fn mark_notifications(&self, owner: &str, body: MarkNotifications) -> Result<()> {
-        if body.ids.len() > 1000 {
-            return Err(StoreError::Invalid("Too many notification IDs"));
-        }
-        self.mutate(body.request_id, &format!("notifications.read/{owner}"), &body, |tx| {
-            for id in &body.ids {
-                if body.read { tx.execute("INSERT INTO notification_reads(owner,notification_id) SELECT $1,id FROM notifications WHERE id=$2 ON CONFLICT DO NOTHING", params![owner, id])?; }
-                else { tx.execute("DELETE FROM notification_reads WHERE owner=$1 AND notification_id=$2", params![owner, id])?; }
-            }
-            Ok(())
-        })
-    }
-    pub fn mark_all_notifications(&self, owner: &str, body: MarkAllNotifications) -> Result<NotificationReadReceipt> {
-        self.mutate(body.request_id, &format!("notifications.read_all/{owner}"), &body, |tx| {
-            let through: u64 = tx.query_row("SELECT COALESCE(max(id),0) FROM notifications",[],|r|r.get(0))?;
-            tx.execute("INSERT INTO notification_reads(owner,notification_id)
-                SELECT $1,n.id FROM notifications n WHERE n.id<=$2
-                ON CONFLICT DO NOTHING", params![owner,through])?;
-            Ok(())
-        })?;
-        // The durable receipt is Unit (an existing typed relational receipt),
-        // so replay cannot mark notifications created after the original click.
-        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
-        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
-        let unread=db.query_row("SELECT count(*) FROM notifications n WHERE NOT EXISTS(
-            SELECT 1 FROM notification_reads r WHERE r.owner=$1 AND r.notification_id=n.id)",
-            [owner],|r|r.get(0))?;
-        Ok(NotificationReadReceipt {unread})
-    }
 }
 
 #[cfg(test)]
