@@ -101,6 +101,8 @@ pub fn show_add_dialog(ctx: &egui::Context, app: &mut App) {
     }
     if pane.remove_access.is_some() {
         pane.show_remove_dialog(ctx, app);
+    } else if pane.login.is_some() {
+        pane.show_login(ctx, app);
     } else if pane.naming && (pane.editing_access.is_some() || matches!(pane.provider, Provider::Key(_) | Provider::OpenCodeFree | Provider::ClaudeAgent)) {
         pane.show_key_dialog(ctx, app);
     } else if pane.naming {

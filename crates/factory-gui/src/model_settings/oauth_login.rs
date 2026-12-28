@@ -59,7 +59,9 @@ impl FactoryPane {
                     )
                     .ok();
                     let access_name = self.name.trim().to_owned();
-                    self.name.clear();
+                    if self.editing_access.as_deref() != Some(login.access.as_str()) {
+                        self.name.clear();
+                    }
                     let mut factory = std::mem::take(&mut app.models.factory);
                     factory.fetch(app, "/v1/model-settings");
                     app.models.factory = factory;
