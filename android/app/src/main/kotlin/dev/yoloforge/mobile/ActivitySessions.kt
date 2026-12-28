@@ -99,12 +99,6 @@ internal fun MainActivity.session(
     }
     live.intentPane = pane
     live.titleStatus = PhaseStatusState()
-    if (live.unifiedHistory != null) screenHeading!!.intentNavigation(requireNotNull(live.titleStatus),
-        { live.chooseIntentSection() })
-    val statusIndex = header.indexOfChild(screenHeading) + 1
-    live.titleAccept = intentAcceptButton()
-    live.titleAccept!!.setVisibility(View.GONE)
-    header.addView(live.titleAccept, statusIndex)
     live.implementationRevision = implementationRevision
     live.loadingIntentContext = ticket != null && latest == null && !integrator
     if (live.unifiedHistory == null) {
@@ -303,9 +297,14 @@ internal fun sessionControls(
 
 internal fun MainActivity.bindSessionMenu(header: LinearLayout, live: ActivityConversation) {
     val scope = live.directId ?: IntentFlow.field(live.ticket, "id")
-    if (scope.isNotEmpty()) statisticsButton(header, if (live.directId == null) "intent" else "chat", scope)
+    if (scope.isNotEmpty() && live.ticket == null) statisticsButton(header, if (live.directId == null) "intent" else "chat", scope)
     val actions = iconButton(header, R.drawable.ic_dots_three, "OpenCode-Aktionen", null)
     OverflowMenu.Companion.bind(actions, Consumer { menu ->
+        if (live.ticket != null) {
+            if (scope.isNotEmpty()) statisticsMenu(menu, "intent", scope)
+            if (live.unifiedHistory != null) menu.action(
+                getString(R.string.intent_jump_section), Runnable { live.chooseIntentSection() })
+        }
         val optionsBlocked =
             if (!online) "Keine Verbindung zur Factory." else if (live.initialOptions != null && live.direct != null && live.direct!!.isNull(
                     "selection"
@@ -378,7 +377,7 @@ internal fun MainActivity.bindSessionMenu(header: LinearLayout, live: ActivityCo
             menu!!,
             intentFlow(),
             live.ticket!!,
-            false
+            true
         )
         if (manualDirectActions(live.direct)) {
             val brief = live.followUpBrief()

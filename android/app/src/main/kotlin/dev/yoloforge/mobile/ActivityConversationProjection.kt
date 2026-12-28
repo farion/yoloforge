@@ -123,7 +123,6 @@ internal fun ActivityConversation.update(
                             Predicate { command -> this.phaseTurnEnded(command) })
                     else
                         null
-                bindIntentAcceptButton(titleAccept!!, flow, namedIntent)
                 val title =
                     if (namedIntent == null) (if (run != null) sessionTitle(run!!) else "OpenCode") else IntentFlow.field(
                         namedIntent,

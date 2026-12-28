@@ -37,7 +37,6 @@ internal fun ActivityConversation.updateUnifiedHistory(flow: IntentFlow, current
     if (intent == null) return
     with(owner) {
         bindIntentTitle(screenHeading!!, intent, true)
-        bindIntentAcceptButton(titleAccept!!, flow, intent)
         titleStatus?.showIntent(flow.conversationStatus(execution, intent), intent)
         val phase = IntentFlow.state(intent)
         val model = intentModel(IntentFlow.child(IntentFlow.spec(execution), "profile"), "provider_id")

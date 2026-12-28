@@ -13,6 +13,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Rule
 import org.junit.Test
+import org.junit.Assert.assertEquals
 
 class IntentOverflowComposeTest {
     @get:Rule val compose = createEmptyComposeRule()
@@ -32,6 +33,24 @@ class IntentOverflowComposeTest {
         }
     }
 
+    @Test fun draftHeaderKeepsEditingDeletingAndStatisticsInsideTheMenu() = withActivity { scenario ->
+        showHeader(scenario, IntentState.Draft, true)
+        compose.onNodeWithContentDescription("Entwurf bearbeiten").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Intent löschen").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Statistik").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Weitere Intent-Aktionen").performClick()
+        compose.onNodeWithText("Entwurf bearbeiten").assertIsEnabled()
+        compose.onNodeWithText("Intent löschen").assertIsEnabled()
+        compose.onNodeWithText("Statistik").assertIsEnabled()
+    }
+
+    @Test fun offlineDraftMenuPreservesTheDeletionAndStatisticsBlockers() = withActivity { scenario ->
+        showHeader(scenario, IntentState.Draft, false)
+        compose.onNodeWithContentDescription("Weitere Intent-Aktionen").performClick()
+        compose.onNodeWithText("Intent löschen").assertIsNotEnabled()
+        compose.onNodeWithText("Statistik").assertIsNotEnabled()
+    }
+
     @Test fun intentPaneOpensTheConversationOverflowWithoutAChat() = withActivity { scenario ->
         scenario.onActivity { activity ->
             activity.online = false
@@ -40,9 +59,14 @@ class IntentOverflowComposeTest {
             val live = ActivityConversation(activity, "", null, null, LinearLayout(activity), false)
             live.ticket = JSONObject().put("id", "intent").put("status", "backlog")
             live.intentPane = IntentPane.INTENT
+            live.unifiedHistory = IntentHistoryState()
             activity.bindSessionMenu(activity.surface!!.getChildAt(0) as LinearLayout, live)
         }
+        compose.onNodeWithContentDescription("Statistik").assertDoesNotExist()
         compose.onNodeWithContentDescription("OpenCode-Aktionen").performClick()
+        compose.onNodeWithText("Statistik").assertIsNotEnabled()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        compose.onNodeWithText(context.getString(R.string.intent_jump_section)).assertIsEnabled()
         compose.onNodeWithText("Intent löschen").assertIsNotEnabled()
     }
 
@@ -69,6 +93,19 @@ class IntentOverflowComposeTest {
         compose.onNodeWithContentDescription("OpenCode-Aktionen").performClick()
         compose.onNodeWithText(IntentAction.Validate.label + " …").assertIsEnabled()
         compose.onNodeWithText(IntentAction.Merge.label + " …").assertIsEnabled()
+    }
+
+    @Test fun acceptanceIsAvailableInTheConversationMenuInsteadOfTheHeader() = withActivity { scenario ->
+        scenario.onActivity { activity ->
+            val ticket = completedImplementation(activity).put("status", "waiting_acceptance")
+            activity.conversationScreen("OpenCode", null, null)
+            val live = ActivityConversation(activity, "", null, null, LinearLayout(activity), false)
+            live.ticket = ticket
+            activity.bindSessionMenu(activity.surface!!.getChildAt(0) as LinearLayout, live)
+        }
+        compose.onNodeWithContentDescription(IntentAction.Accept.label).assertDoesNotExist()
+        compose.onNodeWithContentDescription("OpenCode-Aktionen").performClick()
+        compose.onNodeWithText(IntentAction.Accept.label).assertIsEnabled()
     }
 
     private fun completedImplementation(activity: MainActivity): JSONObject {
@@ -106,6 +143,7 @@ class IntentOverflowComposeTest {
             val header = LinearLayout(activity)
             activity.setContentView(header)
             activity.intentDetailActions(header, IntentFlow(snapshot), ticket, null, null)
+            assertEquals("Only the overflow button belongs in the Intent action header", 1, header.childCount)
         }
     }
 
