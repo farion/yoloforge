@@ -13,7 +13,7 @@ impl FactoryClient {
     }
 
     async fn git_transfer(&self, project: ProjectId, runner: Option<(RunnerId,RegistrationId)>,
-        repository: &Path, operation: &str, specs: &[String], object_oid: &str) -> Result<()> {
+        repository: &Path, operation: &str, specs: &[String], object_oid: &str, refetch: bool) -> Result<()> {
         let remote=self.git_remote_url(project,runner);
         let mut command=factory_platform::background_command("git");
         for (key,_) in std::env::vars_os().filter(|(key,_)|key.to_string_lossy().starts_with("GIT_")) {
@@ -45,9 +45,15 @@ impl FactoryClient {
             command.env(format!("GIT_CONFIG_KEY_{}",index+1),format!("http.{remote}/.extraHeader"))
                 .env(format!("GIT_CONFIG_VALUE_{}",index+1),value);
         }
+        if refetch {
+            command.args(["-c", "core.commitGraph=false", "-c", "fetch.writeCommitGraph=false"]);
+        }
         command.env("GIT_TERMINAL_PROMPT","0").env("GIT_ASKPASS","").env("LC_ALL","C").arg(operation);
         match operation {
-            "fetch"=>{command.args(["--atomic","--no-tags","--no-write-fetch-head"]);},
+            "fetch"=>{
+                command.args(["--atomic","--no-tags","--no-write-fetch-head"]);
+                if refetch { command.arg("--refetch"); }
+            },
             "push"=>{command.args(["--atomic","--porcelain"]);},
             _=>anyhow::bail!("Unsupported Factory Git operation"),
         }
@@ -75,7 +81,11 @@ impl FactoryClient {
             } else if diagnostic.contains("remote rejected") {
                 "Factory rejected the transport ref; main and tags require the integration workflow"
             } else {"Git object transfer failed; repository contents and permissions must be checked"};
-            anyhow::bail!("Factory git {operation} failed (exit {}): {cause}",status.code().unwrap_or(-1));
+            let message=format!("Factory git {operation} failed (exit {}): {cause}",status.code().unwrap_or(-1));
+            if factory_platform::checkout_recovery::damaged_objects(&diagnostic) {
+                return Err(factory_platform::checkout_recovery::ObjectFailure(message).into());
+            }
+            anyhow::bail!("{message}");
         }
         Ok(())
     }
@@ -84,7 +94,17 @@ impl FactoryClient {
         repository: &Path, oid: &str) -> Result<()> {
         ensure!(valid_git_oid(oid),"Invalid Factory commit");
         self.git_transfer(project,runner,repository,"fetch",
-            &[format!("refs/factory/commits/{oid}:refs/factory/commits/{oid}")],oid).await
+            &[format!("refs/factory/commits/{oid}:refs/factory/commits/{oid}")],oid,false).await
+    }
+
+    /// Fetch full reachable objects without trusting negotiation from damaged
+    /// local refs. No user refs, index, config or working files are modified.
+    pub async fn refetch_checkout_commit(&self, project: ProjectId, runner: Option<(RunnerId,RegistrationId)>,
+        repository: &Path, oid: &str, confirmed: bool) -> Result<()> {
+        ensure!(valid_git_oid(oid),"Invalid recovery commit");
+        let source=if confirmed {format!("refs/factory/commits/{oid}")} else {oid.to_owned()};
+        self.git_transfer(project,runner,repository,"fetch",
+            &[format!("{source}:refs/factory/commits/{oid}")],oid,true).await
     }
 
     pub async fn push_git_objects(&self, project: ProjectId, runner: Option<(RunnerId,RegistrationId)>,
@@ -92,14 +112,14 @@ impl FactoryClient {
         ensure!(objects.iter().all(|oid|valid_git_oid(oid)),"Invalid Factory Git object");
         if objects.is_empty() {return Ok(());}
         self.git_transfer(project,runner,repository,"push",&objects.iter()
-            .map(|oid|format!("{oid}:refs/factory/incoming/{oid}")).collect::<Vec<_>>(),&objects[0]).await
+            .map(|oid|format!("{oid}:refs/factory/incoming/{oid}")).collect::<Vec<_>>(),&objects[0],false).await
     }
 
     pub(super) async fn fetch_git_tags(&self, project: ProjectId, runner: Option<(RunnerId,RegistrationId)>,
         repository: &Path, tags: &factory_platform::git_tags::Tags) -> Result<()> {
         if tags.is_empty() {return Ok(());}
         self.git_transfer(project,runner,repository,"fetch",&tags.iter()
-            .map(|(name,oid)|format!("{oid}:{name}")).collect::<Vec<_>>(),tags.values().next().unwrap()).await
+            .map(|(name,oid)|format!("{oid}:{name}")).collect::<Vec<_>>(),tags.values().next().unwrap(),false).await
     }
 
     pub async fn submit_git_integration<T:Serialize+?Sized>(&self, path:&str,

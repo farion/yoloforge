@@ -115,28 +115,40 @@ Factory-Stand neu abgefragt. Desktop und Android zeigen am Offline-Runner
 „Synchronisation wartet auf Runner-Verbindung“. Andere Online-Runner und
 die zentrale Integration bleiben davon unabhängig.
 
-„Factory-Stand übernehmen“ und „Alle Syncprobleme beheben“ erteilen ausdrücklich
-den Auftrag, den Factory-Stand durchzusetzen. Der Server behält andere Commit-Tips
-und speichert Reparaturaufträge dauerhaft je Runner. Lokale Änderungen und der
-Git-Index werden vor dem Überschreiben unter
-`<git-dir>/yoloforge/sync-backups/draft-…/` gesichert. Fehlende Projektordner werden
-neu angelegt; belegte Nicht-Git-Ordner werden zuvor vollständig als
-`.factory-sync-backup-<id>` daneben aufbewahrt. Aktive Feature-Branches bleiben
-unverändert, wenn nur ihre Basisbranch-Referenz abgeglichen werden muss.
-Checkouts, die Git nicht prüfen kann (z. B. wegen anderer Besitzverhältnisse
-oder defekter `.git`-Metadaten), werden dabei nicht verschoben. Die Projektsynchronisierung nennt
-den Blocker und einen nächsten Schritt. Unter Windows muss die Prüfung des
-Projektordners mit Git unter demselben Konto wie der Runner erfolgen.
-Ungetrackte Dateien, die dem Checkout nicht im Weg stehen, bleiben erhalten.
-Sie blockieren die Bestätigung eines bereits aktuellen Basisbranches nicht.
-
+„Factory-Stand übernehmen“ speichert für dauerhafte Runner-Projekt-Checkouts
+einen Auftrag im gemeinsamen Hintergrund-Sync (`runner-checkout-sync-v1`).
+Der manuelle Auftrag überspringt die Ruhefrist, nicht den Schutz lokaler Arbeit:
+Lokale Änderungen und unveröffentlichte Commits gehen durch die vorhandene
+Integration. Branch, Index und Arbeitsdateien werden nicht durch Reset, Clean,
+einen frischen Clone oder automatische Entwurfsicherungen ersetzt.
 Offline-Runner holen den gespeicherten Auftrag nach der Wiederverbindung ab.
-Erst wenn der aktuelle Commit im Runner-Cache für neue Worktrees verfügbar ist
-und die Projektordner geprüft sind, bestätigt der Runner den konkreten
-Reparaturauftrag. Wiederholte UI-Anfragen führen denselben Auftrag
-nicht ein zweites Mal aus. Server und Runner müssen
-`project-sync-repair-v1` unterstützen; ältere Versionen verlangen ein Update
-statt einen unsicheren Fallback anzubieten.
+Wiederholte Anfragen verlieren keinen offenen Auftrag.
+
+Die gesonderte Cache-Reparatur (`project-sync-repair-v1`) gleicht den bestätigten
+Runner-Cache ab. Ihre Quittung ist keine Bestätigung, dass der dauerhafte
+Projekt-Checkout bereits aktualisiert wurde.
+
+### Automatische Reparatur beschädigter Runner-Checkouts
+
+- Git-Objektfehler werden von Netzwerk-, Berechtigungs- und Sperrfehlern getrennt.
+  Windows-Git-Aufrufe aktivieren lange Pfade pro Prozess.
+- Beschädigte Commit-Graphs werden mit `git commit-graph write --split=replace`
+  neu aufgebaut und anschließend geprüft. Bei fehlenden Objekten lädt der
+  vorhandene Smart-HTTP-Transport sie mit `git fetch --refetch` nach; er vertraut
+  dabei nicht auf die Objektverhandlung des beschädigten Bestands.
+- Bleibt die Objektreparatur erfolglos oder verhindert beschädigtes Git-Metadatum
+  schon das Öffnen des Checkouts, wird ein dauerhafter Integrator-Auftrag für den
+  **betroffenen Runner** eingereiht (`runner-checkout-repair-v1`), nicht für einen
+  isolierten Factory-Checkout. Der Integrator kann auch bei defektem HEAD starten.
+- Währenddessen pausiert der normale Sync dieses Runner-Projekts. Andere Projekte
+  und Runner arbeiten weiter. Ein fehlgeschlagener Versuch wird mit seiner
+  Diagnose und zeitlichem Abstand automatisch fortgesetzt. Die Fehlergeneration
+  verhindert, dass ein alter Erfolg einen neu gemeldeten Fehler erledigt.
+- Ein Integrator-Erfolg wird erst nach Git-Status-, Objekt- und Commit-Graph-Prüfung
+  angenommen. Lokale Änderungen dürfen dabei weiterhin vorhanden sein; ihre
+  Integration übernimmt danach wieder der normale Hintergrund-Sync. Fehlende
+  ausschließlich lokale Objekte werden nicht durch einen erfundenen Basiscommit
+  oder das Verwerfen lokaler Arbeit ersetzt.
 
 ## Gemeinsamer Projektstand
 

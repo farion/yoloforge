@@ -17,7 +17,15 @@ impl FactoryClient {
     pub async fn runner_checkout_failure(&self, runner: RunnerId, reg: RegistrationId, project: ProjectId,
         report: TargetReport, error: String) -> Result<(),ClientError> {
         Self::decode(self.http.put(format!("{}/v1/runners/{runner}/sync/{project}/checkout",self.base))
-            .header(RUNNER_HEADER,reg.to_string()).json(&project_sync::RunnerCheckoutReport {report,error:Some(error)}).send().await).await
+            .header(RUNNER_HEADER,reg.to_string()).json(&project_sync::RunnerCheckoutReport {
+                report,error:Some(error),repair_required:false}).send().await).await
+    }
+
+    pub async fn request_checkout_repair(&self, runner: RunnerId, reg: RegistrationId, project: ProjectId,
+        report: TargetReport, error: String) -> Result<(),ClientError> {
+        Self::decode(self.http.put(format!("{}/v1/runners/{runner}/sync/{project}/checkout",self.base))
+            .header(RUNNER_HEADER,reg.to_string()).json(&project_sync::RunnerCheckoutReport {
+                report,error:Some(error),repair_required:true}).send().await).await
     }
     pub async fn checkout_report(&self, project: ProjectId, owner: QuietOwner,
         report: &TargetReport) -> Result<(), ClientError> {
@@ -50,8 +58,60 @@ impl FactoryClient {
             // Runner provisioning remains separate; never initialize/replace it.
             git::current(&root)?;
             git::try_lock(&root)
-        }).await??;
+        }).await?.map_err(|error| {
+            if runner && factory_platform::checkout_recovery::object_failure(&error) {
+                error.context(factory_platform::checkout_recovery::RepairRequired)
+            } else { error }
+        })?;
         let Some(lock) = lock else { return Ok(false); };
+        let attempt = self.synchronize_locked_checkout(project, &path, importing, &head, &scope, owner,
+            report, quiet, force, &on_report).await;
+        if let Err(error) = &attempt {
+            if factory_platform::checkout_recovery::object_failure(error) {
+                let graph_error=factory_platform::checkout_recovery::damaged_graph(&error.to_string());
+                self.recover_checkout(project, &path, &head, owner, graph_error).await
+                    .with_context(|| format!("Auslöser der Git-Reparatur: {error:#}"))?;
+                let retry = self.synchronize_locked_checkout(project, &path, importing, &head, &scope, owner,
+                    report, quiet, force, &on_report).await;
+                return retry.map_err(|error| {
+                    if factory_platform::checkout_recovery::object_failure(&error) {
+                        error.context(factory_platform::checkout_recovery::RepairRequired)
+                    } else { error }
+                });
+            }
+        }
+        drop(lock);
+        attempt
+    }
+
+    async fn recover_checkout(&self, project: ProjectId, path: &str, head: &str, owner: QuietOwner,
+        graph_error: bool) -> anyhow::Result<()> {
+        use factory_platform::checkout_recovery as recovery;
+        if graph_error && recovery::verify(path,head).is_ok() {
+            return recovery::rebuild_graph(path).map_err(|error|error.context(recovery::RepairRequired));
+        }
+        let runner=match owner {QuietOwner::Runner(id,reg)=>Some((id,reg)),_=>None};
+        let local=git::current(path)?;
+        let first=self.refetch_checkout_commit(project,runner,std::path::Path::new(path),head,true).await;
+        if let Err(error)=first {
+            if !recovery::object_failure(&error) {return Err(error);}
+        }
+        if recovery::verify(path,head).is_err() {
+            if let Some(local)=local.filter(|oid|oid!=head) {
+                self.refetch_checkout_commit(project,runner,std::path::Path::new(path),&local,false).await
+                    .map_err(|error|if recovery::object_failure(&error) {
+                        error.context(recovery::RepairRequired)
+                    } else {error})?;
+            }
+        }
+        recovery::verify(path,head).and_then(|()|recovery::rebuild_graph(path))
+            .map_err(|error|error.context(recovery::RepairRequired))
+    }
+
+    async fn synchronize_locked_checkout(&self, project: ProjectId, path: &str, importing: bool,
+        head: &str, scope: &str, owner: QuietOwner, report: &mut TargetReport,
+        quiet: &mut git::QuietPeriod, force: bool, on_report: &impl Fn(&TargetReport)) -> anyhow::Result<bool> {
+        let runner = matches!(owner, QuietOwner::Runner(..));
         let present = git::contains(&path, &head);
         if !present {
             let runner=match owner {QuietOwner::Runner(id,reg)=>Some((id,reg)),_=>None};
@@ -114,7 +174,6 @@ impl FactoryClient {
             report.phase = TargetPhase::Waiting;
         }
         observe(quiet, report, false)?;
-        drop(lock);
         Ok(true)
     }
 }

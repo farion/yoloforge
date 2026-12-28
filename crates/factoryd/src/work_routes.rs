@@ -507,6 +507,8 @@ pub(super) async fn ack_command(
     let directs = guard.entries[&runner].input.capabilities.iter().any(|c| c == factory_protocol::directs::CAPABILITY);
     let merger = guard.entries[&runner].input.capabilities.iter().any(|c| c == MERGER_CAPABILITY);
     let merger_recovery = guard.entries[&runner].input.capabilities.iter().any(|c| c == MERGER_RECOVERY_CAPABILITY);
+    let checkout_repair = guard.entries[&runner].input.capabilities.iter()
+        .any(|c| c == factory_protocol::project_sync::CHECKOUT_REPAIR_CAPABILITY);
     let reviewed_merger_supported = guard.entries[&runner].input.capabilities.iter().any(|c| c == REVIEWED_MERGER_CAPABILITY);
     let intent_recovery = guard.entries[&runner].input.capabilities.iter().any(|c| c == INTENT_RECOVERY_CAPABILITY);
     let reviewed_publication = guard.entries[&runner].input.capabilities.iter().any(|c| c == REVIEWED_PUBLICATION_CAPABILITY);
@@ -514,7 +516,7 @@ pub(super) async fn ack_command(
     drop(guard);
     db_call(body.request_id, move || {
         store.require_direct_support(runner, id, body.ownership_epoch, directs)?;
-        store.require_merger_support(runner, id, body.ownership_epoch, merger, merger_recovery)?;
+        store.require_merger_support(runner, id, body.ownership_epoch, merger, merger_recovery, checkout_repair)?;
         store.require_intent_recovery_support(runner, id, body.ownership_epoch, intent_recovery)?;
         store.require_reviewed_publication_support(runner, id, body.ownership_epoch, reviewed_publication)?;
         store.require_context_planning_support(

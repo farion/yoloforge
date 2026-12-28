@@ -542,11 +542,23 @@ pub(super) async fn process_command(client: &FactoryClient, journal: &Journal, a
                     progress.summary = "Implementer darf den Zielbranch nicht ändern. Arbeitsstand bleibt erhalten.".into();
                 }
                 if agent_execution_succeeded(&progress)
+                    && factory_protocol::project_sync::is_checkout_repair(&record.command) {
+                    let verified=tokio::task::block_in_place(|| -> anyhow::Result<()> {
+                        let execution=record.agent.as_ref().context("Integrator execution missing")?;
+                        crate::checkout_repair::verify_result(&execution.workspace.path)
+                    });
+                    if let Err(error)=verified {
+                        progress.phase=AgentPhase::Failed;
+                        progress.summary=format!("Integrator-Git-Reparatur fehlgeschlagen: {error:#}");
+                    }
+                }
+                if agent_execution_succeeded(&progress)
                     && record
                         .command
                         .agent_spec
                         .as_ref()
                         .is_some_and(|s| !s.read_only && !factory_protocol::directs::is_manual_role(&s.role))
+                    && !factory_protocol::project_sync::is_checkout_repair(&record.command)
                 {
                     if reviewed_merger(&record.command) {
                         let mut checking = progress.clone();

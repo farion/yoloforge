@@ -147,6 +147,9 @@ pub(super) fn permitted(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
             return match source {Some(source)=>postprocessing_source(tx,source.parse().map_err(|_|StoreError::Internal)?),None=>Ok(false)};
         }
         MERGER_ROLE=>{
+            if factory_protocol::project_sync::is_checkout_repair(command) {
+                return super::checkout_repairs::permitted(tx,command);
+            }
             if direct_merge_source(command).is_some()
                 || spec.prompt.starts_with(MERGE_PARENT_PREFIX) {
                 if super::merger::reviewed_source(tx,command)?.is_some() {return Ok(true);}

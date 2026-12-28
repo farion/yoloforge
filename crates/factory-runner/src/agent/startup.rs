@@ -279,7 +279,8 @@ pub(super) async fn advance_with_startup(journal: &Journal, record: &mut Record,
         }
         if let Some(spec) = command.workspace_spec.as_ref()
             .filter(|spec| spec.branch != factory_protocol::releases::AGENT_WORKSPACE
-                && !factory_protocol::directs::is_chat(&command)) {
+                && !factory_protocol::directs::is_chat(&command)
+                && !factory_protocol::project_sync::is_checkout_repair(&command)) {
             tokio::task::block_in_place(|| crate::managed_opencode::register_build_cache(args,
                 spec.project_id, std::path::Path::new(&workspace.path)))?;
         }
