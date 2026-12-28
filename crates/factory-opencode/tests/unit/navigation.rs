@@ -1,6 +1,22 @@
 use super::*;
 use serde_json::json;
 
+#[tokio::test]
+async fn missing_session_resources_preserve_a_typed_not_found_for_import_scheduling() {
+    let app=axum::Router::new().fallback(||async {axum::http::StatusCode::NOT_FOUND});
+    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address=listener.local_addr().unwrap();
+    let task=tokio::spawn(async move {axum::serve(listener,app).await.unwrap();});
+    let client=OpenCodeClient {client:Client::new(),registration:ServiceRegistration {
+        url:format!("http://{address}"),password:"test".into(),
+    }};
+    let error=client.session_items("ses_missing","form").await.unwrap_err();
+    let failure=error.downcast_ref::<RequestFailure>().expect("No string matching for missing sessions");
+    assert_eq!(failure.status,StatusCode::NOT_FOUND);
+    assert_eq!(failure.operation,"/api/session/ses_missing/form");
+    task.abort();
+}
+
 #[test]
 fn navigation_never_uses_an_old_idle_clock_as_the_end_of_a_continuation() {
     let info=json!({"time":{"created":1,"busy":30,"idle":20},"outcome":"succeeded"});

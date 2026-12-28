@@ -22,3 +22,72 @@ fn navigation_reuses_native_family_events_and_retries_only_after_a_real_wakeup_o
     assert!(!family.needs_refresh(id,"main",&BTreeSet::from(["another-main".into()]),now));
     assert!(family.needs_refresh(CommandId::new(),"main",&BTreeSet::new(),now),"A continuation is new work, not a second child");
 }
+
+#[test]
+fn navigation_deletion_fence_stops_even_native_events_without_erasing_inventory() {
+    let id=CommandId::new();let now=Instant::now();
+    let mut family=Family {attempted:Some(id),next:Some(now),..Default::default()};
+    family.native.insert("child".into(),serde_json::json!({"retained":true}));
+    let error=factory_protocol::client::ClientError::Http {
+        status:reqwest::StatusCode::CONFLICT,code:Some(factory_protocol::ErrorCode::SessionPurging),
+        current_revision:None,detail:None,
+    }.into();
+    family.failed(&error);
+    assert!(family.purging);
+    assert_eq!(family.next,None);
+    assert!(!family.needs_refresh(CommandId::new(),"main",&BTreeSet::from(["child".into()]),now));
+    assert_eq!(family.native["child"]["retained"],true);
+}
+
+#[test]
+fn missing_native_resources_park_but_transient_failures_keep_the_retry() {
+    let id=CommandId::new();let now=Instant::now();
+    let mut family=Family {attempted:Some(id),next:Some(now),..Default::default()};
+    family.failed(&factory_opencode::RequestFailure {
+        status:reqwest::StatusCode::NOT_FOUND,method:reqwest::Method::GET,
+        operation:"/api/session/main/form".into(),validation:vec![],rpc_code:None,
+    }.into());
+    assert_eq!(family.next,None);
+    assert!(!family.needs_refresh(id,"main",&BTreeSet::new(),now+Duration::from_secs(60)));
+    assert!(family.needs_refresh(id,"main",&BTreeSet::from(["main".into()]),now));
+    assert!(family.needs_refresh(CommandId::new(),"main",&BTreeSet::new(),now));
+    family.next=Some(now);
+    family.failed(&factory_protocol::client::ClientError::Transport.into());
+    assert_eq!(family.next,Some(now));
+}
+
+#[test]
+fn historical_navigation_is_bounded_and_round_robin_without_stranding_old_sessions() {
+    let now=Instant::now();
+    let ids=(0..753).map(|_| {let id=CommandId::new();(id,id)}).collect::<Vec<_>>();
+    let mut state=State::default();let mut visited=BTreeSet::new();
+    while visited.len()<ids.len() {
+        let selected=state.select(ids.clone(),&BTreeSet::new(),now);
+        assert!(!selected.is_empty());
+        assert!(selected.len()<=FAMILIES_PER_STEP);
+        for (id,root) in selected {
+            assert!(visited.insert(id),"A retry must not starve sessions later in the inventory");
+            let family=state.families.get_mut(&root).unwrap();
+            family.attempted=Some(id);
+            family.next=Some(now+Duration::from_secs(8));
+        }
+        if visited.len()<ids.len() {assert_eq!(state.deadline(),Some(now));}
+    }
+    assert_eq!(state.deadline(),Some(now+Duration::from_secs(8)));
+    assert!(state.select(vec![],&BTreeSet::new(),now).is_empty());
+    assert!(state.families.is_empty());
+}
+
+#[test]
+fn deferred_native_events_are_not_lost_at_the_batch_boundary() {
+    let now=Instant::now();
+    let ids=(0..FAMILIES_PER_STEP+1).map(|_| {let id=CommandId::new();(id,id)}).collect::<Vec<_>>();
+    let mut state=State::default();
+    for (id,root) in &ids {
+        state.families.insert(*root,Family {attempted:Some(*id),..Default::default()});
+    }
+    let dirty=ids.iter().map(|(_,root)|agent_session_id(*root)).collect();
+    assert_eq!(state.select(ids.clone(),&dirty,now).len(),FAMILIES_PER_STEP);
+    let selected=state.select(ids.clone(),&BTreeSet::new(),now);
+    assert_eq!(selected,vec![*ids.last().unwrap()]);
+}

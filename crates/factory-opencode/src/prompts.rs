@@ -219,7 +219,8 @@ impl OpenCodeClient {
         let value = self
             .request(Method::GET, &format!("/api/session/{session}/{kind}"), None)
             .await?
-            .ok_or_else(|| anyhow::anyhow!("Session resource missing"))?;
+            .ok_or_else(|| RequestFailure::new(StatusCode::NOT_FOUND,Method::GET,
+                &format!("/api/session/{session}/{kind}"),&[]))?;
         ensure!(
             value["data"].is_array(),
             "Invalid session resource response"

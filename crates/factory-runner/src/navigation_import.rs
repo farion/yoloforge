@@ -14,11 +14,26 @@ struct Family {
     shells:Vec<NativeShell>,
     sessions:Vec<Subagent>,
     next:Option<Instant>,
+    purging:bool,
 }
 impl Family {
     fn needs_refresh(&self,id:CommandId,session:&str,dirty:&BTreeSet<String>,now:Instant)->bool {
+        if self.purging {return false;}
         self.attempted!=Some(id) || dirty.contains(session) || dirty.iter().any(|id|self.native.contains_key(id))
             || self.next.is_some_and(|due|due<=now)
+    }
+
+    fn failed(&mut self,error:&anyhow::Error) {
+        if error.downcast_ref::<factory_protocol::client::ClientError>().is_some_and(|e|e.session_purging()) {
+            // Deletion is an irreversible import fence, not a transient failure.
+            self.purging=true;
+            self.next=None;
+        } else if error.downcast_ref::<factory_opencode::RequestFailure>().is_some_and(|e|
+            e.status.as_u16()==404 && e.operation.starts_with("/api/session/")) {
+            // Retain the last inventory. A native event or continuation can wake
+            // a missing session; a clock cannot bring deleted history back.
+            self.next=None;
+        }
     }
 }
 fn follow_deadline(shells:&[NativeShell],waiting:bool,now:Instant)->Option<Instant> {
@@ -26,21 +41,41 @@ fn follow_deadline(shells:&[NativeShell],waiting:bool,now:Instant)->Option<Insta
     (waiting || shells.iter().any(|s|s.status=="running")).then(||now+Duration::from_secs(2))
 }
 
+const FAMILIES_PER_STEP:usize=4;
+
 #[derive(Default)]
-pub(crate) struct State {families:BTreeMap<CommandId,Family>}
+pub(crate) struct State {families:BTreeMap<CommandId,Family>,last:Option<CommandId>}
 impl State {
     pub(crate) fn deadline(&self)->Option<Instant> {self.families.values().filter_map(|f|f.next).min()}
 
-    pub(crate) async fn step(&mut self,factory:&FactoryClient,journal:&Journal,args:&Args,
-        registration:RegistrationId,dirty:&BTreeSet<String>)->Result<()> {
-        let ids=journal.navigation_commands()?;
+    fn select(&mut self,mut ids:Vec<(CommandId,CommandId)>,dirty:&BTreeSet<String>,now:Instant)
+        ->Vec<(CommandId,CommandId)> {
+        if let Some(position)=self.last.and_then(|last|ids.iter().position(|(id,_)|*id==last)) {
+            let len=ids.len();
+            ids.rotate_left((position+1)%len);
+        }
         let mut roots=BTreeSet::new();
-        for id in ids {
-            let Some(record)=journal.record(id)? else {continue;};
-            let root=record.command.session_root();
+        let mut selected=Vec::new();
+        for (id,root) in ids {
             roots.insert(root);
             let family=self.families.entry(root).or_default();
-            if !family.needs_refresh(id,&record.command.session_id(),dirty,Instant::now()) {continue;}
+            if !family.needs_refresh(id,&agent_session_id(root),dirty,now) {continue;}
+            if selected.len()==FAMILIES_PER_STEP {
+                family.next=Some(now);
+                continue;
+            }
+            self.last=Some(id);
+            selected.push((id,root));
+        }
+        self.families.retain(|root,_|roots.contains(root));
+        selected
+    }
+
+    pub(crate) async fn step(&mut self,factory:&FactoryClient,journal:&Journal,args:&Args,
+        registration:RegistrationId,dirty:&BTreeSet<String>)->Result<()> {
+        let selected=self.select(journal.navigation_commands()?,dirty,Instant::now());
+        for (id,root) in selected {
+            let family=self.families.get_mut(&root).expect("Selected navigation family");
             // A failed observation owns a retry deadline; it never clears the last good inventory.
             family.next=Some(Instant::now()+Duration::from_secs(8));
             family.attempted=Some(id);
@@ -131,9 +166,14 @@ impl State {
             family.next=follow_deadline(&family.shells,waiting,Instant::now());
             Ok::<_,anyhow::Error>(())
             }.await;
-            if let Err(error)=attempt {eprintln!("Native navigation for {root} deferred: {error:#}");}
+            if let Err(error)=attempt {
+                family.failed(&error);
+                let action=if family.purging {"stopped for session deletion"}
+                    else if family.next.is_none() {"waiting for a native session change"}
+                    else {"deferred"};
+                eprintln!("Native navigation for {root} {action}: {error:#}");
+            }
         }
-        self.families.retain(|root,_|roots.contains(root));
         Ok(())
     }
 }
