@@ -682,7 +682,6 @@ use process_identity::owns_process;
 use process_identity::runner_executable;
 use process_identity::find_process;
 use process_identity::control_endpoint;
-#[cfg(target_os = "linux")]
 use lifecycle::start_instance;
 use lifecycle::start_and_confirm;
 use lifecycle::factory_temporarily_unavailable;
