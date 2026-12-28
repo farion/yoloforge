@@ -2,7 +2,8 @@ package dev.yoloforge.mobile
 
 /** Queue the initial read before appending new entries; disk I/O survives Activity recreation. */
 internal fun MainActivity.installAppLogs() {
-    val store = (application as YoloApplication).appLogs
+    val app = application as YoloApplication
+    val store = app.appLogs
     val queue = FactoryOperations.logs
     val failed: (Throwable) -> Unit = { failure ->
         ui(Runnable {
@@ -18,7 +19,7 @@ internal fun MainActivity.installAppLogs() {
         if (!queue.submit(failed) { store.append(entry) }) failed(OperationNotStarted())
     }
     if (!queue.submit(failed) {
-        val rows = store.load()
+        val rows = app.loadAppLogs()
         ui(Runnable {
             componentLog.restoreGui(rows)
             appLogsLoading = false
