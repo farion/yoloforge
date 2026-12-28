@@ -319,3 +319,38 @@ async fn interrupt_withdraws_current_followup_before_stopping_its_turn() { cance
 
 #[tokio::test(flavor="multi_thread")]
 async fn interrupt_preserves_a_future_followup_while_stopping_the_current_turn() { cancellation_case("future-followup").await; }
+#[tokio::test]
+async fn interrupt_transport_reconnect_keeps_the_current_registration() {
+    use std::sync::atomic::{AtomicUsize,Ordering};
+    use axum::{routing::get,http::{HeaderMap,StatusCode},response::IntoResponse};
+    let attempts=Arc::new(AtomicUsize::new(0));
+    let (observed,mut observations)=tokio::sync::mpsc::unbounded_channel();
+    let app=Router::new().route("/v1/runners/{runner}/session-interrupts",get(move |headers:HeaderMap| {
+        let (attempts,observed)=(attempts.clone(),observed.clone());
+        async move {
+            observed.send(headers.get("x-factory-runner-registration").map(|v|v.to_str().unwrap().to_owned())).unwrap();
+            if attempts.fetch_add(1,Ordering::SeqCst)==0 {StatusCode::SERVICE_UNAVAILABLE.into_response()}
+            else {([("content-type","text/event-stream")],"data: []\n\n").into_response()}
+        }
+    }));
+    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint=format!("http://{}",listener.local_addr().unwrap());
+    let server=tokio::spawn(async move {axum::serve(listener,app).await.unwrap();});
+    let runner=RunnerId::new();let registration=RegistrationId::new();
+    let directory=tempfile::tempdir().unwrap();
+    let journal=Journal::open(&directory.path().join("journal"),&endpoint,runner).unwrap();
+    let args=Args::try_parse_from(["runner","--id",&runner.to_string(),"--name","test"]).unwrap();
+    let factory=FactoryClient::new(&endpoint,&"t".repeat(32)).unwrap();
+    let run=interrupts(&factory,&journal,&args,registration);
+    tokio::pin!(run);
+    let observed=async {
+        for _ in 0..2 {
+            assert_eq!(observations.recv().await.unwrap(),Some(registration.to_string()));
+        }
+    };
+    tokio::select! {
+        result=&mut run=>panic!("A transient interrupt receive failure must not stop active worker lanes: {result:?}"),
+        result=tokio::time::timeout(std::time::Duration::from_secs(5),observed)=>result.unwrap(),
+    }
+    server.abort();
+}

@@ -25,6 +25,43 @@ use tokio::{
 const TEST_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[test]
+fn connection_retries_never_revoke_identity_or_retry_authorization_failures() {
+    assert!(retryable(&ClientError::Transport));
+    assert!(retryable(&ClientError::RequestTimeout));
+    for (status,code,expected) in [
+        (StatusCode::SERVICE_UNAVAILABLE,None,true),
+        (StatusCode::UNAUTHORIZED,None,false),
+        (StatusCode::FORBIDDEN,None,false),
+        (StatusCode::CONFLICT,Some(ErrorCode::RegistrationExpired),false),
+    ] {
+        assert_eq!(retryable(&ClientError::Http {status,code,current_revision:None,detail:None}),expected);
+    }
+}
+
+#[tokio::test]
+async fn presence_reconnect_restores_the_same_registration_without_waiting_for_idle_heartbeat() {
+    let mut server=Server::start().await;
+    let registration=registration();
+    let mut lease=Lease::spawn(server.client.clone(),RunnerId::new(),None,true,
+        registration.clone(),super::super::health::Health::default(),Cadence::Negotiated,TEST_INTERVAL);
+    server.next(&registration).await.send(Ok(registration.clone())).unwrap();
+    timeout(TEST_TIMEOUT,lease.ready()).await.unwrap().unwrap();
+    server.presence.send_replace(false);
+    timeout(TEST_TIMEOUT,lease.ready.wait_for(Option::is_none)).await.unwrap().unwrap();
+    // Report the concrete disconnect while retaining the identity.
+    server.next(&registration).await.send(Ok(registration.clone())).unwrap();
+    assert!(timeout(TEST_INTERVAL,lease.ready()).await.is_err());
+    server.presence.send_replace(true);
+    // The negotiated idle cadence is 60 seconds; recovery must not wait for it.
+    let (_,reply)=timeout(Duration::from_secs(3),server.requests.recv()).await.unwrap().unwrap();
+    reply.send(Ok(registration.clone())).unwrap();
+    let current=timeout(TEST_TIMEOUT,lease.ready()).await.unwrap().unwrap();
+    assert_eq!(current.registration_id,registration.registration_id);
+    assert_eq!(current.boot_id,registration.boot_id);
+    lease.shutdown().await.unwrap();
+}
+
+#[test]
 fn heartbeat_uses_the_negotiated_server_interval_including_changes_after_recovery() {
     let mut settings=registration();
     for (seconds,expected) in [(0,60),(10,10),(60,60),(300,300),(9999,3600)] {

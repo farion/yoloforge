@@ -138,7 +138,7 @@ mod requests_execution;
 mod requests_sessions;
 mod requests_commands;
 mod runner_presence;
-pub use runner_presence::RunnerPresence;
+pub use runner_presence::{RunnerPresence,PresenceError};
 
 impl FactoryClient {
     /// Dedicated background queue consumers may wait; interactive reads stay immediate.

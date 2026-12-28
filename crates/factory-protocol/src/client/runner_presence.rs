@@ -4,12 +4,40 @@ use std::time::Duration;
 
 /// Continuous registration transport. Queue deliveries never close this stream.
 pub struct RunnerPresence {response:reqwest::Response}
+
+#[derive(Debug)]
+pub enum PresenceError {
+    Closed,
+    IdleTimeout,
+    Read(reqwest::Error),
+}
+impl std::fmt::Display for PresenceError {
+    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {
+        match self {
+            Self::Closed=>f.write_str("Runner presence stream closed by peer"),
+            Self::IdleTimeout=>f.write_str("Runner presence received no data or keepalive for 75 seconds"),
+            Self::Read(error)=>{
+                write!(f,"Runner presence stream read failed: {error}")?;
+                let mut source=std::error::Error::source(error);
+                while let Some(cause)=source {
+                    write!(f,": {cause}")?;
+                    source=cause.source();
+                }
+                Ok(())
+            },
+        }
+    }
+}
+impl std::error::Error for PresenceError {}
+
 impl RunnerPresence {
-    pub async fn wait(&mut self)->Result<(),ClientError> {
+    pub async fn wait(&mut self)->Result<(),PresenceError> {
         loop {
             match tokio::time::timeout(Duration::from_secs(75),self.response.chunk()).await {
                 Ok(Ok(Some(_)))=>{},
-                _=>return Err(ClientError::Transport),
+                Ok(Ok(None))=>return Err(PresenceError::Closed),
+                Ok(Err(error))=>return Err(PresenceError::Read(error.without_url())),
+                Err(_)=>return Err(PresenceError::IdleTimeout),
             }
         }
     }

@@ -123,6 +123,19 @@ pub(super) async fn apply_session_interrupt(journal: &Journal, record: &mut Reco
 pub(crate) async fn interrupts(factory: &FactoryClient, journal: &Journal, args: &Args,
     registration: RegistrationId) -> Result<()> {
     loop {
+        if let Err(error)=interrupt_pass(factory,journal,args,registration).await {
+            if !error.downcast_ref::<factory_protocol::client::ClientError>().is_some_and(crate::heartbeat::retryable) {
+                return Err(error);
+            }
+            eprintln!("Session interrupt connection interrupted; reconnecting with the current registration: {error:#}");
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            continue;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+async fn interrupt_pass(factory:&FactoryClient,journal:&Journal,args:&Args,registration:RegistrationId)->Result<()> {
         for id in factory.pending_session_interrupts(args.id,registration).await? {
             let Some(mut record) = tokio::task::block_in_place(||journal.record(id))? else { continue; };
             if !factory_protocol::session_interruptible(&record.command) { continue; }
@@ -134,8 +147,7 @@ pub(crate) async fn interrupts(factory: &FactoryClient, journal: &Journal, args:
                 }
             }
         }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
+    Ok(())
 }
 
 pub(super) async fn advance_with_startup(journal: &Journal, record: &mut Record, args: &Args, factory: Option<(&FactoryClient, RegistrationId)>,

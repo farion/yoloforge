@@ -654,10 +654,16 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                             health.command("Command receive", &result);
                             match result {
                                 Ok(()) => (),
-                                Err(error) if matches!(error.downcast_ref::<ClientError>(), Some(ClientError::Http {
-                                    code: Some(ErrorCode::WorkConflict), ..
-                                })) => (),
-                                Err(error) => return Err::<(), _>(error),
+                                 Err(error) if matches!(error.downcast_ref::<ClientError>(), Some(ClientError::Http {
+                                     code: Some(ErrorCode::WorkConflict), ..
+                                 })) => (),
+                                Err(error) if error.downcast_ref::<ClientError>().is_some_and(heartbeat::retryable) => {
+                                    // Keep running lanes and native session claims across
+                                    // network interruptions; only a lost identity renews them.
+                                    lanes.collect(&health).await?;
+                                    tokio::time::sleep(Duration::from_secs(3)).await;
+                                },
+                                 Err(error) => return Err::<(), _>(error),
                             }
                         }
                     };

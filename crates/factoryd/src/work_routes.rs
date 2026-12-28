@@ -377,16 +377,14 @@ pub(super) async fn runner_access<'a>(
     id: RunnerId,
     headers: &HeaderMap,
 ) -> Result<tokio::sync::RwLockReadGuard<'a, Registry>, Box<Response>> {
-    let guard=current_runner_registration(&app.registry,id,headers).await?;
-    if guard.entries[&id].connection()==ConnectionState::Unreachable {
-        return Err(Box::new(error(StatusCode::CONFLICT,ErrorCode::RegistrationExpired,
-            "Current runner registration required")));
-    }
-    Ok(guard)
+    // Transport availability controls scheduling, not authentication. A closed
+    // presence stream does not revoke the current registration: acknowledgements,
+    // result delivery and background consumers must survive its reconnection.
+    current_runner_registration(&app.registry,id,headers).await
 }
 
-/// Reconnecting the presence transport requires a current registration, not an
-/// already connected presence transport. Work delivery still uses runner_access.
+/// Only replacement, explicit departure or a missing registration invalidates
+/// this identity. The scheduler and runner lease gate admission independently.
 pub(super) async fn current_runner_registration<'a>(
     registry:&'a tokio::sync::RwLock<Registry>,
     id:RunnerId,

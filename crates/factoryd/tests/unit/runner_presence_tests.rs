@@ -39,8 +39,12 @@ async fn stateless_presence_reconnect_accepts_current_offline_registration_but_n
     let route=include_str!("../../src/runner_presence.rs");
     assert!(route.contains("current_runner_registration(&app.registry,runner,&headers)"));
     let work=include_str!("../../src/work_routes.rs").split("pub(super) async fn current_runner_registration").next().unwrap();
-    assert!(work.contains("guard.entries[&id].connection()==ConnectionState::Unreachable"),
-        "Offline work delivery remains forbidden");
+    let access=work.split("pub(super) async fn runner_access").nth(1).unwrap();
+    assert!(access.contains("current_runner_registration(&app.registry,id,headers).await"));
+    assert!(!access.contains("RegistrationExpired"),
+        "Transport availability must not revoke a current authenticated registration");
+    assert!(!access.contains(".connection()"),
+        "The scheduler and runner readiness gate new work, not registration authentication");
 }
 
 #[tokio::test]

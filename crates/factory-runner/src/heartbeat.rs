@@ -95,9 +95,9 @@ impl Lease {
                         Ok(mut stream)=>{
                             health.record("Runner presence",&Ok::<_,anyhow::Error>(()));
                             presence_state.send_replace(true);
-                            stream.wait().await
+                            stream.wait().await.map_err(anyhow::Error::from)
                         },
-                        Err(error)=>Err(error),
+                        Err(error)=>Err(anyhow::Error::from(error)),
                     };
                     presence_state.send_if_modified(|online| {
                         if !*online {return false;}
@@ -107,7 +107,7 @@ impl Lease {
                     // Presence loss must stop new work even while a heartbeat
                     // request is still in flight.
                     status.send_replace(None);
-                    health.record("Runner presence",&result.map_err(anyhow::Error::from));
+                    health.record("Runner presence",&result);
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 }
             })
@@ -118,6 +118,7 @@ impl Lease {
         let task = crate::lifecycle::spawn(async move {
             let mut retrying = false;
             let mut heartbeat_ready = false;
+            let mut presence_seen = false;
             let mut pending_catalog=None;
             loop {
                 let catalog_woken=tokio::select! {
@@ -125,8 +126,15 @@ impl Lease {
                     _=health_changed.changed()=>false,
                     _=resources_changed.changed()=>false,
                     _=presence_changed.changed()=>{
-                        status.send_replace((heartbeat_ready && *presence_changed.borrow_and_update())
+                        let online=*presence_changed.borrow_and_update();
+                        status.send_replace((heartbeat_ready && online)
                             .then(|| registration.clone()));
+                        // Presence reconnection restores scheduler hardware/capacity
+                        // through the existing heartbeat, not after the idle cadence.
+                        if online {
+                            if presence_seen {next=Instant::now();}
+                            presence_seen=true;
+                        }
                         continue;
                     },
                     _=observed_catalog.changed()=>true,
@@ -162,8 +170,9 @@ impl Lease {
                             );
                             retrying = false;
                         }
-                        status.send_replace((*presence_changed.borrow_and_update())
-                            .then(||registration.clone()));
+                        let online=*presence_changed.borrow_and_update();
+                        presence_seen|=online;
+                        status.send_replace(online.then(||registration.clone()));
                         next = started + cadence.interval(&registration);
                     }
                     Err(error) if retryable(&error) => {
@@ -265,7 +274,8 @@ impl Drop for Lease {
     }
 }
 
-fn retryable(error: &ClientError) -> bool {
+pub(crate) fn retryable(error: &ClientError) -> bool {
+    if registration_lost(error) {return false;}
     match error {
         ClientError::Transport | ClientError::RequestTimeout | ClientError::DesktopSnapshotTimeout => true,
         ClientError::Http { status, .. } => status.is_server_error(),
