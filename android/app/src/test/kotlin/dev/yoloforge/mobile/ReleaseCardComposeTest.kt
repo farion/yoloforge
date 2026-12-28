@@ -7,11 +7,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.*
 import org.junit.Rule
@@ -69,8 +71,33 @@ class ReleaseCardComposeTest {
                 open = { opens++ }, fix = { fail("Offline repair") })
         } }
         compose.onNodeWithContentDescription("Release im Chat reparieren").assertIsNotEnabled()
-        compose.onNodeWithContentDescription("v1.2.3").performClick()
+        compose.onNodeWithText("v1.2.3", useUnmergedTree = true).performTouchInput { click() }
         compose.runOnIdle { assertEquals(1, opens) }
+    }
+
+    @Test fun statusKeepsItsRightEdgeWithAndWithoutRepairAction() {
+        val canFix = mutableStateOf(false)
+        val width = mutableStateOf(240.dp)
+        compose.setContent { YoloTheme {
+            Box(Modifier.width(width.value)) {
+                ReleaseCard("v1.2.3", "Fehlgeschlagen", FactoryStyle.RED, "27.12.2026 · 2 min",
+                    canFix = canFix.value, fixBlocked = null, open = {}, fix = {})
+            }
+        } }
+        for (cardWidth in listOf(240.dp, 360.dp)) {
+            compose.runOnIdle { width.value = cardWidth; canFix.value = false }
+            val statusNode = compose.onNode(SemanticsMatcher.expectValue(
+                SemanticsProperties.StateDescription, "Fehlgeschlagen"), useUnmergedTree = true)
+            val withoutAction = statusNode.getUnclippedBoundsInRoot()
+            compose.runOnIdle { canFix.value = true }
+            val withAction = statusNode.getUnclippedBoundsInRoot()
+            val tile = compose.onNodeWithContentDescription("v1.2.3").getUnclippedBoundsInRoot()
+            val action = compose.onNodeWithContentDescription("Release im Chat reparieren")
+                .getUnclippedBoundsInRoot()
+            assertEquals("Repair must not shift status left", withoutAction.right, withAction.right)
+            assertEquals("Status stays at the right padding", tile.right - 12.dp, withAction.right)
+            assertTrue("Repair must not overlap status", action.right <= withAction.left)
+        }
     }
 
     @Test fun repairDoesNotAlsoOpenTheReleaseLog() {

@@ -30,6 +30,14 @@ internal fun ReleaseCard(
     Row(Modifier.fillMaxWidth().workCardSurface(color).clickable(onClick = open)
         .semantics { contentDescription = title }.padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (canFix) Box(Modifier.size(48.dp)) {
+            ActionHelp("Release im Chat reparieren", fixBlocked) {
+                IconButton(onClick = fix, enabled = fixBlocked == null, modifier = Modifier.size(48.dp)) {
+                    Icon(painterResource(R.drawable.ic_robot), "Release im Chat reparieren",
+                        tint = Color(FactoryStyle.TEXT))
+                }
+            }
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -39,14 +47,6 @@ internal fun ReleaseCard(
             }
             if (metadata.isNotEmpty()) Text(metadata, color = Color(FactoryStyle.MUTED),
                 fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        if (canFix) Box(Modifier.size(48.dp)) {
-            ActionHelp("Release im Chat reparieren", fixBlocked) {
-                IconButton(onClick = fix, enabled = fixBlocked == null, modifier = Modifier.size(48.dp)) {
-                    Icon(painterResource(R.drawable.ic_robot), "Release im Chat reparieren",
-                        tint = Color(FactoryStyle.TEXT))
-                }
-            }
         }
     }
 }
