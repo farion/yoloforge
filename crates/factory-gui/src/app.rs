@@ -31,6 +31,9 @@ mod indexed_context_tests;
 #[cfg(test)]
 #[path = "../tests/unit/app/intent_loading_tests.rs"]
 mod intent_loading_tests;
+#[cfg(test)]
+#[path = "../tests/unit/app/image_render_stability.rs"]
+mod image_render_stability;
 
 fn session_prompt_target(request: &PendingWrite) -> Option<(CommandId, bool)> {
     if request.method != "POST" { return None; }
@@ -284,7 +287,7 @@ pub struct App {
     pub settings_dirty: bool,
     pub language_save: Option<(crate::i18n::Language, std::sync::mpsc::Receiver<anyhow::Result<()>>)>,
     pub next_save: Instant,
-    pub previews: BTreeMap<String, Option<Result<egui::TextureHandle, String>>>,
+    pub previews: hashlink::LruCache<String, Option<Result<egui::TextureHandle, String>>>,
     pub started: Instant,
     pub screenshot: Option<std::path::PathBuf>,
     pub screenshot_requested: bool,

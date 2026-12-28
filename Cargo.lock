@@ -1201,6 +1201,7 @@ dependencies = [
  "factory-platform",
  "factory-protocol",
  "factoryd",
+ "hashlink",
  "image",
  "libc",
  "pulldown-cmark",

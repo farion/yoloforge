@@ -1,8 +1,23 @@
 use super::*;
 
+#[cfg(test)]
+#[path = "../../tests/unit/conversation/tests/submitted_image_identity.rs"]
+mod tests;
+
 impl SubmittedPrompt {
     pub(crate) fn new<'a>(text: &str, names: impl Iterator<Item = &'a str>) -> Self {
-        Self { text: text.into(), attachments: names.map(str::to_owned).collect(), images: Arc::default(), native_message_id: None, steering: None, execution: None }
+        Self { text: text.into(), attachments: names.map(str::to_owned).collect(), images: Arc::default(),
+            image_namespace: egui::Id::new(RequestId::new()), native_message_id: None, steering: None, execution: None }
+    }
+
+    /// Immutable input identity, not its potentially megabyte-sized image data.
+    pub(crate) fn with_image_namespace(mut self, source: impl std::hash::Hash) -> Self {
+        self.image_namespace = egui::Id::new(source);
+        self
+    }
+
+    fn image_key(&self, index: usize) -> String {
+        format!("submitted/{:016x}", self.image_namespace.with(index).value())
     }
 
     pub(crate) fn from_inputs(text: &str, images: &[PromptImage], files: &[PromptFile]) -> Self {
@@ -25,12 +40,15 @@ impl SubmittedPrompt {
     pub(crate) fn from_intent_input(input: &factory_protocol::intent_history::Input) -> Self {
         let mut prompt = Self::from_inputs(&input.prompt, &input.images, &[]);
         prompt.attachments.extend(input.attachments.iter().cloned());
-        prompt
+        prompt.with_image_namespace(("intent-input", input.request_id))
     }
 
     pub(crate) fn from_request(body: &Value) -> Option<Self> {
         let mut prompt = Self::new(body["prompt"].as_str()?, body["files"].as_array().into_iter().flatten()
             .filter_map(|file| file["name"].as_str()));
+        if let Some(request) = body["request_id"].as_str() {
+            prompt = prompt.with_image_namespace(("request", request));
+        }
         for file in body["images"].as_array().into_iter().flatten() {
             if let (Some(name), Some(mime), Some(data)) = (file["name"].as_str(), file["mime"].as_str(), file["data"].as_str()) {
                 if !data.is_empty() {
@@ -62,8 +80,8 @@ impl SubmittedPrompt {
             if marker == RED {
                 ui.label(RichText::new(crate::tr!("Factory konnte den eingereihten Prompt nicht zustellen.")).monospace().color(MUTED));
             }
-            for image in self.images.iter() {
-                let key = format!("submitted/{:016x}", egui::util::hash((&image.mime, &image.data)));
+            for (index, image) in self.images.iter().enumerate() {
+                let key = self.image_key(index);
                 transcript_thumbnail(ui, app, key, image);
             }
             for name in &self.attachments {

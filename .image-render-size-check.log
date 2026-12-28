@@ -1,0 +1,16 @@
+LOC pro Datei (ohne Leerzeilen und Kommentare).
+Balken: Anzahl Dateien, je Sprache separat skaliert.
+Ausgeschlossen: .git, target, build, node_modules, .gradle, .kotlin, .factory-data. Vendor-Code ist enthalten.
+
+Rust: 1.709 Dateien, 297.016 LOC, 0 Dateien > 800 LOC
+   LOC/Datei  Dateien  Anteil
+           0        0   0.0%
+        1–50      682  39.9%  ################################
+      51–100      220  12.9%  ##########
+     101–200      294  17.2%  ##############
+     201–500      328  19.2%  ###############
+     501–800      185  10.8%  #########
+   801–1.000        0   0.0%
+ 1.001–2.000        0   0.0%
+ 2.001–5.000        0   0.0%
+     > 5.000        0   0.0%

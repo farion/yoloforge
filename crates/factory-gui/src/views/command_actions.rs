@@ -86,7 +86,8 @@ impl App {
             if !archived.contains(id.as_str()) {
                 let failed = ticket.status == TicketState::Cancelled || ticket.execution_command.is_some_and(|id|
                     self.snapshot.as_ref().is_some_and(|s| s.commands.iter().any(|c| c.id == id && c.state == CommandState::Failed)));
-                rows.insert(request, (conversation::SubmittedPrompt::from_inputs(ticket.prompt.as_deref().unwrap_or_default(), &ticket.images, &ticket.files),
+                rows.insert(request, (conversation::SubmittedPrompt::from_inputs(ticket.prompt.as_deref().unwrap_or_default(), &ticket.images, &ticket.files)
+                    .with_image_namespace(("session-input",request)),
                     if failed { RED } else { conversation::PENDING_PROMPT_MARKER }));
             }
         };
@@ -123,7 +124,8 @@ impl App {
                             .is_some_and(|d| d.current_command_id == Some(cmd.id))
                             && crate::tab_activity::session(self, index) == Some(factory_protocol::desktop_reads::TabSessionStatus::Working)) { BLUE }
                         else { conversation::PENDING_PROMPT_MARKER };
-                    result.push((conversation::SubmittedPrompt::from_agent(spec), marker));
+                    result.push((conversation::SubmittedPrompt::from_agent(spec)
+                        .with_image_namespace(("command",cmd.id)), marker));
                 }
             }
         }

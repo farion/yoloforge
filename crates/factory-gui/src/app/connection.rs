@@ -211,7 +211,7 @@ impl App {
             settings_dirty: false,
             language_save: None,
             next_save: Instant::now(),
-            previews: BTreeMap::new(),
+            previews: hashlink::LruCache::new(128),
             started: Instant::now(),
             screenshot,
             screenshot_requested: false,
