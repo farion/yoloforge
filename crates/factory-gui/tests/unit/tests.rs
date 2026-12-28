@@ -6,6 +6,7 @@ include!("tests/restored_chat_drafts_only_reuse_the_identity_of_their_exact_pend
 include!("tests/runner_failures_remain_in_diagnostics_after_successful_factory_polls.rs");
 include!("tests/intent_history_opens_the_exact_routing_run.rs");
 include!("tests/sidebar_shows_only_intent_drafts_and_working_agents.rs");
+include!("tests/agents_menu_counter.rs");
 include!("tests/session_intent_actions_confirm_in_compact_dialogs_before_sending.rs");
 include!("tests/ticket_numbers_use_overview_pills_are_searchable_and_never_change_the_prompt.rs");
 include!("tests/header_status_is_flat_until_hover_and_opens_connection_overview.rs");

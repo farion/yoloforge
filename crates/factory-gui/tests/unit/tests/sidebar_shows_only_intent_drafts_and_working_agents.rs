@@ -83,7 +83,7 @@ fn sidebar_shows_only_intent_drafts_and_working_agents() {
     for (page, expected) in [
         (Page::Tasks, &[(1, egui::Color32::WHITE)][..]),
         (Page::Sessions, &[][..]),
-        (Page::ProjectActivity, &[][..]),
+        (Page::ProjectActivity, &[(3, egui::Color32::WHITE)][..]),
     ] {
         let rect: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-project-navigation", page)))).unwrap();
         assert_eq!(*width.get_or_insert(rect.width()), rect.width());
@@ -734,4 +734,3 @@ fn return_to_draft_confirmation_stays_compact() {
     assert!(confirm.bottom() - title.y < 235.0, "confirmation footer is too far from the title");
     assert!(app.settings.pending.is_empty());
 }
-

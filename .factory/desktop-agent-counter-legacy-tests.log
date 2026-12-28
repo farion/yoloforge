@@ -1,0 +1,11 @@
+---- tests::sidebar_shows_only_intent_drafts_and_working_agents stdout ----
+
+thread 'tests::sidebar_shows_only_intent_drafts_and_working_agents' (1883741) panicked at crates/factory-gui/src/../tests/unit/tests/sidebar_shows_only_intent_drafts_and_working_agents.rs:125:9:
+assertion `left == right` failed: ProjectActivity
+  left: [(3, #FF_FF_FF_FF)]
+ right: []
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1174 filtered out; finished in 0.03s
+[full output: rtk recall 6716a975151a887f]

@@ -605,8 +605,12 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
                 assert_ne!(indicator_angle(&output), indicator_angle(&later),
                     "Working chat navigation gears must rotate between frames");
             }
-            assert!(badges(Page::ProjectActivity).is_empty(),
-                "Agent navigation uses per-agent actions instead of a numeric badge");
+            assert_eq!(badges(Page::ProjectActivity), vec![(5, BLUE)]);
+            let agents_row = ctx.data(|d| d.get_temp::<egui::Rect>(
+                egui::Id::new(("test-project-navigation", Page::ProjectActivity)))).unwrap();
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text)
+                if text.galley.text() == "5" && agents_row.contains_rect(text.visual_bounding_rect()))),
+                "The working-agent total must actually be painted in the Agents menu row");
             assert_eq!(ctx.data(|d| d.get_temp::<Option<crate::overview::FactoryAttention>>(
                 egui::Id::new("test-overview-navigation-attention"))).flatten(),
                 Some(crate::overview::FactoryAttention::Blocked),

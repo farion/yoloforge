@@ -204,7 +204,7 @@ impl App {
                                ] {
                                   let release_running = page == Page::Releases && self.online
                                       && self.settings.project.is_some_and(|project| crate::releases::is_running(self, project));
-                                     let (mut badges, hint) = if matches!(page, Page::Overview | Page::Sessions | Page::ProjectActivity)
+                                     let (mut badges, hint) = if matches!(page, Page::Overview | Page::Sessions)
                                        || !self.online && matches!(page, Page::Tasks | Page::ProjectActivity) {
                                        (Vec::new(), String::new())
                                   } else {
@@ -273,11 +273,7 @@ impl App {
                                                  }
                                              }
                                              row
-                                        } else if page == Page::ProjectActivity {
-                                             let row = design::navigation_row_with_icon(ui,
-                                                 Some(page.icon()), page.title(), selected, None);
-                                            row
-                                        } else if page == Page::Synchronization && blocked.is_none() {
+                                         } else if page == Page::Synchronization && blocked.is_none() {
                                            crate::project_sync_view::navigation(ui, self, selected)
                                        } else if release_running {
                                            design::navigation_row_with_activity(ui, page.icon(), page.title(), selected,
