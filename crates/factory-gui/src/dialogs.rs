@@ -234,6 +234,7 @@ pub(crate) use question_answers::answer_text;
 pub(crate) use question_answers::question_answer_text;
 use prompt_bar::session_delivery_shortcut;
 pub(crate) use prompt_bar::waiting_session_prompt;
+#[cfg(test)]
 pub(crate) use prompt_bar::session_prompt_bar;
 use prompt_bar::session_prompt_bar_with_action;
 pub(crate) use session_questions::session_question_fields;
@@ -265,6 +266,3 @@ use management::management_editor;
 pub(crate) use management::read_content;
 use management::current_revision;
 
-pub(crate) use prompt_bar::prompt_delivery_choices;
-
-pub(crate) use management::devices;

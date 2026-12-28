@@ -326,8 +326,8 @@ internal fun MainActivity.showReleaseOutput(project: String?, id: String, summar
                 return if (runner == null) id else runner.optString("name")
             }
 
-            override fun date(time: Long): String {
-                return this@showReleaseOutput.date(time)
+            override fun date(unixMs: Long): String {
+                return this@showReleaseOutput.date(unixMs)
             }
 
             override fun cancel(path: String) {

@@ -3,7 +3,6 @@ use factory_protocol::subagents::SubagentPage;
 
 #[derive(Clone)]
 pub(crate) struct NavigationControls {
-    pub root:CommandId,
     pub page:SubagentPage,
     pub selected:Option<String>,
 }
@@ -40,15 +39,15 @@ pub(crate) fn navigation_controls(ui:&mut egui::Ui,root:CommandId) {
     if let Some(action)=action {ui.ctx().data_mut(|d|d.insert_temp(navigation_key(root).with("action"),action));}
 }
 
-fn agents_button(ui:&mut egui::Ui,root:CommandId,state:&NavigationControls,action:&mut Option<NavigationAction>) {
+fn agents_button(ui:&mut egui::Ui,_root:CommandId,state:&NavigationControls,action:&mut Option<NavigationAction>) {
     let selected=state.selected.as_ref().and_then(|id|state.page.entries.iter().find(|s|&s.session_id==id));
     let label=format!("{} {}/{}",egui_phosphor::regular::ROBOT,state.page.working,state.page.count);
     let button=ui.add(egui::Button::new(label).min_size(egui::vec2(0.0,design::ICON_BUTTON_SIZE)));
     button.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,true,crate::tr!("Subagents")));
     #[cfg(test)]
     ui.data_mut(|d|{
-        d.insert_temp(navigation_key(root).with("agents"),button.rect);
-        d.insert_temp(navigation_key(root).with("agents-popup"),button.id);
+        d.insert_temp(navigation_key(_root).with("agents"),button.rect);
+        d.insert_temp(navigation_key(_root).with("agents-popup"),button.id);
     });
     let tooltip=selected.map_or_else(||crate::tr!("Subagents").to_owned(),|s|s.title.clone());
     let rows=1+state.page.entries.len()+usize::from(state.page.next_after.is_some());
@@ -58,7 +57,7 @@ fn agents_button(ui:&mut egui::Ui,root:CommandId,state:&NavigationControls,actio
     design::row_popup(ui,&button,260.0,height,|ui|{
         let main=design::picker_row(ui,crate::tr!("Hauptsession"),state.selected.is_none());
         #[cfg(test)]
-        ui.data_mut(|d|d.insert_temp(navigation_key(root).with("main"),main.rect));
+        ui.data_mut(|d|d.insert_temp(navigation_key(_root).with("main"),main.rect));
         if main.clicked() {
             *action=Some(NavigationAction::Select(None));ui.close();
         }
@@ -72,7 +71,7 @@ fn agents_button(ui:&mut egui::Ui,root:CommandId,state:&NavigationControls,actio
                 design::navigation_row_with_status_icon(ui,egui_phosphor::regular::ROBOT,&title,selected,glyph,color,label)
             };
             #[cfg(test)]
-            ui.data_mut(|d|d.insert_temp(navigation_key(root).with(&child.session_id),row.rect));
+            ui.data_mut(|d|d.insert_temp(navigation_key(_root).with(&child.session_id),row.rect));
             if row.on_hover_text(&child.title).clicked() {
                 *action=Some(NavigationAction::Select(Some(child.session_id.clone())));ui.close();
             }
@@ -84,14 +83,14 @@ fn agents_button(ui:&mut egui::Ui,root:CommandId,state:&NavigationControls,actio
     button.on_hover_text(tooltip).on_hover_cursor(egui::CursorIcon::PointingHand);
 }
 
-fn shell_button(ui:&mut egui::Ui,root:CommandId,state:&NavigationControls,action:&mut Option<NavigationAction>) {
+fn shell_button(ui:&mut egui::Ui,_root:CommandId,state:&NavigationControls,action:&mut Option<NavigationAction>) {
     let button=ui.add(egui::Button::new(format!("{} {}",egui_phosphor::regular::TERMINAL_WINDOW,state.page.shells.len()))
         .min_size(egui::vec2(0.0,design::ICON_BUTTON_SIZE)));
     button.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,true,crate::tr!("Shells")));
     #[cfg(test)]
     ui.data_mut(|d|{
-        d.insert_temp(navigation_key(root).with("shells"),button.rect);
-        d.insert_temp(navigation_key(root).with("shells-popup"),button.id);
+        d.insert_temp(navigation_key(_root).with("shells"),button.rect);
+        d.insert_temp(navigation_key(_root).with("shells-popup"),button.id);
     });
     let rows=state.page.shells.len().max(1);
     let height=if state.page.shells.is_empty() {ui.text_style_height(&egui::TextStyle::Body)}
@@ -104,7 +103,7 @@ fn shell_button(ui:&mut egui::Ui,root:CommandId,state:&NavigationControls,action
             let text=format!("{origin} · {}",shell.command.lines().next().unwrap_or(&shell.command));
             let response=design::picker_row(ui,&text,false).on_hover_text(&shell.command);
             #[cfg(test)]
-            ui.data_mut(|d|d.insert_temp(navigation_key(root).with(&shell.id),response.rect));
+            ui.data_mut(|d|d.insert_temp(navigation_key(_root).with(&shell.id),response.rect));
             if response.clicked(){*action=Some(NavigationAction::Shell(shell.id.clone()));ui.close();}
         }
         if state.page.shells.is_empty(){ui.label(crate::tr!("Keine laufenden Shells"));}

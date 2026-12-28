@@ -109,7 +109,7 @@ impl App {
                                 });
                                 if create.clicked() { self.begin_project_creation(); }
                             } else if collapsed {
-                                let selector = crate::project_logo::rail_picker(ui, self.available_projects(), &mut selected_project,
+                                let _selector = crate::project_logo::rail_picker(ui, self.available_projects(), &mut selected_project,
                                     |project| self.project_overview_attention(snapshot.as_deref(), project),
                                     self.factory_flow.animations_enabled());
                                 if selected_project != self.settings.project { self.select_project(selected_project); }
@@ -123,14 +123,14 @@ impl App {
                                 }).inner;
                                 menu.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, self.online, crate::tr!("Projektmenü")));
                                 #[cfg(test)]
-                                ui.data_mut(|d| d.insert_temp(egui::Id::new("test-project-controls"), (selector.rect, menu.rect)));
+                                ui.data_mut(|d| d.insert_temp(egui::Id::new("test-project-controls"), (_selector.rect, menu.rect)));
                                 design::disabled_tooltip(menu, design::offline(self.online)).on_hover_text(crate::tr!("Projektmenü"));
                             } else {
                             ui.horizontal(|ui| {
                                 let width =
                                      (ui.available_width() - design::RAIL_BUTTON_SIZE.x - ui.spacing().item_spacing.x)
                                         .max(60.0);
-                                let selector = crate::project_logo::project_picker(
+                                let _selector = crate::project_logo::project_picker(
                                      ui, width, self.available_projects(), &mut selected_project,
                                      |project| self.project_overview_attention(snapshot.as_deref(), project),
                                      self.factory_flow.animations_enabled(),
@@ -156,7 +156,7 @@ impl App {
                                 ui.ctx().data_mut(|data| {
                                     data.insert_temp(
                                         egui::Id::new("test-project-controls"),
-                                        (selector.rect, menu.rect),
+                                        (_selector.rect, menu.rect),
                                     )
                                 });
                                 design::disabled_tooltip(menu, design::offline(self.online))

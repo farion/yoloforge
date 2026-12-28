@@ -1,5 +1,6 @@
 // Measured card content: availability, Git state and problems stay independent.
 struct CardRow {
+    #[cfg(test)]
     key:&'static str,
     y:f32,
     galley:std::sync::Arc<egui::Galley>,
@@ -36,14 +37,18 @@ fn problem_tooltip(ui:&mut egui::Ui,node:&Node) {
 fn card_layout(ui:&egui::Ui,node:&Node,width:f32)->CardLayout {
     let mut rows=Vec::new();
     let mut y=42.0;
-    let mut push=|key,text:String,size,color,wrap| {
+    let mut push=|_key,text:String,size,color,wrap| {
         if text.is_empty() {return;}
         let mut job=crate::design::elided_text_job(text,FontId::proportional(size),color,width-28.0,
             if wrap {usize::MAX} else {1});
         if wrap {job.wrap.break_anywhere=true;}
         let galley=ui.painter().layout_job(job);
         let height=galley.size().y;
-        rows.push(CardRow {key,y,galley,color});
+        rows.push(CardRow {
+            #[cfg(test)]
+            key:_key,
+            y,galley,color,
+        });
         y+=height+8.0;
     };
     if let Some(address)=&node.address {push("address",address.clone(),12.0,MUTED,false);}

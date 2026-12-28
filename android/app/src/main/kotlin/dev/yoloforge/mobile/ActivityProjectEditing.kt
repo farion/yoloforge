@@ -57,7 +57,7 @@ internal fun MainActivity.projectCreateWizard(second: Boolean) {
         collectionContent(labels = listOf("Name", "Projektkürzel", "Projektlogo (optional)")) {
             ProjectCreationScreen(draft) {
                 documents.projectLogoPicker = Consumer { uri ->
-                    if (uri != null) projectConfiguration.importLogo(draft) { repository.read(uri) }
+                    projectConfiguration.importLogo(draft) { repository.read(uri) }
                 }
                 launchDocument(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
                     .addCategory(Intent.CATEGORY_OPENABLE), 16)

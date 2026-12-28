@@ -62,7 +62,7 @@ internal fun SessionNavigationContent(
                 if (state.next != null) DropdownMenuItem(text = { Text("Weitere laden") }, onClick = more)
             }
         }
-        Spacer(Modifier.width(4.dp))
+        Spacer(Modifier.width(12.dp))
         Box {
             TextButton(onClick = { shells = true }, contentPadding = PaddingValues(4.dp),
                 modifier = Modifier.testTag("session-navigation-shells")

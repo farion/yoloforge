@@ -283,6 +283,43 @@ class PreflightTests(unittest.TestCase):
                 self.assertEqual(preflight.run_checks(Path("."), ["native"], "fixture", {}), bool(code))
                 self.assertEqual(run.call_args.kwargs["env"]["CARGO_ENCODED_RUSTFLAGS"], "-Dwarnings")
 
+    def test_workspace_and_release_compile_targets_reject_warnings(self):
+        from unittest.mock import Mock
+        commands = [
+            command for release in (False, True)
+            for android, command in preflight.checks(["native"], release=release)
+            if command[:2] == ["cargo", "check"]
+        ]
+        self.assertTrue(any("--workspace" in command for command in commands))
+        for command in commands:
+            for code in (0, 101):
+                process = Mock(stdout=io.StringIO("compiler diagnostic\n"))
+                process.wait.return_value = code
+                with self.subTest(command=command, code=code), \
+                     patch.object(preflight, "checks", return_value=[(False, command)]), \
+                     patch.object(preflight.subprocess, "Popen", return_value=process) as run, \
+                     patch("sys.stdout", new_callable=io.StringIO):
+                    self.assertEqual(preflight.run_checks(Path("."), ["native"], None, {}), bool(code))
+                    self.assertEqual(run.call_args.kwargs["env"]["CARGO_ENCODED_RUSTFLAGS"], "-Dwarnings")
+
+    def test_warning_gate_preserves_existing_compiler_flags(self):
+        from unittest.mock import Mock
+        command = ["cargo", "check", "--locked", "--workspace", "--all-targets"]
+        for env, flags in [
+            ({"RUSTFLAGS": '--cfg "feature=custom"'}, '--cfg\x1ffeature=custom'),
+            ({"CARGO_ENCODED_RUSTFLAGS": "-C\x1ftarget-cpu=native"}, "-C\x1ftarget-cpu=native"),
+            ({"CARGO_ENCODED_RUSTFLAGS": "", "RUSTFLAGS": "--invalid"}, ""),
+        ]:
+            process = Mock(stdout=io.StringIO(""))
+            process.wait.return_value = 0
+            with self.subTest(env=env), \
+                 patch.object(preflight, "checks", return_value=[(False, command)]), \
+                 patch.object(preflight.subprocess, "Popen", return_value=process) as run, \
+                 patch("sys.stdout", new_callable=io.StringIO):
+                self.assertEqual(preflight.run_checks(Path("."), ["native"], None, env), 0)
+                expected = (flags + "\x1f" if flags else "") + "-Dwarnings"
+                self.assertEqual(run.call_args.kwargs["env"]["CARGO_ENCODED_RUSTFLAGS"], expected)
+
     def test_integration_contracts_do_not_compile_and_reject_bad_inputs(self):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)

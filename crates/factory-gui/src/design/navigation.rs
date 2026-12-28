@@ -96,7 +96,7 @@ pub(crate) fn navigation_icon(
         ui.painter().rect_filled(egui::Rect::from_min_size(
             rect.left_top() + egui::vec2(0.0, 10.0), egui::vec2(2.0, 28.0)), 1, crate::app::BLUE);
     }
-    let glyph = paint_centered_icon(ui, rect.center(), icon, 20.0,
+    let _glyph = paint_centered_icon(ui, rect.center(), icon, 20.0,
         if selected { Color32::WHITE } else { crate::app::MUTED });
     let total = counts.iter().fold(0usize, |total, (n, _)| total.saturating_add(*n));
     let badge = (total > 0).then(|| if total > 99 { "99+".into() } else { total.to_string() });
@@ -140,7 +140,7 @@ pub(crate) fn navigation_icon(
         egui::WidgetType::SelectableLabel, ui.is_enabled(), selected, &details));
     #[cfg(test)]
     ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-rail-icon", title)),
-        (rect, glyph, selected, badge, shown.map(|(icon, color, _)| (icon.to_owned(), color)), details.clone())));
+        (rect, _glyph, selected, badge, shown.map(|(icon, color, _)| (icon.to_owned(), color)), details.clone())));
     response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(details)
 }
 

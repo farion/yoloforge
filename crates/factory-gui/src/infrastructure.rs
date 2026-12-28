@@ -227,10 +227,6 @@ impl Activity {
         }
     }
 
-    pub(crate) fn command_running(snapshot: &Snapshot, command: &RunnerCommand) -> bool {
-        Self::command_activity(snapshot, command) == Some(CommandActivity::Running)
-    }
-
     pub(crate) fn from_commands<'a>(
         snapshot: &Snapshot,
         commands: impl Iterator<Item = &'a RunnerCommand>,

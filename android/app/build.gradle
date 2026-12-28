@@ -63,6 +63,9 @@ android {
 tasks.withType(JavaCompile).configureEach {
     options.compilerArgs.addAll(['-Xlint:deprecation', '-Werror'])
 }
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+    compilerOptions.allWarningsAsErrors.set(true)
+}
 dependencies {
     implementation 'androidx.activity:activity:1.10.1'
     implementation platform("androidx.compose:compose-bom:$composeBom")

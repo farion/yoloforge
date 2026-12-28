@@ -20,7 +20,6 @@ import dev.yoloforge.mobile.ProjectUsage.read
 import dev.yoloforge.mobile.PromptDelivery.target
 import dev.yoloforge.mobile.PromptDeliveryNotices.changed
 import dev.yoloforge.mobile.SentDraft.matches
-import java.util.Objects
 import java.util.function.Consumer
 import java.util.function.Function
 import java.util.function.Predicate
@@ -236,15 +235,10 @@ internal fun ActivityConversation.updateQuestionTool(
             val sources: MutableSet<String> =
                 HashSet<String>(sources(flow, run, ticket, integrator))
             sources.add(IntentFlow.field(run, "id"))
-            toolQuestions = resolvedQuestions(flow).stream()
-                .filter { q -> sources.contains(q!!.optString("command_id")) }
+            toolQuestions = resolvedQuestions(flow)
+                .filter { q -> sources.contains(q.optString("command_id")) }
                 .filter { q -> navigation.mainSession.isBlank() || navigation.acceptsQuestion(q) }
-                .map<OpenCodeQuestion> { row ->
-                    OpenCodeQuestion.Companion.from(
-                        row
-                    )
-                }.filter { obj -> Objects.nonNull(obj) }
-                .collect(Collectors.toList())
+                .mapNotNull { row -> OpenCodeQuestion.from(row) }.toMutableList()
             var pending: JSONObject? = null
             try {
                 pending = vault.get("pending")
@@ -261,12 +255,12 @@ internal fun ActivityConversation.updateQuestionTool(
                     val body = pending.optJSONObject("body")
                     if (body != null && body.optLong("expected_revision") == q.row()
                             .optLong("revision")
-                    ) submittedAnswers.put(q.version(), body.optJSONObject("answer"))
+                    ) body.optJSONObject("answer")?.let { answer ->
+                        submittedAnswers[q.version()] = answer
+                    }
                 }
             }
-            val available = open.stream().map<OpenCodeQuestion> { row ->
-                OpenCodeQuestion.Companion.from(row)
-            }.filter { obj -> Objects.nonNull(obj) }
+            val available = open.mapNotNull { row -> OpenCodeQuestion.from(row) }
                 .filter { q ->
                     !IntentFlow.factoryHandoff(q.row()) && (questionOpen(q.row()) || IntentFlow.answerQueued(
                         q.row()
@@ -274,14 +268,9 @@ internal fun ActivityConversation.updateQuestionTool(
                             || "unknown" == q.row().optString("state") && q.row()
                         .optJSONObject("answer") != null)
                 }
-                .sorted(
-                    Comparator.comparing<OpenCodeQuestion?, Boolean?>(Function { q ->
-                        !questionOpen(
-                            q.row()
-                        ) || submittedAnswers.containsKey(q.version())
-                    })
-                        .thenComparing<String>(Function { it.id() })
-                ).collect(Collectors.toList())
+                .sortedWith(compareBy<OpenCodeQuestion> {
+                    !questionOpen(it.row()) || submittedAnswers.containsKey(it.version())
+                }.thenBy { it.id() })
             val next = if (available.isEmpty()) null else available.get(0)
             val changed =
                 if (reply == null) next != null else next == null || next.version() != reply!!.question.version()

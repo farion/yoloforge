@@ -43,6 +43,8 @@
 
 ## Test und Deployment
 
+- Builds und Compile-Checks müssen ohne Compiler-Warnungen durchlaufen, einschließlich aller Test-Targets. Warnungen an ihrer Ursache beheben, nicht durch `allow`-Attribute, deaktivierte Warnungen oder vergleichbare Unterdrückung kaschieren.
+
 - Rust-Produktivcode und Rust-Tests sind strikt nach Verzeichnissen getrennt: Sämtliche Tests, Testmodule, Fixtures und reinen Testhilfen liegen im Verzeichnis `tests/` der jeweiligen Crate, niemals unter `src/`. Das gilt ausdrücklich auch für Unit-Tests, abweichend von der üblichen Rust-Konvention. Externe Unit-Testmodule werden unter `#[cfg(test)]` per `#[path = "..."]` eingebunden; für Testhilfen im bestehenden Modulkontext ist `include!` erlaubt. Modulpfade und private Zugriffe erhalten, keine Produktivschnittstellen nur für Tests öffnen. In `src/` bleiben lediglich die Einbindungen und technisch notwendige Test-Hooks an Produktivtypen oder Ausführungspunkten, keine Testfälle oder Fixtures. Die 800-Codezeilen-Grenze gilt auch unter `tests/`.
 
 - Vor jedem Push `python3 scripts/preflight.py --commit <zu-pushender-commit>` ausführen. Fehler reparieren und den neuen Commit erneut prüfen; keine Hooks mit `--no-verify` umgehen. Für den aktuellen Arbeitsstand: `python3 scripts/preflight.py`. Lokal und in CI laufen dieselben datenbankfreien Logiktests über dieses Skript. Keine Testdatenbanken oder Factory-Dienste starten, auch nicht in CI. Geschäftsentscheidungen aus Datenbankzugriffen herauslösen und direkt testen. Plattform-Builds und Release-Paketprüfungen bleiben zusätzlich in CI.

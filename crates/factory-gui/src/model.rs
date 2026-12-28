@@ -182,6 +182,7 @@ pub use intents::task_session_command;
 pub(crate) use intents::intent_runs;
 pub(crate) use intents::current_intent_run;
 pub use intents::runner_offline_for_command;
+#[cfg(test)]
 pub(crate) use intents::intent_waiting_runner;
 pub(crate) use intents::intent_runner_wait_description;
 pub(crate) use intents::publication_session_source;
@@ -210,21 +211,27 @@ pub(crate) use questions::question_metadata_only;
 pub use questions::question_under_automation;
 pub use questions::visible_question;
 pub use questions::question_blocks_prompt;
+#[cfg(test)]
 pub(crate) use questions::factory_handoff_status;
 pub(crate) use questions::factory_handoff_receipt;
 pub(crate) use questions::has_saved_answer;
 pub(crate) use questions::intent_clarification;
 pub use questions::active_intent_problems;
+#[cfg(test)]
 pub use questions::intent_problems_for_status;
+
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/model/support/can_offer_handoff.rs"));
 pub use questions::retryable_task;
-pub use questions::can_offer_handoff;
 pub use questions::generic_question_title;
 pub use questions::question_description;
 pub use questions::question_status;
 #[cfg(test)]
 use questions::waits_for_answer;
 pub use questions::session_status;
+#[cfg(test)]
 pub use sessions::sessions;
+#[cfg(test)]
 pub use sessions::is_direct;
 pub use sessions::is_merger;
 pub(crate) use sessions::merger_pending_status;
@@ -236,9 +243,11 @@ pub(crate) use sessions::intent_run_stage;
 pub(crate) use sessions::intent_stage_attempt;
 pub(crate) use sessions::intent_run_summary;
 pub use sessions::session_closed;
+#[cfg(test)]
 pub use sessions::controller_archived;
 pub use sessions::orchestrator_failure_archive_at;
 pub use sessions::session_archived_for_page;
+#[cfg(test)]
 pub use sessions::can_prompt_session;
 pub use sessions::can_take_over_session;
 pub use sessions::session_title;
@@ -246,6 +255,3 @@ pub use sessions::session_last_task;
 pub use sessions::session_row_status;
 pub use sessions::viewed_execution;
 
-pub use questions::validation_blocked;
-
-pub use sessions::session_requires_new_worktree;

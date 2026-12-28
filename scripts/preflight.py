@@ -339,8 +339,12 @@ def run_checks(source, scopes, target, env):
         lines = []
         try:
             command_env = env
-            if command[:len(CORE_RUST_CHECK)] == CORE_RUST_CHECK:
-                command_env = dict(env, CARGO_ENCODED_RUSTFLAGS="-Dwarnings", CARGO_INCREMENTAL="0")
+            if command[:2] == ["cargo", "check"]:
+                flags = env.get("CARGO_ENCODED_RUSTFLAGS")
+                if flags is None:
+                    flags = "\x1f".join(shlex.split(env.get("RUSTFLAGS", "")))
+                command_env = dict(env, CARGO_ENCODED_RUSTFLAGS=(
+                    flags + "\x1f" if flags else "") + "-Dwarnings", CARGO_INCREMENTAL="0")
             process = subprocess.Popen(command, cwd=source_directory(command, directory),
                                        env=command_env, stdout=subprocess.PIPE,
                                        stderr=subprocess.STDOUT, text=True,

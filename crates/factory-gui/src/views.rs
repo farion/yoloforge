@@ -204,7 +204,6 @@ pub(crate) struct SubagentView {
     refresh_after: Option<std::time::Instant>,
     list_dirty: bool,
     page_dirty: bool,
-    keyboard_row: usize,
 }
 
 #[cfg(test)]
@@ -279,6 +278,7 @@ pub(crate) use status::project_activity_pill;
 use status::session_list_pill;
 use status::analysis_gear_angle;
 use status::intent_status_badge;
+#[cfg(test)]
 pub(crate) use status::intent_pill_color;
 pub(crate) use status::intent_wait_color;
 pub(crate) use status::pill_status_color;

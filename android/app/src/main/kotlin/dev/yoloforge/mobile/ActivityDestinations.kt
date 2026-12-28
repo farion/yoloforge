@@ -9,7 +9,6 @@ import androidx.compose.ui.text.style.TextAlign
 import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import dev.yoloforge.mobile.ModelLabels.label
 import dev.yoloforge.mobile.PromptDeliveryNotices.changed
-import java.util.Arrays
 import org.json.JSONObject
 
 internal fun MainActivity.showSection() {
@@ -49,8 +48,8 @@ internal fun MainActivity.selectProject(project: String?) {
         intentListShell = null
         overviewScrolls = null
         overviewMotion = null
-        Arrays.fill(overviewScrollY, 0)
-        Arrays.fill(overviewExpanded, false)
+        overviewScrollY?.fill(0)
+        overviewExpanded?.fill(false)
         overviewStage = 0
     }
     projectId = project

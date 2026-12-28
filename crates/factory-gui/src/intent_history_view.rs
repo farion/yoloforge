@@ -319,7 +319,7 @@ fn assign_owners(commands:&BTreeMap<CommandId,RunnerCommand>,entries:&mut [(Comm
     }
 }
 
-pub(crate) fn navigation(app:&mut App,ui:&mut egui::Ui,index:usize,menu:&egui::Response) {
+pub(crate) fn navigation(app:&mut App,_ui:&mut egui::Ui,index:usize,menu:&egui::Response) {
     let mut commands=app.tabs[index].intent_history.commands.values().cloned().collect::<Vec<_>>();
     for command in app.tabs[index].phase_commands.values() {
         if !commands.iter().any(|c|c.id==command.id) {commands.push(command.clone());}
@@ -336,7 +336,7 @@ pub(crate) fn navigation(app:&mut App,ui:&mut egui::Ui,index:usize,menu:&egui::R
         }
     });
     #[cfg(test)]
-    ui.data_mut(|d|{
+    _ui.data_mut(|d|{
         d.insert_temp(egui::Id::new("test-intent-jump-menu"),menu.rect);
     });
     if let Some(jump)=jump {app.tabs[index].intent_history.jump=Some(jump);}

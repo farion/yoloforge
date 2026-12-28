@@ -93,7 +93,7 @@ fn yolo_739_rendered_counters_keep_completed_and_repeated_native_sessions() {
         assert_eq!(page.count,step["total"].as_u64().unwrap());
         assert_eq!(page.working,step["working"].as_u64().unwrap());
         let expected=format!("{}/{}",page.working,page.count);
-        ctx.data_mut(|d|d.insert_temp(conversation::navigation_key(root),conversation::NavigationControls {root,page,selected:None}));
+        ctx.data_mut(|d|d.insert_temp(conversation::navigation_key(root),conversation::NavigationControls {page,selected:None}));
         let output=ctx.run(egui::RawInput::default(),|ctx|{
             egui::CentralPanel::default().show(ctx,|ui|{
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|conversation::navigation_controls(ui,root));

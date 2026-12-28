@@ -250,7 +250,7 @@ fn runner_work_uses_presence_without_reconstructing_commands() {
     infrastructure.questions.clear();
     let command = &mut infrastructure.commands[0];
     command.runner_id = runner;
-    command.kind = CommandKind::RunAgent;
+    command.kind = factory_core::CommandKind::RunAgent;
     command.state = CommandState::Accepted;
     command.intent_key = Some("OTHER-42".into());
     command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;

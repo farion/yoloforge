@@ -70,7 +70,7 @@ fn header_local_copy_opens_for_the_visible_project_and_stays_open_offline() {
 #[test]
 fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
     use egui_phosphor::regular::{ARROWS_CLOCKWISE, CLOCK, CPU, FACTORY, GEAR_SIX, HARD_DRIVE, WARNING};
-    use crate::app::{AMBER, BLUE, GREEN, MUTED, RED};
+    use crate::app::{AMBER, GREEN, MUTED};
     use factory_core::OpenCodeStatus;
 
     #[track_caller]

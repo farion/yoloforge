@@ -6,7 +6,7 @@ use crate::{
 };
 use egui::{Color32, FontId, Galley};
 use egui_phosphor::regular as icons;
-use factory_core::{CommandKind, ConnectionState, OpenCodeStatus, Project, ProjectId, RunnerId};
+use factory_core::{ConnectionState, OpenCodeStatus, Project, ProjectId, RunnerId};
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/connection_info/support/imports_10.rs"));
 use factory_protocol::{project_sync, RunnerActivity, RunnerView, RunnerWork};

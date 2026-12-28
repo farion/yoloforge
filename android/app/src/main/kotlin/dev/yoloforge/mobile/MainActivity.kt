@@ -423,7 +423,8 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
-    public override fun onSaveInstanceState(state: Bundle) {
+    public override fun onSaveInstanceState(outState: Bundle) {
+        val state = outState
         state.putBoolean("connectionDetails", connectionView != null)
         state.putString("settingsPage", if (settingsPage == null) null else settingsPage!!.name)
         state.putBoolean("restoreConversation", liveConversation != null)
@@ -472,8 +473,8 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(state)
     }
 
-    public override fun onCreate(saved: Bundle?) {
-        var saved = saved
+    public override fun onCreate(savedInstanceState: Bundle?) {
+        var saved = savedInstanceState
         super.onCreate(saved)
         installAppLogs()
         vault = Vault(this)

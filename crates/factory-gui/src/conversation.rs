@@ -375,6 +375,7 @@ pub(crate) use history::project_script_steps;
 pub(crate) use history::project_script_command;
 pub(crate) use history::archived_tool;
 pub(crate) use history::interleave_factory_steps;
+#[cfg(test)]
 pub use history::transcript_rows;
 pub(crate) use history::transcript_rows_with_history;
 pub(crate) use history::transcript_rows_for_sources;

@@ -148,7 +148,7 @@ impl App {
         }
         if let Some(page)=&view.list {
             ui.ctx().data_mut(|d|d.insert_temp(key,conversation::NavigationControls {
-                root:command,page:page.clone(),selected:view.selected.clone(),
+                page:page.clone(),selected:view.selected.clone(),
             }));
         }
         let handled=view.selected.is_some();
@@ -219,7 +219,7 @@ impl App {
                 !matches!(row,conversation::TranscriptRow::Question(q) if q.session_id!=selected
                     || composer.is_some_and(|c|c.id==q.id))).collect::<Vec<_>>();
         let mut older=None;
-        let scroll=egui::ScrollArea::vertical().id_salt(("native-child",root,&selected))
+        let _scroll=egui::ScrollArea::vertical().id_salt(("native-child",root,&selected))
             .scroll_source(egui::scroll_area::ScrollSource {drag:false,..Default::default()})
             .show(ui,|ui|{
                 if let Some(cursor)=page.history.next_before {
@@ -234,7 +234,7 @@ impl App {
             });
         #[cfg(test)]
         ui.data_mut(|d|d.insert_temp(conversation::navigation_key(root).with(("scroll",&selected)),
-            (scroll.id,scroll.state.offset.y,scroll.inner_rect)));
+            (_scroll.id,_scroll.state.offset.y,_scroll.inner_rect)));
         conversation::show_tool_dialog(ui.ctx(),&rows,self.online);
         if let Some(cursor)=older {self.subagent_read(view,true,format!("/v1/commands/{root}/subagents/{selected}?before={cursor}"));}
     }

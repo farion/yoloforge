@@ -138,9 +138,8 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
                                         client.optionalObject("/v1/tasks/" + ticketId + "/settings")
                                     settingsUnavailable = settings == null
                                 }
-                                if (settings != null && settings.optJSONArray("local_mcps") != null && settings.optJSONArray(
-                                        "local_mcps"
-                                    ).length() > 0 && (manual || mcpChoices == null)
+                                if ((settings?.optJSONArray("local_mcps")?.length() ?: 0) > 0
+                                    && (manual || mcpChoices == null)
                                 ) mcpChoices = client.array("/v1/mcp/local/choices")
                             } else if (refreshLog) {
                                 log = readIntentLog(client, ticketId, "orchestrator", 0)

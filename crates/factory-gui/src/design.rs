@@ -617,6 +617,7 @@ pub(crate) use intent_cards::intent_list_preview;
 pub(crate) use intent_cards::intent_list_metadata;
 pub(crate) use intent_cards::intent_footer_height;
 pub(crate) use intent_cards::intent_list_footer;
+#[cfg(test)]
 pub(crate) use intent_cards::flow_status_text;
 pub(crate) use intent_cards::intent_card_pill_action;
 pub use tabs::section_toolbar;
@@ -695,11 +696,3 @@ pub use dialogs::intent_content_header;
 pub use dialogs::intent_history_content_header;
 pub use dialogs::session_content_header;
 pub(crate) use dialogs::sync_status_tile;
-
-pub use tabs::section_toolbar_with;
-
-pub(crate) use tabs::section_toolbar_extras;
-
-pub(crate) use tabs::section_tab_width;
-
-pub use tabs::tab_with_icon_blocked;

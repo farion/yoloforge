@@ -14,7 +14,7 @@ fn actual_footer_menus_select_native_sessions_and_shells_separately_from_attachm
             "shells":[{"id":"sh_one","session_id":"ses_two","command":"long command","status":"running","output":"","started_unix_ms":1}]
         })).unwrap();
         ctx.data_mut(|d|d.insert_temp(conversation::navigation_key(root),
-            conversation::NavigationControls {root,page,selected:None}));
+            conversation::NavigationControls {page,selected:None}));
         let draw=|events|ctx.run(egui::RawInput {events,
             screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(width,800.))),
             ..Default::default()},|ctx| {
@@ -75,7 +75,7 @@ fn navigation_menus_use_available_height_and_keep_long_titles_compact() {
             "count":count,"working":0,"entries":entries,"shells":shells
         })).unwrap();
         ctx.data_mut(|d|d.insert_temp(key,conversation::NavigationControls {
-            root,page,selected:Some("ses_0".into())
+            page,selected:Some("ses_0".into())
         }));
         let draw=|height,events|ctx.run(egui::RawInput {events,
             screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(640.,height))),

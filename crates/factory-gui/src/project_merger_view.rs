@@ -388,13 +388,14 @@ use tasks::progress_task_status;
 pub(crate) use tasks::show_tasks;
 pub(crate) use tasks::intent_result;
 use tasks::progress_status;
+#[cfg(test)]
 pub(crate) use tasks::validation_steps;
 pub(crate) use tasks::page_controls;
 use timeline::script_dialog_id;
 pub(crate) use timeline::load_git_log;
 pub(crate) use timeline::load_intent_validation_log;
 pub(crate) use timeline::show_script_dialog;
+#[cfg(test)]
 pub(crate) use timeline::validation_status;
+#[cfg(test)]
 pub(crate) use timeline::validation_action;
-
-pub(crate) use tasks::intent_step_command_label;

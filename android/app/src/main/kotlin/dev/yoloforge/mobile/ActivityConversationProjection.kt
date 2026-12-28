@@ -272,7 +272,7 @@ internal fun ActivityConversation.update(
                         })
                     }
                 }
-            } else if (directId != null && direct != null) updateDirect(flow)
+            } else if (direct != null) updateDirect(flow)
             val full = resolvedQuestions(flow).filter { navigation.mainSession.isBlank() || navigation.acceptsQuestion(it) }
             val open: MutableList<JSONObject> = full.stream().filter { q ->
                 !finishedIntent(ticket) && (RunPhase.of(run) == RunPhase.ORCHESTRATOR && ticket != null
