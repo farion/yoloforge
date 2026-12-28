@@ -19,6 +19,7 @@ internal class ProjectSync private constructor(
     @JvmField val state: JSONObject?, runners: List<JSONObject>, project: String?, online: Boolean,
     @JvmField val requiresInput: Boolean, @JvmField val comparison: JSONObject?,
     @JvmField val copies: JSONObject?, @JvmField val copiesReadFailed: Boolean,
+    runnerCheckouts: List<JSONObject>,
 ) {
     enum class Status(@JvmField val label: String) {
         NEEDS_INPUT("Nutzeraktion für Sync erforderlich"), RETRYING("Synchronisation blockiert"),
@@ -34,15 +35,15 @@ internal class ProjectSync private constructor(
         fun runnerLabel() = if (this == OFFLINE || this == CHECKOUT_OFFLINE) "Offline" else label
         fun color(): Int = when (this) {
             CURRENT -> GREEN
-            RUNNING -> BLUE
+            RUNNING, QUEUED, LOCAL_BEHIND, INTEGRATION_WAITING, CHECKOUT_WAITING -> BLUE
             RETRYING, UNAVAILABLE, CHECK_FAILED -> RED
-            QUEUED, LOCAL_BEHIND, LOCAL_CHANGES, INTEGRATION_WAITING, CHECKOUT_CHANGES, CHECKOUT_WAITING -> AMBER
+            LOCAL_CHANGES, CHECKOUT_CHANGES -> AMBER
             NEEDS_INPUT -> PURPLE
             UNKNOWN, COPY_OFFLINE, OFFLINE, CHECKOUT_OFFLINE -> MUTED
         }
         fun icon() = when (this) {
             LOCAL_CHANGES, CHECKOUT_CHANGES -> R.drawable.ic_box_arrow_up
-            CHECKOUT_WAITING, CHECKOUT_OFFLINE, QUEUED, INTEGRATION_WAITING -> R.drawable.ic_clock
+            CHECKOUT_WAITING, CHECKOUT_OFFLINE, QUEUED, INTEGRATION_WAITING, LOCAL_BEHIND -> R.drawable.ic_clock
             else -> statusIcon(color())
         }
     }
@@ -68,7 +69,7 @@ internal class ProjectSync private constructor(
 
     constructor(snapshot: JSONObject?, project: String?, online: Boolean) :
         this(child(child(snapshot, "project_sync"), project), IntentFlow(snapshot).list("runners"),
-            project, online, false, null, null, false)
+            project, online, false, null, null, false, emptyList())
 
     init {
         val blocked = child(state, "blocked")
@@ -111,6 +112,12 @@ internal class ProjectSync private constructor(
             }
             known.putIfAbsent(id, Row(id, "Runner $id", Status.OFFLINE, last, false, repairs?.has(id) == true, false, null))
         }
+        for (checkout in runnerCheckouts) {
+            val id = field(checkout, "runner")
+            val row = known[id] ?: Row(id, checkout.optString("name", "Runner"), Status.OFFLINE,
+                "", false, false, false, null)
+            known[id] = row.copy(status = checkoutStatus(row.status, checkout, row.connected))
+        }
         rows = Collections.unmodifiableList(known.values.sortedWith(compareBy<Row> { it.name }.thenBy { it.id }))
         summary = summarize(online)
     }
@@ -120,13 +127,19 @@ internal class ProjectSync private constructor(
         // Candidate validation and its repairs belong to the Integrator, not
         // synchronization of the confirmed reference and registered checkouts.
         val copies = child(state, "local_targets")
+        val copyStatuses = IntentFlow(this.copies).list("entries").map { copyStatus(it, online) }
         return when {
             flag(copies, "blocked") -> Status.NEEDS_INPUT
-            flag(copies, "working") || rows.any { it.status == Status.RUNNING } -> Status.RUNNING
-            conflict || rows.any { it.status == Status.RETRYING } -> Status.RETRYING
+            flag(copies, "working") || rows.any { it.status == Status.RUNNING } ||
+                Status.RUNNING in copyStatuses -> Status.RUNNING
+            conflict || rows.any { it.status in listOf(Status.RETRYING, Status.UNAVAILABLE) } ||
+                Status.UNAVAILABLE in copyStatuses -> Status.RETRYING
             rows.any { it.connected && it.status == Status.QUEUED } -> Status.QUEUED
             // A concrete pending upload is more informative than a passive checkout wait.
-            flag(copies, "local_changes") -> Status.LOCAL_CHANGES
+            flag(copies, "local_changes") || Status.LOCAL_CHANGES in copyStatuses ||
+                rows.any { it.status == Status.CHECKOUT_CHANGES } -> Status.LOCAL_CHANGES
+            Status.INTEGRATION_WAITING in copyStatuses || Status.QUEUED in copyStatuses ||
+                rows.any { it.status == Status.CHECKOUT_WAITING } -> Status.INTEGRATION_WAITING
             rows.any { it.connected && it.status == Status.UNKNOWN } -> Status.UNKNOWN
             (copies?.optLong("waiting") ?: 0) > 0 -> Status.LOCAL_BEHIND
             head.isNotEmpty() && rows.filter { it.connected }.all { it.status == Status.CURRENT } -> Status.CURRENT
@@ -217,6 +230,14 @@ internal class ProjectSync private constructor(
             else -> Status.CHECKOUT_WAITING
         }
 
+        fun checkoutStatus(base: Status?, checkout: JSONObject, connected: Boolean): Status = when {
+            !connected -> Status.CHECKOUT_OFFLINE
+            field(checkout, "error").isNotEmpty() || base == Status.RETRYING -> Status.RETRYING
+            base == Status.RUNNING || field(checkout, "phase") == "syncing" -> Status.RUNNING
+            base == Status.QUEUED || field(checkout, "request").isNotEmpty() -> Status.QUEUED
+            else -> runnerCheckoutStatus(checkout).let { if (it == Status.CURRENT) base ?: it else it }
+        }
+
         @JvmStatic fun targetRemovalPath(project: String, desktop: String) =
             "/v1/projects/${UUID.fromString(project)}/local-targets/${UUID.fromString(desktop)}"
 
@@ -230,7 +251,7 @@ internal class ProjectSync private constructor(
         @JvmStatic fun fromStatus(response: JSONObject?, project: String?, online: Boolean) =
             ProjectSync(child(response, "state"), IntentFlow(response).list("runners"), project, online,
                 flag(response, "requires_input"), child(response, "comparison"), child(response, "copies"),
-                flag(response, "copies_read_failed"))
+                flag(response, "copies_read_failed"), IntentFlow(response).list("runner_checkouts"))
 
         private fun flag(value: JSONObject?, name: String) = value?.optBoolean(name) == true
     }

@@ -483,12 +483,12 @@ fn menu_uses_check_clock_warning_and_upload_for_the_actual_project_status() {
     });
     assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::BOX_ARROW_UP, AMBER));
     app.local_copy_status.get_mut(&project).unwrap().phase = wire::TargetPhase::Unavailable;
-    assert!(contains(&draw(&app, 0.0), warning, crate::app::PURPLE));
+    assert!(contains(&draw(&app, 0.0), warning, RED));
     app.local_copy_status.remove(&project);
 
     let targets = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets;
     *targets = wire::LocalTargetActivity {waiting: 1, ..Default::default()};
-    assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CLOCK, AMBER));
+    assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CLOCK, BLUE));
     Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets = Default::default();
     assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CHECK_CIRCLE, GREEN));
 
@@ -601,7 +601,7 @@ fn waiting_integration_is_not_sync_work_but_runner_errors_are_red() {
     assert_eq!(color,GREEN);
     assert!(!shows(&output,crate::tr!("Wartet auf Integration")));
     assert_eq!(Status::Retrying.color(),RED);
-    assert_eq!(Status::Queued.color(),AMBER);
+    assert_eq!(Status::Queued.color(),BLUE);
     let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
     let runner=snapshot.runners[0].id;
     snapshot.project_sync.get_mut(&project).unwrap().blocked.insert(runner.to_string(),"Earlier Git attempt".into());

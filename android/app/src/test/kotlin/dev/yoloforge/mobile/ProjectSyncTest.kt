@@ -227,7 +227,7 @@ class ProjectSyncTest {
             FactoryStyle.GREEN,
             FactoryStyle.BLUE,
             FactoryStyle.AMBER,
-            FactoryStyle.AMBER,
+            FactoryStyle.BLUE,
             FactoryStyle.RED
         )
         for (i in phases.indices) {

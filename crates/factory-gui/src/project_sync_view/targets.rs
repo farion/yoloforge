@@ -13,10 +13,13 @@ pub(super) fn target_label(phase: wire::TargetPhase, current: bool, connected: b
     }
 }
 
-pub(super) fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, state: &wire::State) {
+pub(super) fn local_targets(app: &App, project: ProjectId) -> Vec<wire::LocalTarget> {
     let own=app.settings.local_copies.iter().find(|c|c.server==app.server && c.project==project).cloned();
-    let mut targets=app.sync_details.targets.as_ref().map(|p|p.entries.clone()).unwrap_or_default();
-    let comparison = app.sync_details.targets.as_ref().and_then(|page| page.comparison.clone());
+    let mut targets=app.sync_details.targets.as_ref()
+        .filter(|_| app.sync_details.project == Some(project)
+            && app.sync_details.generation == app.backend.generation
+            && app.sync_details.boot == app.snapshot.as_ref().map(|snapshot| snapshot.boot_id))
+        .map(|p|p.entries.clone()).unwrap_or_default();
     if let (Some(copy),Some(desktop))=(&own,app.backend.desktop_id) {
         let report=app.local_copy_status.get(&project).filter(|report| report.path == copy.path);
         targets.retain(|t|t.desktop!=desktop);
@@ -25,6 +28,27 @@ pub(super) fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: Proj
             phase:report.map_or(wire::TargetPhase::Waiting,|r|r.phase),seen_ms:crate::overview::now_ms(),
             operating_system:Some(factory_protocol::client_operating_system().into())});
     }
+    targets
+}
+
+pub(super) fn target_status(target: &wire::LocalTarget, state: &wire::State, online: bool, now: u64) -> Status {
+    if !online || now.saturating_sub(target.seen_ms) > wire::LOCAL_TARGET_FRESHNESS_MS {
+        return Status::Offline;
+    }
+    match target.phase {
+        wire::TargetPhase::Syncing => Status::Syncing,
+        wire::TargetPhase::Waiting => Status::IntegrationWaiting,
+        wire::TargetPhase::LocalChanges => Status::LocalChanges,
+        wire::TargetPhase::Unavailable => Status::Retrying,
+        wire::TargetPhase::Current if target.commit.is_some() && target.commit == state.head => Status::Current,
+        wire::TargetPhase::Current => Status::LocalBehind,
+    }
+}
+
+pub(super) fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, state: &wire::State) {
+    let own=app.settings.local_copies.iter().find(|c|c.server==app.server && c.project==project).cloned();
+    let targets = local_targets(app, project);
+    let comparison = app.sync_details.targets.as_ref().and_then(|page| page.comparison.clone());
     if let Some(error) = &app.sync_details.targets_error {
         show_read_error(ui, app.online, crate::tr!("Lokale Kopien konnten nicht geladen werden."), error);
     } else if app.sync_details.targets.is_none() && app.online && targets.is_empty() {
@@ -38,20 +62,15 @@ pub(super) fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: Proj
         ui.push_id(target.desktop,|ui| {
             let current=target.commit.is_some() && target.commit==state.head;
             let connected=app.online && crate::overview::now_ms().saturating_sub(target.seen_ms)<=wire::LOCAL_TARGET_FRESHNESS_MS;
-            let color=if !connected {MUTED} else {match target.phase {
-                wire::TargetPhase::Syncing | wire::TargetPhase::Waiting=>BLUE,wire::TargetPhase::LocalChanges=>AMBER,
-                wire::TargetPhase::Unavailable=>AMBER,_ if current=>GREEN,_=>AMBER,
-            }};
+            let status = target_status(&target, state, app.online, crate::overview::now_ms());
+            let color = status.color();
             let working = connected && target.phase == wire::TargetPhase::Syncing;
             let os = target.operating_system.as_deref().unwrap_or(crate::tr!("OS nicht gemeldet"));
             let title = format!("{} ({os})", target.name);
             let distance = distance_label(state, target.commit.as_deref(), comparison.as_ref());
             let response = design::sync_status_tile(ui, design::SyncTile {
                 title: &title, subtitle: Some(&target.path), status: target_label(target.phase, current, connected, target.commit.is_some()),
-                icon: if !connected {Status::Offline.icon()}
-                    else if target.phase==wire::TargetPhase::Waiting {egui_phosphor::regular::CLOCK}
-                    else if target.phase == wire::TargetPhase::LocalChanges {Status::LocalChanges.icon()}
-                    else {design::status_icon(color)}, color, working,
+                icon: status.icon(), color, working,
                 clickable: true, commit: target.commit.as_deref(), distance: Some(&distance),
             }, |ui| {
             if connected && target.phase == wire::TargetPhase::LocalChanges {

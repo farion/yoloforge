@@ -754,6 +754,11 @@ fn local_copy_is_one_target_with_one_submit_action_in_small_and_large_windows() 
             let (_,color)=app.backend.context().data(|d|d.get_temp::<(egui::Rect,Color32)>(
                 egui::Id::new(("test-sync-tile",title.as_str())))).unwrap();
             assert_eq!(color,BLUE);
+            assert_eq!(summary(&app).color(), color);
+            if phase == wire::TargetPhase::Waiting {
+                assert!(matches!(rail_indicator(&app), design::RowIndicator::Status(icon, tint, _)
+                    if icon == egui_phosphor::regular::CLOCK && tint == color));
+            }
         }
         Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().head=Some("b".repeat(40));
         app.local_copy_status.get_mut(&project).unwrap().phase=wire::TargetPhase::Current;

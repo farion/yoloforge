@@ -7,17 +7,7 @@ internal fun runnerCheckoutTile(base: SyncTile?, checkout: JSONObject, connected
     distance: String, integrate: SyncAction?, hasHead: Boolean = true): SyncTile {
     val error = IntentFlow.field(checkout, "error")
     val pending = IntentFlow.field(checkout, "request").isNotEmpty()
-    val status = when {
-        !connected -> ProjectSync.Status.CHECKOUT_OFFLINE
-        error.isNotEmpty() || base?.status == ProjectSync.Status.RETRYING -> ProjectSync.Status.RETRYING
-        base?.status == ProjectSync.Status.RUNNING -> ProjectSync.Status.RUNNING
-        IntentFlow.field(checkout, "phase") == "syncing" -> ProjectSync.Status.RUNNING
-        base?.status == ProjectSync.Status.QUEUED -> ProjectSync.Status.QUEUED
-        pending -> ProjectSync.Status.QUEUED
-        else -> ProjectSync.runnerCheckoutStatus(checkout).let {
-            if (it == ProjectSync.Status.CURRENT) base?.status ?: it else it
-        }
-    }
+    val status = ProjectSync.checkoutStatus(base?.status, checkout, connected)
     val waitReason = when {
         pending && IntentFlow.field(checkout, "phase") != "syncing" ->
             if (connected) "Übernahme eingereiht; wartet auf den Hintergrund-Sync des Runners."

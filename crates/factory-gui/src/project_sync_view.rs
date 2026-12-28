@@ -183,8 +183,7 @@ impl Status {
             Self::NeedsInput => crate::app::PURPLE,
             Self::Retrying | Self::CheckFailed => RED,
             Self::LocalChanges => AMBER,
-            Self::Syncing => BLUE,
-            Self::Queued | Self::IntegrationWaiting | Self::LocalBehind => AMBER,
+            Self::Syncing | Self::Queued | Self::IntegrationWaiting | Self::LocalBehind => BLUE,
             Self::Unknown | Self::Offline => MUTED,
             Self::Current => GREEN,
         }
@@ -371,11 +370,12 @@ fn summary(app: &App) -> Status {
     let rows = rows(app, project);
     if !app.online { return Status::Offline; }
     let state = state(app, project);
+    let targets: Vec<_> = state.map_or_else(Vec::new, |state| local_targets(app, project).iter()
+        .map(|target| target_status(target, state, app.online, crate::overview::now_ms())).collect());
     let local_phase = app.local_copy_status.get(&project).map(|copy| copy.phase);
     // Candidate validation and its repairs belong to the Integrator. They do
     // not synchronize the confirmed reference or any registered checkout.
-    if state.is_some_and(|s| s.local_targets.blocked)
-        || local_phase == Some(wire::TargetPhase::Unavailable) {
+    if state.is_some_and(|s| s.local_targets.blocked) {
         return Status::NeedsInput;
     }
     if let Some(progress) = progress(app, project, &rows) {
@@ -383,20 +383,28 @@ fn summary(app: &App) -> Status {
     }
     if state.is_some_and(|s| s.local_targets.working)
         || local_phase == Some(wire::TargetPhase::Syncing)
-        || rows.iter().any(|r|r.status==Status::Syncing) { return Status::Syncing; }
+        || rows.iter().any(|r|r.status==Status::Syncing)
+        || targets.contains(&Status::Syncing) { return Status::Syncing; }
     if state.is_some_and(|s| !s.conflict.is_empty())
-        || rows.iter().any(|r| r.status == Status::Retrying) { return Status::Retrying; }
+        || rows.iter().any(|r| r.status == Status::Retrying)
+        || targets.contains(&Status::Retrying)
+        || local_phase == Some(wire::TargetPhase::Unavailable) { return Status::Retrying; }
     if rows.iter().any(|row| row.connected && row.status == Status::Queued) { return Status::Queued; }
     // A concrete pending upload is more informative than a passive checkout wait.
     if state.is_some_and(|s| s.local_targets.local_changes)
-        || local_phase == Some(wire::TargetPhase::LocalChanges) { return Status::LocalChanges; }
+        || local_phase == Some(wire::TargetPhase::LocalChanges)
+        || targets.contains(&Status::LocalChanges) { return Status::LocalChanges; }
+    if targets.contains(&Status::IntegrationWaiting)
+        || local_phase == Some(wire::TargetPhase::Waiting)
+        || rows.iter().any(|row| row.status == Status::IntegrationWaiting) {
+        return Status::IntegrationWaiting;
+    }
     if rows.iter().any(|row| row.connected && row.status == Status::Unknown) { return Status::Unknown; }
-    if local_copy_behind(app,project) {return Status::LocalBehind;}
+    if local_copy_behind(app,project) || targets.contains(&Status::LocalBehind) {return Status::LocalBehind;}
     if local_phase == Some(wire::TargetPhase::Current)
         && app.local_copy_status.get(&project).and_then(|copy| copy.commit.as_ref()) != state.and_then(|s| s.head.as_ref()) {
         return Status::Unknown;
     }
-    if local_phase == Some(wire::TargetPhase::Waiting) { return Status::Unknown; }
     if local_phase.is_none() && app.settings.local_copies.iter().any(|copy|
         copy.server==app.server && copy.project==project) {return Status::Unknown;}
     // Historical offline rows (including queued repairs) belong in the detail
