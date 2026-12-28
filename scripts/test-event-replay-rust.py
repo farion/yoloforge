@@ -59,11 +59,11 @@ class HistoricalSchemaLayoutTests(unittest.TestCase):
             "db8c0e4bf4c223bcc7a92f5a5f789ebe35e9b36e17860af7d4a25cf914d5527e",
             hashlib.sha256(("\n".join(legacy) + "\n").encode()).hexdigest(),
         )
-        self.assertEqual(222, len(tables))
+        self.assertEqual(223, len(tables))
 
     def test_checked_in_layout_is_exactly_the_generator_layout_and_under_limit(self):
         outputs = schema_files(original_lines())
-        self.assertEqual(79, len(outputs))
+        self.assertEqual(80, len(outputs))
         for filename, contents in outputs.items():
             with self.subTest(filename=filename):
                 self.assertEqual(contents, (SCHEMA / filename).read_text())

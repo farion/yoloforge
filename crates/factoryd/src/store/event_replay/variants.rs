@@ -110,7 +110,7 @@ fn event_schema(kind: &str, value: &V) -> Result<&'static Schema> {
 
 const REQUEST_VARIANTS: &[&str] = &[
     "Project","Ticket","RunnerCommand","Workstream","Question","StreamControl","QueuedPromptReceipt",
-    "SteerSessionPrompt","RuntimeTermination","FactoryModelSettings","ProjectModelSettings",
+    "SteerSessionPrompt","InterruptSession","RuntimeTermination","FactoryModelSettings","ProjectModelSettings",
     "ProjectSetupResult","HostedReview","Direct","DirectFollowUpRun","Compaction","DraftReset","TaskEdit","SessionClosure",
     "Release","SchedulerPolicy","ManualPromptReceipt","TokenBudget","ProjectSkills","SupervisorPolicy",
     "LocalMcpCatalog","ProjectLocalMcps","KnowledgeNote","FactorySkillSummary","ProjectSyncState","bool","Unit",
@@ -132,6 +132,7 @@ fn request_wire_accepts(name: &str, value: &V) -> bool {
         "StreamControl"=>accepts::<StreamControl>(value),
         "QueuedPromptReceipt"=>accepts::<QueuedPromptReceipt>(value),
         "SteerSessionPrompt"=>accepts::<SteerSessionPrompt>(value),
+        "InterruptSession"=>accepts::<InterruptSession>(value),
         "RuntimeTermination"=>accepts::<RuntimeTermination>(value),
         "FactoryModelSettings"=>(value.get("default_model").is_some() || value.get("accesses").is_some())
             && accepts::<factory_protocol::models::FactoryModelSettings>(value),

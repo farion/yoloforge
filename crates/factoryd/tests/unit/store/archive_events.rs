@@ -18,5 +18,8 @@ fn stateless_subagent_archive_notifications_use_the_committed_history_transport(
     let commit=report.find("tx.commit()?").unwrap();
     assert!(event<commit,"Rollback must discard the archive notification");
     let variants=include_str!("../../../src/store/event_replay/variants.rs");
-    assert!(variants.contains("\"archive.subagents\" => &[\"Revision\"]"));
+    let arm=variants.lines().find(|line|line.contains("\"archive.subagents\"")).unwrap();
+    assert!(arm.split_once("=>").unwrap().0.split('|')
+        .any(|kind|kind.trim()=="\"archive.subagents\""));
+    assert_eq!(arm.split_once("=>").unwrap().1.trim(), "&[\"Revision\"],");
 }

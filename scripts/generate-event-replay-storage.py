@@ -238,6 +238,7 @@ roots = [
     "AccessBoundEvidence", "ModelAccess", "DiscussionEvidence", "Revision", "String", "bool", "Unit",
     "DirectFollowUpRun",
     "ChatAdminGrant", "ChatAdminGrantEvent", "ChatAdminMutationEvent", "ChatAdminMutationReceipt",
+    "InterruptSession",
 ]
 
 

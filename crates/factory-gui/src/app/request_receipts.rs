@@ -23,12 +23,13 @@ impl App {
 let toast_project = self.settings.pending.iter().find(|r| r.id == id && r.server == self.server)
                         .and_then(|r| self.request_project(r));
                     let toast_logo = self.toast_logo(toast_project);
-                    // Cleanup has no form left to consume its response: the
-                    // confirmation closes when submitted. Surface rejections
-                    // here before removing the durable write, just as on Android.
+                    // Cleanup and Escape interrupts have no form consuming their
+                    // responses. Surface rejections before removing the durable write.
                     if let Some(request) = self.settings.pending.iter().find(|r| r.id == id && r.server == self.server
-                        && r.method == "POST" && r.path.starts_with("/v1/projects/")
-                        && r.path.contains("/agents/") && (r.path.ends_with("/cleanup") || r.path.ends_with("/engineer/reset"))) {
+                        && r.method == "POST" && (
+                            r.path.starts_with("/v1/commands/") && r.path.ends_with("/interrupt")
+                            || r.path.starts_with("/v1/projects/") && r.path.contains("/agents/")
+                                && (r.path.ends_with("/cleanup") || r.path.ends_with("/engineer/reset")))) {
                         if let Err(error) = &result {
                             self.action_errors.push((crate::overview::now_ms(), format!("{}: {}", request.label, error.message)));
                             if self.action_errors.len() > 50 { self.action_errors.remove(0); }

@@ -34,9 +34,22 @@ pub(super) fn upgrade(tx: &Transaction<'_>, mut version: u32) -> anyhow::Result<
         version = 190;
         tx.execute("UPDATE factory_schema SET version=$1", [version])?;
     }
+    if version == 190 {
+        tx.execute_batch(INTERRUPT_HISTORY)?;
+        version = 191;
+        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
+    }
     anyhow::ensure!(version == CURRENT_SCHEMA, "Factory PostgreSQL bridge stopped at schema {version}");
     Ok(())
 }
+
+// Schema 186's generated additive bridge already creates this relation. Later
+// entry versions need the same generated contract, without replaying older DDL.
+const INTERRUPT_HISTORY: &str = concat!(
+    include_str!("../../../postgres/event_replay_history/187_history_interrupt_session.sql"),
+    include_str!("../../../postgres/event_replay_history/187_history_interrupt_session_guard.sql"),
+    include_str!("../../../postgres/event_replay_history/187_event_source_guard.sql"),
+);
 
 fn pending_steps(version: u32) -> impl Iterator<Item=(u32,&'static str)> {
     STEPS.iter().copied().filter(move |(from,_)|*from>=version)
