@@ -212,6 +212,7 @@ impl App {
             language_save: None,
             next_save: Instant::now(),
             previews: hashlink::LruCache::new(128),
+            preview_dimensions: hashlink::LruCache::new(128),
             started: Instant::now(),
             screenshot,
             screenshot_requested: false,
@@ -332,6 +333,7 @@ impl App {
         self.clients.clear();
         self.client_error = None;
         self.previews.clear();
+        self.preview_dimensions.clear();
         self.task_payloads.clear();
         self.intent_archive = Default::default();
         self.intent_archive_refs.clear();

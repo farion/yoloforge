@@ -3,6 +3,7 @@ package dev.yoloforge.mobile
 import android.content.Context
 import android.graphics.Typeface
 import android.view.View
+import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.isNotEmpty
@@ -182,9 +183,10 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
                 if (file.optString("status") != "captured" || !MainActivity.previewableImage(file)) continue
                 flushTools()
                 val image = ImageAttachments.thumbnail(context, file, { ArchiveContent.bytes(file) }, { openPreview.accept(file) })
-                val size = dp(80)
+                image.fitContent = true
                 val strip = LinearLayout(context)
-                strip.addView(image, LinearLayout.LayoutParams(size, size))
+                strip.addView(image, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
                 addBlock(strip, LOG_INSET_DP)
             }
         } catch (_: Exception) {

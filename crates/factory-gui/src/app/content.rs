@@ -145,6 +145,27 @@ impl App {
         self.lists.insert(key, cache);
     }
 
+    pub(crate) fn transcript_image_size(
+        &mut self,
+        key: &str,
+        image: &PromptImage,
+        bounds: egui::Vec2,
+    ) -> egui::Vec2 {
+        // Read only the header, once per immutable attachment identity. Geometry
+        // is known before the asynchronous texture arrives, so rows never reflow.
+        let dimensions = *self.preview_dimensions.entry(key.to_owned()).or_insert_with(|| {
+            use base64::Engine;
+            let bytes = base64::engine::general_purpose::STANDARD.decode(&image.data).ok()?;
+            let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+                .with_guessed_format().ok()?;
+            let (width, height) = reader.into_dimensions().ok()?;
+            (width > 0 && height > 0).then(|| egui::vec2(width as f32, height as f32))
+        });
+        dimensions.map_or(bounds, |size| {
+            size * (bounds.x / size.x).min(bounds.y / size.y).min(1.0)
+        })
+    }
+
     pub(crate) fn image_thumbnail(
         &mut self,
         ui: &mut egui::Ui,
@@ -190,7 +211,11 @@ impl App {
                 let label = if state.is_some() {
                     crate::tr!("Bildvorschau nicht verfügbar")
                 } else { crate::tr!("Bild lädt …") };
-                ui.put(rect, egui::Label::new(label).wrap().selectable(false).sense(egui::Sense::hover()));
+                // Placeholder text must not expand short or narrow image rows.
+                ui.painter().with_clip_rect(rect.intersect(ui.clip_rect())).text(
+                    rect.center(), egui::Align2::CENTER_CENTER, label,
+                    egui::TextStyle::Body.resolve(ui.style()), ui.visuals().text_color(),
+                );
             }
         }
         let response = if let Some(Err(error)) = self.previews.peek(&key).and_then(Option::as_ref) {

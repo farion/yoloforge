@@ -6,8 +6,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.PlainTooltip
@@ -46,6 +48,7 @@ internal class ImageThumbnailView(
     private val open: Runnable,
     private val source: Callable<PreviewBitmapSource>,
 ) : AbstractComposeView(context) {
+    internal var fitContent: Boolean = false
     constructor(context: Context, name: String, bytes: Callable<ByteArray>, open: Runnable) :
         this(context, name, open, Callable { PreviewBitmapSource.Inline(bytes.call()) })
     constructor(context: Context) : this(context, "Bild", Callable { ByteArray(0) }, Runnable {})
@@ -81,20 +84,24 @@ internal class ImageThumbnailView(
     }
 
     @Composable
-    override fun Content() { YoloTheme { ImageThumbnailScreen(name, bitmap, open::run) } }
+    override fun Content() { YoloTheme { ImageThumbnailScreen(name, bitmap, fitContent, open::run) } }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ImageThumbnailScreen(name: String, bitmap: Bitmap?, open: () -> Unit) {
+internal fun ImageThumbnailScreen(name: String, bitmap: Bitmap?, fitContent: Boolean = false, open: () -> Unit) {
+    val surface = if (fitContent) {
+        Modifier.sizeIn(maxWidth = 80.dp, maxHeight = 80.dp)
+            .aspectRatio(bitmap?.let { it.width.toFloat() / it.height } ?: 1f)
+    } else Modifier.fillMaxSize()
     TooltipBox(
         positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
         tooltip = { PlainTooltip { Text(name) } },
         state = rememberTooltipState(),
     ) {
-        Box(Modifier.fillMaxSize().clip(RoundedCornerShape(4.dp)).background(Color(FactoryStyle.CELL))
+        Box(surface.clip(RoundedCornerShape(4.dp)).background(Color(FactoryStyle.CELL))
             .semantics { contentDescription = "Bild vergrößern: $name" }
-            .clickable(role = Role.Button, onClick = open).padding(4.dp)) {
+            .clickable(role = Role.Button, onClick = open).padding(if (fitContent) 0.dp else 4.dp)) {
             if (bitmap == null) {
                 Image(painterResource(R.drawable.ic_paperclip), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             } else {

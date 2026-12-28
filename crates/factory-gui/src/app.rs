@@ -288,6 +288,7 @@ pub struct App {
     pub language_save: Option<(crate::i18n::Language, std::sync::mpsc::Receiver<anyhow::Result<()>>)>,
     pub next_save: Instant,
     pub previews: hashlink::LruCache<String, Option<Result<egui::TextureHandle, String>>>,
+    pub(crate) preview_dimensions: hashlink::LruCache<String, Option<egui::Vec2>>,
     pub started: Instant,
     pub screenshot: Option<std::path::PathBuf>,
     pub screenshot_requested: bool,

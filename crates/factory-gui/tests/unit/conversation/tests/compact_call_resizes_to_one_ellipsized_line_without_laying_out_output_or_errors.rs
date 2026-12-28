@@ -660,15 +660,18 @@ fn transcript_images_align_with_the_activity_marker_without_save_links() {
         let mut app = crate::tests::fixture();
         let ctx = app.backend.context().clone();
         let command = CommandId::new();
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(2000, 150).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let source = PromptImage::from_bytes("example.png".into(), png.get_ref()).unwrap();
         let image = ArchivedMessage {
             sequence: 2, sample_revision: 1, captured_unix_ms: 2,
             message: json!({"id":"image", "type":role, "parts":[
-                {"type":"file", "name":"example.png", "mime":"image/png", "data":"AA=="}
+                {"type":"file", "name":"example.png", "mime":"image/png", "data":source.data}
             ]}),
         };
         let key = format!("archive/{command}/2/0");
         let texture = ctx.load_texture("test-transcript-image",
-            egui::ColorImage::filled([240, 180], Color32::BLUE), Default::default());
+            egui::ColorImage::filled([240, 18], Color32::BLUE), Default::default());
         app.previews.insert(key.clone(), Some(Ok(texture)));
         let rows = [TranscriptRow::Message(command, Arc::new(ArchivedMessage {
             sequence: 1, sample_revision: 1, captured_unix_ms: 1,
@@ -687,6 +690,7 @@ fn transcript_images_align_with_the_activity_marker_without_save_links() {
             _ => None,
         }).unwrap();
         let thumbnail = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-image-surface", &key)))).unwrap();
+        assert_eq!(thumbnail.size(), egui::vec2(240.0, 18.0), "{role} image must not reserve a fixed-height slot");
         let marker_x = text_x("+ ");
         assert!((thumbnail.left() - marker_x).abs() < 0.1, "{role} image");
         assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,

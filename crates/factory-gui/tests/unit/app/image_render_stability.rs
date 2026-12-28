@@ -1,6 +1,56 @@
 use super::*;
 
 #[test]
+fn transcript_image_bounds_match_pixels_before_and_after_texture_loading() {
+    for dimensions in [[2000, 150], [20, 200], [8, 8]] {
+        for width in [240.0_f32, 60.0] {
+            let mut app = crate::tests::fixture();
+            let ctx = app.backend.context().clone();
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::new_rgba8(dimensions[0], dimensions[1])
+                .write_to(&mut png, image::ImageFormat::Png).unwrap();
+            let image = PromptImage::from_bytes("test.png".into(), png.get_ref()).unwrap();
+            let key = "fitted-transcript".to_string();
+            let natural = egui::vec2(dimensions[0] as f32, dimensions[1] as f32);
+            let expected = natural * (width / natural.x).min(180.0 / natural.y).min(1.0);
+            let draw = |app: &mut App| {
+                let mut bounds = egui::Rect::NOTHING;
+                let mut after = egui::Rect::NOTHING;
+                let output = ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let size = app.transcript_image_size(&key, &image, egui::vec2(width, 180.0));
+                        bounds = app.image_thumbnail(ui, key.clone(), &image, size).rect;
+                        after = ui.label("after image").rect;
+                    });
+                });
+                (bounds, after, output)
+            };
+            app.previews.insert(key.clone(), None);
+            let loading = draw(&mut app);
+            assert_eq!(loading.0.size(), expected);
+            app.receive_preview(key.clone(), Ok(egui::ColorImage::filled(
+                [dimensions[0] as usize, dimensions[1] as usize], BLUE,
+            )));
+            let ready = draw(&mut app);
+            assert_eq!((ready.0, ready.1), (loading.0, loading.1));
+            let texture_id = app.previews.peek(&key).unwrap().as_ref().unwrap().as_ref().unwrap().id();
+            let painted = ready.2.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.brush.as_ref().is_some_and(|brush|
+                    brush.fill_texture_id == texture_id) => Some(rect.rect),
+                _ => None,
+            }).expect("The ready image must be painted");
+            let pixel = 1.0 / ready.2.pixels_per_point;
+            assert!((painted.min - ready.0.min).length() <= pixel
+                && (painted.max - ready.0.max).length() <= pixel,
+                "Only physical-pixel rounding may separate the image from its reserved bounds");
+            app.previews.insert(key.clone(), Some(Err("decode failed".into())));
+            let failed = draw(&mut app);
+            assert_eq!((failed.0, failed.1), (loading.0, loading.1));
+        }
+    }
+}
+
+#[test]
 fn image_surface_geometry_is_identical_while_loading_ready_or_failed() {
     for dimensions in [[20, 200], [200, 20], [8, 8]] {
         let mut app = crate::tests::fixture();
