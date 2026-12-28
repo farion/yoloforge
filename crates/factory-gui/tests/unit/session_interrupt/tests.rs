@@ -9,7 +9,10 @@ fn select_command(app: &mut App, command: &RunnerCommand) {
 
 #[test]
 fn double_escape_in_opencode_view_preserves_prompt_draft() {
-    for (direct, batched) in [(false, false), (true, false), (false, true), (true, true)] {
+    for (direct, batched, relayout) in [
+        (false, false, false), (true, false, false), (false, true, false), (true, true, false),
+        (false, false, true), (true, false, true),
+    ] {
     let mut app = crate::tests::fixture();
     let s = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
     s.questions.clear();
@@ -44,7 +47,12 @@ fn double_escape_in_opencode_view_preserves_prompt_draft() {
             time: Some(time), events,
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
             ..Default::default()
-        }, |ctx| app.update(ctx))
+        }, |ctx| {
+            app.update(ctx);
+            if relayout && ctx.current_pass_index() == 0 {
+                ctx.request_discard("exercise chat relayout during physical Escape input");
+            }
+        })
     };
     draw(&mut app, 0.0, vec![]);
     app.session_prompts.get_mut(&draft_root).expect("visible composer").draft.prompt = "Keep my draft".into();

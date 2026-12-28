@@ -229,14 +229,18 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
 }
 
 async fn interrupt_factory_session(store: &Store, client: &OpenCodeClient, command: &RunnerCommand) -> Result<()> {
-    let initial = store.factory_merger_latest_prompt(command.id).map_err(store_error)?.is_none();
-    if initial { store.cancel_factory_initial_prompt(command.id).map_err(store_error)?; }
+    let followup = store.factory_merger_latest_prompt(command.id).map_err(store_error)?;
+    if followup.is_none() { store.cancel_factory_initial_prompt(command.id).map_err(store_error)?; }
     let session = command.session_id();
     let native = client.session(&session).await?;
     if let Some(native) = &native {
         ensure!(native["id"] == session && native["metadata"]["factory_command"] == command.session_root().to_string(),
             "Session interrupt identity differs");
-        if initial { client.cancel_inbox_prompt(&session, &agent_message_id(command.id)).await?; }
+        let message = followup.map_or_else(|| agent_message_id(command.id), queued_prompt_message_id);
+        if followup.is_none() || client.session_items(&session, "inbox").await?.as_array().unwrap().iter()
+            .any(|item| item["id"] == message && item["delivery"] == "steer") {
+            client.cancel_inbox_prompt(&session, &message).await?;
+        }
     }
     let busy = native.as_ref().and_then(|n| n.pointer("/time/busy")).and_then(serde_json::Value::as_f64);
     if let Some((request, pinned)) = store.pin_factory_session_interrupt(command, busy).map_err(store_error)? {

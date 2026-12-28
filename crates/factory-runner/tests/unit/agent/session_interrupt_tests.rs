@@ -136,10 +136,15 @@ async fn cancellation_case(mode: &'static str) {
     let queued = QueuedSessionPrompt { sequence:17, input:factory_protocol::PromptSession {
         request_id:RequestId::new(),prompt:"next prompt".into(),images:vec![],files:vec![],
     }};
+    let followup_id = queued_prompt_message_id(queued.input.request_id);
     let state = Arc::new(Mutex::new(Native {
         command:command.clone(),directory:workspace.clone(),mode,
         stop:(!matches!(mode,"slow-readiness"|"priority-slow-readiness"|"late-admission"|"normal-staging")).then(RequestId::new),
-        settled:0,inbox:if matches!(mode,"native-inbox"|"priority-lane"|"lost-journal") { vec![json!({"id":message,"type":"user",
+        settled:0,inbox:if matches!(mode,"current-followup"|"future-followup") {
+            vec![json!({"id":followup_id,"type":"user",
+                "delivery":if mode=="future-followup" {"queue"} else {"steer"},
+                "payload":{"text":"current"}}),other.clone()]
+        } else if matches!(mode,"native-inbox"|"priority-lane"|"lost-journal") { vec![json!({"id":message,"type":"user",
             "delivery":"steer","payload":{"text":"current"}}),other.clone()] } else { vec![] },
         queue:(mode=="retained-factory-queue").then_some(queued.clone()),
         posts:vec![],deletes:vec![],interrupts:0,wakes:0,info:0,info_entered:Arc::default(),settled_session_present:None,
@@ -163,6 +168,9 @@ async fn cancellation_case(mode: &'static str) {
             "endpoint":endpoint,"session_attempted":true,"prompt_attempted":matches!(mode,"native-inbox"|"priority-lane"),
             "model":["openai","test"]
         })).unwrap());
+        if matches!(mode,"current-followup"|"future-followup") {
+            record.agent.as_mut().unwrap().queued_prompt = Some((queued.sequence, queued.input.request_id));
+        }
         journal.save(&record).unwrap();
     }
     let mut args = if mode == "missing-registration" {
@@ -210,6 +218,25 @@ async fn cancellation_case(mode: &'static str) {
         assert_eq!(native.posts[0]["resume"],false);
         assert_eq!(native.wakes,1,"A non-cancelled staged prompt must still start");
         assert_eq!(native.settled,0);
+        server.abort();
+        return;
+    }
+    if matches!(mode,"current-followup"|"future-followup") {
+        assert_eq!(output.phase,AgentPhase::Running);
+        assert!(!journal.initial_prompt_cancelled(command.id).unwrap());
+        let native = state.lock().unwrap();
+        if mode=="future-followup" {
+            assert_eq!(native.inbox.len(),2,"Stopping the current turn must preserve future queued requests");
+            assert_eq!(native.inbox[0]["id"],followup_id);
+            assert_eq!(native.inbox[0]["delivery"],"queue");
+            assert_eq!(native.inbox[1],other);
+            assert!(native.deletes.is_empty());
+        } else {
+            assert_eq!(native.inbox,vec![other],"The cancelled current request must not be resumed from the inbox");
+            assert_eq!(native.deletes,vec![followup_id]);
+        }
+        assert_eq!(native.interrupts,1);
+        assert_eq!(native.wakes,0);
         server.abort();
         return;
     }
@@ -286,3 +313,9 @@ async fn interrupt_stops_the_owned_native_turn_even_when_its_execution_journal_i
 
 #[tokio::test(flavor="multi_thread")]
 async fn interrupt_dispatches_for_a_pinned_turn_without_gating_on_activity_telemetry() { cancellation_case("running-turn").await; }
+
+#[tokio::test(flavor="multi_thread")]
+async fn interrupt_withdraws_current_followup_before_stopping_its_turn() { cancellation_case("current-followup").await; }
+
+#[tokio::test(flavor="multi_thread")]
+async fn interrupt_preserves_a_future_followup_while_stopping_the_current_turn() { cancellation_case("future-followup").await; }

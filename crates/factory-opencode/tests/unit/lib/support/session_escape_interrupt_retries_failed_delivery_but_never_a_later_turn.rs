@@ -10,7 +10,9 @@ async fn session_escape_interrupt_retries_failed_delivery_but_never_a_later_turn
     let router = Router::new()
         .route("/api/session/ses_test", get(move || {
             let busy = native.lock().unwrap().0;
-            async move { Json(serde_json::json!({"data":{"id":"ses_test","time":{"busy":busy}}})) }
+            async move { Json(serde_json::json!({"data":{"id":"ses_test","time":{"busy":
+                if busy == 0.0 { None } else { Some(busy) }
+            }}})) }
         }))
         .route("/api/session/ses_test/interrupt", post(move || {
             let mut state = calls.lock().unwrap();
@@ -36,5 +38,9 @@ async fn session_escape_interrupt_retries_failed_delivery_but_never_a_later_turn
     assert_eq!(*state.lock().unwrap(), (200.0, true, 3), "An old ESC may not stop a later native turn");
     client.interrupt_turn_if_current("ses_test", 200.0).await.unwrap();
     assert_eq!(*state.lock().unwrap(), (200.0, false, 4), "A new ESC can stop the new turn");
+    *state.lock().unwrap() = (0.0, true, 4);
+    client.interrupt_turn_if_current("ses_test", 200.0).await.unwrap();
+    assert_eq!(*state.lock().unwrap(), (0.0, false, 5),
+        "A missing busy projection must not acknowledge ESC without dispatching the native stop");
     server.abort();
 }

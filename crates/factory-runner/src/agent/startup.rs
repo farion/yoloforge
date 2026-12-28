@@ -90,8 +90,14 @@ pub(super) async fn apply_session_interrupt(journal: &Journal, record: &mut Reco
             ensure!(session["id"] == session_id
                 && session["metadata"]["factory_command"] == command.session_root().to_string()
                 && execution.is_none_or(|a|a.matches_session_directory(&command, &session)), "OpenCode interrupt identity changed");
-            if initial {
-                client.cancel_inbox_prompt(&session_id, &agent_message_id(command.id)).await?;
+            // Withdraw current steering input as well as an initial request.
+            // The follow-up cursor can also point at a future queued request:
+            // never delete that merely because the current turn was stopped.
+            let message = execution.and_then(|a| a.queued_prompt)
+                .map_or_else(|| agent_message_id(command.id), |(_, request)| queued_prompt_message_id(request));
+            if initial || client.session_items(&session_id, "inbox").await?.as_array().unwrap().iter()
+                .any(|item| item["id"] == message && item["delivery"] == "steer") {
+                client.cancel_inbox_prompt(&session_id, &message).await?;
             }
             let busy = session.pointer("/time/busy").and_then(serde_json::Value::as_f64);
             let pinned = tokio::task::block_in_place(|| journal.pin_session_interrupt(command.id, request, busy))?;

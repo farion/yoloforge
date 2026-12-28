@@ -212,10 +212,12 @@ impl OpenCodeClient {
     pub async fn interrupt_turn_if_current(&self, session: &str, busy: f64) -> Result<()> {
         let current = self.session(session).await?.context("OpenCode interrupt session missing")?;
         ensure!(current["id"] == session, "OpenCode interrupt session identity differs");
-        // The native interrupt endpoint is authoritative and already no-ops at
-        // idle. An extra activity read can suppress a requested stop during a
-        // transition and let the caller settle it without ever dispatching it.
-        if current.pointer("/time/busy").and_then(serde_json::Value::as_f64) == Some(busy) {
+        // Only a positively identified newer turn supersedes the pinned stop.
+        // A missing projection is not a newer turn: suppressing delivery here
+        // would let the caller settle ESC without ever contacting the stop API.
+        // The native endpoint itself handles idle as a no-op.
+        if current.pointer("/time/busy").and_then(serde_json::Value::as_f64)
+            .is_none_or(|current| current <= busy) {
             self.interrupt_turn(session).await?;
         }
         Ok(())
