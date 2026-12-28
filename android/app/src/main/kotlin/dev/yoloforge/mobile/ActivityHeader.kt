@@ -65,7 +65,7 @@ internal class ActivityHeader(context: Context) : LinearLayout(context) {
         heading.show(if (title == "Anmeldung") context.getString(R.string.page_title, title) else title, null)
         addView(heading, LayoutParams(0, -2, 1f))
         if (policy.refresh) button(R.drawable.ic_arrow_clockwise, "Aktualisieren", actions::refresh)
-        if (policy.createChat) button(R.drawable.ic_plus, "Neuer Chat", actions::createChat)
+        if (policy.createChat) button(R.drawable.ic_chat_circle_text, "Neuer Chat", actions::createChat)
         if (policy.createIntent) button(R.drawable.ic_plus, "Neuer Intent", actions::createIntent)
     }
 

@@ -419,9 +419,10 @@ impl App {
                                  .or_else(|| design::offline(self.online || page.available_offline()))
                                  .or_else(|| (page == Page::Sessions).then(||
                                      self.snapshot.as_deref().and_then(|s| crate::directs::create_blocked(self, s))).flatten());
-                             let label = if page == Page::Tasks { crate::tr!("Neue Aufgabe") } else { crate::tr!("Neuer Chat") };
-                             let add = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                 let add = design::navigation_action_button(ui, egui_phosphor::regular::PLUS, label, blocked, true);
+                              let label = if page == Page::Tasks { crate::tr!("Neue Aufgabe") } else { crate::tr!("Neuer Chat") };
+                              let icon = if page == Page::Sessions { egui_phosphor::regular::CHAT_CIRCLE } else { egui_phosphor::regular::PLUS };
+                              let add = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                  let add = design::navigation_action_button(ui, icon, label, blocked, true);
                                  ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(breadcrumb));
                                  add
                              }).inner;

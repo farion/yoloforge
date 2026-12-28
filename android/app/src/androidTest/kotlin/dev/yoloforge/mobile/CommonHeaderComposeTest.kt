@@ -47,11 +47,13 @@ class CommonHeaderComposeTest {
     }
 
     @Test fun headingIsAccessibleLiteralTextAndActionsRunOnlyOnExplicitClick() {
+        lateinit var header: ActivityHeader
         var navigations = 0
         var creates = 0
         var refreshes = 0
         compose.setContent {
             AndroidView(factory = { context -> ActivityHeader(context).apply {
+                header = this
                 bind("Chats", false, ActivityHeaderActions(true, true, true), null,
                     object : ActivityHeader.Actions {
                         override fun navigation() { navigations++ }
@@ -64,7 +66,14 @@ class CommonHeaderComposeTest {
         }
         compose.onNodeWithText("**Ungekürzter Originaltitel**", useUnmergedTree = true)
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
-        compose.runOnIdle { assertEquals(0, navigations + creates + refreshes) }
+        compose.runOnIdle {
+            assertEquals(0, navigations + creates + refreshes)
+            val actions = (0 until header.childCount).map { header.getChildAt(it) }
+                .filterIsInstance<NavigationActionView>()
+            assertEquals("Neuer Chat", actions.last().label)
+            assertEquals(R.drawable.ic_chat_circle_text, actions.last().icon)
+            assertFalse(actions.any { it.icon == R.drawable.ic_plus })
+        }
         compose.onNodeWithContentDescription("Neuer Chat").performClick()
         compose.onNodeWithContentDescription("Aktualisieren").performClick()
         compose.onNodeWithContentDescription("Navigation öffnen").performClick()

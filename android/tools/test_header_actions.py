@@ -7,6 +7,17 @@ SOURCES = Path(__file__).resolve().parents[1] / "app/src/main/kotlin/dev/yolofor
 
 
 class HeaderActionsTest(unittest.TestCase):
+    def test_chat_list_header_uses_chat_icon_while_intents_keep_plus(self):
+        source = (SOURCES / "ActivityHeader.kt").read_text(encoding="utf-8")
+        self.assertIn(
+            'if (policy.createChat) button(R.drawable.ic_chat_circle_text, "Neuer Chat", actions::createChat)',
+            source,
+        )
+        self.assertIn(
+            'if (policy.createIntent) button(R.drawable.ic_plus, "Neuer Intent", actions::createIntent)',
+            source,
+        )
+
     def test_chat_statistics_and_overflow_follow_lifecycle_actions(self):
         source = (SOURCES / "ActivityReleases.kt").read_text(encoding="utf-8")
         header = source.split("val live: ActivityConversation = ActivityConversation(", 1)[1]
