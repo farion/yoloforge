@@ -236,34 +236,33 @@ impl Backend {
         let sender = self.sender();
         self.runtime.spawn(async move {
             let result = async {
-                use base64::Engine;
-                use std::io::Write;
-                use factory_protocol::file_preview::{Preview, Request, CHUNK_SIZE};
                 let name = std::path::Path::new(&target).file_name().unwrap_or_default().to_string_lossy().into_owned();
                 let path = tokio::task::spawn_blocking(move || rfd::FileDialog::new().set_file_name(name).save_file()).await?;
                 let Some(path) = path else { return Ok::<_, anyhow::Error>(crate::tr!("Export abgebrochen").to_string()); };
                 let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(std::path::Path::new(".")))?;
-                let mut offset = 0u64;
-                let mut version = None;
-                loop {
-                    let reply = client.file_preview(command, &Request { target: target.clone(), offset: Some(offset), version: version.clone() }).await?;
-                    let Preview::Download { data, bytes, version: received } = reply else {
-                        anyhow::bail!("{}", crate::tr!("Die Datei ist im Worktree nicht verfügbar."));
-                    };
-                    anyhow::ensure!(version.as_ref().is_none_or(|v| v == &received), "File changed during download");
-                    let chunk = base64::engine::general_purpose::STANDARD.decode(data)?;
-                    anyhow::ensure!(chunk.len() <= CHUNK_SIZE && offset + chunk.len() as u64 <= bytes
-                        && (!chunk.is_empty() || offset == bytes), "Invalid file chunk");
-                    file.write_all(&chunk)?;
-                    offset += chunk.len() as u64;
-                    version = Some(received);
-                    if offset == bytes { break; }
-                }
+                super::workspace_file::download(&client, command, &target, &mut file, u64::MAX).await?;
                 file.as_file().sync_all()?;
                 file.persist(&path).map_err(|e| e.error)?;
                 Ok(path.display().to_string())
             }.await;
             sender.send(Event::Saved(result.map_err(|e| e.to_string())));
+        });
+    }
+
+    pub(crate) fn glb_preview(&self, ctx: egui::Context, command: CommandId, target: String,
+        result: crate::glb_preview::Handle) {
+        let Some(client) = self.client.clone() else {
+            result.fail(crate::tr!("Dateivorschau konnte nicht von der Factory geladen werden.").into());
+            return;
+        };
+        self.runtime.spawn(async move {
+            let loaded = async {
+                let mut bytes = Vec::new();
+                super::workspace_file::download(&client, command, &target, &mut bytes, 64 * 1024 * 1024).await?;
+                tokio::task::spawn_blocking(move || crate::glb_preview::decode(bytes)).await?
+            }.await;
+            result.loaded(loaded);
+            ctx.request_repaint();
         });
     }
 

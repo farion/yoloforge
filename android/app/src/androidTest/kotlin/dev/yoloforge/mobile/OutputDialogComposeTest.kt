@@ -37,10 +37,10 @@ class OutputDialogComposeTest {
         var shared = 0
         lateinit var dialog: FilePreviewDialog
         compose.runOnIdle {
-            dialog = FilePreviewDialog(context, "assets/model.glb", { true },
+            dialog = FilePreviewDialog(context, "assets/archive.zip", { true },
                 Runnable { fail("Unexpected failure") }, { saved++ }, { shared++ })
             dialog.show()
-            dialog.load { JSONObject().put("status", "file").put("name", "model.glb").put("bytes", 8_000_000) }
+            dialog.load { JSONObject().put("status", "file").put("name", "archive.zip").put("bytes", 8_000_000) }
         }
         try {
             compose.waitUntil(5_000) {

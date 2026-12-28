@@ -50,9 +50,11 @@ internal fun MainActivity.exportPreview(
     }
 }
 
-internal fun downloadWorkspaceFile(api: Api, source: String?, target: String, output: OutputStream) {
+internal fun downloadWorkspaceFile(api: Api, source: String?, target: String, output: OutputStream,
+    limit: Long = Long.MAX_VALUE) {
     var offset = 0L
     var version: String? = null
+    var expectedBytes: Long? = null
     do {
         val reply = api.request("POST", "/v1/commands/$source/file-preview",
             JSONObject().put("target", target).put("offset", offset).put("version", version))
@@ -61,10 +63,13 @@ internal fun downloadWorkspaceFile(api: Api, source: String?, target: String, ou
         require(version == null || version == received) { "Die Datei wurde während des Downloads geändert." }
         val chunk = android.util.Base64.decode(reply.getString("data"), android.util.Base64.DEFAULT)
         val total = reply.getLong("bytes")
+        require(total <= limit) { "Das Modell ist für die Vorschau zu groß (maximal 64 MiB)." }
+        require(expectedBytes == null || expectedBytes == total) { "Die Datei wurde während des Downloads geändert." }
         require(chunk.size <= 512 * 1024 && offset + chunk.size <= total &&
             (chunk.isNotEmpty() || offset == total)) { "Ungültiger Dateiblock." }
         output.write(chunk)
         offset += chunk.size
         version = received
+        expectedBytes = total
     } while (offset < total)
 }

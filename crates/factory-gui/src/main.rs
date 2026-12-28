@@ -3,6 +3,7 @@ mod app;
 mod backend;
 mod connection_info;
 mod conversation;
+mod glb_preview;
 mod design;
 mod diagnostics;
 mod render_profile;

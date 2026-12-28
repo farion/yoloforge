@@ -1,6 +1,7 @@
 use super::*;
 
 pub(super) fn open_file_preview(ctx: &egui::Context, app: &App, command: CommandId, target: String) {
+    ctx.data_mut(|d| d.remove::<crate::glb_preview::Handle>(crate::glb_preview::id()));
     let result = FilePreviewResult::default();
     app.backend.file_preview(ctx.clone(), command, target.clone(), result.clone());
     let dialog = FilePreviewDialog { target, command, request: RequestId::new(), generation: app.backend.generation, result };
@@ -13,10 +14,14 @@ pub(crate) fn show_file_preview(ctx: &egui::Context, app: &mut App) {
     let Some(dialog) = ctx.data(|d| d.get_temp::<FilePreviewDialog>(id)) else { return; };
     let image_id = id.with(dialog.request).with("image");
     if dialog.generation != app.backend.generation {
+        ctx.data_mut(|d| d.remove::<crate::glb_preview::Handle>(crate::glb_preview::id()));
         ctx.data_mut(|d| { d.remove::<FilePreviewDialog>(id); d.remove::<Arc<PromptImage>>(image_id); });
         return;
     }
-    let compact = matches!(dialog.result.lock().unwrap().as_ref(), Some(Ok(Preview::File { .. } | Preview::NotText | Preview::TooLarge)));
+    let model = crate::glb_preview::is_glb(&dialog.target)
+        && matches!(dialog.result.lock().unwrap().as_ref(), Some(Ok(Preview::Text { .. } | Preview::Image { .. } |
+            Preview::File { .. } | Preview::NotText | Preview::TooLarge)));
+    let compact = !model && matches!(dialog.result.lock().unwrap().as_ref(), Some(Ok(Preview::File { .. } | Preview::NotText | Preview::TooLarge)));
     let actions = matches!(dialog.result.lock().unwrap().as_ref(), Some(Ok(Preview::Text { .. } | Preview::Image { .. } | Preview::File { .. } | Preview::TooLarge | Preview::NotText)));
     let mut size = design::wide_dialog_content_size(ctx.content_rect().size());
     if compact { size.x = size.x.min(440.0); }
@@ -37,6 +42,18 @@ pub(crate) fn show_file_preview(ctx: &egui::Context, app: &mut App) {
                     let gap = line_height(ui);
                     ui.add_space(gap);
                     let result = dialog.result.lock().unwrap();
+                    if model {
+                        let handle = ctx.data_mut(|d| {
+                            d.get_temp::<crate::glb_preview::Handle>(crate::glb_preview::id()).unwrap_or_else(|| {
+                                let handle = crate::glb_preview::Handle::default();
+                                app.backend.glb_preview(ctx.clone(), dialog.command, dialog.target.clone(), handle.clone());
+                                d.insert_temp(crate::glb_preview::id(), handle.clone());
+                                handle
+                            })
+                        });
+                        handle.show(ui, egui::vec2(size.x, (body_height - 145.0).max(80.0)));
+                        return;
+                    }
                     let error = match result.as_ref() {
                         None => { crate::skeleton::show(ui, crate::skeleton::Kind::History); return; }
                         Some(Ok(Preview::Text { content })) if !content.is_empty() => { read_text(ui, content, true); return; }
@@ -78,6 +95,7 @@ pub(crate) fn show_file_preview(ctx: &egui::Context, app: &mut App) {
     #[cfg(test)]
     ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-file-preview-bounds"), modal.response.rect));
     if modal.inner || modal.should_close() {
+        ctx.data_mut(|d| d.remove::<crate::glb_preview::Handle>(crate::glb_preview::id()));
         ctx.data_mut(|d| { d.remove::<FilePreviewDialog>(id); d.remove::<Arc<PromptImage>>(image_id); });
     }
 }

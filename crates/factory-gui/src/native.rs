@@ -103,6 +103,12 @@ impl ProjectWindow {
         let _ = video.gl_set_swap_interval(sdl3::video::SwapInterval::VSync);
         let sender = events.event_sender();
         let ctx = egui::Context::default();
+        // three-d and egui use distinct glow versions over the same native SDL context.
+        let model_gl = Arc::new(unsafe {
+            three_d::context::Context::from_loader_function(|name| video.gl_get_proc_address(name)
+                .map_or(std::ptr::null(), |f| f as *const _))
+        });
+        ctx.data_mut(|data| data.insert_temp(crate::glb_preview::context_id(), model_gl));
         let window_id = window.id();
         ctx.set_request_repaint_callback(move |info| {
             if let Some(at) = Instant::now().checked_add(info.delay) {
@@ -130,6 +136,10 @@ impl Drop for ProjectWindow {
     fn drop(&mut self) {
         // A different window may have rendered last. Never destroy its GL objects.
         if self.window.gl_make_current(&self.gl_context).is_ok() {
+            self.ctx.data_mut(|data| {
+                data.remove::<crate::glb_preview::Handle>(crate::glb_preview::id());
+                data.remove::<Arc<three_d::context::Context>>(crate::glb_preview::context_id());
+            });
             self.painter.destroy();
         }
     }
@@ -250,6 +260,7 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
     attr.set_context_profile(sdl3::video::GLProfile::Core);
     #[cfg(not(target_os = "macos"))]
     attr.set_context_version(3, 3);
+    attr.set_depth_size(24);
     #[cfg(target_os = "macos")]
     {
         // Cocoa exposes 3.2/4.1 core profiles, not an arbitrary 3.3 profile.

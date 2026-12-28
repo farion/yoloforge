@@ -22,6 +22,8 @@ tokio = { workspace = true, features = ["io-util"] }
 url = "2"
 egui = { version = "0.33", features = ["default_fonts"] }
 egui_glow = "0.33"
+three-d = { version = "0.19", default-features = false }
+three-d-asset = { version = "0.10", default-features = false, features = ["gltf", "png", "jpeg"] }
 sdl3 = { version = "=0.18.4", features = ["build-from-source-static"] }
 webbrowser = "1"
 egui_extras = { version = "0.33", features = ["image", "syntect"] }

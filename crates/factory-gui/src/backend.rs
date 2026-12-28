@@ -530,6 +530,7 @@ mod requests;
 mod local_copies;
 #[path = "backend/archive_reads.rs"]
 mod archive_reads;
+mod workspace_file;
 #[path = "backend/files.rs"]
 mod files;
 #[path = "backend/snapshot_reads.rs"]

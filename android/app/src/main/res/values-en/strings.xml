@@ -1,4 +1,11 @@
 <resources>
+    <string name="glb_close">Close 3D preview</string>
+    <string name="glb_reset">Reset view</string>
+    <string name="glb_gestures">One finger: rotate · Two fingers: pan · Pinch: zoom</string>
+    <string name="glb_failed">The 3D model could not be loaded. %1$s</string>
+    <string name="glb_invalid">Invalid or unsupported GLB model.</string>
+    <string name="glb_resource_failed">The model resources could not be loaded within 30 seconds.</string>
+    <string name="glb_external">External model resources are not embedded. Please use a self-contained GLB file.</string>
     <string name="orchestrator_result_title">Title</string>
     <string name="orchestrator_required_mcps">Required MCPs</string>
     <string name="orchestrator_no_mcps">None</string>
