@@ -482,6 +482,7 @@ impl App {
                     crate::tab_activity::changed(self,event.as_ref());
                     crate::views::subagents_changed(self,event.as_ref());
                 },
+                Event::ReleaseChanged(event) => crate::releases::changed(self, &event),
                 Event::ModelSettingsChanged(kind,id) => crate::model_settings::changed(self,&kind,&id),
                 Event::ProviderUsage(request, rows) => crate::ai_providers::receive(self,request,rows),
                 Event::TabStatus(request, statuses) => {

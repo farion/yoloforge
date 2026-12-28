@@ -230,6 +230,7 @@ class MainActivity : ComponentActivity() {
     internal var foreground = false
 
     internal val releaseCache: MutableMap<String, JSONObject> = HashMap<String, JSONObject>()
+    internal val releaseUpdates = ReleaseStatusUpdates()
 
     internal var releaseDetail: String? = null
 
@@ -351,6 +352,9 @@ class MainActivity : ComponentActivity() {
             connectionHandler.removeCallbacks(action)
         }
     }, object : ActivitySnapshotRefresh.Host {
+        override fun releaseChanged(release: JSONObject) {
+            observeReleaseStatus(release)
+        }
         override fun statisticsChanged(id: String) {
             statisticsDialog?.changed(id)
         }

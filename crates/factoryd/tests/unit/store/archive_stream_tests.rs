@@ -2,6 +2,28 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn stateless_release_stream_delivers_the_existing_release_result_in_the_header_frame() {
+    use factory_protocol::releases::*;
+    let mut run = Release {
+        id: RequestId::new(), project: ProjectId::new(), runner: RunnerId::new(),
+        status: Status::Running, cancel_requested: false, started_unix_ms: 10,
+        finished_unix_ms: None, script: ".factory/release.sh".into(),
+        checkout_commit: None, checkout_dirty: None, tag: None, attributes: Values::new(),
+    };
+    for status in [Status::Running, Status::Succeeded, Status::Failed, Status::Cancelled] {
+        run.status = status;
+        let payload = json!(run);
+        let mut event = FactoryEvent { sequence: 1, kind: "release.finished".into(),
+            aggregate_id: run.id.to_string(), created_unix_ms: 20,
+            payload: json!({"project_id":null,"root_command_id":null}) };
+        attach_release(&mut event, &payload).unwrap();
+        assert_eq!(event.payload["release"], payload);
+        assert_eq!(event.payload["project_id"], json!(run.project));
+        assert!(event.payload["root_command_id"].is_null());
+    }
+}
+
+#[test]
 fn stateless_archive_stream_reuses_native_bodies_and_positions_without_follow_up_reads() {
     let native=json!({"id":"answer","type":"assistant","content":[
         {"type":"text","text":"H ✓"},{"type":"custom","original":{"preserve":true}}]});

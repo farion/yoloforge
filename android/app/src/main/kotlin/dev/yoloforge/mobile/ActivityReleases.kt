@@ -73,6 +73,11 @@ internal fun MainActivity.readRelease(
                 val data = client.request("GET", path, null)
                 ui(Runnable ui@{
                     if (generation == started) {
+                        if (data.has("history")) {
+                            val owner = path.substringAfter("/v1/projects/").substringBefore('/')
+                            releaseUpdates.merge(data, path.contains("?before="), owner,
+                                find("projects", owner)?.optBoolean("paused") == true)
+                        }
                         releaseCache.put(key, data)
                         if (showLoading) loading(false)
                         render.accept(data)

@@ -103,7 +103,7 @@ internal fun MainActivity.renderSyncIndicator() {
 
 internal fun MainActivity.renderReleaseMenu(data: JSONObject?) {
     val row = releasesMenuRow ?: return
-    val running = online && ProjectRelease.hasRunningRelease(data)
+    val running = online && releaseUpdates.hasRunning(projectId, data)
     releaseMenuRunning = running
     row.item = row.item.withReleaseActivity(running,
         if (projectId == null) "Wähle zuerst ein Projekt aus." else if (!online) "Keine Verbindung zur Factory." else null)

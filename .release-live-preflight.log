@@ -1,0 +1,62 @@
+QUICK CHECK: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 android/tools/check_kotlin_size.py
+QUICK CHECK: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 -m unittest discover -s android/tools -p 'test_*.py'
+QUICK CHECK: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-loc-histogram.py
+QUICK CHECK: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/loc-histogram.py --languages Rust --check-limit
+QUICK CHECK: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-event-replay-rust.py
+QUICK CHECK: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/generate-event-replay-storage.py --check
+QUICK CHECK: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/test-read-boundaries.py
+QUICK CHECK: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 docs/api/generate.py --check
+QUICK CHECK: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 -m unittest discover -s docs/api -p 'test_*.py'
+QUICK CHECK: /home/frre/.local/share/uv/python/cpython-3.13-linux-x86_64-gnu/bin/python3 scripts/generate-intent-states.py --check
+QUICK CHECK: cargo metadata --offline --locked --no-deps --format-version 1
+QUICK CHECK: rustfmt --edition 2021 --emit stdout --config skip_children=true crates/factory-cli/build.rs
+QUICK CHECK: rustfmt --edition 2021 --emit stdout --config skip_children=true crates/factory-cli/src/commands.rs
+QUICK CHECK: rustfmt --edition 2021 --emit stdout --config skip_children=true crates/factory-cli/src/commands/archive_files.rs
+QUICK CHECK: rustfmt --edition 2021 --emit stdout --config skip_children=true crates/factory-cli/src/commands/dispatch.rs
+Kotlin size check passed (maximum 800 code lines per file, including tests).
+.....................................................................................
+----------------------------------------------------------------------
+Ran 85 tests in 0.429s
+
+OK
+...........
+----------------------------------------------------------------------
+Ran 11 tests in 0.133s
+
+OK
+LOC pro Datei (ohne Leerzeilen und Kommentare).
+Balken: Anzahl Dateien, je Sprache separat skaliert.
+Ausgeschlossen: .git, target, build, node_modules, .gradle, .kotlin, .factory-data. Vendor-Code ist enthalten.
+
+Rust: 1.707 Dateien, 296.908 LOC, 0 Dateien > 800 LOC
+   LOC/Datei  Dateien  Anteil
+           0        0   0.0%
+        1–50      681  39.9%  ################################
+      51–100      219  12.8%  ##########
+     101–200      294  17.2%  ##############
+     201–500      328  19.2%  ###############
+     501–800      185  10.8%  #########
+   801–1.000        0   0.0%
+ 1.001–2.000        0   0.0%
+ 2.001–5.000        0   0.0%
+     > 5.000        0   0.0%
+.....
+----------------------------------------------------------------------
+Ran 5 tests in 0.054s
+
+OK
+78 historical domain variants, 222 fixed relations
+......................................................
+----------------------------------------------------------------------
+Ran 54 tests in 0.546s
+
+OK
+factoryd: 278 paths, 343 operations, 434 schemas
+model-gateway: 6 paths, 6 operations, 2 schemas
+factory-gui: 1 paths, 1 operations, 0 schemas
+.......................
+----------------------------------------------------------------------
+Ran 23 tests in 0.569s
+
+OK
+QUICK CHECK PASSED (syntax/contracts; platform builds run on GitHub).

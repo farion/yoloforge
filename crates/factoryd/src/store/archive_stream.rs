@@ -32,12 +32,16 @@ impl Store {
         // full (up to 8 MiB) frames held by one connection during replay.
         if !(1..=500).contains(&limit) {return Err(StoreError::Invalid("Invalid event limit"));}
         let mut page=self.event_headers(after,limit.min(4))?;
-        let sequences=page.events.iter().filter(|e|e.kind=="archive.updated")
+        let sequences=page.events.iter().filter(|e|matches!(e.kind.as_str(),
+            "archive.updated"|"release.started"|"release.finished"))
             .map(|e|e.sequence).collect::<Vec<_>>();
         if sequences.is_empty() {return Ok(page);}
         let mut db=self.0.read().map_err(|_|StoreError::Internal)?;
         let tx=db.read_transaction()?;
         let revisions=super::structured_storage::event_payloads_by_sequences(&tx,&sequences)?;
+        for event in page.events.iter_mut().filter(|e|e.kind.starts_with("release.")) {
+            attach_release(event, revisions.get(&event.sequence).ok_or(StoreError::Internal)?)?;
+        }
         for event in page.events.iter_mut().filter(|e|e.kind=="archive.updated") {
             let id:CommandId=event.aggregate_id.parse().map_err(|_|StoreError::Internal)?;
             let revision=revisions.get(&event.sequence).and_then(serde_json::Value::as_u64)
@@ -68,6 +72,13 @@ impl Store {
         }
         Ok(page)
     }
+}
+
+fn attach_release(event: &mut FactoryEvent, payload: &serde_json::Value) -> Result<()> {
+    let release: factory_protocol::releases::Release = serde_json::from_value(payload.clone())?;
+    event.payload["project_id"] = serde_json::to_value(release.project)?;
+    event.payload["release"] = serde_json::to_value(release)?;
+    Ok(())
 }
 
 #[cfg(test)]
