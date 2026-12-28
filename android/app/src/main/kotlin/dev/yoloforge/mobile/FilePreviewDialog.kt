@@ -53,12 +53,13 @@ internal data class FilePreviewResult(val text: String?, val label: Int) {
 
 internal class FilePreviewDialog(
     context: Context,
-    target: String,
+    private val target: String,
     private val active: BooleanSupplier,
     private val failure: Runnable,
     private val save: (() -> Unit)? = null,
     private val share: (() -> Unit)? = null,
     private val image: ((JSONObject) -> Unit)? = null,
+    private val model: (() -> Unit)? = null,
 ) : OutputDialogWindow(context, context.getString(R.string.open_code_file_preview),
     context.getString(android.R.string.cancel), null) {
     private val reads = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -76,7 +77,10 @@ internal class FilePreviewDialog(
             catch (_: Exception) { failed(); return@launch }
             val result = try { FilePreviewResult.project(reply) } catch (_: Exception) { failed(); return@launch }
             if (isShowing && active.asBoolean) {
-                if (reply.optString("status") == "image" && image != null) {
+                if (GlbPreviewPolicy.select(target, reply.optString("status")) && model != null) {
+                    dismiss()
+                    model.invoke()
+                } else if (reply.optString("status") == "image" && image != null) {
                     dismiss()
                     image.invoke(reply)
                 } else {

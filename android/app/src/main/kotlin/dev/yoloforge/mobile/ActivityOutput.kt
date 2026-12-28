@@ -75,6 +75,16 @@ internal fun MainActivity.fileLinks(source: String?): Consumer<String> {
                     } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                     catch (_: Exception) { opened.dismiss(); toast(getString(R.string.open_code_file_failed)) }
                 }
+            }, model = {
+                val opened = GlbPreviewDialog(this, name,
+                    BooleanSupplier { !isFinishing && !isDestroyed && generation == started },
+                    { export(false) }, { export(true) })
+                opened.show()
+                opened.load(Callable {
+                    val output = java.io.ByteArrayOutputStream()
+                    downloadWorkspaceFile(api(), source, target, output, GlbPreviewPolicy.MAX_BYTES)
+                    output.toByteArray()
+                })
             })
         dialog.show()
         val client: Api

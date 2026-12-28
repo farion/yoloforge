@@ -1,4 +1,11 @@
 <resources>
+    <string name="glb_close">3D-Vorschau schließen</string>
+    <string name="glb_reset">Ansicht zurücksetzen</string>
+    <string name="glb_gestures">Ein Finger: drehen · Zwei Finger: verschieben · Aufziehen: Zoom</string>
+    <string name="glb_failed">Das 3D-Modell konnte nicht geladen werden. %1$s</string>
+    <string name="glb_invalid">Ungültiges oder nicht unterstütztes GLB-Modell.</string>
+    <string name="glb_resource_failed">Die Modellressourcen konnten innerhalb von 30 Sekunden nicht geladen werden.</string>
+    <string name="glb_external">Externe Modelldateien sind nicht eingebettet. Bitte eine eigenständige GLB-Datei verwenden.</string>
     <string name="orchestrator_result_title">Titel</string>
     <string name="orchestrator_required_mcps">Benötigte MCPs</string>
     <string name="orchestrator_no_mcps">Keine</string>

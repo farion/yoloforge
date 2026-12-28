@@ -51,9 +51,9 @@ fn file_preview_unsupported_file_dialog_stays_compact_and_offers_save_without_pr
         let mut app = crate::tests::fixture();
         let ctx = app.backend.context().clone();
         let result = super::FilePreviewResult::default();
-        *result.lock().unwrap() = Some(Ok(Preview::File { name: "model.glb".into(), bytes: 8_000_000 }));
+        *result.lock().unwrap() = Some(Ok(Preview::File { name: "archive.zip".into(), bytes: 8_000_000 }));
         ctx.data_mut(|data| data.insert_temp(egui::Id::new("opencode-file-preview"),
-            super::FilePreviewDialog { target: "assets/model.glb".into(), command: CommandId::new(),
+            super::FilePreviewDialog { target: "assets/archive.zip".into(), command: CommandId::new(),
                 request: RequestId::new(), generation: app.backend.generation, result }));
         let mut visible_frames = 0;
         for _ in 0..3 {
@@ -747,4 +747,3 @@ fn compact_tool_row_opens_running_call_and_dialog_tracks_live_output() {
     assert!(text.contains("final tail"));
     assert!(!text.contains("old tail"));
 }
-
