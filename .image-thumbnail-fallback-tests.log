@@ -1,0 +1,9 @@
+    Finished `test` profile [unoptimized] target(s) in 0.18s
+     Running unittests src/main.rs (/home/frre/.cache/cargo-target/debug/deps/yoloforge_gui-2484943f28ce6b22)
+
+running 2 tests
+test design::tests::text_thumbnails_are_bounded_literal_text_including_html_not_active_content ... ok
+test conversation::tests::file_preview_loading_or_failed_thumbnail_still_opens_the_original_save_dialog ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 1184 filtered out; finished in 0.04s
+

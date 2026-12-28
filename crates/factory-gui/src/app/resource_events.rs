@@ -88,9 +88,10 @@ impl App {
 }
 
     pub(super) fn receive_preview(&mut self, key: String, result: Result<egui::ColorImage, String>) {
-                    for cache in self.lists.values_mut() {
-                        cache.list.reset();
-                    }
+                    // A completion must not resurrect an evicted request or
+                    // evict a currently visible texture. Fixed preview geometry
+                    // also means no virtual-list invalidation is necessary.
+                    let Some(slot) = self.previews.peek_mut(&key) else { return; };
                     let max_texture_side = self
                         .backend
                         .context()
@@ -107,16 +108,13 @@ impl App {
                             .into())
                         }
                     });
-                    self.previews.insert(
-                        key.clone(),
-                        Some(result.map(|pixels| {
+                    *slot = Some(result.map(|pixels| {
                             self.backend.context().load_texture(
                                 key,
                                 pixels,
                                 egui::TextureOptions::LINEAR,
                             )
-                        })),
-                    );
+                        }));
                 }
 
     pub(super) fn receive_local_runners(&mut self, report: crate::local_runners::Report) {

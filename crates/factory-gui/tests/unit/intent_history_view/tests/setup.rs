@@ -378,7 +378,8 @@ fn supplements_render_images_and_quiet_right_aligned_receipts_without_dates() {
     let input:Input=serde_json::from_value(json!({"sequence":1,"request_id":RequestId::new(),
         "command_id":null,"accepted_unix_ms":1798067298000u64,"delivered_unix_ms":null,
         "processed_unix_ms":null,"prompt":"More candidates","images":[image],"attachments":["notes.txt"]})).unwrap();
-    let key=format!("submitted/{:016x}",egui::util::hash((&image.mime,&image.data)));
+    let key=format!("submitted/{:016x}",
+        egui::Id::new(("intent-input",input.request_id)).with(0usize).value());
     let ctx=app.backend.context().clone();
     let texture=ctx.load_texture("intent-image",egui::ColorImage::filled([80,60],crate::app::BLUE),Default::default());
     app.previews.insert(key.clone(),Some(Ok(texture)));

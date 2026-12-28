@@ -301,7 +301,8 @@ impl App {
             if let Some(spec) = &deferred.agent_spec {
                 let color = if deferred.state == CommandState::Failed { RED }
                     else { crate::conversation::PENDING_PROMPT_MARKER };
-                prompts.insert(u64::MAX, (crate::conversation::SubmittedPrompt::from_agent(spec), color));
+                prompts.insert(u64::MAX, (crate::conversation::SubmittedPrompt::from_agent(spec)
+                    .with_image_namespace(("command",deferred.id)), color));
             }
         }
         prompts

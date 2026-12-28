@@ -136,6 +136,7 @@ pub(crate) struct SubmittedPrompt {
     text: String,
     attachments: Vec<String>,
     images: Arc<Vec<PromptImage>>,
+    image_namespace: egui::Id,
     pub native_message_id: Option<String>,
     pub steering: Option<(CommandId, RequestId)>,
     /// Provenance for ordering provisional input with its own result receipt.

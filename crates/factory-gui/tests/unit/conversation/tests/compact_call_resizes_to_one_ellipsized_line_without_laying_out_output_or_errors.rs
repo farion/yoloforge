@@ -634,7 +634,7 @@ fn submitted_image_only_prompt_displays_a_clickable_thumbnail_and_keeps_file_nam
     let prompt = SubmittedPrompt::from_request(&json!({"prompt":"", "images":[image,
         {"name":"missing.png", "mime":"image/png", "data":""}], "files":[{"name":"notes.txt"}]})).unwrap();
     assert_eq!(prompt.images.as_slice(), std::slice::from_ref(&image));
-    let key = format!("submitted/{:016x}", egui::util::hash((&image.mime, &image.data)));
+    let key = format!("submitted/{:016x}", prompt.image_namespace.with(0usize).value());
     let texture = ctx.load_texture("test-submitted-image", egui::ColorImage::filled([80, 60], BLUE), Default::default());
     app.previews.insert(key.clone(), Some(Ok(texture)));
     let mut render = |events| ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {

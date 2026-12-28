@@ -111,7 +111,8 @@ impl Row {
                     ui.strong(crate::tr!("Auftrag"));
                 });
                 ui.add_space(conversation::line_height(ui));
-                conversation::SubmittedPrompt::from_inputs(task_intent_source(t),&t.images,&t.files).show(ui,app,crate::app::BLUE);
+                conversation::SubmittedPrompt::from_inputs(task_intent_source(t),&t.images,&t.files)
+                    .with_image_namespace(("intent-order",t.id,t.revision.0)).show(ui,app,crate::app::BLUE);
             }
             Self::Settings(t)=>crate::intent_details_view::settings(ui,app,index,t),
             Self::Section(c,n)=>{sections::show(ui,c,*n);}

@@ -205,7 +205,7 @@ fn image_preview_stays_above_the_opencode_tab_and_new_intent_dialog() {
             assert!(app.image_preview.is_some(), "clicking the thumbnail opens the overlay");
             assert!(app.clipboard_image_target().is_none());
             for _ in 0..2 { draw(&mut app, vec![]); }
-            let full = app.previews.keys().find(|key| key.starts_with("full/")).unwrap().clone();
+            let full = app.previews.iter().map(|(key, _)| key).find(|key| key.starts_with("full/")).unwrap().clone();
             app.previews.insert(full.clone(), Some(Ok(texture)));
             for _ in 0..2 { draw(&mut app, vec![]); }
             let output = draw(&mut app, vec![]);

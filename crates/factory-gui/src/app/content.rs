@@ -171,29 +171,31 @@ impl App {
             return ui.allocate_exact_size(size, egui::Sense::hover()).1;
         }
         if !self.previews.contains_key(&key) {
-            if self.previews.len() >= 128 {
-                if let Some(old) = self.previews.keys().find(|k| *k != &key).cloned() {
-                    self.previews.remove(&old);
-                }
-            }
             self.previews.insert(key.clone(), None);
             let max_texture_side = ui.ctx().input(|input| input.max_texture_side);
             self.backend
                 .preview(key.clone(), image.clone(), full, max_texture_side);
         }
         let sense = if full { egui::Sense::hover() } else { egui::Sense::click() };
-        let response = match self.previews.get(&key).and_then(Option::as_ref) {
+        // Every state reserves the same space. Loading a texture changes pixels,
+        // never the measured transcript row or its scroll anchor.
+        let (rect, response) = ui.allocate_exact_size(size, sense);
+        match self.previews.get(&key).and_then(Option::as_ref) {
             Some(Ok(texture)) => {
-                ui.add(egui::Image::new(texture).max_size(size).sense(sense))
+                let fit = texture.size_vec2();
+                let scale = (size.x / fit.x).min(size.y / fit.y).min(1.0);
+                egui::Image::new(texture).paint_at(ui, egui::Rect::from_center_size(rect.center(), fit * scale));
             }
-            Some(Err(error)) => ui
-                .add_sized(
-                    size,
-                    egui::Label::new(crate::tr!("Bildvorschau nicht verfügbar")).wrap().sense(sense),
-                )
-                .on_hover_text(error),
-            None => ui.add_sized(size, egui::Label::new(crate::tr!("Bild lädt …")).sense(sense)),
-        };
+            state => {
+                let label = if state.is_some() {
+                    crate::tr!("Bildvorschau nicht verfügbar")
+                } else { crate::tr!("Bild lädt …") };
+                ui.put(rect, egui::Label::new(label).wrap().selectable(false).sense(egui::Sense::hover()));
+            }
+        }
+        let response = if let Some(Err(error)) = self.previews.peek(&key).and_then(Option::as_ref) {
+            response.on_hover_text(error)
+        } else { response };
         #[cfg(test)]
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-image-surface", &key)), response.rect));
         if !full {
