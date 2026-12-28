@@ -1,5 +1,7 @@
 //! Recovery of abandoned Git index locks, never based on age alone.
-use anyhow::{ensure, Context, Result};
+use anyhow::{ensure, Result};
+#[cfg(target_os = "linux")]
+use anyhow::Context;
 use std::{fs, path::Path, time::{Duration, SystemTime}};
 
 const GRACE: Duration = Duration::from_secs(60);
