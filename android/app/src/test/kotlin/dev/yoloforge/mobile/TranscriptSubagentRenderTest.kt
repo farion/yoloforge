@@ -76,7 +76,7 @@ class TranscriptSubagentRenderTest {
         ]}"""))
         // The read group is collapsed; the subagent is immediately visible outside it.
         assertTrue(rows.getChildAt(0) is TranscriptDisclosure)
-        val spawn = rows.getChildAt(2) // One normal transcript spacer separates blocks.
+        val spawn = rows.getChildAt(1) // The box owns its outside spacing; no extra blank-text row.
         val start = descendants(spawn).filterIsInstance<TranscriptPanelView>().single()
         assertEquals("Subagent \"Check build\" " + context.getString(R.string.open_code_subagent_start), start.textBlocks().first())
         assertTrue(start.textBlocks().any { it.contains("Check build") })

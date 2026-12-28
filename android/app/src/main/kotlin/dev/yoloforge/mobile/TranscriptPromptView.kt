@@ -3,7 +3,6 @@ package dev.yoloforge.mobile
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
@@ -17,7 +16,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.PlatformTextStyle
@@ -125,10 +123,9 @@ internal fun TranscriptPromptScreen(
     preview: (Int) -> Unit,
     delivery: (String) -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().testTag("transcript-prompt")
-        .background(Color(prompt.background))
+    TranscriptBox("transcript-prompt", Modifier.background(Color(prompt.background))
         .drawBehind { drawRect(Color(prompt.marker), size = Size(6.dp.toPx(), size.height)) }
-        .padding(start = 18.dp, end = 12.dp)) {
+        .padding(start = 6.dp), 12.dp) {
         if (prompt.factoryOrder) PromptLiteral(if (prompt.purpose != 0) stringResource(prompt.purpose)
             else (prompt.instructions.ifEmpty { prompt.text }).lineSequence().firstOrNull { it.isNotBlank() }.orEmpty(), FactoryStyle.PETROL)
         if (prompt.instructions.isNotEmpty()) {
@@ -141,14 +138,11 @@ internal fun TranscriptPromptScreen(
         }
         if (prompt.text.isNotEmpty()) {
             if (prompt.markdown) {
-                if (prompt.instructions.isEmpty()) PromptLiteral(" ", FactoryStyle.TEXT)
                 TranscriptRichText(prompt.body, fileDialog)
-                if (prompt.submitted == null) PromptLiteral(" ", FactoryStyle.TEXT)
             } else PromptLiteral(prompt.literal, FactoryStyle.TEXT)
-        } else if (prompt.submitted != null) PromptLiteral(" ", FactoryStyle.TEXT)
+        }
         prompt.submitted?.let {
             SubmittedPromptScreen(it, preview, delivery)
-            PromptLiteral(" ", FactoryStyle.TEXT)
         }
     }
 }

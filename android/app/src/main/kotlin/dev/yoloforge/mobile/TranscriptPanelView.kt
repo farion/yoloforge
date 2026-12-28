@@ -23,14 +23,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,6 +45,8 @@ internal class TranscriptPanelView(
     constructor(context: Context) : this(context, emptyList(), null)
 
     init { setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool) }
+
+    fun boxed(): Boolean = subagent
 
     fun textBlocks(): List<String> = parts.flatMap {
         when (it) {
@@ -171,18 +170,10 @@ internal class TranscriptPanelView(
 @Composable
 internal fun TranscriptPanelScreen(parts: List<TranscriptPanelPart>, fileDialog: ((String) -> Unit)?, subagent: Boolean = false,
     subagentStart: Boolean = false, open: (() -> Unit)? = null) {
-    val surface = if (subagent) {
-        val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp,
-            platformStyle = PlatformTextStyle(includeFontPadding = false))
-        val line = rememberTextMeasurer().measure("M", style).size.height
-        val padding = with(LocalDensity.current) { line.toDp() }
-        Modifier.fillMaxWidth().testTag(if (subagentStart) "subagent-start-box" else "subagent-result-box")
+    if (subagent) {
+        TranscriptBox(if (subagentStart) "subagent-start-box" else "subagent-result-box", Modifier
             .background(Color(FactoryStyle.SUBAGENT_BACKGROUND))
-            .drawBehind { drawRect(Color(FactoryStyle.SUBAGENT_ACCENT), size = Size(6.dp.toPx(), size.height)) }
-            .padding(horizontal = 16.dp, vertical = padding)
-    } else Modifier.fillMaxWidth()
-    Column(surface) {
-        if (subagent) {
+            .drawBehind { drawRect(Color(FactoryStyle.SUBAGENT_ACCENT), size = Size(6.dp.toPx(), size.height)) }, 16.dp) {
             val headerSize = 1
             Column(Modifier.then(if (open == null) Modifier else Modifier.clickable(onClick = open))) {
                 TranscriptPanelScreen(parts.take(headerSize), fileDialog)
@@ -193,14 +184,13 @@ internal fun TranscriptPanelScreen(parts: List<TranscriptPanelPart>, fileDialog:
                 AnnotatedString(caption), expanded, false, false, null, caption,
             )) { expanded = !expanded }
             if (expanded) {
-                val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false))
-                val height = rememberTextMeasurer().measure("M", style).size.height
-                Spacer(Modifier.height(with(LocalDensity.current) { height.toDp() }))
+                Spacer(Modifier.height(transcriptLineHeight()))
                 TranscriptPanelScreen(parts.drop(headerSize), fileDialog)
             }
-            return@Column
         }
+        return
+    }
+    Column(Modifier.fillMaxWidth()) {
         for (part in parts) when (part) {
             is TranscriptPanelPart.Rich -> TranscriptRichText(part.blocks, fileDialog)
             is TranscriptPanelPart.Text -> {

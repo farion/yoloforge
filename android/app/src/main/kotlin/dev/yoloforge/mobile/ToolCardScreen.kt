@@ -108,6 +108,8 @@ internal class ToolCardView(context: Context) : AbstractComposeView(context) {
     fun textBlocks(): List<String> = compact?.let { listOf(it.text) }
         ?: state.lines.flatMap { line -> line.code?.map { it.text } ?: listOf(line.text) }
 
+    fun boxed(): Boolean = compact == null && !section
+
     companion object {
         fun detail(context: Context, activity: OpenCodeTranscript.Activity): LinearLayout {
             val full = ToolCardProjection.from(activity, false) { context.getString(it) }
@@ -190,8 +192,7 @@ internal fun CompactToolCallScreen(call: CompactToolCall, active: Boolean, open:
 internal fun ToolCardScreen(state: ToolCardState, active: Boolean, background: Int, open: (() -> Unit)?, section: Boolean = false) {
     Column(Modifier.fillMaxWidth()) {
         SelectionContainer {
-            Column(Modifier.fillMaxWidth().background(Color(background)).padding(horizontal = 14.dp)) {
-                if (!section) ToolText(ToolCardLine(" "))
+            val content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
                 for (line in state.lines) {
                     if (line.code != null) {
                         val modifier = Modifier.fillMaxWidth().let {
@@ -208,8 +209,9 @@ internal fun ToolCardScreen(state: ToolCardState, active: Boolean, background: I
                         }
                     }
                 }
-                if (!section) ToolText(ToolCardLine(" "))
             }
+            if (section) Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp), content = content)
+            else TranscriptBox("transcript-tool", Modifier.background(Color(background)), 14.dp, content)
         }
         if (state.cut && open != null) {
             TextButton(onClick = open, modifier = Modifier.padding(horizontal = 14.dp)) {

@@ -505,9 +505,7 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
             return
         }
         val block = column()
-        val fenced = column().apply { setBackgroundColor(CELL) }
-        fenced.addView(TranscriptRichTextView.code(context, body, TEXT, true, "json"), LinearLayout.LayoutParams(-1, -2))
-        block.addView(fenced)
+        block.addView(TranscriptRichTextView.code(context, body, TEXT, true, "json", true), LinearLayout.LayoutParams(-1, -2))
         addLogBlock(block)
     }
 
@@ -565,7 +563,7 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
     private fun addBlock(view: View, insetDp: Int = 0) {
         thinking = false
         if (view.tag == null) view.tag = blockKey()
-        if (rows.isNotEmpty()) line(rows, " ", TEXT)
+        if (rows.isNotEmpty() && !boxed(view) && !boxed(rows.getChildAt(rows.childCount - 1))) line(rows, " ", TEXT)
         val params = LinearLayout.LayoutParams(-1, -2)
         if (insetDp != 0) {
             params.marginStart = dp(insetDp)
@@ -575,6 +573,13 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
     }
 
     private fun blockKey(): String = "message/$messageKey/${blockOrdinal++}"
+
+    private fun boxed(view: View): Boolean = when (view) {
+        is TranscriptPromptView, is TranscriptHandoffView -> true
+        is TranscriptPanelView -> view.boxed()
+        is ToolCardView -> view.boxed()
+        else -> false
+    }
 
     private fun line(parent: LinearLayout, value: String, color: Int): TranscriptPanelView = mono(value, color).also {
         parent.addView(it, LinearLayout.LayoutParams(-1, -2))

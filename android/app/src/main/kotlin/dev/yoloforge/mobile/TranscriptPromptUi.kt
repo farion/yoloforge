@@ -55,7 +55,7 @@ internal data class SubmittedPromptContent(
     }
 }
 
-/** Keeps the existing literal/Markdown decision and spacing independently of composition. */
+/** Keeps the literal/Markdown decision independent of composition; layout owns box spacing. */
 internal data class TranscriptPromptUi(
     val text: String,
     val instructions: String,
@@ -79,7 +79,7 @@ internal data class TranscriptPromptUi(
             return TranscriptPromptUi(
                 text, instructions, factoryOrder, marker, submitted,
                 if (markdown) TranscriptRichTextProjection.markdown(text) else emptyList(), markdown,
-                (if (instructions.isEmpty()) "\n" else "") + text + if (submitted == null) "\n" else "",
+                text,
                 if (instructions.isEmpty()) emptyList() else listOf(
                     RichTranscriptBlock.Code(TranscriptCode.project(instructions, "", false), FactoryStyle.MUTED, false),
                 ),

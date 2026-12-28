@@ -59,7 +59,7 @@ class TranscriptPanelComposeTest {
         }
         compose.onNodeWithText("Beantwortet").assertIsDisplayed()
         compose.onNodeWithText("Which option?").assertIsDisplayed()
-        compose.onNodeWithText("\nOriginal answer\n").assertIsDisplayed()
+        compose.onNodeWithText("Original answer").assertIsDisplayed()
         compose.runOnIdle {
             val question = rows.getChildAt(0) as TranscriptPanelView
             assertEquals("message/question/native-question/0", question.tag)

@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -64,9 +63,9 @@ internal class TranscriptRichTextView(context: Context) : AbstractComposeView(co
         }
 
         @JvmStatic
-        fun code(context: Context, body: String, base: Int, highlight: Boolean, language: String): TranscriptRichTextView =
+        fun code(context: Context, body: String, base: Int, highlight: Boolean, language: String, cell: Boolean = false): TranscriptRichTextView =
             TranscriptRichTextView(context).apply {
-                blocks = listOf(RichTranscriptBlock.Code(TranscriptCode.project(body, language, highlight), base, false))
+                blocks = listOf(RichTranscriptBlock.Code(TranscriptCode.project(body, language, highlight), base, cell))
             }
     }
 }
@@ -102,13 +101,12 @@ internal fun TranscriptRichText(blocks: List<RichTranscriptBlock>, fileDialog: (
                     is RichTranscriptBlock.Prose -> TranscriptProse(block.runs, fileDialog)
                     is RichTranscriptBlock.Code -> TranscriptCodeBlock(block)
                     is RichTranscriptBlock.TableRow -> {
-                        Column(Modifier.fillMaxWidth().background(Color(FactoryStyle.CELL)).padding(horizontal = 8.dp, vertical = 4.dp)) {
+                        TranscriptBox("transcript-table-row", Modifier.background(Color(FactoryStyle.CELL)), 8.dp) {
                             for ((label, value) in block.cells) {
                                 val runs = label.map { it.copy(strong = true) } + TranscriptDocument.Inline(": ") + value
                                 TranscriptProse(runs, fileDialog)
                             }
                         }
-                        TranscriptText(" ", FactoryStyle.MUTED)
                     }
                 }
             }
@@ -167,8 +165,7 @@ internal fun transcriptAnnotatedText(
 
 @Composable
 internal fun TranscriptCodeBlock(block: RichTranscriptBlock.Code) {
-    val modifier = Modifier.fillMaxWidth().let { if (block.cell) it.background(Color(FactoryStyle.CELL)) else it }
-    Column(modifier) {
+    val content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
         for (line in block.lines) {
             val text = AnnotatedString.Builder(line.text)
             for (token in line.tokens) text.addStyle(
@@ -182,10 +179,9 @@ internal fun TranscriptCodeBlock(block: RichTranscriptBlock.Code) {
             TranscriptText(text.toAnnotatedString(), codeColor(line.tone, block.base), Modifier.fillMaxWidth().background(background))
         }
     }
+    if (block.cell) TranscriptBox("transcript-code", Modifier.background(Color(FactoryStyle.CELL)), 0.dp, content)
+    else Column(Modifier.fillMaxWidth(), content = content)
 }
-
-@Composable
-private fun TranscriptText(text: String, color: Int) = TranscriptText(AnnotatedString(text), color)
 
 @Composable
 private fun TranscriptText(text: AnnotatedString, color: Int, modifier: Modifier = Modifier) {

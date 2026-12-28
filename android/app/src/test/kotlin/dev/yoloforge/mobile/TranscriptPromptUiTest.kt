@@ -24,7 +24,7 @@ class TranscriptPromptUiTest {
         val source = "  Original\u00a0🙂\n\n  Zweite Zeile"
         val plain = TranscriptPromptUi.create(source, "", false, FactoryStyle.BLUE, null)
         assertFalse(plain.markdown)
-        assertEquals("\n$source\n", plain.literal)
+        assertEquals(source, plain.literal)
         assertEquals(source, plain.text)
         assertEquals(FactoryStyle.CELL, plain.background)
         assertEquals(FactoryStyle.BLUE, plain.marker)
@@ -33,7 +33,7 @@ class TranscriptPromptUiTest {
     @Test
     fun factoryInstructionsStaySeparateAndDoNotModifyTheVisibleUserText() {
         val prompt = TranscriptPromptUi.create("Original", "\nFactory instructions\n", true, FactoryStyle.PETROL, null)
-        assertEquals("Original\n", prompt.literal)
+        assertEquals("Original", prompt.literal)
         assertEquals(FactoryStyle.FACTORY_BACKGROUND, prompt.background)
         assertEquals(listOf("\nFactory instructions\n"), TranscriptRichTextProjection.textBlocks(prompt.factoryCode))
         assertEquals("Original", prompt.text)
@@ -59,7 +59,7 @@ class TranscriptPromptUiTest {
         assertEquals(listOf("notes.txt"), content.files)
         val prompt = TranscriptPromptUi.create("", "", false, FactoryStyle.MUTED, content)
         assertFalse(prompt.empty)
-        assertEquals("\n", prompt.literal)
+        assertEquals("", prompt.literal)
         assertTrue(TranscriptPromptUi.create("", "", false, FactoryStyle.BLUE, null).empty)
     }
 

@@ -163,7 +163,7 @@ class TranscriptIntegrationComposeTest {
             assertFalse(factory.factoryOpen())
             collapsedHeight = rows.getChildAt(0).height
         }
-        compose.onNodeWithText("Original\n", substring = true).assertExists()
+        compose.onNodeWithText("Original", substring = true).assertExists()
         compose.onNodeWithText("Sichtbarer Anhang", substring = true).assertExists()
         compose.onNodeWithContentDescription("Factory Prompt · ausklappen").performClick()
         compose.onNodeWithText(instructions).assertExists()
@@ -177,7 +177,7 @@ class TranscriptIntegrationComposeTest {
         compose.runOnIdle {
             assertFalse(factory.factoryOpen())
         }
-        compose.onNodeWithText("Original\n", substring = true).assertExists()
+        compose.onNodeWithText("Original", substring = true).assertExists()
         compose.onNodeWithText("Sichtbarer Anhang", substring = true).assertExists()
     }
 

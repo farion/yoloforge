@@ -122,7 +122,7 @@ class TranscriptPromptComposeTest {
                 }
             })
         }
-        compose.onNodeWithText("Original\n").assertIsDisplayed()
+        compose.onNodeWithText("Original").assertIsDisplayed()
         compose.onNodeWithContentDescription("Factory Prompt · ausklappen").performClick()
         compose.onNodeWithText("Factory instructions", substring = true).assertIsDisplayed()
         compose.runOnIdle {

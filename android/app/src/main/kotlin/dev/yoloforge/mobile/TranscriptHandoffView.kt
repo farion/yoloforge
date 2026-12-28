@@ -6,9 +6,6 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.StyleSpan
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -18,14 +15,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.AbstractComposeView
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -65,14 +59,12 @@ internal class TranscriptHandoffView(context: Context, private val receipt: Stri
 internal fun TranscriptHandoffScreen(receipt: String, note: String) {
     val style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp,
         platformStyle = PlatformTextStyle(includeFontPadding = false))
-    val lineHeight = rememberTextMeasurer().measure("M", style.copy(fontWeight = FontWeight.Bold)).size.height
-    val padding = with(LocalDensity.current) { lineHeight.toDp() }
     SelectionContainer {
-        Column(Modifier.fillMaxWidth().testTag("factory-handoff").background(Color(FactoryStyle.FACTORY_BACKGROUND))
+        TranscriptBox("factory-handoff", Modifier.background(Color(FactoryStyle.FACTORY_BACKGROUND))
             .drawBehind {
                 val width = 6.dp.toPx()
                 drawRect(Color(FactoryStyle.PETROL), Offset(size.width - width, 0f), Size(width, size.height))
-            }.padding(horizontal = 14.dp, vertical = padding)) {
+            }, 14.dp) {
             Text(receipt, color = Color(FactoryStyle.PETROL), style = style.copy(fontWeight = FontWeight.Bold))
             if (note.isNotEmpty()) Text(note, color = Color(FactoryStyle.MUTED), style = style)
         }

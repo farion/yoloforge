@@ -551,7 +551,7 @@ class AppTranscriptInteractionTest : AppFlowFixture() {
                 click("Prompt senden")
                 gate.await()
                 assertEquals("Mein Entwurf", JSONObject(requireNotNull(gate.body)).getString("prompt"))
-                waitLabel("\nMein Entwurf\n")
+                waitLabel("Mein Entwurf")
 
             }
             assertFalse(controlExists("Ohne Umsetzung abschließen"))
