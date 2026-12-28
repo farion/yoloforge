@@ -128,7 +128,12 @@ python3 -u scripts/smoke-foundation.py
 [`scripts/loc-histogram.py`](scripts/loc-histogram.py) zeigt pro Sprache die
 Verteilung der Codezeilen je Datei. Kommentare und Leerzeilen zählen nicht mit;
 die Kategorien trennen Dateien bis 800 LOC von größeren Dateien.
-Voraussetzung ist `cloc` (Debian/Ubuntu: `sudo apt install cloc`).
+Ein installiertes `cloc` wird verwendet (Debian/Ubuntu: `sudo apt install cloc`).
+Fehlt es, lädt das Skript die offizielle Version 2.08 mit SHA-256-Prüfung in
+den Benutzer-Cache (`~/.cache/yoloforge/tools/cloc`, respektive unter
+`XDG_CACHE_HOME` oder Windows `%LOCALAPPDATA%`). Der erste Aufruf benötigt
+dann Zugriff auf GitHub; weitere Aufrufe verwenden den verifizierten Cache.
+Windows verwendet die eigenständige EXE, Linux/macOS benötigen Perl.
 
 ```sh
 python3 scripts/loc-histogram.py
@@ -143,8 +148,9 @@ Dateien sind enthalten. Alternativ lässt sich `--cloc /pfad/zu/cloc.pl` angeben
 Der gemeinsame Source-Preflight prüft die 800-Codezeilen-Grenze für sämtliche
 Rust-Dateien einschließlich Tests und Vendor-Code. Überschreitungen nennen
 Dateipfad und Codezeilenzahl und lassen den Preflight fehlschlagen.
-Auch für den lokalen Preflight muss `cloc` installiert sein
-(macOS: `brew install cloc`, Windows: `winget install AlDanial.Cloc`).
+Dieselbe automatische Bereitstellung gilt für den lokalen und Factory-Preflight.
+Mit `--cloc` angegebene Programme werden unverändert verwendet; Download-,
+Prüfsummen- und Ausführungsfehler lassen die Prüfung fehlschlagen.
 
 ## Architektur und Planung
 

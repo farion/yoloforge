@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Database-free tests; cloc itself is optional for running this suite."""
+"""Database-free tests, including the real provisioned cloc."""
 import contextlib
 import importlib.util
 import io
+import hashlib
 import json
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -13,6 +15,73 @@ from unittest.mock import patch
 SPEC = importlib.util.spec_from_file_location("loc_histogram", Path(__file__).with_name("loc-histogram.py"))
 hist = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(hist)
+
+
+class ClocProvisioningTests(unittest.TestCase):
+    def test_installed_tool_and_explicit_overrides_do_not_download(self):
+        tool = hist.cloc_tool
+        with patch.object(tool.shutil, "which", return_value="/tools/cloc"), \
+                patch.object(tool, "provision") as provision:
+            self.assertEqual("/tools/cloc", tool.resolve())
+            self.assertEqual("/custom/missing.pl", tool.resolve("/custom/missing.pl"))
+            provision.assert_not_called()
+        with patch.object(tool.shutil, "which", return_value=None), \
+                patch.object(tool, "provision", return_value="/cached/cloc.pl") as provision:
+            self.assertEqual("/cached/cloc.pl", tool.resolve())
+            provision.assert_called_once_with()
+
+    def test_official_assets_are_verified_and_cached_for_both_platforms(self):
+        tool = hist.cloc_tool
+        data = b"official test asset"
+        pins = dict.fromkeys(("exe", "pl"), hashlib.sha256(data).hexdigest())
+        for windows, suffix in ((True, "exe"), (False, "pl")):
+            with self.subTest(windows=windows), tempfile.TemporaryDirectory() as raw, \
+                    patch.object(tool, "PINS", pins), \
+                    patch.object(tool.shutil, "which", return_value="/usr/bin/perl"), \
+                    patch.object(tool.urllib.request, "urlopen") as download:
+                download.return_value.__enter__.return_value.read.return_value = data
+                target = Path(tool.provision(raw, windows=windows))
+                self.assertEqual(f"cloc-{tool.VERSION}.{suffix}", target.name)
+                self.assertEqual(data, target.read_bytes())
+                self.assertEqual(
+                    f"https://github.com/AlDanial/cloc/releases/download/v{tool.VERSION}/{target.name}",
+                    download.call_args.args[0],
+                )
+                self.assertEqual(str(target), tool.provision(raw, windows=windows))
+                download.assert_called_once()
+                target.write_bytes(b"corrupted")
+                with self.assertRaisesRegex(ValueError, "checksum"):
+                    tool.provision(raw, windows=windows)
+                download.assert_called_once()
+
+    def test_bad_or_oversized_downloads_are_not_installed(self):
+        tool = hist.cloc_tool
+        for data in (b"incorrect checksum", b"x" * (tool.MAX_BYTES + 1)):
+            with self.subTest(size=len(data)), tempfile.TemporaryDirectory() as raw, \
+                    patch.object(tool.urllib.request, "urlopen") as download:
+                download.return_value.__enter__.return_value.read.return_value = data
+                with self.assertRaises(ValueError):
+                    tool.provision(raw, windows=True)
+                self.assertEqual([], list(Path(raw).iterdir()))
+
+    def test_windows_standalone_asset_does_not_require_perl(self):
+        tool = hist.cloc_tool
+        with tempfile.TemporaryDirectory() as raw, \
+                patch.object(tool.shutil, "which", return_value=None) as which, \
+                patch.object(tool.urllib.request, "urlopen", side_effect=OSError("offline")):
+            with self.assertRaisesRegex(OSError, "offline"):
+                tool.provision(raw, windows=True)
+            which.assert_not_called()
+            with self.assertRaises(FileNotFoundError) as failure:
+                tool.provision(raw, windows=False)
+            self.assertEqual("perl", failure.exception.filename)
+
+    def test_provisioned_windows_asset_is_executed_without_perl(self):
+        with patch.object(hist.cloc_tool, "resolve", return_value="C:/cache/cloc.exe"), \
+                patch.object(hist.subprocess, "run",
+                             return_value=subprocess.CompletedProcess([], 0, stdout="{}")) as run:
+            self.assertEqual({}, hist.file_report(Path(".")))
+            self.assertEqual(["C:/cache/cloc.exe", "."], run.call_args.args[0][:2])
 
 
 class LocHistogramTests(unittest.TestCase):
@@ -149,10 +218,7 @@ class LocHistogramTests(unittest.TestCase):
         ])
 
     def test_real_cloc_counts_comments_raw_strings_tests_and_vendor(self):
-        import shutil
         import tempfile
-        if not shutil.which("cloc"):
-            self.skipTest("cloc is not installed")
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             for name in ("src/main.rs", "tests/cases.rs", "vendor/bindings.rs"):

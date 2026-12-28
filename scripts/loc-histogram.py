@@ -5,7 +5,8 @@
     python3 scripts/loc-histogram.py /anderes/projekt --languages Rust Python
     python3 scripts/loc-histogram.py --cloc /pfad/zu/cloc.pl
 
-Benötigt cloc (unter Debian/Ubuntu: sudo apt install cloc). Kommentare und
+Verwendet installiertes cloc oder lädt eine prüfsummengepinnte offizielle Version.
+Außerhalb von Windows wird Perl benötigt. Kommentare und
 Leerzeilen zählen nicht mit. Vendor-Code wird mitgezählt, Build-/Cache-Ordner
 werden ausgelassen. Identische Dateien werden jeweils einzeln gezählt.
 """
@@ -15,6 +16,8 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+
+import cloc_tool
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,8 +36,9 @@ def positive_width(value):
     return width
 
 
-def file_report(root, cloc="cloc"):
+def file_report(root, cloc=None):
     """Delegate language detection and comment/string handling to cloc."""
+    cloc = cloc_tool.resolve(cloc)
     executable = ["perl", cloc] if Path(cloc).suffix.lower() == ".pl" else [cloc]
     result = subprocess.run(
         [
@@ -46,7 +50,7 @@ def file_report(root, cloc="cloc"):
     return json.loads(result.stdout)
 
 
-def count_files(root, cloc="cloc"):
+def count_files(root, cloc=None):
     return group_files(file_report(root, cloc))
 
 
@@ -134,7 +138,7 @@ def main(argv=None):
     selection.add_argument("--languages", nargs="+", default=LANGUAGES, help="Sprachnamen gemäß cloc")
     selection.add_argument("--all-languages", action="store_true", help="Alle von cloc gefundenen Sprachen/Formate anzeigen")
     parser.add_argument("--width", type=positive_width, default=32, help="Maximale Balkenbreite (Standard: 32)")
-    parser.add_argument("--cloc", default="cloc", help="cloc-Programm oder Pfad zu cloc.pl")
+    parser.add_argument("--cloc", help="cloc-Programm oder Pfad zu cloc.pl (Standard: PATH oder gepinnter Download)")
     parser.add_argument("--check-limit", action="store_true",
                         help="Mit Fehler beenden, falls eine ausgewählte Datei mehr als 800 Codezeilen hat")
     args = parser.parse_args(argv)
