@@ -52,7 +52,12 @@ impl SubmittedPrompt {
         let frame = egui::Frame::new().inner_margin(egui::Margin::symmetric(22, 0)).show(ui, |ui| {
             ui.set_min_width((width - 44.0).max(1.0));
             let height = line_height(ui);
-            ui.add_space(height);
+            // CommonMark supplies its own leading blank row for a heading.
+            // Plain text and other Markdown blocks need the frame's blank row.
+            let heading = markdown_prepare::is_prompt(ui.ctx(), &self.text)
+                && matches!(pulldown_cmark::Parser::new(&self.text).next(),
+                    Some(pulldown_cmark::Event::Start(pulldown_cmark::Tag::Heading { .. })));
+            if !heading { ui.add_space(height); }
             if !self.text.is_empty() { prompt_text(ui, &mut app.markdown_cache, &self.text); }
             if marker == RED {
                 ui.label(RichText::new(crate::tr!("Factory konnte den eingereihten Prompt nicht zustellen.")).monospace().color(MUTED));
