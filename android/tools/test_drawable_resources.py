@@ -15,8 +15,7 @@ class DrawableResourcesTest(unittest.TestCase):
         details = (source / "ActivityIntentDetails.kt").read_text(encoding="utf-8")
         self.assertIn(
             "Icon(painterResource(R.drawable.ic_check), IntentAction.Accept.label,", card)
-        self.assertIn(
-            "iconButton(R.drawable.ic_check, IntentAction.Accept.label, null)", details)
+        self.assertNotIn("intentAcceptButton", details)
         self.assertRegex(
             details,
             r'if \(includeAccept && IntentFlow\.permits\(ticket, "accept"\)\) menu\.action\('

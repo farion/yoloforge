@@ -51,7 +51,9 @@ class FactoryMergeContracts(unittest.TestCase):
         events = source("SnapshotEvents")
         self.assertIn('if (decoder.kind == "statistics.updated") statisticsChanged.accept(decoder.aggregateId)', events)
         self.assertIn("else changed.run()", events)
-        self.assertIn("statisticsButton(header", source("ActivityIntentDetails"))
+        self.assertIn('statisticsMenu(menu, "intent",', source("ActivityIntentDetails"))
+        self.assertNotIn("statisticsButton(header", source("ActivityIntentDetails"))
+        self.assertIn('statisticsMenu(menu, "intent", scope)', source("ActivitySessions"))
         self.assertIn("statisticsButton(header", source("ActivitySessions"))
 
     def test_tokens_use_exact_intent_and_session_totals_in_pills(self):

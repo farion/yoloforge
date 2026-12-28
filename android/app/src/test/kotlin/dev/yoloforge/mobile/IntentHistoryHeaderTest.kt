@@ -10,7 +10,8 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
@@ -18,8 +19,15 @@ import androidx.compose.ui.viewinterop.AndroidView
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** Render-only header: no Activity backend, Factory connection or database. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class IntentHistoryHeaderTest {
     @get:Rule val compose = createComposeRule()
 
@@ -42,26 +50,22 @@ class IntentHistoryHeaderTest {
         compose.runOnIdle { assertEquals(layouts.single().size.height * 2, header.height) }
     }
 
-    @Test fun narrowHeaderKeepsOnlySectionNavigationAfterTheStatus() {
+    @Test fun narrowHeaderContainsOnlyTheTitleWithoutStatusOrActions() {
         val width = mutableStateOf(320)
-        var jumps = 0
         compose.setContent {
             YoloTheme {
                 Box(Modifier.width(width.value.dp)) {
-                    IntentHeaderTitleScreen("A long Intent title", null,
-                        PhasePill("Waiting for acceptance", FactoryStyle.PURPLE, visible = true),
-                        { jumps++ })
+                    AndroidView(factory = { context ->
+                        HeaderTitleView(context).also { it.show("A long Intent title", null) }
+                    })
                 }
             }
         }
         for (size in listOf(320, 180)) {
             compose.runOnIdle { width.value = size }
-            val status = compose.onNodeWithTag("intent-header-status").fetchSemanticsNode().boundsInRoot
-            val jump = compose.onNodeWithTag("intent-header-action/${R.string.intent_jump_section}")
-            val jumpBounds = jump.fetchSemanticsNode().boundsInRoot
-            assertTrue(status.right <= jumpBounds.left)
-            jump.performClick()
+            compose.onNodeWithText("A long Intent title").assertIsDisplayed()
+            compose.onNodeWithTag("intent-header-status").assertDoesNotExist()
+            compose.onAllNodes(hasClickAction()).assertCountEquals(0)
         }
-        compose.runOnIdle { assertEquals(2, jumps) }
     }
 }

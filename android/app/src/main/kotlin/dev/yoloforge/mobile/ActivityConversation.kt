@@ -145,9 +145,6 @@ internal class ActivityConversation(
 
     internal var titleStatus: PhaseStatusState? = null
 
-    internal var titleAccept: NavigationActionView? =
-        with(owner) { with(this@ActivityConversation) { null } }
-
     internal var run: JSONObject? = with(owner) { with(this@ActivityConversation) { null } }
 
     internal var ticket: JSONObject? = with(owner) { with(this@ActivityConversation) { null } }

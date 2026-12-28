@@ -3,7 +3,6 @@ package dev.yoloforge.mobile
 import android.content.Intent
 import android.graphics.Typeface
 import android.util.Log
-import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
 import dev.yoloforge.mobile.AndroidNavigationState.snapshot
@@ -148,27 +147,15 @@ internal fun MainActivity.intentDetailActions(
     command: JSONObject?,
     run: JSONObject?
 ) {
-    statisticsButton(header, "intent", IntentFlow.field(ticket, "id"))
     val actions: MutableMap<String, Runnable> = LinkedHashMap<String, Runnable>()
     val draft = IntentFlow.state(ticket) == IntentState.Draft
     if (draft) {
         if (online && flow.editable(ticket)) {
-            iconButton(
-                header,
-                R.drawable.ic_pencil_simple,
-                "Entwurf bearbeiten",
-                Runnable { beginDraftEdit(ticket) })
+            actions.put("Entwurf bearbeiten", Runnable { beginDraftEdit(ticket) })
         }
-        addDraftDeleteButton(header, flow, ticket)
-        return
-    }
-    if (online) {
+    } else if (online) {
         if (flow.editable(ticket)) {
-            iconButton(
-                header,
-                R.drawable.ic_pencil_simple,
-                "Bearbeiten",
-                Runnable { beginDraftEdit(ticket) })
+            actions.put("Bearbeiten", Runnable { beginDraftEdit(ticket) })
             actions.put("Aus der Queue nehmen", Runnable { beginDraftEdit(ticket, false) })
         }
         if (IntentFlow.retryable(ticket, command)) actions.put(
@@ -187,23 +174,14 @@ internal fun MainActivity.intentDetailActions(
         Runnable { session(run, ticket, Runnable { intentDetails(ticket) }) })
     val more = iconButton(header, R.drawable.ic_dots_three, "Weitere Intent-Aktionen", null)
     OverflowMenu.Companion.bind(more, Consumer { menu ->
+        statisticsMenu(menu, "intent", IntentFlow.field(ticket, "id"))
         actions.forEach { (title: String, run: Runnable) -> menu.action(title, run) }
-        intentActionMenu(menu!!, flow, ticket, true)
+        if (draft) {
+            if (draftDeleteAvailable(flow, ticket)) menu.action("Intent löschen", R.drawable.ic_trash,
+                if (online) null else "Keine Verbindung zur Factory.",
+                Runnable { deleteDraft(flow, ticket) })
+        } else intentActionMenu(menu!!, flow, ticket, true)
     })
-}
-
-internal fun MainActivity.addDraftDeleteButton(
-    row: LinearLayout,
-    flow: IntentFlow,
-    ticket: JSONObject
-) {
-    if (!draftDeleteAvailable(flow, ticket)) return
-    val delete = iconButton(
-        row,
-        R.drawable.ic_trash,
-        "Intent löschen",
-        Runnable { deleteDraft(flow, ticket) })
-    delete.blocked = if (online) null else "Keine Verbindung zur Factory."
 }
 
 internal fun MainActivity.draftDeleteAvailable(flow: IntentFlow, ticket: JSONObject?): Boolean {
@@ -351,34 +329,6 @@ internal fun MainActivity.sendIntentAction(ticket: JSONObject, action: IntentAct
         }
         toast("Intent-Aktion konnte nicht ausgeführt werden.")
     }
-}
-
-internal fun MainActivity.intentAcceptButton(): NavigationActionView {
-    val button = iconButton(R.drawable.ic_check, IntentAction.Accept.label, null)
-    button.setLayoutParams(LinearLayout.LayoutParams(dp(44), dp(44)))
-    return button
-}
-
-internal fun MainActivity.bindIntentAcceptButton(
-    button: NavigationActionView,
-    flow: IntentFlow,
-    ticket: JSONObject?
-) {
-    val visible = IntentFlow.permits(ticket, "accept")
-    button.setVisibility(if (visible) View.VISIBLE else View.GONE)
-    if (!visible) {
-        button.action = {}
-        return
-    }
-    val action = IntentAction.Accept
-    val blocked = intentActionBlocker(flow, ticket, action)
-    button.action = {
-        if (intentActionBlocker(flow, ticket, action) == null) sendIntentAction(
-            ticket!!,
-            action
-        )
-    }
-    button.blocked = blocked
 }
 
 internal fun MainActivity.pendingIntentWriteBlocker(): String? {
