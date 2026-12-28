@@ -38,7 +38,7 @@ pub enum StoreError {
     ReadProjectionPending,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 191;
+pub const SCHEMA_VERSION: u32 = 192;
 impl From<pg::Error> for StoreError {
     fn from(_error: pg::Error) -> Self {
         eprintln!("Store database operation failed: {_error:?}");
@@ -621,6 +621,7 @@ mod factory_engineer;
 mod git_journal;
 mod project_merger;
 mod sync_targets;
+mod checkout_repairs;
 mod sync_worker;
 mod project_sync_storage;
 mod validation;

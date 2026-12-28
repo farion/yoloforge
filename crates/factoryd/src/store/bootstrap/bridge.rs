@@ -39,6 +39,11 @@ pub(super) fn upgrade(tx: &Transaction<'_>, mut version: u32) -> anyhow::Result<
         version = 191;
         tx.execute("UPDATE factory_schema SET version=$1", [version])?;
     }
+    if version == 191 {
+        tx.execute_batch(include_str!("../../../postgres/current/checkout_repairs.sql"))?;
+        version = 192;
+        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
+    }
     anyhow::ensure!(version == CURRENT_SCHEMA, "Factory PostgreSQL bridge stopped at schema {version}");
     Ok(())
 }

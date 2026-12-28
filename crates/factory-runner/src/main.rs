@@ -64,6 +64,7 @@ mod health;
 mod presence;
 mod publication;
 mod project_sync;
+mod checkout_repair;
 mod questions;
 mod recovery;
 mod opencode_supervisor;
@@ -260,6 +261,7 @@ fn runner_registration_capabilities(managed: bool, contained: bool, no_intents: 
     }
     capabilities.push(factory_protocol::project_sync::CHECKOUT_VERIFICATION_CAPABILITY.into());
     capabilities.push(factory_protocol::project_sync::RUNNER_CHECKOUT_CAPABILITY.into());
+    capabilities.push(factory_protocol::project_sync::CHECKOUT_REPAIR_CAPABILITY.into());
     if no_intents { capabilities.push(factory_protocol::NO_INTENTS_CAPABILITY.into()); }
     capabilities
 }

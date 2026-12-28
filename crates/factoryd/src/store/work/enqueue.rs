@@ -234,6 +234,17 @@ impl Store {
             source.intent_key.as_deref().or(Some(intent_key)))
     }
 
+    pub(super) fn enqueue_checkout_repair(
+        tx: &Transaction<'_>, owner: &Workstream, model: &factory_protocol::models::ModelSelection,
+        workspace: &WorkspaceSpec, prompt: String,
+    ) -> Result<RunnerCommand> {
+        Self::enqueue_with_result_origin(tx,owner.id,&EnqueueCommand {
+            request_id:RequestId::new(),expected_revision:owner.revision,
+            kind:CommandKind::RunAgent,prompt:Some(prompt),
+        },None,MERGER_ROLE,Some(model),Some((&Default::default(),&McpProfile::default())),
+            None,None,true,false,false,Some(workspace),false,None)
+    }
+
     pub(super) fn enqueue_personal_merger(
         tx: &Transaction<'_>, owner: &Workstream, body: &EnqueueCommand,
         model: &factory_protocol::models::ModelSelection, prepare: &RunnerCommand,
@@ -517,7 +528,9 @@ impl Store {
             {
                 return Err(StoreError::Invalid("Invalid agent prompt"));
             }
-            if requires_prepared_workspace(role) {
+            let checkout_repair=role==MERGER_ROLE && workspace_spec.as_ref()
+                .is_some_and(|spec|spec.branch==factory_protocol::project_sync::CHECKOUT_REPAIR_WORKSPACE);
+            if requires_prepared_workspace(role) && !checkout_repair {
                 let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1
                 AND state='succeeded' AND kind='prepare_workspace' AND ownership_epoch=$2)",
                 params![id.to_string(),owner.ownership_epoch],|r|r.get(0))?;

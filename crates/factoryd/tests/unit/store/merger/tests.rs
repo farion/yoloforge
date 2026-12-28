@@ -336,7 +336,7 @@ fn check_merger_recovery(success: bool, block: MergerBlock) {
     assert!(is_merger_recovery(retry));
     assert!(retry.agent_spec.as_ref().unwrap().prompt.starts_with(&format!("{MERGE_PARENT_PREFIX}{}", sources[1].1.id)));
     assert_eq!(store.task_payload(sources[1].0).unwrap().execution_command, Some(retry.id));
-    assert!(store.require_merger_support(runner, retry.id, retry.ownership_epoch, true, false).is_err());
+    assert!(store.require_merger_support(runner, retry.id, retry.ownership_epoch, true, false, true).is_err());
     store.acknowledge(runner, retry.id, AckCommand {
         request_id: RequestId::new(), ownership_epoch: retry.ownership_epoch,
     }).unwrap();

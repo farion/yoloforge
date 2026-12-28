@@ -90,8 +90,14 @@ impl Store {
                         UNION ALL SELECT v.lease_until FROM project_validation_runs v
                             JOIN project_integrations i ON i.sequence=v.integration
                             WHERE i.project_id=$1 AND v.state='running'
-                        UNION ALL SELECT q.requested_ms FROM project_engineer_requests q
-                            WHERE q.project_id=$1 AND q.command_id IS NULL AND q.requested_ms>$2
+                         UNION ALL SELECT q.requested_ms FROM project_engineer_requests q
+                             WHERE q.project_id=$1 AND q.command_id IS NULL AND q.requested_ms>$2
+                         UNION ALL SELECT t.repair_retry_ms FROM project_runner_checkouts t
+                             WHERE t.project_id=$1 AND t.repair_required
+                               AND NOT EXISTS(SELECT 1 FROM runner_checkout_repair_commands repair
+                                 JOIN commands c ON c.id=repair.command_id
+                                 WHERE repair.project_id=t.project_id AND repair.runner_id=t.runner_id
+                                   AND c.state IN ('pending','accepted'))
                         UNION ALL SELECT e.created_unix_ms+120000 FROM questions q
                             JOIN events e ON e.kind='question.created' AND e.aggregate_id=q.id
                             JOIN commands c ON c.id=q.command_id JOIN streams s ON s.id=c.stream_id

@@ -92,6 +92,13 @@ mod main_delivery_tests;
 pub const MERGER_WORKER_CAPABILITY: &str = "factory-merger-worker-v1";
 pub const STATUS_CAPABILITY: &str = "project-sync-status-v1";
 pub const RUNNER_CHECKOUT_CAPABILITY: &str = "runner-checkout-sync-v1";
+pub const CHECKOUT_REPAIR_CAPABILITY: &str = "runner-checkout-repair-v1";
+pub const CHECKOUT_REPAIR_WORKSPACE: &str = "runner-checkout-repair";
+
+pub fn is_checkout_repair(command: &factory_core::RunnerCommand) -> bool {
+    command.agent_spec.as_ref().is_some_and(|spec|spec.role==factory_core::MERGER_ROLE)
+        && command.workspace_spec.as_ref().is_some_and(|spec|spec.branch==CHECKOUT_REPAIR_WORKSPACE)
+}
 
 #[derive(Clone, Copy)]
 pub enum QuietOwner { Desktop(RequestId), UnidentifiedDesktop, Runner(RunnerId, RegistrationId) }
@@ -105,6 +112,8 @@ pub struct RunnerCheckout {
     pub seen_ms: u64,
     pub request: Option<RequestId>,
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if="Option::is_none")]
+    pub repair_command: Option<CommandId>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -113,6 +122,8 @@ pub struct RunnerCheckoutReport {
     pub report: TargetReport,
     #[serde(default)]
     pub error: Option<String>,
+    #[serde(default)]
+    pub repair_required: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

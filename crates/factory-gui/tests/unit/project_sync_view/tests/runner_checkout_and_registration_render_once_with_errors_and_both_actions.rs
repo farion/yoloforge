@@ -16,7 +16,7 @@ fn runner_checkout_and_registration_render_once_with_errors_and_both_actions() {
         boot_id: snapshot.boot_id, state: Some(state), runners: snapshot.runners.clone(),
         requires_input: false, comparison: None,
         runner_checkouts: vec![wire::RunnerCheckout {
-            project, runner, seen_ms: 0, request: None, error: Some("index.lock already exists".into()),
+            project, runner, seen_ms: 0, request: None, error: Some("index.lock already exists".into()),repair_command:None,
             report: wire::TargetReport {
                 name: "Old checkout name".into(), path: "/runner/project".into(), commit: Some("b".repeat(40)),
                 phase: wire::TargetPhase::Unavailable, auto_submit_at_ms: None,
@@ -67,7 +67,7 @@ fn runner_checkout_states_render_takeover_only_for_pending_local_work() {
         let head = snapshot.project_sync[&project].head.clone();
         let checkout = wire::RunnerCheckout {
             project, runner, seen_ms: 0, request: pending.then(RequestId::new),
-            error: error.map(str::to_owned),
+            error: error.map(str::to_owned),repair_command:None,
             report: wire::TargetReport { name: "Runner checkout".into(), path: "/runner/project".into(),
                 commit: head, phase,
                 auto_submit_at_ms: (phase == wire::TargetPhase::LocalChanges)
@@ -119,7 +119,7 @@ fn online_remote_runner_checkout_action_does_not_depend_on_a_local_runner() {
         remote.connection=ConnectionState::Online;
         let view=wire::StatusView {boot_id:snapshot.boot_id,state:snapshot.project_sync.get(&project).cloned(),
             runners:vec![remote],requires_input:false,comparison:None,runner_checkouts:vec![wire::RunnerCheckout {
-                project,runner,seen_ms:0,request:None,error:None,
+                project,runner,seen_ms:0,request:None,error:None,repair_command:None,
                 report:wire::TargetReport {name:"Remote Runner".into(),path:"/runner/project".into(),commit:Some("b".repeat(40)),
                     phase:wire::TargetPhase::LocalChanges,auto_submit_at_ms:Some(crate::overview::now_ms()+300_000)},
             }]};

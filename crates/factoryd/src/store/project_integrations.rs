@@ -551,6 +551,7 @@ impl Store {
                 db.commit()?;
             }
         }
+        self.checkout_repair_tick(project)?;
         self.integrator_maintenance_tick_in(project)?;
         self.personal_merger_tick(project)?;
         Ok(())

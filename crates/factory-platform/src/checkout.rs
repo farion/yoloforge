@@ -8,20 +8,26 @@ pub fn git(path: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&git_bytes(path, args)?).trim_end().to_owned())
 }
 
-fn git_output(path: &Path, args: &[&str]) -> Result<std::process::Output> {
+pub(super) fn git_output(path: &Path, args: &[&str]) -> Result<std::process::Output> {
     let mut command = Command::new("git");
     for (key, _) in std::env::vars_os().filter(|(k,_)| k.to_string_lossy().starts_with("GIT_")) {
         command.env_remove(key);
     }
-    Ok(command.current_dir(path).env("GIT_OPTIONAL_LOCKS", "0")
-        .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"])
+    Ok(command.current_dir(path).env("GIT_OPTIONAL_LOCKS", "0").env("LC_ALL", "C")
+        .args(["-c", "core.longpaths=true", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"])
         .args(args).output()?)
 }
 
 fn git_bytes(path: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let out = git_output(path, args)?;
-    ensure!(out.status.success(), "Git-Befehl fehlgeschlagen (git {}): {}",
-        args.join(" "), String::from_utf8_lossy(&out.stderr).trim());
+    if !out.status.success() || super::checkout_recovery::damaged_graph(&String::from_utf8_lossy(&out.stderr)) {
+        let diagnostic = String::from_utf8_lossy(&out.stderr);
+        let message = format!("Git-Befehl fehlgeschlagen (git {}): {}", args.join(" "), diagnostic.trim());
+        if super::checkout_recovery::damaged_objects(&diagnostic) {
+            return Err(super::checkout_recovery::ObjectFailure(message).into());
+        }
+        anyhow::bail!("{message}");
+    }
     Ok(out.stdout)
 }
 
@@ -31,8 +37,14 @@ fn is_ancestor(path: &Path, ancestor: &str, head: &str) -> Result<bool> {
     match out.status.code() {
         Some(0) => Ok(true),
         Some(1) => Ok(false),
-        _ => anyhow::bail!("Git-Vergleich fehlgeschlagen: {}",
-            String::from_utf8_lossy(&out.stderr).trim()),
+        _ => {
+            let diagnostic = String::from_utf8_lossy(&out.stderr);
+            let message = format!("Git-Vergleich fehlgeschlagen: {}", diagnostic.trim());
+            if super::checkout_recovery::damaged_objects(&diagnostic) {
+                return Err(super::checkout_recovery::ObjectFailure(message).into());
+            }
+            anyhow::bail!("{message}");
+        },
     }
 }
 

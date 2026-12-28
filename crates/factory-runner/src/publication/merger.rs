@@ -75,6 +75,10 @@ pub(crate) fn reviewed_repository(j: &Journal, record: &Record) -> Result<PathBu
 }
 
 pub(crate) fn execution_workspace(j: &Journal, r: &Record, args: &Args, prepare: bool) -> Result<Workspace> {
+    if factory_protocol::project_sync::is_checkout_repair(&r.command) {
+        return crate::checkout_repair::workspace(&r.command,
+            args.workspace_root.as_deref().context("Workspace root missing")?);
+    }
     if factory_protocol::directs::is_chat(&r.command) {
         return workspace::chat_workspace(j, &r.command,
             args.workspace_root.as_deref().context("Workspace root missing")?);

@@ -49442,6 +49442,16 @@
                     "type": "null"
                   }
                 ]
+              },
+              "repair_command": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/core.CommandId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -49470,6 +49480,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "repair_required": {
+                "type": "boolean"
               }
             }
           },

@@ -30,7 +30,8 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/work/support/sta
 
 fn valid_workspace_result(command: &RunnerCommand, workspace: &Workspace) -> bool {
     let Some(spec) = command.workspace_spec.as_ref() else { return false; };
-    let valid_base = if factory_protocol::directs::uses_checkout(command) {
+    let valid_base = if factory_protocol::directs::uses_checkout(command)
+        || factory_protocol::project_sync::is_checkout_repair(command) {
         workspace.base_commit.is_empty() && spec.checkpoint.is_none() && spec.target_git.is_none()
     } else {
         matches!(workspace.base_commit.len(), 40 | 64)
@@ -64,6 +65,7 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/work/support/sta
 /// worktree (and possibly a reviewed snapshot), not the latest project checkout.
 pub(super) fn sync_first_turn(command: &RunnerCommand) -> bool {
     if command.requires_target_git() || factory_protocol::directs::uses_checkout(command)
+        || factory_protocol::project_sync::is_checkout_repair(command)
         || command.workspace_spec.as_ref().is_some_and(|spec| spec.checkpoint.is_some())
     {
         return false;
@@ -168,11 +170,15 @@ impl Store {
         }
         Ok(())
     }
-    pub(crate) fn require_merger_support(&self, runner: RunnerId, id: CommandId, epoch: u64, supported: bool, recovery: bool) -> Result<()> {
-        if supported && recovery { return Ok(()); }
+    pub(crate) fn require_merger_support(&self, runner: RunnerId, id: CommandId, epoch: u64,
+        supported: bool, recovery: bool, checkout_repair: bool) -> Result<()> {
+        if supported && recovery && checkout_repair { return Ok(()); }
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
         let command = command(&tx, id, runner, epoch)?;
+        if !checkout_repair && factory_protocol::project_sync::is_checkout_repair(&command) {
+            return Err(StoreError::Invalid("Runner unterstützt die Integrator-Checkout-Reparatur nicht; Runner aktualisieren"));
+        }
         if (!supported && command.agent_spec.as_ref().is_some_and(|s| s.role == MERGER_ROLE))
             || (!recovery && is_merger_recovery(&command)) {
             return Err(StoreError::Invalid("Runner does not support the Merger"));
@@ -644,7 +650,8 @@ impl Store {
                 {
                     super::tasks::recover_missing_worktree(tx, &owner, &value)?;
                 }
-                let merger = value.agent_spec.as_ref().is_some_and(|spec| spec.role == MERGER_ROLE);
+                let merger = value.agent_spec.as_ref().is_some_and(|spec| spec.role == MERGER_ROLE)
+                    && !factory_protocol::project_sync::is_checkout_repair(&value);
                 let approved_publication = value.agent_spec.as_ref().is_some_and(|spec| spec.role == APPROVED_PUBLICATION_ROLE);
                   let snapshot_retry = review_snapshot_retry_pending(&value)
                     && !super::validation::legacy_dirty_checkout(&value)

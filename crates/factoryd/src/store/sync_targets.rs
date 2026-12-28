@@ -33,8 +33,18 @@ impl Store {
         let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         let rows=db.prepare("SELECT project_id,runner_id,name,path,commit_oid,phase,seen_ms,auto_submit_at_ms,
             (SELECT request_id FROM runner_checkout_requests q WHERE q.project_id=t.project_id AND q.runner_id=t.runner_id
-                AND NOT q.completed ORDER BY sequence LIMIT 1),error
-            FROM project_runner_checkouts t WHERE ($1::text IS NULL OR project_id=$1) AND ($2::text IS NULL OR runner_id=$2)
+                 AND NOT q.completed ORDER BY sequence LIMIT 1),
+              CASE WHEN repair.state='pending' THEN 'Integrator-Reparatur eingereiht: ' || t.error
+                   WHEN repair.state='accepted' THEN 'Integrator repariert den Runner-Git-Bestand: ' || t.error
+                   ELSE t.error END,
+             repair.command_id
+             FROM project_runner_checkouts t LEFT JOIN LATERAL (
+                  SELECT c.id AS command_id,c.state FROM runner_checkout_repair_commands attempt
+                 JOIN commands c ON c.id=attempt.command_id
+                 WHERE attempt.project_id=t.project_id AND attempt.runner_id=t.runner_id
+                   AND c.state IN ('pending','accepted') ORDER BY c.rowid DESC LIMIT 1
+             ) repair ON true
+             WHERE ($1::text IS NULL OR project_id=$1) AND ($2::text IS NULL OR runner_id=$2)
             ORDER BY project_id,runner_id")?.query_map(params![project.map(|id|id.to_string()),runner.map(|id|id.to_string())], |r| {
             let phase=match r.get::<_,String>(5)?.as_str() {
                 "waiting"=>wire::TargetPhase::Waiting,"syncing"=>wire::TargetPhase::Syncing,
@@ -47,6 +57,7 @@ impl Store {
                 report:wire::TargetReport {name:r.get(2)?,path:r.get(3)?,commit:r.get(4)?,phase,auto_submit_at_ms:r.get(7)?},
                 seen_ms:r.get(6)?,request:r.get::<_,Option<String>>(8)?.map(|s|s.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
                 error:r.get(9)?,
+                repair_command:r.get::<_,Option<String>>(10)?.map(|s|s.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
             })
         })?.collect::<pg::Result<Vec<_>>>()?;
         Ok(rows)
@@ -58,7 +69,8 @@ impl Store {
             || report.name.chars().chain(report.path.chars()).any(char::is_control)
             || report.commit.as_deref().is_some_and(|oid|!valid_git_oid(oid))
             || report.auto_submit_at_ms.is_some_and(|due|due>i64::MAX as u64 || report.phase!=wire::TargetPhase::LocalChanges)
-            || input.error.as_ref().is_some_and(|e|e.len()>16384) {
+            || input.error.as_ref().is_some_and(|e|e.len()>16384)
+            || input.repair_required && (input.error.is_none() || report.phase!=wire::TargetPhase::Unavailable) {
             return Err(StoreError::Invalid("Ungültiger Runner-Arbeitsstand"));
         }
         let phase=match report.phase {
@@ -69,17 +81,27 @@ impl Store {
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
         let db=connection.transaction()?;
         super::relational::load_project(&db,project)?;
-        let changed=db.execute("INSERT INTO project_runner_checkouts(project_id,runner_id,name,path,commit_oid,phase,seen_ms,auto_submit_at_ms,error)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(project_id,runner_id) DO UPDATE SET
+        let changed=db.execute("INSERT INTO project_runner_checkouts(project_id,runner_id,name,path,commit_oid,phase,seen_ms,auto_submit_at_ms,error,repair_required,repair_generation)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,CASE WHEN $10 THEN 1 ELSE 0 END)
+            ON CONFLICT(project_id,runner_id) DO UPDATE SET
             name=excluded.name,path=excluded.path,commit_oid=excluded.commit_oid,phase=excluded.phase,
-            seen_ms=excluded.seen_ms,auto_submit_at_ms=excluded.auto_submit_at_ms,error=excluded.error
+            seen_ms=excluded.seen_ms,auto_submit_at_ms=excluded.auto_submit_at_ms,error=excluded.error,
+            repair_required=excluded.repair_required,
+            repair_generation=project_runner_checkouts.repair_generation+CASE
+                WHEN excluded.repair_required AND (NOT project_runner_checkouts.repair_required
+                    OR (project_runner_checkouts.path,project_runner_checkouts.commit_oid,project_runner_checkouts.error)
+                       IS DISTINCT FROM (excluded.path,excluded.commit_oid,excluded.error)) THEN 1 ELSE 0 END
             WHERE (project_runner_checkouts.name,project_runner_checkouts.path,project_runner_checkouts.commit_oid,
-                project_runner_checkouts.phase,project_runner_checkouts.auto_submit_at_ms,project_runner_checkouts.error)
-                IS DISTINCT FROM (excluded.name,excluded.path,excluded.commit_oid,excluded.phase,excluded.auto_submit_at_ms,excluded.error)",
+                project_runner_checkouts.phase,project_runner_checkouts.auto_submit_at_ms,project_runner_checkouts.error,project_runner_checkouts.repair_required)
+                IS DISTINCT FROM (excluded.name,excluded.path,excluded.commit_oid,excluded.phase,excluded.auto_submit_at_ms,excluded.error,excluded.repair_required)",
             params![project.to_string(),runner.to_string(),report.name,report.path,report.commit,phase,
-                crate::unix_ms(),report.auto_submit_at_ms,input.error])?;
+                crate::unix_ms(),report.auto_submit_at_ms,input.error,input.repair_required])?;
         if changed>0 {
             super::sync_targets::changed(&db,project)?;
+            if input.repair_required {
+                db.query_row("SELECT factory_background_enqueue('orchestration',$1)",
+                    [project.to_string()],|_|Ok(()))?;
+            }
         }
         db.commit()?;
         Ok(())

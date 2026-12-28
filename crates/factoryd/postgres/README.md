@@ -1,7 +1,7 @@
-# PostgreSQL schema 190 bridge
+# PostgreSQL schema 192 bridge
 
 `src/store/bootstrap.rs` validates an existing version before DDL, state
-recovery or vault creation. Only versions **166 through 190, inclusive**, are
+recovery or vault creation. Only versions **166 through 192, inclusive**, are
 accepted. A missing version marker is a fresh installation only when the target
 schema has no existing objects; otherwise initialization names an existing
 object and refuses to modify the schema.
@@ -42,6 +42,14 @@ scoped revision markers. Source triggers update only those markers and the
 existing project outbox. Timelines remain rebuildable in-memory observations,
 not duplicated database documents. Fresh installations and the 189 upgrade use
 the same `current/integration_reads.sql` declarations.
+
+Version 191 installs the existing closed session-interrupt history contracts.
+Version 192 adds checkout repair demand and its monotonically increasing failure
+generation to the Runner checkout row. Repair attempts reference ordinary
+commands and the owning checkout through foreign keys; diagnostics and paths
+remain in the checkout, not a second job document. The Integrator executes on
+the affected Runner, with durable retries in the existing background queue.
+The migration does not enqueue agents, rewrite Git state or replay old work.
 
 Unsupported versions are rejected before this transaction performs any write.
 Failures roll back schema changes, relation changes and the version fence

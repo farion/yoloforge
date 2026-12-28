@@ -8,6 +8,9 @@ use std::{fs, path::{Path, PathBuf}};
 #[cfg(test)]
 #[path = "../tests/unit/runner_checkout_tests.rs"]
 mod runner_checkout_tests;
+#[cfg(test)]
+#[path = "../tests/unit/checkout_recovery_flow.rs"]
+mod checkout_recovery_flow;
 
 // Only the legacy checkout-repair fixtures exercise this backup implementation.
 #[cfg(test)]
@@ -561,9 +564,16 @@ async fn run(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: 
             let checkout_state = wire::CheckoutState { head:p.state.head.clone(),branch:p.branch.clone(),
                 conflicted:!p.state.conflict.is_empty() };
             let can_complete=checkout_state.head.is_some() && !checkout_state.conflicted;
+            let previous=requests.iter().find(|row|row.project==id);
+            if previous.is_some_and(|row|row.repair_command.is_some()) {
+                // The Integrator owns the damaged checkout and may be repairing
+                // its cache as well. Resume only after the ordinary command ends.
+                let due=std::time::Instant::now()+std::time::Duration::from_secs(30);
+                next_wake=Some(next_wake.map_or(due,|old:std::time::Instant|old.min(due)));
+                continue;
+            }
             if let Err(error) = project(client, args.id, &root, reg, p, journal).await { eprintln!("Projekt-Sync {id}: {error:#}"); }
             let path=root.join(".project-main").join(id.to_string());
-            let previous=requests.iter().find(|row|row.project==id);
             if !path.try_exists()? {
                 if let Some(previous)=previous {
                     let mut report=previous.report.clone();
@@ -589,7 +599,8 @@ async fn run(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: 
                 let parent=path.parent().context("Runner main parent missing")?;
                 ensure!(path.canonicalize()?==path && parent.canonicalize()?==parent,
                     "Runner-Projekt-Checkout wurde durch einen Link ersetzt; ursprünglichen Projektordner wiederherstellen");
-                local_path(report.path.as_str())?;
+                // Root identity is checked by the shared checkout pipeline.
+                // Do not reject damaged Git metadata before its recovery path.
                 Ok(())
             });
             let result=match validated {
@@ -618,9 +629,13 @@ async fn run(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: 
                 Err(error)=>{
                     report.phase=wire::TargetPhase::Unavailable;
                     report.auto_submit_at_ms=None;
-                    client.runner_checkout_failure(args.id,reg,id,report,format!("{error:#}")).await?;
+                    if error.downcast_ref::<factory_platform::checkout_recovery::RepairRequired>().is_some() {
+                        client.request_checkout_repair(args.id,reg,id,report,format!("{error:#}")).await?;
+                    } else {
+                        client.runner_checkout_failure(args.id,reg,id,report,format!("{error:#}")).await?;
+                    }
                     eprintln!("Runner-Arbeitsstand {id}: {error:#}");
-                    let due=std::time::Instant::now()+std::time::Duration::from_secs(3);
+                    let due=std::time::Instant::now()+std::time::Duration::from_secs(30);
                     retries.insert(id,due);
                     next_wake=Some(next_wake.map_or(due,|old:std::time::Instant|old.min(due)));
                 },
