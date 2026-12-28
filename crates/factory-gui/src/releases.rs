@@ -1,4 +1,6 @@
 mod dialogs;
+mod live;
+pub(crate) use live::changed;
 #[cfg(test)]
 use dialogs::{show_output,fields,compact_dialog};
 pub(crate) use dialogs::show_dialog;
@@ -33,6 +35,7 @@ pub(crate) struct State {
     opened_list: Option<ProjectId>,
     pending: BTreeMap<u64, Operation>,
     errors: BTreeSet<Operation>,
+    live: BTreeMap<RequestId, Release>,
 }
 
 fn busy_reason(overview: &Overview) -> Option<&'static str> {
@@ -49,7 +52,10 @@ fn busy_reason(overview: &Overview) -> Option<&'static str> {
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/releases/support/release_admission_reason_tracks_publication_and_automatically_clears.rs"));
 
 pub(crate) fn is_running(app: &App, project: ProjectId) -> bool {
-    app.releases.overviews.get(&project).is_some_and(|overview| {
+    app.releases.live.values().any(|run| run.project == project && run.status == Status::Running
+        && app.releases.overviews.get(&project).is_none_or(|o|
+            !o.history.iter().any(|r| r.id == run.id && r.status != Status::Running)))
+    || app.releases.overviews.get(&project).is_some_and(|overview| {
         overview.history.iter().any(|release| release.status == Status::Running)
     })
 }
@@ -293,7 +299,10 @@ pub(crate) fn response(
             if app.releases.history_cursors.get(&project)!=Some(&before) {return true;}
             match result.as_ref().map_err(|error|error.message.clone())
                 .and_then(|value|serde_json::from_value::<Overview>(value.clone()).map_err(|error|error.to_string())) {
-                Ok(page)=>{app.releases.history_pages.insert(project,page);},
+                Ok(mut page)=>{
+                    live::reconcile(app, project, &mut page, false);
+                    app.releases.history_pages.insert(project,page);
+                },
                 Err(error)=>app.notice_error(error),
             }
             return true;
@@ -304,7 +313,8 @@ pub(crate) fn response(
                 .map_err(|error| error.message.clone())
                 .and_then(|value| serde_json::from_value(value.clone()).map_err(|error| error.to_string()));
             match overview {
-                Ok(overview) => {
+                Ok(mut overview) => {
+                    live::reconcile(app, project, &mut overview, true);
                     app.releases.overviews.insert(project, overview);
                     app.releases.errors.remove(&op);
                 }
@@ -335,7 +345,8 @@ pub(crate) fn response(
             project,
             crate::tr!("Release-Log konnte nicht geladen werden."),
             decode(result)
-                .map(|detail| {
+                .map(|detail: Detail| {
+                    live::observe(app, detail.release.clone());
                     app.releases.details.insert((project, release), detail);
                 })
                 .is_some(),

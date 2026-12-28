@@ -25,14 +25,17 @@ internal class SnapshotEvents(
     private val statisticsChanged: java.util.function.Consumer<String> = java.util.function.Consumer {},
     private val modelSettingsChanged: () -> Unit = {},
     private val archiveChanged: (String, JSONObject) -> Unit = { _, _ -> },
+    private val releaseChanged: (JSONObject) -> Unit = {},
 ) : AutoCloseable {
     constructor(api: Api, cursor: Long, changed: Runnable) :
         this(cursor, changed, { api.open("/v1/desktop/events/stream") }, modelSettingsChanged = { api.invalidateModelCatalog() })
 
     constructor(api: Api, cursor: Long, changed: Runnable, statisticsChanged: java.util.function.Consumer<String>,
-        archiveChanged: (String, JSONObject) -> Unit = { _, _ -> }) :
+        archiveChanged: (String, JSONObject) -> Unit = { _, _ -> },
+        releaseChanged: (JSONObject) -> Unit = {}) :
         this(cursor, changed, { api.open("/v1/desktop/events/stream") }, statisticsChanged = statisticsChanged,
-            modelSettingsChanged = { api.invalidateModelCatalog() }, archiveChanged = archiveChanged)
+            modelSettingsChanged = { api.invalidateModelCatalog() }, archiveChanged = archiveChanged,
+            releaseChanged = releaseChanged)
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val closed = AtomicBoolean()
@@ -87,6 +90,11 @@ internal class SnapshotEvents(
                     if (next != null && next > sequence && !closed.get()) {
                         sequence = next
                         if (decoder.kind.startsWith("models.")) modelSettingsChanged()
+                        if (decoder.kind == "release.started" || decoder.kind == "release.finished") {
+                            decoder.payload?.optJSONObject("release")?.takeIf {
+                                it.optString("id") == decoder.aggregateId
+                            }?.let(releaseChanged)
+                        }
                         if (decoder.kind == "archive.updated") {
                             decoder.payload?.optJSONObject("archive")?.let { archiveChanged(decoder.aggregateId, it) }
                         } else if (decoder.kind == "statistics.updated") statisticsChanged.accept(decoder.aggregateId)
