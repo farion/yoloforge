@@ -387,7 +387,7 @@ internal fun MainActivity.bindSessionMenu(header: LinearLayout, live: ActivityCo
                 if (!online) "Keine Verbindung zur Factory." else null,
                 Runnable { openDirectFollowUp(live.direct!!, "none", brief) })
             menu.action(
-                "Release anlegen",
+                "Release vorbereiten",
                 0,
                 directReleaseBlocked(),
                 Runnable { directRelease(live.direct!!) })

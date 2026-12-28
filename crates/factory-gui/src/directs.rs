@@ -277,7 +277,7 @@ impl Action {
     fn label(self) -> &'static str {
         match self {
             Self::FollowUp => crate::tr!("Folge-Intent erstellen …"),
-            Self::Release => crate::tr!("Release anlegen"),
+            Self::Release => crate::tr!("Release vorbereiten"),
         }
     }
 }
@@ -320,7 +320,7 @@ pub(crate) fn suggestion(text: &str) -> Option<(Action, &str)> {
 
 pub(crate) fn action_link(ui: &mut egui::Ui, app: &mut App, direct: &Direct, message: &str, action: Action, brief: &str) {
     let key = (app.server.clone(), direct.id, message.to_owned());
-    if app.settings.executed_direct_actions.contains(&key) {
+    if action != Action::Release && app.settings.executed_direct_actions.contains(&key) {
         ui.add_enabled(false, egui::Link::new(format!("{} {}", action.label(), crate::tr!("[ausgeführt]"))));
         return;
     }
@@ -338,9 +338,7 @@ pub(crate) fn action_link(ui: &mut egui::Ui, app: &mut App, direct: &Direct, mes
                 }
             }
             Action::Release => {
-                app.settings.executed_direct_actions.insert(key);
-                app.backend.persist(app.settings.clone());
-                crate::releases::open_new_from_direct(app, direct);
+                crate::releases::open_context_from_direct(app, direct, brief);
             }
         }
     }

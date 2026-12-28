@@ -12,7 +12,7 @@ internal fun MainActivity.directReleaseBlocked(): String? {
     ) "Factory aktualisieren." else null
 }
 
-internal fun MainActivity.directRelease(direct: JSONObject) {
+internal fun MainActivity.directRelease(direct: JSONObject, context: String = "") {
     val blocked = directReleaseBlocked()
     if (blocked != null) {
         toast(blocked)
@@ -38,7 +38,7 @@ internal fun MainActivity.directRelease(direct: JSONObject) {
             }
             releaseEditor(
                 project,
-                definition,
+                ReleaseContext.definition(definition, context, records(data.optJSONArray("history"))),
                 runners,
                 Runnable { directSession(direct) })
         },
