@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,6 +25,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -72,7 +74,7 @@ internal class ConversationActivityView(context: Context) : AbstractComposeView(
 @Composable
 internal fun ConversationActivityScreen(state: ConversationActivityState) {
     val statusColor = intentWaitColor(state.intentState, state.stateSince, state.color)
-    Row(Modifier.fillMaxWidth().background(Color.Black),
+    Row(Modifier.fillMaxWidth().background(Color.Black).testTag("conversation-activity").padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (state.waveVisible) OpenCodeWave(state.working)
         if (state.statusVisible) {

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.text.BasicTextField
@@ -24,9 +25,11 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -181,16 +184,26 @@ internal fun ComposerActions(
     state: ComposerUiState, send: (String) -> Unit, attach: () -> Unit,
     navigation: @Composable () -> Unit = {},
 ) {
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 40.dp) {
+        CompactComposerActions(state, send, attach, navigation)
+    }
+}
+
+@Composable
+private fun CompactComposerActions(
+    state: ComposerUiState, send: (String) -> Unit, attach: () -> Unit,
+    navigation: @Composable () -> Unit,
+) {
     var menu by remember { mutableStateOf(false) }
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag("prompt-actions"),
         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.weight(1f)) { navigation() }
         if (state.attachVisible) {
             IconButton(
                 onClick = attach, enabled = state.attachBlocked == null,
-                modifier = Modifier.semantics { stateDescription = state.attachBlocked.orEmpty() },
+                modifier = Modifier.size(40.dp).semantics { stateDescription = state.attachBlocked.orEmpty() },
             ) { Icon(painterResource(R.drawable.ic_paperclip), state.attachLabel) }
         }
         val enabled = state.blocked == null
@@ -203,9 +216,9 @@ internal fun ComposerActions(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = { send(state.defaultDelivery) }, enabled = enabled, shape = RectangleShape,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, disabledContainerColor = Color.Transparent),
-                    modifier = Modifier.heightIn(min = 48.dp).semantics {
+                    modifier = Modifier.heightIn(min = 40.dp).semantics {
                         contentDescription = state.actionDescription
                         stateDescription = state.blocked.orEmpty()
                     },
@@ -214,7 +227,7 @@ internal fun ComposerActions(
                     Box {
                         IconButton(
                             onClick = { menu = true }, enabled = enabled,
-                            modifier = Modifier.semantics { stateDescription = state.blocked.orEmpty() },
+                            modifier = Modifier.size(40.dp).semantics { stateDescription = state.blocked.orEmpty() },
                         ) {
                             Icon(painterResource(R.drawable.ic_caret_down), stringResource(R.string.prompt_delivery_action),
                                 tint = if (enabled) MaterialTheme.colorScheme.onPrimary else colors.disabledContentColor)
