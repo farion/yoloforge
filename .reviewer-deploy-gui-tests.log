@@ -1,0 +1,17 @@
+    Blocking waiting for file lock on build directory
+    Finished `test` profile [unoptimized] target(s) in 1m 23s
+     Running unittests src/main.rs (/home/frre/.cache/cargo-target/debug/deps/yoloforge_gui-fc566bed648744c0)
+
+running 9 tests
+test conversation::tests::reviewer_decision_reads_split_text_and_legacy_followup ... ok
+test intent_history_view::tests::reviewer_completion_without_answer_and_failures_remain_visible ... ok
+test overview::tests::reviewer_queue_start_and_recovery_keep_their_server_status_and_never_turn_red ... ok
+test conversation::tests::reviewer_transcript_paints_status_and_details_before_the_model_footer ... ok
+test intent_history_view::tests::reviewer_completion_uses_answer_footer_and_preserves_original_data ... ok
+test conversation::tests::reviewer_transcript_keeps_unrecognized_replies_and_other_roles_as_text ... ok
+test tests::reviewer_runs_remain_on_the_intent_and_out_of_directs ... ok
+test intent_history_view::tests::reviewer_start_precedes_the_answer_even_when_receipt_clock_is_late ... ok
+test app::indexed_context_tests::completed_reviewer_from_compact_poll_remains_selectable_in_opencode ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 1158 filtered out; finished in 0.12s
+

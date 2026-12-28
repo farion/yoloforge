@@ -1,0 +1,224 @@
+[DEPRECATION WARNING]: DEFAULT_GATHER_SUBSET option, the module_defaults 
+keyword is a more generic version and can apply to all calls to the 
+M(ansible.builtin.gather_facts) or M(ansible.builtin.setup) actions, use 
+module_defaults instead. This feature will be removed from ansible-core in 
+version 2.18. Deprecation warnings can be disabled by setting 
+deprecation_warnings=False in ansible.cfg.
+
+PLAY [Configure TRIGONmedia Server] ********************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [yoloforge : Require supported YoloForge server architecture and settings] ***
+ok: [localhost] => {
+    "changed": false,
+    "msg": "All assertions passed"
+}
+
+TASK [yoloforge : Select and verify incoming or GitHub YoloForge packages] *****
+included: /opt/install/ansible/roles/yoloforge/tasks/local.yml for localhost
+
+TASK [yoloforge : Ensure local YoloForge package directories exist] ************
+ok: [localhost] => (item=/opt/localbox/yoloforgeincoming/local-build-v0.2.164-9VjSwBzk)
+ok: [localhost] => (item=/opt/localbox/yoloforge/downloads)
+
+TASK [yoloforge : Find local YoloForge packages] *******************************
+ok: [localhost]
+
+TASK [yoloforge : Find incoming server candidates] *****************************
+ok: [localhost]
+
+TASK [yoloforge : Require a server package] ************************************
+ok: [localhost] => {
+    "changed": false,
+    "msg": "All assertions passed"
+}
+
+TASK [yoloforge : Select newest server and matching runner in the same directory] ***
+ok: [localhost]
+
+TASK [yoloforge : Hash both incoming packages before changing services] ********
+ok: [localhost] => (item=/opt/localbox/yoloforgeincoming/local-build-v0.2.164-9VjSwBzk/yoloforge-server-v0.2.164-linux-x86_64.tar.gz)
+ok: [localhost] => (item=/opt/localbox/yoloforgeincoming/local-build-v0.2.164-9VjSwBzk/yoloforge-runner-v0.2.164-linux-x86_64.tar.gz)
+
+TASK [yoloforge : Require matching packages and a safe version tag] ************
+ok: [localhost] => {
+    "changed": false,
+    "msg": "All assertions passed"
+}
+
+TASK [yoloforge : Read local package checksums] ********************************
+ok: [localhost] => (item=/opt/localbox/yoloforgeincoming/local-build-v0.2.164-9VjSwBzk/yoloforge-server-v0.2.164-linux-x86_64.tar.gz)
+ok: [localhost] => (item=/opt/localbox/yoloforgeincoming/local-build-v0.2.164-9VjSwBzk/yoloforge-runner-v0.2.164-linux-x86_64.tar.gz)
+
+TASK [yoloforge : Validate both package checksums] *****************************
+ok: [localhost] => (item=0) => {
+    "ansible_loop_var": "item",
+    "changed": false,
+    "item": 0,
+    "msg": "All assertions passed"
+}
+ok: [localhost] => (item=1) => {
+    "ansible_loop_var": "item",
+    "changed": false,
+    "item": 1,
+    "msg": "All assertions passed"
+}
+
+TASK [yoloforge : Set immutable local package selection] ***********************
+ok: [localhost]
+
+TASK [yoloforge : Cache verified local packages independently of incoming] *****
+changed: [localhost] => (item={'src': '/opt/localbox/yoloforgeincoming/local-build-v0.2.164-9VjSwBzk/yoloforge-server-v0.2.164-linux-x86_64.tar.gz', 'dest': '/opt/localbox/yoloforge/downloads/7b43abab4c7772d7c530b99ba626f69a6505fb328ffcf82281f7e3c5f3b4f70d-server.tar.gz'})
+changed: [localhost] => (item={'src': '/opt/localbox/yoloforgeincoming/local-build-v0.2.164-9VjSwBzk/yoloforge-runner-v0.2.164-linux-x86_64.tar.gz', 'dest': '/opt/localbox/yoloforge/downloads/f48218b214c82baceed409d89060d47f9a25db316e4d759acc37109645c23739-runner.tar.gz'})
+
+TASK [yoloforge : Use latest stable GitHub release when incoming is empty] *****
+skipping: [localhost]
+
+TASK [yoloforge : Verify cached packages before deploying] *********************
+ok: [localhost] => (item=/opt/localbox/yoloforge/downloads/7b43abab4c7772d7c530b99ba626f69a6505fb328ffcf82281f7e3c5f3b4f70d-server.tar.gz)
+ok: [localhost] => (item=/opt/localbox/yoloforge/downloads/f48218b214c82baceed409d89060d47f9a25db316e4d759acc37109645c23739-runner.tar.gz)
+
+TASK [yoloforge : Require intact cached packages for this architecture] ********
+ok: [localhost] => {
+    "changed": false,
+    "msg": "All assertions passed"
+}
+
+TASK [yoloforge : Set selected local server release] ***************************
+ok: [localhost]
+
+TASK [yoloforge : Set immutable YoloForge deployment paths and image] **********
+ok: [localhost]
+
+TASK [yoloforge : Show selected YoloForge release] *****************************
+ok: [localhost] => {
+    "msg": "Deploying local v0.2.164 as local/yoloforge-server:0.2.164-x86_64-7b43abab4c77"
+}
+
+TASK [yoloforge : Ensure YoloForge deployment directories exist] ***************
+ok: [localhost] => (item=/opt/localbox/yoloforge/service)
+ok: [localhost] => (item=/opt/localbox/yoloforge/downloads)
+changed: [localhost] => (item=/opt/localbox/yoloforge/releases/v0.2.164-x86_64-7b43abab4c77)
+
+TASK [yoloforge : Check completed YoloForge bundle extraction] *****************
+ok: [localhost]
+
+TASK [yoloforge : Extract YoloForge server bundle] *****************************
+changed: [localhost]
+
+TASK [yoloforge : Record completed YoloForge bundle extraction] ****************
+changed: [localhost]
+
+TASK [Manage YoloForge secrets] ************************************************
+
+TASK [secrets : Ensure secrets directory exists] *******************************
+ok: [localhost]
+
+TASK [secrets : Load existing secrets] *****************************************
+ok: [localhost]
+
+TASK [secrets : Initialize secrets store if empty] *****************************
+ok: [localhost]
+
+TASK [secrets : Ensure required secrets exist] *********************************
+skipping: [localhost] => (item=None) 
+skipping: [localhost] => (item=None) 
+skipping: [localhost]
+
+TASK [secrets : Persist secrets] ***********************************************
+ok: [localhost]
+
+TASK [secrets : Expose secrets as facts] ***************************************
+ok: [localhost] => (item=None)
+ok: [localhost] => (item=None)
+ok: [localhost]
+
+TASK [yoloforge : Inspect PostgreSQL-capable release bundle before changing Compose] ***
+ok: [localhost]
+
+TASK [yoloforge : Reject releases predating the PostgreSQL storage port] *******
+ok: [localhost] => {
+    "changed": false,
+    "msg": "All assertions passed"
+}
+
+TASK [yoloforge : Ensure private YoloForge PostgreSQL directory exists] ********
+ok: [localhost]
+
+TASK [yoloforge : Ensure private YoloForge directories exist] ******************
+ok: [localhost] => (item=/opt/localbox/yoloforge/data)
+ok: [localhost] => (item=/opt/localbox/yoloforge/data/tmp)
+ok: [localhost] => (item=/opt/localbox/yoloforge/secrets)
+
+TASK [yoloforge : Write YoloForge bootstrap token] *****************************
+ok: [localhost]
+
+TASK [yoloforge : Configure shared Factory, database and runner budget] ********
+included: /opt/install/ansible/roles/yoloforge/tasks/resources.yml for localhost
+
+TASK [yoloforge : Validate the shared YoloForge memory budget] *****************
+ok: [localhost] => {
+    "changed": false,
+    "msg": "All assertions passed"
+}
+
+TASK [yoloforge : Install shared YoloForge resource slice] *********************
+ok: [localhost]
+
+TASK [yoloforge : Start shared YoloForge resource slice] ***********************
+ok: [localhost]
+
+TASK [yoloforge : Apply shared memory limits to the active slice] **************
+ok: [localhost]
+
+TASK [yoloforge : Template YoloForge docker-compose] ***************************
+changed: [localhost]
+
+TASK [yoloforge : Check locally built YoloForge release image] *****************
+ok: [localhost]
+
+TASK [yoloforge : Build YoloForge runtime image from prebuilt release bundle] ***
+changed: [localhost]
+
+TASK [yoloforge : Calculate desired deployment fingerprint] ********************
+ok: [localhost]
+
+TASK [yoloforge : Migrate legacy Factory storage before starting the selected release] ***
+included: /opt/install/ansible/roles/yoloforge/tasks/postgres.yml for localhost
+
+TASK [yoloforge : Inspect legacy Factory database] *****************************
+ok: [localhost]
+
+TASK [yoloforge : Inspect completed PostgreSQL migration receipt] **************
+ok: [localhost]
+
+TASK [yoloforge : Start only PostgreSQL before the Factory transition] *********
+ok: [localhost]
+
+TASK [yoloforge : Verify the database behind an existing migration receipt] ****
+ok: [localhost]
+
+TASK [yoloforge : Stop native runner before the final backup] ******************
+skipping: [localhost]
+
+TASK [yoloforge : Stop Factory writers before the final backup] ****************
+skipping: [localhost]
+
+TASK [yoloforge : Allocate a private migration backup directory] ***************
+skipping: [localhost]
+
+TASK [yoloforge : Allow the Factory image to write its migration backup] *******
+skipping: [localhost]
+
+TASK [yoloforge : Back up the stopped Factory including its WAL] ***************
+skipping: [localhost]
+
+TASK [yoloforge : Import and verify the backup in one PostgreSQL transaction] ***
+skipping: [localhost]
+
+TASK [yoloforge : Record confirmed migration and retained backup] **************
+skipping: [localhost]
+
+TASK [yoloforge : Start YoloForge via docker compose] **************************

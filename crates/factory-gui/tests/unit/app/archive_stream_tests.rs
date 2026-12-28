@@ -73,3 +73,51 @@ fn initial_read_arriving_after_a_stream_frame_cannot_erase_or_duplicate_new_text
     app.poll_tabs();
     assert_eq!(app.next_request,requests+1,"No duplicate request while reconciling");
 }
+
+#[test]
+fn completed_reply_survives_compact_snapshots_while_the_next_turn_runs() {
+    let mut app=crate::tests::fixture();
+    let mut snapshot=app.snapshot.as_ref().unwrap().as_ref().clone();
+    snapshot.server_capabilities.push(factory_protocol::desktop_reads::CAPABILITY.into());
+    snapshot.questions.clear();
+    let root=snapshot.commands[0].session_root();
+    let mut previous=snapshot.commands[0].clone();
+    previous.id=CommandId::new();
+    previous.state=CommandState::Succeeded;
+    previous.agent_spec.as_mut().unwrap().continuation=Some(SessionContinuation {
+        root_command_id:root,previous_command_id:root,
+    });
+    let mut next=previous.clone();
+    next.id=CommandId::new();
+    next.state=CommandState::Accepted;
+    next.created_unix_ms+=1;
+    next.agent_spec.as_mut().unwrap().continuation.as_mut().unwrap().previous_command_id=previous.id;
+    snapshot.commands=vec![previous.clone(),next.clone()];
+    app.snapshot=Some(std::sync::Arc::new(snapshot.clone()));
+    app.tabs.push(App::new_session_tab(snapshot.projects[0].id,root,"Chat".into(),None));
+    app.tabs[0].initialized.extend([previous.id,next.id]);
+    push(&mut app,previous.id,window(1,"Antwort unter dem Bild"));
+    assert!(app.tabs[0].archive_in_phase(app.snapshot.as_deref(),previous.id));
+    snapshot.commands=vec![next.clone()];
+    snapshot.event_cursor+=1;
+    app.active_tab=0; // Compact updates must also preserve background conversations.
+    app.backend.emit_for_test(Event::Snapshot(Ok(snapshot.clone())));
+    app.receive();
+    let visible=|app:&App| crate::conversation::ordered_messages(app.tabs[0].archives.iter()
+        .filter(|(id,_)|app.tabs[0].archive_in_phase(app.snapshot.as_deref(),**id))
+        .flat_map(|(id,entries)|entries.iter().map(move |entry|(*id,entry.clone()))),
+        false,Some(&app.tabs[0].message_positions));
+    assert_eq!(visible(&app).len(),1,"The previous reply must remain visible during the next turn");
+    // A later stream frame contains only new content, not a restored full history.
+    let mut latest=window(2,"Antwort auf ja");
+    latest.entries[0].message["id"]=json!("next-answer");
+    latest.positions=BTreeMap::from([(2,2)]);
+    push(&mut app,next.id,latest);
+    snapshot.commands[0].state=CommandState::Succeeded;
+    snapshot.event_cursor+=1;
+    app.backend.emit_for_test(Event::Snapshot(Ok(snapshot)));
+    app.receive();
+    assert_eq!(visible(&app).iter().map(|(_,entry)|
+        entry.message["content"][0]["text"].as_str().unwrap()).collect::<Vec<_>>(),
+        ["Antwort unter dem Bild","Antwort auf ja"]);
+}

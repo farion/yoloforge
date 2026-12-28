@@ -1,0 +1,26 @@
+    Checking tokio v1.54.1
+    Checking tokio-util v0.7.20
+    Checking hyper v1.13.1
+    Checking tower v0.5.3
+    Checking async-compression v0.4.52
+    Checking tokio-rustls v0.26.6
+    Checking factory-platform v0.2.164 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.project-main/19403bcb-cb4d-4856-9fd1-5070362d6b8e/crates/factory-platform)
+    Checking deadpool-runtime v0.3.1
+    Checking tokio-native-tls v0.3.1
+    Checking deadpool v0.13.1
+    Checking tower-http v0.6.11
+    Checking tokio-postgres v0.7.19
+    Checking hyper-util v0.1.21
+    Checking hyper-rustls v0.27.10
+    Checking axum v0.8.9
+    Checking reqwest v0.12.28
+    Checking postgres v0.19.15
+    Checking postgres-native-tls v0.5.3
+    Checking deadpool-postgres v0.14.2
+    Checking pg_bigdecimal v0.1.5
+    Checking factory-protocol v0.2.164 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.project-main/19403bcb-cb4d-4856-9fd1-5070362d6b8e/crates/factory-protocol)
+    Checking factory-client-core v0.2.164 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.project-main/19403bcb-cb4d-4856-9fd1-5070362d6b8e/crates/factory-client-core)
+    Checking factory-opencode v0.2.164 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.project-main/19403bcb-cb4d-4856-9fd1-5070362d6b8e/crates/factory-opencode)
+    Checking factory-gui v0.2.164 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.project-main/19403bcb-cb4d-4856-9fd1-5070362d6b8e/crates/factory-gui)
+    Checking factoryd v0.2.164 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.project-main/19403bcb-cb4d-4856-9fd1-5070362d6b8e/crates/factoryd)
+    Finished `dev` profile [unoptimized] target(s) in 24.48s

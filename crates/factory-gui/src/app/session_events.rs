@@ -129,6 +129,9 @@ impl App {
                         Ok(context) => {
                             self.session_context_errors.remove(&root);
                             if let Some(tab)=self.tabs.iter_mut().find(|tab|tab.root==root) {
+                                tab.remember_phases(context.commands.iter()
+                                    .filter(|command|command.kind==CommandKind::RunAgent
+                                        && command.session_root()==root).cloned());
                                 tab.question_details_failed=false;
                                 for question in &context.questions {
                                     if !question_metadata_only(question) {

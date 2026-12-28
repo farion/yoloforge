@@ -1,0 +1,56 @@
+   Compiling mio v1.2.5
+   Compiling futures-util v0.3.34
+   Compiling tracing v0.1.44
+   Compiling parking_lot_core v0.9.12
+   Compiling serde v1.0.229
+   Compiling regex-automata v0.4.19
+   Compiling tempfile v3.27.0
+   Compiling native-tls v0.2.18
+   Compiling xattr v1.7.0
+   Compiling chrono v0.4.45
+   Compiling tar v0.4.46
+   Compiling parking_lot v0.12.5
+   Compiling axum-core v0.5.6
+   Compiling tokio v1.54.1
+   Compiling notify v8.2.2
+   Compiling moka v0.12.16
+   Compiling serde_urlencoded v0.7.1
+   Compiling chrono-tz v0.10.4
+   Compiling reqwest v0.12.28
+   Compiling futures-executor v0.3.34
+   Compiling regex v1.13.2
+   Compiling bstr v1.14.0
+   Compiling fancy-regex v0.19.2
+   Compiling factoryd v0.2.164 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.project-main/19403bcb-cb4d-4856-9fd1-5070362d6b8e/crates/factoryd)
+   Compiling tiktoken-rs v0.12.1
+   Compiling tokio-util v0.7.20
+   Compiling hyper v1.13.1
+   Compiling tower v0.5.3
+   Compiling tokio-rustls v0.26.6
+   Compiling async-compression v0.4.52
+   Compiling deadpool-runtime v0.3.1
+   Compiling factory-platform v0.2.164 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.project-main/19403bcb-cb4d-4856-9fd1-5070362d6b8e/crates/factory-platform)
+   Compiling tokio-native-tls v0.3.1
+   Compiling deadpool v0.13.1
+   Compiling tokio-postgres v0.7.19
+   Compiling tower-http v0.6.11
+   Compiling hyper-util v0.1.21
+   Compiling hyper-rustls v0.27.10
+   Compiling axum v0.8.9
+   Compiling postgres v0.19.15
+   Compiling deadpool-postgres v0.14.2
+   Compiling postgres-native-tls v0.5.3
+   Compiling pg_bigdecimal v0.1.5
+   Compiling factory-protocol v0.2.164 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.project-main/19403bcb-cb4d-4856-9fd1-5070362d6b8e/crates/factory-protocol)
+   Compiling factory-opencode v0.2.164 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.project-main/19403bcb-cb4d-4856-9fd1-5070362d6b8e/crates/factory-opencode)
+    Finished `test` profile [unoptimized] target(s) in 1m 23s
+     Running unittests src/lib.rs (/home/frre/.cache/cargo-target/debug/deps/factoryd-079584fbb3c663b6)
+
+running 4 tests
+test store::validation::stateless_reviewer_instructions_stay_within_300_words_and_keep_the_decision_contract ... ok
+test store::task_history::tests::stateless_reviewer_history_has_one_start_and_one_terminal_event_not_bookkeeping ... ok
+test store::task_history::tests::stateless_reviewer_start_is_a_transition_not_a_metadata_update ... ok
+test store::validation::stateless_reviewer_prompt_preserves_evidence_separately_from_instructions ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 663 filtered out; finished in 0.00s
+

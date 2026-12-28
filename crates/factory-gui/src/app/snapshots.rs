@@ -23,6 +23,18 @@ impl App {
                         }
                     }
                     if s.server_capabilities.iter().any(|c| c==factory_protocol::desktop_reads::CAPABILITY) {
+                        // Compact snapshots describe current work, not the membership
+                        // of an already open conversation. Retain every observed turn
+                        // before replacing the snapshot, including background tabs.
+                        for tab in &mut self.tabs {
+                            let turns=self.snapshot.iter().map(|old|old.as_ref())
+                                .chain(std::iter::once(&s))
+                                .flat_map(|source|source.commands.iter())
+                                .filter(|command|command.kind==CommandKind::RunAgent
+                                    && command.session_root()==tab.root)
+                                .cloned().collect::<Vec<_>>();
+                            tab.remember_phases(turns);
+                        }
                         if let Some(tab)=self.active_tab.checked_sub(1).and_then(|i|self.tabs.get_mut(i)) {
                             let refreshed=s.commands.iter().filter(|c|tab.phase_commands.contains_key(&c.id)
                                 || tab.intent.is_some_and(|id| c.agent_spec.as_ref()
