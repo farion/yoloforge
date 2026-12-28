@@ -100,6 +100,9 @@ class ChatComposerLayoutTest {
         val bitmap = compose.onNodeWithTag("prompt-send-group").captureToImage().asAndroidBitmap()
         val inset = with(compose.density) { 8.dp.toPx().toInt() }
         assertEquals(Color(FactoryStyle.BLUE).toArgb(), bitmap.getPixel(bitmap.width - inset, bitmap.height - inset))
+        val actionsBitmap = compose.onNodeWithTag("prompt-actions").captureToImage().asAndroidBitmap()
+        assertEquals(Color(FactoryStyle.CONTROL).toArgb(), actionsBitmap.getPixel(0, 0))
+        assertNotEquals(Color(FactoryStyle.CELL).toArgb(), actionsBitmap.getPixel(0, 0))
         attachment.performClick()
         send.performClick()
         menu.performClick()

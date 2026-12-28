@@ -196,7 +196,7 @@ private fun CompactComposerActions(
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(
-        modifier = Modifier.fillMaxWidth().testTag("prompt-actions"),
+        modifier = Modifier.fillMaxWidth().background(Color(FactoryStyle.CONTROL)).testTag("prompt-actions"),
         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.weight(1f)) { navigation() }
