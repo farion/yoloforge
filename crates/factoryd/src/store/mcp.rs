@@ -14,6 +14,28 @@ fn clean(value: &str, max: usize) -> bool {
     !value.trim().is_empty() && value.len() <= max && !value.chars().any(char::is_control)
 }
 
+fn normalize_local_entries(entries: &mut [LocalMcp]) -> Result<BTreeSet<String>> {
+    if entries.len() > 32 {
+        return Err(StoreError::Invalid("Maximal 32 lokale MCP-Server"));
+    }
+    let mut ids = BTreeSet::new();
+    for entry in entries {
+        if !valid_repo_skill_id(&entry.id) || !ids.insert(entry.id.clone())
+            || !clean(&entry.name, 80) || entry.command.is_empty() || entry.command.len() > 32
+            || !factory_core::absolute_runner_path(&entry.command[0])
+            || entry.command.iter().any(|arg| arg.len() > 512 || arg.contains('{') || arg.chars().any(char::is_control))
+            || entry.runners.len() > 32 || entry.excluded_runners.len() > 256
+        {
+            return Err(StoreError::Invalid("Ungültiger MCP: eindeutige ID, Name und absoluter Programmpfad erforderlich"));
+        }
+        entry.runners.sort_unstable();
+        entry.runners.dedup();
+        entry.excluded_runners.sort_unstable();
+        entry.excluded_runners.dedup();
+    }
+    Ok(ids)
+}
+
 impl Store {
     pub fn local_mcp_catalog(&self) -> Result<LocalMcpCatalog> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
@@ -27,25 +49,8 @@ impl Store {
             if input.catalog.revision != current.revision {
                 return Err(StoreError::RevisionConflict(current.revision));
             }
-            if input.catalog.entries.len() > 32 {
-                return Err(StoreError::Invalid("Maximal 32 lokale MCP-Server"));
-            }
             let mut saved = input.catalog.clone();
-            let mut ids = BTreeSet::new();
-            for entry in &mut saved.entries {
-                if !valid_repo_skill_id(&entry.id) || !ids.insert(entry.id.clone())
-                    || !clean(&entry.name, 80) || entry.command.is_empty() || entry.command.len() > 32
-                    || !Path::new(&entry.command[0]).is_absolute()
-                    || entry.command.iter().any(|arg| arg.len() > 512 || arg.contains('{') || arg.chars().any(char::is_control))
-                    || entry.runners.len() > 32 || entry.excluded_runners.len() > 256
-                {
-                    return Err(StoreError::Invalid("Ungültiger MCP: eindeutige ID, Name und absoluter Programmpfad erforderlich"));
-                }
-                entry.runners.sort_unstable();
-                entry.runners.dedup();
-                entry.excluded_runners.sort_unstable();
-                entry.excluded_runners.dedup();
-            }
+            let mut ids = normalize_local_entries(&mut saved.entries)?;
             let remote = super::remote_mcp::entries(tx)?;
             if remote.iter().any(|m| ids.contains(&m.reference.id)) {
                 return Err(StoreError::Invalid("Diese MCP-ID ist bereits als Remote-MCP vergeben"));

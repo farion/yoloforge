@@ -1,6 +1,30 @@
 use super::*;
 
 #[test]
+fn stateless_local_catalog_accepts_windows_and_unix_runner_commands() {
+    let runner = RunnerId::new();
+    let mut entries = vec![LocalMcp {
+        id: "blender-windows".into(),
+        name: "BlenderWindows".into(),
+        command: vec![r"C:\Users\reinh\.local\bin\uvx.exe".into(), "mcp-for-blender".into()],
+        all_runners: false, runners: vec![runner, runner], excluded_runners: vec![],
+    }, LocalMcp {
+        id: "blender-linux".into(), name: "BlenderLaptop".into(),
+        command: vec!["/home/reinh/.local/bin/uvx".into(), "mcp-for-blender".into()],
+        all_runners: false, runners: vec![RunnerId::new()], excluded_runners: vec![],
+    }];
+    let commands = entries.iter().map(|entry| entry.command.clone()).collect::<Vec<_>>();
+    let ids = normalize_local_entries(&mut entries).unwrap();
+    assert_eq!(ids.len(), 2);
+    assert_eq!(entries[0].runners, [runner]);
+    assert_eq!(entries.iter().map(|entry| entry.command.clone()).collect::<Vec<_>>(), commands);
+    for path in ["uvx", r"C:uvx.exe", r"\tools\uvx.exe", ""] {
+        entries[0].command[0] = path.into();
+        assert!(normalize_local_entries(&mut entries).is_err(), "{path}");
+    }
+}
+
+#[test]
 fn unavailable_required_and_optional_tools_are_skipped_individually() {
     let runner = RunnerId::new();
     let local = |id: &str, enabled| LocalMcp {

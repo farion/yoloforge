@@ -132,7 +132,10 @@ pub fn settings_save_button(ui: &mut egui::Ui, blocked: Option<&str>) -> egui::R
         ui, egui::Button::new(crate::tr!("Speichern")), blocked, crate::app::BLUE.gamma_multiply(0.7),
     );
     #[cfg(test)]
-    ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-settings-save"), response.rect));
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(egui::Id::new("test-settings-save"), response.rect);
+        data.insert_temp(egui::Id::new("test-settings-save-enabled"), response.enabled());
+    });
     response
 }
 

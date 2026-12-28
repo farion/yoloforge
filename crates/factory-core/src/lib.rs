@@ -9,6 +9,8 @@ pub fn default_session_limit() -> u8 {
     2
 }
 mod images;
+mod runner_paths;
+pub use runner_paths::absolute_runner_path;
 mod harness;
 pub use harness::*;
 mod native_questions;

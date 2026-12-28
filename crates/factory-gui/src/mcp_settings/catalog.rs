@@ -357,7 +357,7 @@ impl Settings {
                             && entry
                                 .command
                                 .first()
-                                .is_some_and(|path| std::path::Path::new(path).is_absolute());
+                                .is_some_and(|path| factory_core::absolute_runner_path(path));
                         if dialog_actions(
                             ui,
                             crate::tr!("Speichern"),

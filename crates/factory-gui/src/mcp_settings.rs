@@ -264,6 +264,9 @@ enum AuthView {
 #[cfg(test)]
 #[path = "../tests/unit/mcp_settings/tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "../tests/unit/mcp_settings/runner_paths.rs"]
+mod runner_path_tests;
 
 #[path = "mcp_settings/catalog.rs"]
 mod catalog;
