@@ -72,13 +72,11 @@ pub(super) fn publish_managed(j: &Journal, r: &Record, args: &Args, summary: &st
     } else {
         ensure!(git(&work, &["ls-files", "--unmerged"])?.is_empty(),
             "Arbeitsbereich enthaelt ungeloeste Konflikte");
-        crate::input_files::verify_untracked(&work)?;
         let temp = tempfile::tempdir_in(root)?;
         let index = temp.path().join("index");
         let index = git_path(&index)?;
         let env = [("GIT_INDEX_FILE", index.as_ref())];
-        git_env(&work, &["read-tree", "HEAD"], &env)?;
-        git_env(&work, &["add", "--all", "--", "."], &env)?;
+        crate::input_files::stage_snapshot(&work, &env)?;
         ensure!(!git_env(&work, &["ls-files", "--stage"], &env)?.lines()
             .any(|line| line.starts_with("160000 ")),
             "Verschachtelte Repositories/Submodule werden nicht automatisch uebernommen");

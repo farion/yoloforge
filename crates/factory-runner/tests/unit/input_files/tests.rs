@@ -215,13 +215,57 @@ fn preexisting_unowned_directory_is_not_adopted_or_deleted() {
 }
 
 #[test]
-fn forced_input_staging_is_rejected_before_publication() {
+fn forced_input_staging_is_detected_for_cleanup() {
     let dir = workspace();
     let command = CommandId::new();
     let files = vec![PromptFile::from_bytes("clip.mkv".into(), b"video").unwrap()];
     prepare(dir.path(), command, "", &files).unwrap();
     crate::workspace::git(dir.path(), &["add", "--force", "--", ROOT]).unwrap();
     assert!(verify_untracked(dir.path()).is_err());
+}
+
+#[test]
+fn snapshot_excludes_untracked_staged_and_committed_inputs_without_changing_workspace() {
+    use crate::workspace::{git, git_env};
+    for tracked in 0..3 {
+        let dir = workspace();
+        let path = dir.path();
+        fs::write(path.join("source.txt"), "base").unwrap();
+        git(path, &["add", "."]).unwrap();
+        git(path, &["-c", "user.name=Test", "-c", "user.email=test@example.com",
+            "commit", "-m", "base"]).unwrap();
+        let command = CommandId::new();
+        let files = vec![PromptFile::from_bytes("clip.mkv".into(), b"video").unwrap()];
+        prepare(path, command, "", &files).unwrap();
+        if tracked > 0 {
+            git(path, &["add", "--force", "--", ROOT]).unwrap();
+        }
+        if tracked == 2 {
+            git(path, &["-c", "user.name=Test", "-c", "user.email=test@example.com",
+                "commit", "-m", "accidentally tracked inputs"]).unwrap();
+        }
+        fs::write(path.join("source.txt"), "implementation").unwrap();
+        let status = git(path, &["status", "--porcelain"]).unwrap();
+        let head = git(path, &["rev-parse", "HEAD"]).unwrap();
+        let index = git(path, &["ls-files", "--stage"]).unwrap();
+        let temporary = tempfile::tempdir().unwrap();
+        let index_path = temporary.path().join("snapshot-index");
+        let index_path = crate::workspace::git_path(&index_path).unwrap();
+        let env = [("GIT_INDEX_FILE", index_path.as_ref())];
+        for _ in 0..2 {
+            stage_snapshot(path, &env).unwrap();
+            let tree = git_env(path, &["write-tree"], &env).unwrap();
+            assert!(git(path, &["ls-tree", "-r", &tree, "--", ROOT]).unwrap().is_empty());
+            assert_eq!(git(path, &["show", &format!("{tree}:source.txt")]).unwrap(), "implementation");
+        }
+        assert_eq!(git(path, &["status", "--porcelain"]).unwrap(), status);
+        assert_eq!(git(path, &["rev-parse", "HEAD"]).unwrap(), head);
+        assert_eq!(git(path, &["ls-files", "--stage"]).unwrap(), index);
+        // Restoring attachments after a restart must not reintroduce a Git gate.
+        prepare(path, command, "", &files).unwrap();
+        let copy = path.join(ROOT).join(command.to_string()).join(files_digest(&files)).join("00.mkv");
+        assert_eq!(fs::read(copy).unwrap(), b"video");
+    }
 }
 
 #[cfg(unix)]
