@@ -212,7 +212,7 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
                     historyReady = true
                     if (initial) viewport.showPreparedHistory() else viewport.showLoading(false)
                     hasOlder = page.hasOlder() || state.nextSection > 0 || state.nextInput > 0 || state.nextEvent > 0
-                    finish()
+                    completeHistoryRead()
                 })
             } catch (failure: Exception) {
                 ui(Runnable {
@@ -225,7 +225,7 @@ internal fun ActivityConversation.requestUnifiedHistory(force: Boolean) {
                     retry.show("Erneut versuchen", if (online) null else "Keine Verbindung zur Factory.",
                         Runnable { requestUnifiedHistory(true) })
                     messages.addView(retry)
-                    finish()
+                    completeHistoryRead()
                 })
             }
         })

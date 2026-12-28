@@ -159,7 +159,7 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
                         val readError = error
                         ui(Runnable ui@{
                             if (liveConversation != this || !foreground) {
-                                finish()
+                                completeHistoryRead()
                                 return@ui
                             }
                             if (snapshotLoaded) {
@@ -185,7 +185,7 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
                                 currentTicket,
                                 null
                             )
-                            finish()
+                            completeHistoryRead()
                         })
                         return@submit
                     }
@@ -311,7 +311,7 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
                     val observedAutomation = automationView
                     ui(Runnable ui@{
                         if (liveConversation != this || !foreground || archiveImageDialog != null) {
-                            finish()
+                            completeHistoryRead()
                             return@ui
                         }
                         if (observedAutomation != null) {
@@ -340,7 +340,7 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
                             archiveCommand,
                             children
                         )
-                        finish()
+                        completeHistoryRead()
                     })
                 } catch (failure: Exception) {
                     Log.w("YoloForge", "OpenCode refresh failed", failure)
@@ -350,7 +350,7 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
                             reportReadFailure(failure, "OpenCode konnte nicht aktualisiert werden.")
                             failed = true
                         }
-                        finish()
+                        completeHistoryRead()
                     })
                 }
             })
@@ -393,9 +393,10 @@ internal fun ActivityConversation.showSubagents(command: String, list: JSONObjec
     refreshNativeShell()
 }
 
-internal fun ActivityConversation.finish() {
-    with(this@finish.owner) {
-        with(this@finish) {
+/** Deliberately distinct from Activity.finish(): owner-scoped callbacks must not close the window. */
+internal fun ActivityConversation.completeHistoryRead() {
+    with(this@completeHistoryRead.owner) {
+        with(this@completeHistoryRead) {
             inFlight = false
             if (liveConversation != this || !foreground) return
             if (unifiedHistory == null && showingOrchestrator()) renderPassive()
@@ -496,7 +497,7 @@ internal fun ActivityConversation.readOlder() {
                     if (foreground && (!orchestrator && result == null || before > 0 && olderLog == null)) toast(
                         "Ältere Einträge konnten nicht geladen werden. Bitte „Ältere Einträge laden“ erneut wählen. Der bisherige Verlauf bleibt erhalten."
                     )
-                    finish()
+                    completeHistoryRead()
                 })
             })
 

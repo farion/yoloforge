@@ -1,5 +1,6 @@
 package dev.yoloforge.mobile
 
+import android.os.SystemClock
 import android.view.View
 import org.json.JSONArray
 import org.json.JSONObject
@@ -44,6 +45,7 @@ class IntentOpeningNetworkTest : AppFlowFixture() {
             click("Testintent")
             waitLabel("Vollständiger Verlauf geladen")
             compose.awaitComposeIdle()
+            assertHistoryReadKeepsActivityOpen()
             instrument.runOnMainSync {
                 assertTrue(Thread.getDefaultUncaughtExceptionHandler() is AppCrashHandler)
                 val live = requireNotNull((activity as MainActivity).liveConversation)
@@ -54,5 +56,53 @@ class IntentOpeningNetworkTest : AppFlowFixture() {
             }
             assertEquals(1, factory.count("GET /v1/desktop/intents/intent/context?complete=true"))
         })
+    }
+
+    @Test fun failedIntentHistoryReadKeepsTheActivityOpenAndAllowsRetry() {
+        withDelayedFactory(FactoryFlow { factory, vault ->
+            val sample = JSONObject(snapshot(false))
+            sample.getJSONArray("server_capabilities").put("intent-history-input-v1")
+            sample.getJSONArray("tickets").getJSONObject(0)
+                .put("status", "target_main_confirmed").put("execution_command", "run")
+            factory.reply(SNAPSHOT, 200, sample.toString())
+            val route = "GET /v1/desktop/intents/intent/context?complete=true"
+            factory.reply(route, 503, "{}")
+            vault.put("project-choice:" + factory.endpoint(), JSONObject().put("id", "demo"))
+            click("Anmelden")
+            click("Navigation öffnen")
+            click("Intents")
+            click("Testintent")
+            waitLabel("Erneut versuchen")
+            assertHistoryReadKeepsActivityOpen()
+            instrument.runOnMainSync {
+                val live = requireNotNull((activity as MainActivity).liveConversation)
+                assertFalse(live.historyReady)
+                assertTrue(live.intentReadError.contains("503"))
+            }
+            val attempts = factory.count(route)
+            factory.hold(route, 503, "{}").use { retry ->
+                tap(center(windowControl("Erneut versuchen", false, true)))
+                retry.await()
+                retry.assertSingleRequest()
+            }
+            assertHistoryReadKeepsActivityOpen()
+            assertEquals(attempts + 1, factory.count(route))
+        })
+    }
+
+    private fun assertHistoryReadKeepsActivityOpen() {
+        val deadline = SystemClock.uptimeMillis() + 5000
+        do {
+            var completed = false
+            instrument.runOnMainSync {
+                assertFalse("History completion must not finish MainActivity", activity.isFinishing)
+                assertFalse(activity.isDestroyed)
+                val live = requireNotNull((activity as MainActivity).liveConversation)
+                completed = !live.inFlight
+            }
+            if (completed) return
+            SystemClock.sleep(20)
+        } while (SystemClock.uptimeMillis() < deadline)
+        fail("The history reader did not release its in-flight request")
     }
 }
