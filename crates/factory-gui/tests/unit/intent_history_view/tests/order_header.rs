@@ -1,5 +1,5 @@
 #[test]
-fn order_header_has_a_user_icon_without_an_extra_blank_line_before_the_prompt() {
+fn order_header_keeps_its_gap_and_prompt_has_only_one_leading_blank_line() {
     fn marker(shape:&egui::Shape)->Option<egui::Rect> {
         match shape {
             egui::Shape::Vec(shapes)=>shapes.iter().find_map(marker),
@@ -9,16 +9,18 @@ fn order_header_has_a_user_icon_without_an_extra_blank_line_before_the_prompt() 
     }
     let (mut app,_,_)=setup();
     let mut ticket=app.tabs[0].intent_history.payload.value.clone().unwrap();
-    ticket.prompt=Some("Unique order body".into());
     let ctx=app.backend.context().clone();
     for width in [320.0,1360.0] {
+      for source in ["Unique order body", "# Unique order body", "## Unique order body",
+          "Unique order body\n=================", "\n\n# Unique order body"] {
+        ticket.prompt=Some(source.into());
         let mut line_height=0.0;
         let output=ctx.run(egui::RawInput {
             screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(width,900.0))),
             ..Default::default()
         },|ctx|{
             egui::CentralPanel::default().show(ctx,|ui|{
-                ui.spacing_mut().item_spacing.y=0.0;
+                conversation::transcript_style(ui);
                 line_height=conversation::line_height(ui);
                 Row::Order(ticket.clone()).show(ui,&mut app,0);
             });
@@ -33,10 +35,11 @@ fn order_header_has_a_user_icon_without_an_extra_blank_line_before_the_prompt() 
         let prompt=output.shapes.iter().find_map(|s|marker(&s.shape)).unwrap();
         let heading_bottom=text.iter().filter(|t|t.pos.y<prompt.top())
             .map(|t|t.pos.y+t.galley.size().y).fold(0.0,f32::max);
-        assert!((prompt.top()-heading_bottom).abs()<1.0,
+        assert!((prompt.top()-heading_bottom-line_height).abs()<1.0,
              "width {width}: prompt {prompt:?}, heading bottom {heading_bottom}, line {line_height}");
         let body=text.iter().find(|t|t.galley.text()=="Unique order body").unwrap();
         assert!((body.pos.y-prompt.top()-line_height).abs()<1.0,
-            "width {width}: the prompt must retain exactly one background-filled blank line");
+            "width {width}, source {source:?}: body {}, prompt {prompt:?}, line {line_height}: exactly one background-filled blank line",body.pos.y);
+      }
     }
 }
