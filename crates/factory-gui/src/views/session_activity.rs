@@ -48,8 +48,10 @@ impl App {
     pub(crate) fn session_execution_details(&self, execution: Option<&RunnerCommand>,
         selection: Option<&factory_protocol::directs::DirectSelection>, project: ProjectId) -> String {
         let catalog = self.models.factory.value.as_ref().map_or(&[][..], |settings| settings.accesses.as_slice());
-        let model = execution.and_then(|c| c.agent_spec.as_ref())
-            .and_then(|spec| crate::overview::card_model_label(&spec.profile, catalog))
+        let model = execution.and_then(|c| self.snapshot.as_ref()?.session_models.get(&c.session_root()))
+            .map(|model| crate::model_settings::label(catalog, model))
+            .or_else(|| execution.and_then(|c| c.agent_spec.as_ref())
+                .and_then(|spec| crate::overview::card_model_label(&spec.profile, catalog)))
             .or_else(|| selection.and_then(|selection| {
                 selection.model.as_ref().or_else(|| crate::model_settings::effective_implementer(self, project))
                     .or_else(|| self.models.factory.value.as_ref().and_then(|settings| settings.default_model.as_ref()))

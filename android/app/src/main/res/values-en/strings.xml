@@ -1,4 +1,5 @@
 <resources>
+    <string name="open_code_model_switched">Model switched · %1$s</string>
     <string name="glb_close">Close 3D preview</string>
     <string name="glb_reset">Reset view</string>
     <string name="glb_gestures">One finger: rotate · Two fingers: pan · Pinch: zoom</string>

@@ -41,6 +41,27 @@ internal object TranscriptNativeProjection {
     }
 
     @JvmStatic
+    fun modelSwitch(message: JSONObject): String? {
+        val time = message.optJSONObject("time")
+        if (message.opt("type") != "model-switched" || message.opt("id") !is String ||
+            !knownFields(message, Any::class.java, "id", "type", "model", "previous", "time", "metadata") ||
+            !knownFields(time, Number::class.java, "created") || time?.opt("created") !is Number ||
+            message.has("metadata") && message.optJSONObject("metadata")?.length() != 0) return null
+        fun label(model: JSONObject?): String? {
+            if (!knownFields(model, String::class.java, "id", "providerID", "variant")) return null
+            val id = string(model, "id").ifEmpty { return null }
+            val provider = string(model, "providerID").ifEmpty { return null }
+            val variant = string(model, "variant")
+            return "$id / $provider" + if (variant.isEmpty()) "" else " · $variant"
+        }
+        val current = label(message.optJSONObject("model")) ?: return null
+        return if (message.has("previous")) {
+            val previous = label(message.optJSONObject("previous")) ?: return null
+            "$previous → $current"
+        } else current
+    }
+
+    @JvmStatic
     fun emptyAssistantModel(message: JSONObject): String? {
         val model = message.optJSONObject("model")
         val time = message.optJSONObject("time")

@@ -495,6 +495,9 @@ pub struct Snapshot {
     pub payloads_deferred: bool,
     #[serde(default)]
     pub session_closures: Vec<SessionClosure>,
+    /// Current selection for the next turn, separate from immutable execution profiles.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub session_models: std::collections::BTreeMap<CommandId, models::ModelSelection>,
     #[serde(default)]
     pub compactions: Vec<Compaction>,
     #[serde(default)]

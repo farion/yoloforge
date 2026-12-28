@@ -1,9 +1,24 @@
 use super::*;
 use factory_protocol::{directs::*, models::ModelSelection};
+use std::collections::BTreeMap;
 
 pub(super) fn model(db: &Connection, root: CommandId) -> Result<Option<ModelSelection>> {
     Ok(db.query_row("SELECT access_id,model_id FROM session_model_overrides WHERE root_id=$1",
         [root.to_string()], |r| Ok(ModelSelection { access_id:r.get(0)?, model_id:r.get(1)? })).optional()?)
+}
+
+pub(super) fn models(db: &Connection, roots: Option<Vec<String>>) -> Result<BTreeMap<CommandId, ModelSelection>> {
+    let sql = "SELECT root_id,access_id,model_id FROM session_model_overrides";
+    let row = |r: &pg::Row| Ok((r.get::<_, String>(0)?, ModelSelection {
+        access_id: r.get(1)?, model_id: r.get(2)?,
+    }));
+    let rows = if let Some(roots) = roots {
+        db.prepare(&format!("{sql} WHERE root_id=ANY($1::text[])"))?
+            .query_map([roots], row)?.collect::<pg::Result<Vec<_>>>()?
+    } else {
+        db.prepare(sql)?.query_map([], row)?.collect::<pg::Result<Vec<_>>>()?
+    };
+    rows.into_iter().map(|(root, model)| Ok((root.parse().map_err(|_| StoreError::Internal)?, model))).collect()
 }
 
 fn selected_model(spec: &AgentSpec, selected: Option<ModelSelection>) -> ModelSelection {

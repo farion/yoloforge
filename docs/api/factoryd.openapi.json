@@ -43291,6 +43291,12 @@
               "$ref": "#/components/schemas/core.SessionClosure"
             }
           },
+          "session_models": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/protocol.models.ModelSelection"
+            }
+          },
           "compactions": {
             "type": "array",
             "items": {

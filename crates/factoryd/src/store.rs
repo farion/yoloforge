@@ -78,6 +78,7 @@ pub struct DurableSnapshot {
     pub session_titles: std::collections::BTreeMap<String, String>,
     pub intent_session_activity: std::collections::BTreeMap<TicketId, String>,
     pub session_closures: Vec<SessionClosure>,
+    pub session_models: std::collections::BTreeMap<CommandId, factory_protocol::models::ModelSelection>,
     pub compactions: Vec<Compaction>,
     pub runtime_terminations: Vec<RuntimeTermination>,
     pub token_budgets: Vec<TokenBudget>,

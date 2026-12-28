@@ -5,6 +5,28 @@ fn known_fields(value: &Value,fields: &[&str]) -> bool {
     value.as_object().is_some_and(|object|object.keys().all(|key|fields.contains(&key.as_str())))
 }
 
+pub(super) fn model_switch(value: &Value) -> Option<String> {
+    if value["type"] != "model-switched"
+        || !known_fields(value, &["id", "type", "model", "previous", "time", "metadata"])
+        || !value["id"].is_string()
+        || !known_fields(&value["time"], &["created"]) || !value["time"]["created"].is_number()
+        || value.get("metadata").is_some_and(|v| !v.as_object().is_some_and(|m| m.is_empty()))
+    { return None; }
+    fn label(model: &Value) -> Option<String> {
+        if !known_fields(model, &["id", "providerID", "variant"])
+            || !model.as_object()?.values().all(Value::is_string) { return None; }
+        let id = model["id"].as_str().filter(|v| !v.is_empty())?;
+        let provider = model["providerID"].as_str().filter(|v| !v.is_empty())?;
+        let variant = model["variant"].as_str().filter(|v| !v.is_empty());
+        Some(format!("{id} / {provider}{}", variant.map(|v| format!(" · {v}")).unwrap_or_default()))
+    }
+    let current = label(&value["model"])?;
+    match value.get("previous") {
+        Some(previous) => Some(format!("{} → {current}", label(previous)?)),
+        None => Some(current),
+    }
+}
+
 pub(super) fn empty_assistant_model(value: &Value) -> Option<&str> {
     // Recognize a native step containing only empty text. Do not lose future
     // fields, tool calls, errors, or other payload by treating them as metadata.

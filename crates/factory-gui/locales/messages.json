@@ -1,4 +1,5 @@
 {
+  "Modell gewechselt · {}": ["Modell gewechselt · {}", "Model switched · {}"],
   "Erneut anmelden": ["Erneut anmelden", "Sign in again"],
   "Dieser Zugang verwendet eine Kontoanmeldung, keinen API-Schlüssel. Melde dich erneut mit dem bisherigen Konto an. Für ein anderes Konto lege einen eigenen Zugang an.": ["Dieser Zugang verwendet eine Kontoanmeldung, keinen API-Schlüssel. Melde dich erneut mit dem bisherigen Konto an. Für ein anderes Konto lege einen eigenen Zugang an.", "This access uses an account sign-in, not an API key. Sign in again with the same account. For a different account, create a separate access."],
   "Das Modell ist für die Vorschau zu groß (maximal 64 MiB).": ["Das Modell ist für die Vorschau zu groß (maximal 64 MiB).", "The model is too large to preview (maximum 64 MiB)."],

@@ -1,0 +1,9 @@
+   Compiling factory-gui v0.2.167 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.project-main/19403bcb-cb4d-4856-9fd1-5070362d6b8e/crates/factory-gui)
+    Finished `test` profile [unoptimized] target(s) in 20.42s
+     Running unittests src/main.rs (/home/frre/.cache/cargo-target/debug/deps/yoloforge_gui-ae35dbb7dfa2a2d3)
+
+running 1 test
+test conversation::tests::session_model_selection_updates_footer_without_a_new_execution ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1191 filtered out; finished in 0.02s
+

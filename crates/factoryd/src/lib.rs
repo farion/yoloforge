@@ -567,6 +567,7 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
         intent_session_activity: durable.intent_session_activity,
         payloads_deferred: compact,
         session_closures: durable.session_closures,
+        session_models: durable.session_models,
         compactions: durable.compactions,
         runtime_terminations: durable.runtime_terminations,
         scheduler_policies: durable.scheduler_policies,

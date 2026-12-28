@@ -181,7 +181,9 @@ internal fun ActivityConversation.renderMessages() {
             val composerVisible = updateActivityFooter()
             var profile = IntentFlow.child(IntentFlow.spec(run), "profile")
             if (profile == null && direct != null) profile = IntentFlow.child(direct, "selection")
-            val model = intentModel(profile, "provider_id")
+            val selectedModel = SessionModels.selected(flow.snapshot, run)
+            val model = if (selectedModel != null) intentModel(selectedModel, "access_id")
+                else intentModel(profile, "provider_id")
             val runner = IntentFlow.field(flow.runner(run), "name")
             val details =
                 if (direct != null || composerVisible) if (model.isEmpty()) runner else if (runner.isEmpty()) model else model + " · " + runner else ""

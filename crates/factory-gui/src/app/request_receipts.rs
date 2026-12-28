@@ -289,6 +289,7 @@ if let Some(request) = self
                             self.action_errors.push((crate::overview::now_ms(), format!("{}: {}", request.label, error.message)));
                         }
                     }
+                    self.apply_session_model_receipt(id, &result);
                     let offline_task = self.settings.offline_tasks.iter().find(|t| t.sync_request == Some(id)).cloned();
                     if let (Some(task), Ok(value)) = (&offline_task, &result) {
                         let confirmed = serde_json::from_value::<Ticket>(value.clone()).ok().is_some_and(|ticket|

@@ -1,0 +1,6 @@
+    Checking factory-protocol v0.2.167 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.project-main/19403bcb-cb4d-4856-9fd1-5070362d6b8e/crates/factory-protocol)
+    Checking deadpool v0.13.1
+    Checking deadpool-postgres v0.14.2
+    Checking factory-opencode v0.2.167 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.project-main/19403bcb-cb4d-4856-9fd1-5070362d6b8e/crates/factory-opencode)
+    Checking factoryd v0.2.167 (/home/frre/.local/share/yoloforge/runners/1832c095-eb6c-4699-a3a3-88de0741f48a/workspaces-1832c095-eb6c-4699-a3a3-88de0741f48a/.project-main/19403bcb-cb4d-4856-9fd1-5070362d6b8e/crates/factoryd)
+    Finished `dev` profile [unoptimized] target(s) in 14.04s

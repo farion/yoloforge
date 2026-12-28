@@ -1,4 +1,5 @@
 <resources>
+    <string name="open_code_model_switched">Modell gewechselt · %1$s</string>
     <string name="glb_close">3D-Vorschau schließen</string>
     <string name="glb_reset">Ansicht zurücksetzen</string>
     <string name="glb_gestures">Ein Finger: drehen · Zwei Finger: verschieben · Aufziehen: Zoom</string>

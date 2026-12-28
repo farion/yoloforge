@@ -57,6 +57,7 @@ impl Store {
         let session_closures = tx.prepare(&format!("SELECT {} FROM session_closures ORDER BY rowid NULLS FIRST",
             sessions::CLOSURE_COLUMNS))?.query_map([], sessions::closure_row)?
             .collect::<pg::Result<Vec<_>>>()?;
+        let session_models = session_options::models(&tx, None)?;
         let compactions = compaction::query(&tx,"ORDER BY rowid NULLS FIRST",[])?;
         let runtime_terminations = termination_storage::query(&tx,"ORDER BY t.rowid NULLS FIRST",[])?;
         let session_titles = {
@@ -173,6 +174,7 @@ impl Store {
             session_titles,
             intent_session_activity,
             session_closures,
+            session_models,
             compactions,
             runtime_terminations,
             token_budgets,

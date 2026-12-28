@@ -257,6 +257,12 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
             appendUser(message, text, parts, prompt)
             return
         }
+        val modelSwitch = TranscriptNativeProjection.modelSwitch(message)
+        if (modelSwitch != null) {
+            flushTools()
+            addLogBlock(mono(context.getString(R.string.open_code_model_switched, modelSwitch), MUTED))
+            return
+        }
         val emptyModel = emptyAssistantModel(message)
         if (emptyModel != null) {
             flushTools()

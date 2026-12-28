@@ -478,6 +478,8 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
             }
             if (path.endsWith("/session-options") && result != null) {
                 ui(Runnable ui@{
+                    if (client.base != api().base) return@ui
+                    if (SessionModels.accept(snapshot, path, pending.getJSONObject("body"), result)) liveConversation?.renderMessages()
                     if (generation == started && reason != null) loading(false)
                     toast("Session-Einstellungen gespeichert.")
                 })

@@ -661,6 +661,7 @@ mod intent_events;
 
 #[path = "app/request_receipts.rs"]
 mod request_receipts;
+mod session_model_receipts;
 
 #[path = "app/resource_events.rs"]
 mod resource_events;
