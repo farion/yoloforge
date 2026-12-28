@@ -13,6 +13,10 @@ class ActivityHeaderActionsTest {
     @Test fun chatCreationAndSyncRefreshRemainProjectAndCapabilityDependent() {
         assertTrue(ActivityHeaderActions.forScreen("Chats", true, true, false).createChat)
         assertFalse(ActivityHeaderActions.forScreen("Chats", true, false, false).createChat)
+        assertTrue(ActivityHeaderActions.forScreen("Intents", true, true, false).createIntent)
+        assertFalse(ActivityHeaderActions.forScreen("Intents", true, false, false).createIntent)
+        assertFalse(ActivityHeaderActions.forScreen("Chats", true, true, false).createIntent)
+        assertFalse(ActivityHeaderActions.forScreen("Intents", true, true, false).createChat)
         assertFalse(ActivityHeaderActions.forScreen("Synchronisierung", true, true, true).refresh)
         assertTrue(ActivityHeaderActions.forScreen("Synchronisierung", true, true, false).refresh)
     }

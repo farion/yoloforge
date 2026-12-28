@@ -14,6 +14,36 @@ fn rect(app: &App, key: impl std::hash::Hash) -> egui::Rect {
 }
 
 #[test]
+fn list_creation_plus_is_in_the_header_and_intents_still_open_offline() {
+    for size in [egui::vec2(900.0, 700.0), egui::vec2(1360.0, 1100.0)] {
+        for page in [Page::Sessions, Page::Tasks] {
+            let mut app = fixture();
+            app.set_page(page);
+            for _ in 0..3 { frame(&mut app, size, vec![]); }
+            let ctx = app.backend.context().clone();
+            let (add, _) = ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(
+                egui::Id::new(("test-list-header-add", page)))).unwrap();
+            let header = rect(&app, "test-page-header");
+            assert!(header.contains_rect(add), "{page:?}: {header:?} {add:?}");
+            assert!((header.right() - add.right() - 22.0).abs() < 1.0);
+            assert!(ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(
+                egui::Id::new("test-session-add-manual"))).is_none());
+            app.online = false;
+            frame(&mut app, size, vec![]);
+            let (add, enabled) = ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(
+                egui::Id::new(("test-list-header-add", page)))).unwrap();
+            assert_eq!(enabled, page == Page::Tasks);
+            frame(&mut app, size, click_events(add.center()));
+            if page == Page::Tasks {
+                assert!(matches!(app.dialog, Some(Dialog::Task(_))));
+            } else {
+                assert!(app.settings.pending.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
 fn sidebar_creation_icons_and_project_menu_surface_match_their_actions() {
     fn fills(shape: &egui::Shape, rect: egui::Rect, colors: &mut Vec<egui::Color32>) {
         match shape {

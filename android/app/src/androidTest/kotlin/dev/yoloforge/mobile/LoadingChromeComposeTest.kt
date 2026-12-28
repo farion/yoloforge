@@ -46,6 +46,7 @@ class LoadingChromeComposeTest {
                     object : ActivityHeader.Actions {
                         override fun navigation() { navigation++ }
                         override fun createChat() {}
+                        override fun createIntent() {}
                         override fun refresh() {}
                     })
                 // Production order: overlay is installed before the first layout.

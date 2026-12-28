@@ -410,9 +410,28 @@ impl App {
                     } else { format!("{name}  ›  {}", page.title()) };
                     let breadcrumb = egui::Label::new(RichText::new(breadcrumb)
                         .size(design::PAGE_TITLE_FONT_SIZE)).truncate();
-                    let chat_project = project.filter(|_| matches!(page, Page::Overview | Page::Releases)).map(|p| p.id);
-                    page_header_row(ui, |ui| {
-                        if let Some(project) = chat_project {
+                     let chat_project = project.filter(|_| matches!(page, Page::Overview | Page::Releases)).map(|p| p.id);
+                     let no_project = project.is_none();
+                     page_header_row(ui, |ui| {
+                         if matches!(page, Page::Sessions | Page::Tasks) {
+                             let blocked = design::no_project(no_project)
+                                 .or_else(|| design::no_project(self.settings.project.is_none()))
+                                 .or_else(|| design::offline(self.online || page.available_offline()))
+                                 .or_else(|| (page == Page::Sessions).then(||
+                                     self.snapshot.as_deref().and_then(|s| crate::directs::create_blocked(self, s))).flatten());
+                             let label = if page == Page::Tasks { crate::tr!("Neue Aufgabe") } else { crate::tr!("Neuer Chat") };
+                             let add = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                 let add = design::navigation_action_button(ui, egui_phosphor::regular::PLUS, label, blocked, true);
+                                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(breadcrumb));
+                                 add
+                             }).inner;
+                             #[cfg(test)]
+                             ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-list-header-add", page)), (add.rect, add.enabled())));
+                             if add.clicked() {
+                                 if page == Page::Tasks { self.new_task(); }
+                                 else if let Some(project) = self.settings.project { crate::directs::create(self, project); }
+                             }
+                         } else if let Some(project) = chat_project {
                               let open = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                  if page == Page::Overview {
                                      let _right = ui.available_rect_before_wrap().right();

@@ -6,7 +6,9 @@ import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 
-internal data class ActivityHeaderActions(val navigation: Boolean, val createChat: Boolean, val refresh: Boolean) {
+internal data class ActivityHeaderActions(
+    val navigation: Boolean, val createChat: Boolean, val refresh: Boolean, val createIntent: Boolean = false,
+) {
     companion object {
         fun forScreen(title: String, hasSnapshot: Boolean, hasProject: Boolean, separateSync: Boolean) =
             ActivityHeaderActions(
@@ -14,6 +16,7 @@ internal data class ActivityHeaderActions(val navigation: Boolean, val createCha
                 title == "Chats" && hasProject,
                 title in setOf("Overview", "Intents", "Chats", "Agenten", "Releases", "Infrastructure") ||
                     title == "Synchronisierung" && !separateSync,
+                title == "Intents" && hasProject,
             )
     }
 }
@@ -28,6 +31,7 @@ internal class ActivityHeader(context: Context) : LinearLayout(context) {
     interface Actions {
         fun navigation()
         fun createChat()
+        fun createIntent()
         fun refresh()
     }
 
@@ -60,8 +64,9 @@ internal class ActivityHeader(context: Context) : LinearLayout(context) {
         project.visibility = if (conversation || title == "OpenCode" || title == "Archiv") View.GONE else View.VISIBLE
         heading.show(if (title == "Anmeldung") context.getString(R.string.page_title, title) else title, null)
         addView(heading, LayoutParams(0, -2, 1f))
-        if (policy.createChat) button(R.drawable.ic_plus, "Neuer Chat", actions::createChat)
         if (policy.refresh) button(R.drawable.ic_arrow_clockwise, "Aktualisieren", actions::refresh)
+        if (policy.createChat) button(R.drawable.ic_plus, "Neuer Chat", actions::createChat)
+        if (policy.createIntent) button(R.drawable.ic_plus, "Neuer Intent", actions::createIntent)
     }
 
     fun identity(bitmap: Bitmap?, name: String, key: String, tooltip: String?) {

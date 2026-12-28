@@ -9,7 +9,7 @@ fn manual_session_create_explains_missing_server_support() {
     }, |ctx| app.draw_shell(ctx));
     app.set_page(Page::Sessions);
     for _ in 0..3 { let _ = draw(&mut app, vec![]); }
-    let create = ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-session-add-manual"))).unwrap().0.center();
+    let create = ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new(("test-list-header-add", Page::Sessions)))).unwrap().0.center();
     crate::tests::assert_server_compatibility_tooltip(&ctx, create, |events| draw(&mut app, events));
     let _ = draw(&mut app, crate::tests::click_events(create));
     assert!(app.settings.pending.is_empty());

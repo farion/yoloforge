@@ -28,6 +28,7 @@ class FullscreenDialogComposeTest {
                 object : ActivityHeader.Actions {
                     override fun navigation() = Unit
                     override fun createChat() = Unit
+                    override fun createIntent() = Unit
                     override fun refresh() = Unit
                 }, dialog = true)
             assertEquals(R.drawable.ic_x, (header.back as NavigationActionView).icon)

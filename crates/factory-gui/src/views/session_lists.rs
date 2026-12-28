@@ -31,8 +31,6 @@ impl App {
              .filter(|d| page == Page::Sessions && d.project_id == project && !d.release_agent)
             .collect();
         let manual_archived = |d: &factory_protocol::directs::Direct| d.state == factory_protocol::directs::DirectState::Archived;
-            let create_blocked = crate::directs::create_blocked(self, &s);
-        let mut create = false;
         let mut awaiting_review = Vec::new();
         {
             let now = crate::overview::now_ms();
@@ -92,21 +90,7 @@ impl App {
                       (if page == Page::Sessions { crate::tr!("Archiviert") } else if matches!(page,Page::ProjectActivity | Page::Orchestrator | Page::Supervisor | Page::Memorizer) {crate::tr!("Verlauf")} else if controllers {crate::tr!("Archiv")} else {crate::tr!("Geschlossen")}, archive_count),
                 ],
                 &mut selected,
-                |ui| {
-                    if page == Page::Sessions {
-                        let height = ui.text_style_height(&egui::TextStyle::Body)
-                            + f32::from(design::INPUT_MARGIN.top + design::INPUT_MARGIN.bottom);
-                        let add = design::button(
-                            ui,
-                            egui::Button::new(crate::tr!("+ Chat"))
-                                .min_size(egui::vec2(0.0, height.max(design::ICON_BUTTON_SIZE))),
-                            create_blocked,
-                        );
-                        #[cfg(test)]
-                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-session-add-manual"), (add.rect, add.enabled())));
-                        create = add.clicked();
-                    }
-                },
+                 |_| {},
                  if page == Page::ProjectActivity { design::SECTION_FILTER_WIDTH } else { 0.0 },
                  |ui| {
                      if page == Page::ProjectActivity {
@@ -173,9 +157,6 @@ impl App {
                     || crate::directs::title(&s, d).to_lowercase().contains(&needle)
                     || d.selection.as_ref().is_some_and(|selection| s.runners.iter()
                         .any(|r| r.id == selection.runner_id && r.name.to_lowercase().contains(&needle)))));
-        }
-        if create {
-            crate::directs::create(self, project);
         }
         if sessions.is_empty() && awaiting_review.is_empty() && manual.is_empty() {
             let message = if page == Page::ProjectActivity {

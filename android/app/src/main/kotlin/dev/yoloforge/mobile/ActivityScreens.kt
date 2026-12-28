@@ -180,6 +180,10 @@ internal fun MainActivity.screen(
                 createDirect()
             }
 
+            override fun createIntent() {
+                compose()
+            }
+
             override fun refresh() {
                 this@screen.refresh()
             }

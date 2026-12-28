@@ -19,6 +19,33 @@ import org.junit.Test
 class CommonHeaderComposeTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun intentCreationIsTheRightmostHeaderActionAndOnlyRunsOnClick() {
+        lateinit var header: ActivityHeader
+        var creates = 0
+        compose.setContent {
+            AndroidView(factory = { context -> ActivityHeader(context).apply {
+                header = this
+                bind("Intents", false, ActivityHeaderActions.forScreen("Intents", true, true, false), null,
+                    object : ActivityHeader.Actions {
+                        override fun navigation() = Unit
+                        override fun createChat() = Unit
+                        override fun createIntent() { creates++ }
+                        override fun refresh() = Unit
+                    })
+            } })
+        }
+        compose.runOnIdle {
+            val actions = (0 until header.childCount).map { header.getChildAt(it) }
+                .filterIsInstance<NavigationActionView>()
+            assertEquals(0, creates)
+            assertEquals("Neuer Intent", actions.last().label)
+            assertTrue(actions.last().left > actions.single { it.label == "Aktualisieren" }.left)
+            assertEquals(1, actions.count { it.icon == R.drawable.ic_plus })
+        }
+        compose.onNodeWithContentDescription("Neuer Intent").performClick()
+        compose.runOnIdle { assertEquals(1, creates) }
+    }
+
     @Test fun headingIsAccessibleLiteralTextAndActionsRunOnlyOnExplicitClick() {
         var navigations = 0
         var creates = 0
@@ -29,6 +56,7 @@ class CommonHeaderComposeTest {
                     object : ActivityHeader.Actions {
                         override fun navigation() { navigations++ }
                         override fun createChat() { creates++ }
+                        override fun createIntent() = Unit
                         override fun refresh() { refreshes++ }
                     })
                 heading.show("**Ungekürzter Originaltitel**")
@@ -59,6 +87,7 @@ class CommonHeaderComposeTest {
                         object : ActivityHeader.Actions {
                             override fun navigation() = Unit
                             override fun createChat() = Unit
+                            override fun createIntent() = Unit
                             override fun refresh() { refreshes++ }
                         })
                 }

@@ -643,13 +643,13 @@ fn directs_list_excludes_intent_work_and_plus_opens_the_confirmed_direct() {
     for shape in draw(&mut app, vec![]).shapes {
         crate::tests::shape_text(&shape.shape, &mut text);
     }
-    assert!(text.iter().any(|line| line == "+ Chat"), "{text:?}");
+    assert!(!text.iter().any(|line| line == "+ Chat"), "{text:?}");
     assert!(text.iter().any(|line| line == "Chats durchsuchen..."), "{text:?}");
     let rect = |name, id| ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new((name, id))));
     assert!(rect("test-session-row-open", worker).is_none());
     assert!(rect("test-manual-session-card", manual.id).is_some());
     assert!(rect("test-manual-session-card", archived.id).is_none());
-    let add = || ctx.data_mut(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-session-add-manual"))).unwrap();
+    let add = || ctx.data_mut(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new(("test-list-header-add", Page::Sessions)))).unwrap();
     assert!(add().1);
     let _ = draw(&mut app, crate::tests::click_events(add().0.center()));
     let request = app.settings.pending.iter().find(|r| r.path == "/v1/directs").unwrap();
@@ -776,4 +776,3 @@ fn navigation_plus_buttons_use_primary_fill_and_hover_above_the_row() {
     assert!(has_fill(&plus_hover, plus, hover));
     assert!(hover.r() > idle.r() && hover.g() > idle.g() && hover.b() > idle.b());
 }
-
