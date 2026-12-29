@@ -207,7 +207,7 @@ pub struct Backend {
     client: Option<FactoryClient>,
     pub(crate) desktop_id: Option<RequestId>,
     connection: Option<tokio::task::JoinHandle<()>>,
-    local_sync_wakeup: std::sync::Arc<tokio::sync::Notify>,
+    local_sync_wakeup: std::sync::Arc<local_copies::SyncWake>,
     local_sync_immediate: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<ProjectId>>>,
     intent_archive_read: Option<AbortTask>,
     desktop_scope: tokio::sync::watch::Sender<factory_protocol::desktop_reads::ViewQuery>,
@@ -225,7 +225,7 @@ struct DesktopConnection {
     revision: u64,
     client: Option<FactoryClient>,
     desktop_id: Option<RequestId>,
-    local_sync: Option<AbortTask>,
+    local_sync: Option<local_copies::LocalSync>,
     local_copies: Vec<crate::persistence::LocalCopy>,
     reads: std::sync::Arc<CommonReads>,
 }
@@ -295,7 +295,7 @@ impl CommonReads {
         reader
     }
 
-    fn observe(self: &std::sync::Arc<Self>, snapshot: &Snapshot, client: &FactoryClient, sync: &std::sync::Arc<tokio::sync::Notify>) -> bool {
+    fn observe(self: &std::sync::Arc<Self>, snapshot: &Snapshot, client: &FactoryClient, sync: &std::sync::Arc<local_copies::SyncWake>) -> bool {
         let mut tasks = self.tasks.lock().unwrap();
         if tasks.retired_boots.contains(&snapshot.boot_id) { return false; }
         if tasks.boot != Some(snapshot.boot_id) {

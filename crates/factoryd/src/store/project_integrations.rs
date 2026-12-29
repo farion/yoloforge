@@ -303,12 +303,8 @@ impl Store {
         drop(db_lease);
         if head.len() != oid.len() { return Err(StoreError::Invalid("Das Git-Objektformat passt nicht zur Factory")); }
         let repo = self.sync_repo(project, &head)?;
-        if !git::git(&repo,&["cat-file","-e",&format!("{oid}^{{commit}}")])?.0 {
-            return Err(StoreError::Invalid("Git-Objekt fehlt; zuerst über den Factory-Git-Remote pushen"));
-        }
-        if git::checked(&repo, &["cat-file", "-t", oid])? != "commit" {
-            return Err(StoreError::Invalid("Nur Commits können eingereicht werden"));
-        }
+        // keep validates the exact object type and pins it. Do not start three
+        // identical cat-file probes for the same immutable submission.
         git::keep(&repo, oid)?;
         Ok(repo)
     }
@@ -324,14 +320,24 @@ impl Store {
     }
 
     pub(crate) fn submit_personal(&self, project: ProjectId, input: wire::PersonalSubmission) -> Result<wire::Integration> {
-        self.import_integration(project, &input.oid)?;
-        let mut conn = self.0.get().map_err(|_| StoreError::Internal)?;
-        let db = conn.transaction()?;
         let source=match (input.desktop,input.runner) {
             (Some(id),_)=>format!("desktop/{id}"),
             (None,Some(id))=>format!("personal/{id}"),
             _=>return Err(StoreError::Invalid("Identität der lokalen Kopie fehlt")),
         };
+        // A lost response is a receipt lookup, not another Git import. This
+        // remains valid after restart and while the integration is publishing.
+        {
+            let mut connection=self.0.read().map_err(|_|StoreError::Internal)?;
+            let db=connection.read_transaction().map_err(|_|StoreError::Internal)?;
+            let sequence:Option<u64>=db.query_row("SELECT sequence FROM project_integrations
+                WHERE project_id=$1 AND source=$2 AND oid=$3",params![project.to_string(),source,input.oid],
+                |row|row.get(0)).optional()?;
+            if let Some(sequence)=sequence {return entry(&db,project,sequence);}
+        }
+        self.import_integration(project, &input.oid)?;
+        let mut conn = self.0.get().map_err(|_| StoreError::Internal)?;
+        let db = conn.transaction()?;
         let id = Self::queue_integration(&db, project, &source, None, &input.oid)?;
         db.commit()?;
         drop(conn);

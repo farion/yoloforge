@@ -167,10 +167,12 @@ async fn sync_recovers_after_factory_endpoint_upgrade_without_a_new_heartbeat_le
             let reads = reads.clone();
             move |headers: axum::http::HeaderMap| {
                 assert_eq!(headers[factory_protocol::RUNNER_HEADER], registration.to_string());
-                if reads.fetch_add(1, Ordering::SeqCst) >= 2 { let _ = ready.send(()); }
+                reads.fetch_add(1, Ordering::SeqCst);
+                let _ = ready.send(());
                 async { Json(Vec::<wire::Project>::new()) }
             }
-        }));
+        }))
+        .route(&format!("/v1/runners/{runner}/checkouts"),get(||async {Json(Vec::<wire::RunnerCheckout>::new())}));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let client = FactoryClient::new(&format!("http://{}", listener.local_addr().unwrap()), &"t".repeat(32)).unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
@@ -178,7 +180,8 @@ async fn sync_recovers_after_factory_endpoint_upgrade_without_a_new_heartbeat_le
     let mut args = Args::parse_from(["factory-runner", "--id", &runner.to_string(), "--name", "test"]);
     args.workspace_root = Some(root.path().to_owned());
     let journal = root.path().join("unused.sqlite3");
-    let worker = tokio::spawn(async move { maintain(&client, &args, registration, &journal).await; });
+    let (_connection,status)=tokio::sync::watch::channel(None);
+    let worker = tokio::spawn(async move { maintain(&client, &args, registration, &journal,status).await; });
     tokio::time::timeout(std::time::Duration::from_secs(8), resumed.recv()).await.unwrap().unwrap();
     assert!(events.load(Ordering::SeqCst) >= 2);
     assert!(!root.path().join("unused.sqlite3").exists(), "Sync recovery needs no command journal or database");

@@ -23,12 +23,14 @@ Rollback und reine Leseanfragen starten keine Arbeit. Pro Projekt werden
 gleichzeitig eingehende Ereignisse zusammengefasst. Ereignisse während eines
 Laufs bleiben für den nächsten Durchlauf vorgemerkt.
 
-Beim Start prüft `factoryd` einmal alle aktiven Projekte. Danach gibt es für
-Syncfortschritt, Git-Beobachtungen und Merger-Vorbereitung kein Zeitintervall,
-keine altersbasierte Wiederholung und keinen periodischen Ersatzcheck.
+Beim Start prüft `factoryd` einmal alle aktiven Projekte. Danach starten nur
+Projekt-Ereignisse und gezielte Wiederholungen fehlgeschlagener Schritte Arbeit.
+Bis zu vier Projekte laufen unabhängig parallel; ein Projekt läuft nie doppelt.
+Erfolgreiche Teilschritte bleiben bei einer Wiederholung erledigt. Ein neues
+Projekt-Ereignis berücksichtigt dagegen die neuen Eingaben vollständig.
 Unveränderte erfolgreiche Git-Abstände werden anhand von Projekt, Factory-Head
-und Commit wiederverwendet. Fehlgeschlagene Abfragen können beim nächsten
-Projekt-Ereignis erneut laufen; ihre konkrete Git-Fehlermeldung bleibt sichtbar.
+und Commit wiederverwendet. Fehlgeschlagene Abfragen werden automatisch erneut
+ausgeführt; ihre konkrete Git-Fehlermeldung bleibt sichtbar.
 Nur während einer tatsächlichen Abfrage zeigen Desktop und Android
 „Berechne Git-Abstand“, andernfalls Ergebnis, Fehler oder
 „Kein Git-Abstand vorhanden“.
@@ -104,16 +106,50 @@ in den letzten 30 Sekunden bleiben in den Details sichtbar. Sie verhindern
 nicht den grünen Haken für die aktiven Teilnehmer. Sobald sie wieder melden,
 zählt ihr aktueller Status wieder zum Projektstatus.
 
-Der Heartbeat-Verbindungsstatus begrenzt die Sync-Aufgaben des Runners.
-Bei Verbindungsverlust werden laufende Übertragungen abgebrochen und ihre
-Aufgaben-Slots freigegeben; abgeschlossene lokale Git-Transaktionen und das
-Ausführungsjournal bleiben erhalten. Eine bereits laufende lokale
-Git-Transaktion darf sicher abschließen und wird nicht mitten im Schreiben beendet.
-Offline starten keine Sync-Wiederholungen.
+Ein Heartbeat-Verbindungsverlust beendet keine laufende Sync-Aufgabe. Cache,
+Runner-Checkout und persönliche Tracking-Ziele besitzen eigene ereignisgesteuerte
+Lanes, Watcher, Ruhefristen und Wiederholungen. Vier faire Ausführungsslots
+begrenzen die interne Parallelität. Ein defekter Watcher wird nur für sein Ziel
+neu aufgebaut; der anschließende Abgleich fängt währenddessen verpasste Ereignisse auf.
+Desktop-Kopien sind ebenfalls unabhängig. Das Hinzufügen oder Ändern einer Kopie
+beendet keine Aufgabe einer unveränderten Kopie.
+
+Fehlerwiederholungen verwenden 1, 2, 5, 10, 30 und maximal 60 Sekunden mit
+zeitlicher Streuung. Gesunde, ruhende Checkouts werden dabei nicht erneut
+vollständig geprüft. Externe Git-Quellen haben vier separate Slots und eigene
+Wiederholungen; ein langsamer Remote blockiert keine interne Lane. Ein
+erfolgreicher externer Abgleich prüft nur diese Quelle nach 60 Sekunden erneut.
+Bereits geholte externe Objekte bleiben im bestehenden Projekt-Cache.
+
+Git-Prozesse haben begrenzte Laufzeiten und eigene Prozessgruppen. Abbruch
+beendet auch ihre Helfer. Native Client-Transfers verwenden einen synchronen
+Wartethread, sodass Linux-PDEATHSIG an dessen Lebensdauer gebunden bleibt statt
+an einen austauschbaren Async-Runtime-Thread. Noch laufende blockierende
+Checkout-Schreibschritte halten ihre Checkout-Sperre auch bei Async-Abbruch.
 Nach erfolgreichem Heartbeat wird ohne alte Wartefrist der aktuelle
 Factory-Stand neu abgefragt. Desktop und Android zeigen am Offline-Runner
 „Synchronisation wartet auf Runner-Verbindung“. Andere Online-Runner und
 die zentrale Integration bleiben davon unabhängig.
+
+Manuelle Desktop-Aufträge verwenden zusätzlich die vorhandene Git-Ruhefristdatei
+mit abgelaufener Frist; ein Neustart nach Commit, aber vor erfolgreicher Einreichung
+wartet deshalb nicht erneut fünf Minuten. Neue Inhalte nach erfolgreicher
+Einreichung erhalten wieder ihre eigene volle Ruhefrist. Die Factory dedupliziert
+über `(project_id, source, oid)`; verlorene Antworten lesen die bestehende
+Integration, bevor erneut Git-Importarbeit gestartet wird. Git-Refs und vorhandene
+Factory-Aufträge bleiben die dauerhaften Quellen, ohne zweite Sync-Datenbank.
+
+Fehlgeschlagene Statuszustellungen werden automatisch nachgeholt. Transiente
+Transportfehler werden nicht als Fehler sämtlicher Projekte gespeichert.
+Desktop und Android zeigen Verbindungswarten blau mit ruhender Uhr; offline
+gemeldete Runner können keine laufende Sync-Anzeige behalten. Technische
+Schrittprotokolle enthalten Projekt, Operation und Laufzeit.
+
+TLS-Zertifikatsprüfung bleibt eingeschaltet. TLS-Recordfehler wie
+`cannot decrypt peer's message` werden als unterbrochener Transport behandelt,
+nicht als beschädigtes Repository. `factoryd` selbst stellt den HTTP-Listener
+bereit; die vorgelagerte HTTPS-Terminierung wird durch diese Änderungen nicht
+umkonfiguriert. Wiederholungen erhöhen keine Factory-Request-Timeouts.
 
 „Factory-Stand übernehmen“ speichert für dauerhafte Runner-Projekt-Checkouts
 einen Auftrag im gemeinsamen Hintergrund-Sync (`runner-checkout-sync-v1`).

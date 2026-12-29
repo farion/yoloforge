@@ -13,6 +13,15 @@ pub(super) fn wait_for_settings_write(rx: mpsc::Receiver<anyhow::Result<()>>, ti
 pub(super) async fn sync_local_copy(client: &FactoryClient, copy: &crate::persistence::LocalCopy,
     report: &mut project_sync::TargetReport, sender: &Sender, desktop: Option<RequestId>,
     quiet: &mut crate::personal_checkout::QuietPeriod, force: bool) -> anyhow::Result<bool> {
+    if force {
+        if let Some(desktop)=desktop.filter(|_|std::path::Path::new(&copy.path).join(".git").exists()) {
+            // Persist before the network read: an offline manual request must
+            // survive closing Desktop, using the existing checkout record.
+            let path=copy.path.clone();
+            let scope=format!("{}/{desktop}",copy.project);
+            tokio::task::spawn_blocking(move ||crate::personal_checkout::QuietPeriod::request_now(&path,&scope)).await??;
+        }
+    }
     let response=match perform_request(client,"GET",&format!("/v1/projects/{}/local-sync",copy.project),&Value::Null).await {
         Ok(value)=>value,Err(error)=>{
             eprintln!("Local checkout connection {}/{}: {}",copy.project,copy.path,error.message);

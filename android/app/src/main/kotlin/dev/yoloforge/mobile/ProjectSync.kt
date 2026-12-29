@@ -28,6 +28,7 @@ internal class ProjectSync private constructor(
         QUEUED("Warte auf Runner-Start"), UNKNOWN("Kein Sync-Status vorhanden"),
         LOCAL_CHANGES("Lokale Änderungen vorhanden"), LOCAL_BEHIND("Lokale Kopie nicht synchron"),
         CHECK_FAILED("Integrationsprüfung fehlgeschlagen"), INTEGRATION_WAITING("Warte auf Integration"),
+        CONNECTION_WAITING("Warte auf Verbindung"),
         UNAVAILABLE("Lokale Kopie nicht verfügbar"),
         CHECKOUT_WAITING("Warte auf Integration"), CHECKOUT_CHANGES("Lokale Änderungen vorhanden"),
         CHECKOUT_OFFLINE("Synchronisation wartet auf Runner-Verbindung");
@@ -35,7 +36,7 @@ internal class ProjectSync private constructor(
         fun runnerLabel() = if (this == OFFLINE || this == CHECKOUT_OFFLINE) "Offline" else label
         fun color(): Int = when (this) {
             CURRENT -> GREEN
-            RUNNING, QUEUED, LOCAL_BEHIND, INTEGRATION_WAITING, CHECKOUT_WAITING -> BLUE
+            RUNNING, QUEUED, LOCAL_BEHIND, INTEGRATION_WAITING, CHECKOUT_WAITING, CONNECTION_WAITING -> BLUE
             RETRYING, UNAVAILABLE, CHECK_FAILED -> RED
             LOCAL_CHANGES, CHECKOUT_CHANGES -> AMBER
             NEEDS_INPUT -> PURPLE
@@ -43,7 +44,7 @@ internal class ProjectSync private constructor(
         }
         fun icon() = when (this) {
             LOCAL_CHANGES, CHECKOUT_CHANGES -> R.drawable.ic_box_arrow_up
-            CHECKOUT_WAITING, CHECKOUT_OFFLINE, QUEUED, INTEGRATION_WAITING, LOCAL_BEHIND -> R.drawable.ic_clock
+            CHECKOUT_WAITING, CHECKOUT_OFFLINE, QUEUED, INTEGRATION_WAITING, LOCAL_BEHIND, CONNECTION_WAITING -> R.drawable.ic_clock
             else -> statusIcon(color())
         }
     }
@@ -134,6 +135,7 @@ internal class ProjectSync private constructor(
                 Status.RUNNING in copyStatuses -> Status.RUNNING
             conflict || rows.any { it.status in listOf(Status.RETRYING, Status.UNAVAILABLE) } ||
                 Status.UNAVAILABLE in copyStatuses -> Status.RETRYING
+            rows.any { it.status == Status.CONNECTION_WAITING } -> Status.CONNECTION_WAITING
             rows.any { it.connected && it.status == Status.QUEUED } -> Status.QUEUED
             // A concrete pending upload is more informative than a passive checkout wait.
             flag(copies, "local_changes") || Status.LOCAL_CHANGES in copyStatuses ||
@@ -222,6 +224,7 @@ internal class ProjectSync private constructor(
             "/v1/projects/${UUID.fromString(project)}/runner-checkouts/${UUID.fromString(runner)}/integrate"
 
         @JvmStatic fun runnerCheckoutStatus(checkout: JSONObject): Status = when {
+            field(checkout, "phase") == "waiting" && field(checkout, "error").isNotEmpty() -> Status.CONNECTION_WAITING
             field(checkout, "error").isNotEmpty() -> Status.UNAVAILABLE
             field(checkout, "phase") == "local_changes" -> Status.CHECKOUT_CHANGES
             field(checkout, "phase") == "current" -> Status.CURRENT
@@ -232,6 +235,8 @@ internal class ProjectSync private constructor(
 
         fun checkoutStatus(base: Status?, checkout: JSONObject, connected: Boolean): Status = when {
             !connected -> Status.CHECKOUT_OFFLINE
+            base != Status.RETRYING && field(checkout, "phase") == "waiting" &&
+                field(checkout, "error").isNotEmpty() -> Status.CONNECTION_WAITING
             field(checkout, "error").isNotEmpty() || base == Status.RETRYING -> Status.RETRYING
             base == Status.RUNNING || field(checkout, "phase") == "syncing" -> Status.RUNNING
             base == Status.QUEUED || field(checkout, "request").isNotEmpty() -> Status.QUEUED

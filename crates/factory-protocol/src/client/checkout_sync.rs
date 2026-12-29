@@ -1,7 +1,38 @@
 //! One checkout pipeline for desktop copies and durable Runner main checkouts.
 use super::*;
 use factory_platform::checkout as git;
+use factory_platform::sync_retry::Step;
 use project_sync::{CheckoutState, PersonalSubmission, QuietOwner, TargetPhase, TargetReport};
+
+#[derive(Clone)]
+struct CheckoutIo {
+    path: String,
+    head: String,
+    scope: String,
+    lock: std::sync::Arc<git::CheckoutLock>,
+}
+
+impl CheckoutIo {
+    async fn run<T:Send+'static>(&self,
+        work:impl FnOnce(&str,&str,&str)->anyhow::Result<T>+Send+'static) -> anyhow::Result<T> {
+        let context=self.clone();
+        tokio::task::spawn_blocking(move || {
+            let _lock=context.lock;
+            work(&context.path,&context.head,&context.scope)
+        }).await?
+    }
+
+    async fn quiet(&self, quiet:&mut git::QuietPeriod,
+        work:impl FnOnce(&mut git::QuietPeriod,&str,&str)->anyhow::Result<()>+Send+'static) -> anyhow::Result<()> {
+        let mut state=std::mem::take(quiet);
+        let (state,result)=self.run(move |path,_,scope| {
+            let result=work(&mut state,path,scope);
+            Ok((state,result))
+        }).await?;
+        *quiet=state;
+        result
+    }
+}
 
 impl FactoryClient {
     pub async fn runner_checkouts(&self, runner: RunnerId, reg: RegistrationId) -> Result<Vec<project_sync::RunnerCheckout>, ClientError> {
@@ -64,16 +95,17 @@ impl FactoryClient {
             } else { error }
         })?;
         let Some(lock) = lock else { return Ok(false); };
+        let lock=std::sync::Arc::new(lock);
         let attempt = self.synchronize_locked_checkout(project, &path, importing, &head, &scope, owner,
-            report, quiet, force, &on_report).await;
+            report, quiet, force, &on_report, lock.clone()).await;
         if let Err(error) = &attempt {
             if factory_platform::checkout_recovery::object_failure(error) {
                 let graph_error=error.is::<native_git::GraphFailure>()
                     || factory_platform::checkout_recovery::damaged_graph(&error.to_string());
-                self.recover_checkout(project, &path, &head, owner, graph_error).await
+                self.recover_checkout(project, &path, &head, owner, graph_error, lock.clone()).await
                     .with_context(|| format!("Auslöser der Git-Reparatur: {error:#}"))?;
                 let retry = self.synchronize_locked_checkout(project, &path, importing, &head, &scope, owner,
-                    report, quiet, force, &on_report).await;
+                    report, quiet, force, &on_report, lock.clone()).await;
                 return retry.map_err(|error| {
                     if factory_platform::checkout_recovery::object_failure(&error) {
                         error.context(factory_platform::checkout_recovery::RepairRequired)
@@ -86,18 +118,20 @@ impl FactoryClient {
     }
 
     async fn recover_checkout(&self, project: ProjectId, path: &str, head: &str, owner: QuietOwner,
-        graph_error: bool) -> anyhow::Result<()> {
+        graph_error: bool, lock:std::sync::Arc<git::CheckoutLock>) -> anyhow::Result<()> {
         use factory_platform::checkout_recovery as recovery;
-        if graph_error && recovery::verify(path,head).is_ok() {
-            return recovery::rebuild_graph(path).map_err(|error|error.context(recovery::RepairRequired));
+        let io=CheckoutIo {path:path.into(),head:head.into(),scope:String::new(),lock};
+        if graph_error && io.run(|path,head,_|Ok(recovery::verify(path,head).is_ok())).await? {
+            return io.run(|path,_,_|recovery::rebuild_graph(path))
+                .await.map_err(|error|error.context(recovery::RepairRequired));
         }
         let runner=match owner {QuietOwner::Runner(id,reg)=>Some((id,reg)),_=>None};
-        let local=git::current(path)?;
+        let local=io.run(|path,_,_|git::current(path)).await?;
         let first=self.refetch_checkout_commit(project,runner,std::path::Path::new(path),head,true).await;
         if let Err(error)=first {
             if !recovery::object_failure(&error) {return Err(error);}
         }
-        if recovery::verify(path,head).is_err() {
+        if !io.run(|path,head,_|Ok(recovery::verify(path,head).is_ok())).await? {
             if let Some(local)=local.filter(|oid|oid!=head) {
                 self.refetch_checkout_commit(project,runner,std::path::Path::new(path),&local,false).await
                     .map_err(|error|if recovery::object_failure(&error) {
@@ -105,59 +139,71 @@ impl FactoryClient {
                     } else {error})?;
             }
         }
-        recovery::verify(path,head).and_then(|()|recovery::rebuild_graph(path))
+        io.run(|path,head,_|recovery::verify(path,head).and_then(|()|recovery::rebuild_graph(path))).await
             .map_err(|error|error.context(recovery::RepairRequired))
     }
 
     async fn synchronize_locked_checkout(&self, project: ProjectId, path: &str, importing: bool,
         head: &str, scope: &str, owner: QuietOwner, report: &mut TargetReport,
-        quiet: &mut git::QuietPeriod, force: bool, on_report: &impl Fn(&TargetReport)) -> anyhow::Result<bool> {
+        quiet: &mut git::QuietPeriod, force: bool, on_report: &impl Fn(&TargetReport),
+        lock: std::sync::Arc<git::CheckoutLock>) -> anyhow::Result<bool> {
         let runner = matches!(owner, QuietOwner::Runner(..));
-        let present = git::contains(&path, &head);
+        let io=CheckoutIo {path:path.into(),head:head.into(),scope:scope.into(),lock:lock.clone()};
+        if force {io.run(|path,_,scope|git::QuietPeriod::request_now(path,scope)).await?;}
+        let present = io.run(|path,head,_|Ok(git::contains(path,head))).await?;
         if !present {
+            let _step=Step::new(project,"fetch objects");
             let runner=match owner {QuietOwner::Runner(id,reg)=>Some((id,reg)),_=>None};
             self.fetch_git_commit(project,runner,std::path::Path::new(&path),&head).await?;
         }
-        let observe = |quiet: &mut git::QuietPeriod, report: &mut TargetReport, force: bool| -> anyhow::Result<()> {
-            let fingerprint = git::pending_contents(&path, &head, &scope)?;
-            let now = std::time::Instant::now();
-            let unix_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
-            quiet.observe_saved(&path, &scope, fingerprint, now, unix_ms)?;
-            report.commit = git::current(&path)?;
-            report.auto_submit_at_ms = quiet.deadline_ms(now, unix_ms, force);
-            if fingerprint.is_some() { report.phase = TargetPhase::LocalChanges; }
-            Ok(())
-        };
-        observe(quiet, report, force)?;
+        let observed=observe_checkout(&io,quiet,report,force).await?;
         if report.auto_submit_at_ms.is_some() { return Ok(true); }
-        report.commit = git::current(&path)?;
-        if report.commit.as_deref()==Some(&head) && git::changes(&path)?.is_none() {
+        if report.commit.as_deref()==Some(head) && !observed.dirty {
             report.phase=TargetPhase::Current;
             return Ok(true);
         }
-        if git::changes(&path)?.is_none()
-            && git::awaiting_integration(&path, &head, report.commit.as_deref(), &scope)? {
+        let commit=report.commit.clone();
+        if !observed.dirty && io.run(move |path,head,scope|
+            git::awaiting_integration(path,head,commit.as_deref(),scope)).await? {
             report.phase = TargetPhase::Waiting;
             return Ok(true);
         }
         report.phase = TargetPhase::Syncing;
         on_report(report);
-        self.checkout_report(project, owner, report).await?;
-        let (commit, phase) = if runner { git::advance_runner(&path, &head)? }
-            else { git::advance(&path, &head)? };
+        {
+            let _step=Step::new(project,"report active checkout");
+            self.checkout_report(project, owner, report).await?;
+        }
+        let (root,confirmed)=(path.to_owned(),head.to_owned());
+        let operation_lock=lock.clone();
+        let advance_step=Step::new(project,"advance checkout");
+        let (commit, phase) = tokio::task::spawn_blocking(move || {
+            let _lock=operation_lock;
+            let _step=advance_step;
+            if runner {git::advance_runner(&root,&confirmed)} else {git::advance(&root,&confirmed)}
+        }).await??;
         report.commit = commit;
         report.phase = phase;
         if phase == TargetPhase::LocalChanges {
-            observe(quiet, report, force)?;
+            observe_checkout(&io,quiet,report,force).await?;
             if report.auto_submit_at_ms.is_some() { return Ok(true); }
-            if importing { git::attach_import_base(&path, &head)?; }
-            let oid = if runner { git::commit_runner(&path, &head)? } else { git::commit_all(&path, &head)? };
-            if git::changes(&path)?.is_none() {
-                if let Some(fingerprint)=git::pending_contents(&path,&head,&scope)? {
-                    quiet.committed(&path,&scope,fingerprint)?;
+            let (root,confirmed,identity)=(path.to_owned(),head.to_owned(),scope.to_owned());
+            let operation_lock=lock.clone();
+            let commit_step=Step::new(project,"commit checkout");
+            let (oid,after)=tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+                let _lock=operation_lock;
+                let _step=commit_step;
+                if importing {git::attach_import_base(&root,&confirmed)?;}
+                let oid=if runner {git::commit_runner(&root,&confirmed)?} else {git::commit_all(&root,&confirmed)?};
+                let after=git::observe_contents(&root,&confirmed,&identity)?;
+                Ok((oid,after))
+            }).await??;
+            if !after.dirty {
+                if let Some(fingerprint)=after.pending {
+                    io.quiet(quiet,move |quiet,path,scope|quiet.committed(path,scope,fingerprint)).await?;
                 }
             }
-            if git::submitted(&path, &scope)?.as_ref() != Some(&oid) {
+            if io.run(|path,_,scope|git::submitted(path,scope)).await?.as_ref() != Some(&oid) {
                 let (endpoint, registration, input) = match owner {
                     QuietOwner::Desktop(id) => (format!("/v1/projects/{project}/integrations"), None,
                         PersonalSubmission { oid: oid.clone(), desktop: Some(id), runner: None }),
@@ -166,15 +212,36 @@ impl FactoryClient {
                         PersonalSubmission { oid: oid.clone(), desktop: None, runner: Some(id) }),
                 };
                 let runner=match owner {QuietOwner::Runner(id,reg)=>Some((id,reg)),_=>None};
-                self.push_git_objects(project,runner,std::path::Path::new(&path),std::slice::from_ref(&oid)).await?;
-                let result = self.submit_git_integration(&endpoint, registration, &input).await?;
+                {
+                    let _step=Step::new(project,"push objects");
+                    self.push_git_objects(project,runner,std::path::Path::new(&path),std::slice::from_ref(&oid)).await?;
+                }
+                let result = {
+                    let _step=Step::new(project,"submit integration");
+                    self.submit_git_integration(&endpoint, registration, &input).await?
+                };
                 ensure!(result.oid == oid, "Factory hat einen anderen lokalen Commit angenommen");
-                git::acknowledge_submission(&path, &scope, &oid)?;
+                let accepted=oid.clone();
+                io.run(move |path,_,scope|git::acknowledge_submission(path,scope,&accepted)).await?;
             }
             report.commit = Some(oid);
             report.phase = TargetPhase::Waiting;
         }
-        observe(quiet, report, false)?;
+        io.quiet(quiet,|quiet,path,scope|quiet.finish_request(path,scope)).await?;
+        observe_checkout(&io,quiet,report,false).await?;
         Ok(true)
     }
+}
+
+async fn observe_checkout(io: &CheckoutIo, quiet: &mut git::QuietPeriod,
+    report: &mut TargetReport, force: bool) -> anyhow::Result<git::Contents> {
+    let observed=io.run(git::observe_contents).await?;
+    let now=std::time::Instant::now();
+    let unix_ms=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
+    let pending=observed.pending;
+    io.quiet(quiet,move |quiet,path,scope|quiet.observe_saved(path,scope,pending,now,unix_ms)).await?;
+    report.commit=observed.current.clone();
+    report.auto_submit_at_ms=quiet.deadline_ms(now,unix_ms,force);
+    if observed.pending.is_some() {report.phase=TargetPhase::LocalChanges;}
+    Ok(observed)
 }

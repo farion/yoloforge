@@ -132,6 +132,7 @@
   "Leeren Chat löschen": ["Leeren Chat löschen", "Delete empty chat"],
   "Integrationsprüfung fehlgeschlagen": ["Integrationsprüfung fehlgeschlagen", "Integration check failed"],
   "Warte auf Integration": ["Warte auf Integration", "Waiting for integration"],
+  "Warte auf Verbindung": ["Warte auf Verbindung", "Waiting for connection"],
   "Integrationsprüfung #{} fehlgeschlagen (Exitcode {}).": ["Integrationsprüfung #{} fehlgeschlagen (Exitcode {}).", "Integration check #{} failed (exit code {})."],
   "Jetzt direkt übernehmen": ["Jetzt direkt übernehmen", "Take over now"],
   "Lokale Änderungen – warte auf automatische Übernahme": ["Lokale Änderungen – warte auf automatische Übernahme", "Local changes – waiting for automatic takeover"],

@@ -48,6 +48,8 @@ fn transfer_failure(operation: &str, exit: i32, stderr: &[u8]) -> anyhow::Error 
         "Verbindung zur Factory fehlgeschlagen".into()
     } else if has(&["early eof", "unexpected disconnect", "connection reset", "transfer closed", "curl 18 ", "curl 56 "]) {
         "Git-Verbindung während der Übertragung abgebrochen".into()
+    } else if transport_failure(&text) {
+        "Git-Verbindung während der Übertragung abgebrochen".into()
     } else if text.contains("remote rejected") {
         "Factory hat die Git-Referenz abgelehnt".into()
     } else if objects {
@@ -62,6 +64,8 @@ fn transfer_failure(operation: &str, exit: i32, stderr: &[u8]) -> anyhow::Error 
         anyhow::Error::msg(GraphFailure).context(recovery::ObjectFailure(message))
     } else if objects {
         recovery::ObjectFailure(message).into()
+    } else if http.is_none() && !text.contains("certificate") && transport_failure(&text) {
+        ClientError::Transport(message).into()
     } else {
         anyhow::Error::msg(message)
     }
@@ -89,7 +93,8 @@ impl FactoryClient {
         command.args(["-c","core.longpaths=true","-c","core.hooksPath=/dev/null",
             "-c","core.fsmonitor=false","-c","credential.helper=",
             "-c","http.followRedirects=false","-c","http.proxy=","-c","http.sslVerify=true",
-            "-c","fetch.fsckObjects=true","-c","gc.auto=0"]);
+            "-c","fetch.fsckObjects=true","-c","gc.auto=0",
+            "-c","http.lowSpeedLimit=1","-c","http.lowSpeedTime=60"]);
         // Avoid Git for Windows' explicit long GIT_DIR limit for bare caches.
         if repository.join("HEAD").is_file() && repository.join("objects").is_dir()
             && !repository.join(".git").exists() {
@@ -127,9 +132,10 @@ impl FactoryClient {
         let errors=tempfile::tempfile()?;
         command.arg("--").arg(&remote).args(specs)
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(errors.try_clone()?);
-        let mut child=tokio::process::Command::from(command).kill_on_drop(true).spawn()?;
-        let status=tokio::time::timeout(Duration::from_secs(15*60),child.wait()).await
-            .context("Factory Git transfer timed out; automatic retry follows")??;
+        let status=factory_platform::process::status(command,Duration::from_secs(15*60)).await
+            .map_err(|error|if error.kind()==std::io::ErrorKind::TimedOut {
+                anyhow::Error::new(ClientError::RequestTimeout)
+            } else {error.into()})?;
         if !status.success() {
             use std::io::{Read,Seek,SeekFrom};
             let mut errors=errors;
@@ -180,3 +186,14 @@ impl FactoryClient {
         Self::decode(request.body("").send().await).await
     }
 }
+
+fn transport_failure(diagnostic: &str) -> bool {
+    ["could not resolve","failed to connect","connection reset","connection timed out","operation timed out",
+        "broken pipe","network is unreachable","cannot decrypt peer's message","decryption failed",
+        "tls connection was non-properly terminated","unexpected eof","early eof"]
+        .iter().any(|cause|diagnostic.contains(cause))
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/client/git_transport_failures.rs"]
+mod transport_tests;

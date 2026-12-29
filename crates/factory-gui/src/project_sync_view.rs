@@ -155,7 +155,7 @@ pub(crate) fn target_removed(app: &mut App, project: ProjectId, desktop: Request
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Status { NeedsInput, Retrying, CheckFailed, IntegrationWaiting, LocalChanges, LocalBehind, Syncing, Current, Offline, Queued, Unknown }
+enum Status { NeedsInput, Retrying, CheckFailed, ConnectionWaiting, IntegrationWaiting, LocalChanges, LocalBehind, Syncing, Current, Offline, Queued, Unknown }
 
 impl Status {
     fn runner_label(self) -> &'static str {
@@ -169,6 +169,7 @@ impl Status {
             Self::Retrying => crate::tr!("Synchronisation blockiert"),
             Self::CheckFailed => crate::tr!("Integrationsprüfung fehlgeschlagen"),
             Self::IntegrationWaiting => crate::tr!("Warte auf Integration"),
+            Self::ConnectionWaiting => crate::tr!("Warte auf Verbindung"),
             Self::LocalChanges => crate::tr!("Lokale Änderungen vorhanden"),
             Self::LocalBehind => crate::tr!("Lokale Kopie nicht synchron"),
             Self::Syncing => crate::tr!("Synchronisieren"),
@@ -183,7 +184,7 @@ impl Status {
             Self::NeedsInput => crate::app::PURPLE,
             Self::Retrying | Self::CheckFailed => RED,
             Self::LocalChanges => AMBER,
-            Self::Syncing | Self::Queued | Self::IntegrationWaiting | Self::LocalBehind => BLUE,
+            Self::Syncing | Self::Queued | Self::IntegrationWaiting | Self::LocalBehind | Self::ConnectionWaiting => BLUE,
             Self::Unknown | Self::Offline => MUTED,
             Self::Current => GREEN,
         }
@@ -282,6 +283,9 @@ fn repair_path(project: ProjectId) -> String {
 fn runner_status(row: &Row, checkout: Option<&wire::RunnerCheckout>) -> Status {
     if !row.connected { return Status::Offline; }
     let Some(checkout) = checkout else { return row.status; };
+    if row.error.is_none() && checkout.error.is_some() && checkout.report.phase==wire::TargetPhase::Waiting {
+        return Status::ConnectionWaiting;
+    }
     if row.error.is_some() || checkout.error.is_some() { return Status::Retrying; }
     // Neither receipt may hide active work or an outstanding repair.
     if row.status == Status::Syncing || checkout.report.phase == wire::TargetPhase::Syncing {
@@ -387,8 +391,9 @@ fn summary(app: &App) -> Status {
         || targets.contains(&Status::Syncing) { return Status::Syncing; }
     if state.is_some_and(|s| !s.conflict.is_empty())
         || rows.iter().any(|r| r.status == Status::Retrying)
-        || targets.contains(&Status::Retrying)
-        || local_phase == Some(wire::TargetPhase::Unavailable) { return Status::Retrying; }
+         || targets.contains(&Status::Retrying)
+         || local_phase == Some(wire::TargetPhase::Unavailable) { return Status::Retrying; }
+    if rows.iter().any(|row|row.status==Status::ConnectionWaiting) {return Status::ConnectionWaiting;}
     if rows.iter().any(|row| row.connected && row.status == Status::Queued) { return Status::Queued; }
     // A concrete pending upload is more informative than a passive checkout wait.
     if state.is_some_and(|s| s.local_targets.local_changes)

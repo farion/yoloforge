@@ -313,12 +313,12 @@ async fn presence_failure_does_not_cancel_connected_work_with_healthy_heartbeats
     impl Drop for Attempt {
         fn drop(&mut self) {let _=self.0.send(());}
     }
-    let _sync=crate::connected_sync::spawn(lease.connection(),move || {
+    let _sync=crate::connected_sync::spawn_durable(lease.connection(),move |mut connection| {
         let (started,released)=(started.clone(),released.clone());
         async move {
             let _attempt=Attempt(released);
             started.send(()).unwrap();
-            std::future::pending::<()>().await;
+            while connection.changed().await.is_ok() {}
         }
     });
     server.next(&registration).await.send(Ok(registration.clone())).unwrap();
@@ -408,7 +408,7 @@ async fn transient_failure_pauses_new_work_until_the_same_lease_recovers() {
 }
 
 #[tokio::test]
-async fn heartbeat_loss_cancels_sync_and_recovery_starts_a_fresh_attempt() {
+async fn heartbeat_loss_preserves_sync_and_recovery_does_not_duplicate_the_attempt() {
     let mut server = Server::start().await;
     let registration = registration();
     let lease = server.lease(&registration);
@@ -418,22 +418,25 @@ async fn heartbeat_loss_cancels_sync_and_recovery_starts_a_fresh_attempt() {
     impl Drop for Attempt {
         fn drop(&mut self) { let _ = self.0.send(()); }
     }
-    let _sync = crate::connected_sync::spawn(lease.connection(), move || {
+    let _sync = crate::connected_sync::spawn_durable(lease.connection(), move |mut connection| {
         let (started, released) = (started.clone(), released.clone());
         async move {
             let _attempt = Attempt(released);
             started.send(()).unwrap();
-            std::future::pending::<()>().await;
+            while connection.changed().await.is_ok() {}
         }
     });
     server.next(&registration).await.send(Ok(registration.clone())).unwrap();
     timeout(TEST_TIMEOUT, attempts.recv()).await.unwrap().unwrap();
     server.next(&registration).await.send(Err(StatusCode::SERVICE_UNAVAILABLE)).unwrap();
-    timeout(TEST_TIMEOUT, releases.recv()).await.unwrap().unwrap();
+    let mut connection=lease.connection();
+    timeout(TEST_TIMEOUT,connection.wait_for(Option::is_none)).await.unwrap().unwrap();
+    assert!(timeout(TEST_INTERVAL,releases.recv()).await.is_err(),"heartbeat loss must preserve in-flight sync state");
     let retry = server.next(&registration).await;
     assert!(timeout(TEST_INTERVAL, attempts.recv()).await.is_err());
     retry.send(Ok(registration.clone())).unwrap();
-    timeout(TEST_TIMEOUT, attempts.recv()).await.unwrap().unwrap();
+    timeout(TEST_TIMEOUT,connection.wait_for(Option::is_some)).await.unwrap().unwrap();
+    assert!(timeout(TEST_INTERVAL,attempts.recv()).await.is_err(),"reconnection must not duplicate the attempt");
     drop(lease);
     timeout(TEST_TIMEOUT, releases.recv()).await.unwrap().unwrap();
 }

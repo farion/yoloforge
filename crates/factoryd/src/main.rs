@@ -145,40 +145,7 @@ async fn main() -> Result<()> {
     let observation_worker = {
         let store = store.clone();
         let stopping = stopping.clone();
-        tokio::spawn(async move {
-            let initial = store.clone();
-            match tokio::task::spawn_blocking(move || initial.initialize_sync_work()).await {
-                Ok(Ok(())) => {},
-                Ok(Err(error)) => eprintln!("Initial project synchronization scan failed: {error:?}"),
-                Err(error) => eprintln!("Initial project synchronization worker failed: {error}"),
-            }
-            let wakeup=store.scheduler_wakeup();
-            loop {
-                if stopping.load(std::sync::atomic::Ordering::Relaxed) {break;}
-                let projects = tokio::select! {
-                    projects=store.next_sync_work()=>projects,
-                    _=wakeup.notified()=>continue,
-                };
-                if stopping.load(std::sync::atomic::Ordering::Relaxed) {break;}
-                let store = store.clone();
-                if let Err(error) = tokio::task::spawn_blocking(move || {
-                    for project in projects {
-                        // Independent units; one failure must not starve others.
-                        for (operation, result) in [
-                            ("project synchronization", store.refresh_project_sync_step(project)),
-                            ("Git observations", store.refresh_read_observations(project)),
-                            ("merge preparation", store.prepare_project_merger_step(project)),
-                        ] {
-                            if let Err(error) = result {
-                                eprintln!("{operation} for {project} failed: {error:?}; waiting for a project event or restart");
-                            }
-                        }
-                    }
-                }).await {
-                    eprintln!("Project synchronization worker failed: {error}; waiting for a project event or restart");
-                }
-            }
-        })
+        tokio::spawn(factoryd::sync_background::run(store, stopping))
     };
     let decision_worker=tokio::spawn(factoryd::background::run(store.clone(),"decisions",stopping.clone()));
     let statistics_worker = {

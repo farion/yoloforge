@@ -4,6 +4,8 @@ use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
 use tokio::sync::mpsc;
 use std::time::Duration;
 
+mod durable;
+
 fn registration() -> Registration {
     // Keep this fixture compatible with optional registration capabilities.
     serde_json::from_value(serde_json::json!({
@@ -17,11 +19,11 @@ impl Drop for Slot {
 }
 
 #[tokio::test]
-async fn completed_attempt_is_not_restarted_by_heartbeats_or_idle_time() {
+async fn completed_durable_work_is_not_restarted_by_heartbeats_or_disconnects() {
     let registration=registration();
     let (connection,status)=watch::channel(Some(registration.clone()));
     let (started,mut attempts)=mpsc::unbounded_channel();
-    let task=spawn(status,move || {
+    let task=spawn_durable(status,move |_| {
         let started=started.clone();
         async move { started.send(()).unwrap(); }
     });
@@ -30,11 +32,11 @@ async fn completed_attempt_is_not_restarted_by_heartbeats_or_idle_time() {
         connection.send_replace(Some(registration.clone()));
         tokio::task::yield_now().await;
     }
-    assert!(tokio::time::timeout(Duration::from_millis(2),attempts.recv()).await.is_err());
+    assert!(attempts.try_recv().is_err());
     connection.send_replace(None);
     for _ in 0..10 { tokio::task::yield_now().await; }
     connection.send_replace(Some(registration));
-    tokio::time::timeout(Duration::from_secs(5),attempts.recv()).await.unwrap().unwrap();
+    assert!(attempts.recv().await.is_none(),"completed work is not duplicated on reconnect");
     drop(task);
 }
 
@@ -43,9 +45,9 @@ async fn initially_offline_sync_waits_and_closed_registration_stops_it() {
     let (connection, status) = watch::channel(None);
     let calls = Arc::new(AtomicUsize::new(0));
     let (started, mut attempts) = mpsc::unbounded_channel();
-    let task = spawn(status, {
+    let task = spawn_durable(status, {
         let calls = calls.clone();
-        move || {
+        move |_| {
             calls.fetch_add(1, Ordering::SeqCst);
             let started = started.clone();
             async move { started.send(()).unwrap(); }
@@ -63,36 +65,37 @@ async fn initially_offline_sync_waits_and_closed_registration_stops_it() {
 }
 
 #[tokio::test]
-async fn offline_laptop_releases_slot_while_windows_and_integration_continue() {
+async fn offline_laptop_preserves_work_while_windows_and_integration_continue() {
     let (connection, status) = watch::channel(Some(registration()));
     let slots = Arc::new(AtomicUsize::new(0));
     let head = Arc::new(AtomicUsize::new(1));
     let (started, mut attempts) = mpsc::unbounded_channel();
-    let task = spawn(status, {
+    let task = spawn_durable(status, {
         let slots = slots.clone();
         let head = head.clone();
-        move || {
+        move |mut connection| {
             let slot = Slot(slots.clone());
             slots.fetch_add(1, Ordering::SeqCst);
-            let head = head.load(Ordering::SeqCst);
             let started = started.clone();
             async move {
                 let _slot = slot;
-                started.send(head).unwrap();
-                std::future::pending::<()>().await;
+                started.send(head.load(Ordering::SeqCst)).unwrap();
+                while connection.changed().await.is_ok() {
+                    if connection.borrow().is_some() {started.send(head.load(Ordering::SeqCst)).unwrap();}
+                }
             }
         }
     });
     assert_eq!(tokio::time::timeout(Duration::from_secs(5), attempts.recv()).await.unwrap(), Some(1));
     connection.send_replace(None);
     for _ in 0..10 { tokio::task::yield_now().await; }
-    assert_eq!(slots.load(Ordering::SeqCst), 0);
+    assert_eq!(slots.load(Ordering::SeqCst), 1,"offline does not cancel the transaction owner");
     // Another online Runner and central integration have independent lanes.
     let (online, windows) = watch::channel(Some(registration()));
     let (integrated, mut commits) = mpsc::unbounded_channel();
-    let windows_task = spawn(windows, {
+    let windows_task = spawn_durable(windows, {
         let head = head.clone();
-        move || {
+        move |_| {
             let next = head.fetch_add(1, Ordering::SeqCst) + 1;
             let integrated = integrated.clone();
             async move { integrated.send(next).unwrap(); }
