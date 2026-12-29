@@ -19,7 +19,7 @@ async fn runner_spec_manual_upload_restart_dedup_and_later_edits() {
     let uploads=Arc::new(AtomicUsize::new(0));
     let remote_dir=tempfile::tempdir().unwrap();
     let remote=remote_dir.path().canonicalize().unwrap().join("remote.git");
-    checkout::git(&root,&["init","--bare",remote.to_str().unwrap()]).unwrap();
+    checkout::git(&root,&["init","--bare",factory_platform::git_path(&remote).unwrap().as_ref()]).unwrap();
     let reports=Arc::new(std::sync::Mutex::new(Vec::<wire::RunnerCheckoutReport>::new()));
     let app=Router::new()
         .route(&format!("/v1/runners/{runner}/sync/{project}/checkout"),put({

@@ -3,9 +3,10 @@ use super::*;
 #[test]
 fn reviewed_native_fetch_negotiates_diverged_history_without_advancing_main() {
     let tmp = tempfile::tempdir().unwrap();
-    let source = tmp.path().join("source");
+    let root = tmp.path().canonicalize().unwrap();
+    let source = root.join("source");
     let base = checkout(&source);
-    let receiver = tmp.path().join("receiver");
+    let receiver = root.join("receiver");
     init(&receiver, &base).unwrap();
     fetch(&receiver, &source, &format!("{base}:refs/heads/main")).unwrap();
     let reviewed = commit_file(&source, "reviewed", "approved change\n");

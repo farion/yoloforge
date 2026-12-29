@@ -157,7 +157,8 @@ async fn lost_return_response_retries_the_pinned_version_with_the_same_integrati
         }}))}
     }));
     let remote=root.join("factory.git");
-    git(&root,&["init","--bare",git_path(&remote).unwrap().as_ref()]).unwrap();
+    std::fs::create_dir(&remote).unwrap();
+    git(&remote,&["init","--bare"]).unwrap();
     let router=crate::native_git_fixture::routes(router,remote);
     let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let client=FactoryClient::new(&format!("http://{}",listener.local_addr().unwrap()),"release-return-test-token-at-least-32").unwrap();
