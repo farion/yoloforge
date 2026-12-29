@@ -39,6 +39,14 @@ internal object DevicePreferences {
         write(activity) { putString("intent-submit-mode", mode.name) }
     }
 
+    fun navigation(activity: MainActivity, snapshot: NavigationSnapshot): Boolean =
+        write(activity) { putString("navigation", snapshot.toLegacyJson().toString()) }
+
+    fun navigation(activity: MainActivity): NavigationSnapshot? =
+        read(activity)?.getString("navigation", null)?.let {
+            NavigationSnapshot.fromLegacyJson(org.json.JSONObject(it))
+        }
+
     fun confirm(activity: MainActivity, action: String): Boolean {
         if (!action.startsWith("direct-action/")) {
             activity.toast("Ungültige lokale Aktionsbestätigung")

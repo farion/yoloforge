@@ -419,21 +419,27 @@ class MainActivity : ComponentActivity() {
 
     public override fun onPause() {
         draftCheckpoint.pause()
+        DevicePreferences.navigation(this, snapshot(captureNavigationState()))
         super.onPause()
     }
 
     public override fun onSaveInstanceState(outState: Bundle) {
-        val state = outState
+        outState.putAll(captureNavigationState())
+        super.onSaveInstanceState(outState)
+    }
+
+    internal fun captureNavigationState(): Bundle {
+        val state = Bundle()
         state.putBoolean("connectionDetails", connectionView != null)
         state.putString("settingsPage", if (settingsPage == null) null else settingsPage!!.name)
-        state.putBoolean("restoreConversation", liveConversation != null)
+        state.putBoolean("restoreConversation", liveConversation != null || restoration.conversation)
         state.putString(
             "sessionPane",
-            if (liveConversation == null) null else liveConversation!!.intentPane.name
+            liveConversation?.intentPane?.name ?: restoration.pane.name
         )
         state.putBoolean(
             "sessionIntegrator",
-            liveConversation != null && liveConversation!!.integrator
+            liveConversation?.integrator ?: restoration.integrator
         )
         draftCheckpoint.saveState()
         try {
@@ -469,7 +475,7 @@ class MainActivity : ComponentActivity() {
         } catch (e: Exception) {
             message("Ansicht konnte nicht gespeichert werden")
         }
-        super.onSaveInstanceState(state)
+        return state
     }
 
     public override fun onCreate(savedInstanceState: Bundle?) {
@@ -479,6 +485,7 @@ class MainActivity : ComponentActivity() {
         vault = Vault(this)
         install(this)
         McpObservation.install(this)
+        if (saved == null) saved = DevicePreferences.navigation(this)?.let(AndroidNavigationState::bundle)
         if (saved != null) saved = normalize(saved)
         if (saved != null) restoration.restore(snapshot(saved))
         connectionModel =

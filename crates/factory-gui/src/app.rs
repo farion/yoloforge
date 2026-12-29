@@ -660,6 +660,7 @@ mod session_tabs;
 mod connection;
 #[path = "app/navigation.rs"]
 mod navigation;
+mod workspace;
 #[path = "app/writes.rs"]
 mod writes;
 #[path = "app/notices.rs"]

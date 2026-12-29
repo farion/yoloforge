@@ -24,6 +24,10 @@ internal object DevicePreferencesFormat {
     fun validateValues(records: Map<String, *>) {
         records.forEach { (name, value) ->
             when {
+                name == "navigation" -> {
+                    require(value is String) { "$name: expected navigation JSON; preferences unchanged" }
+                    NavigationSnapshot.fromLegacyJson(JSONObject(value))
+                }
                 name == "intent-submit-mode" -> require(
                     value is String && IntentSubmitMode.entries.any { it.name == value },
                 ) { "$name: unsupported saved mode $value; preferences unchanged" }
