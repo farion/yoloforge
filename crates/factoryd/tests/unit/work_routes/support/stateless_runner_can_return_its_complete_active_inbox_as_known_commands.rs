@@ -42,7 +42,13 @@ fn stateless_revision_is_captured_before_the_snapshot_not_after_it() {
         .split("fn observe_runner_hardware(").nth(1).unwrap().split("pub fn recover_local_projects(").next().unwrap();
     assert!(hardware.contains("if previously_ready != ready.then_some("));
     assert!(hardware.contains("db.wake_all_on_commit()"));
-    let catalog=include_str!("../../../../src/store/models.rs")
-        .split("fn observe_claude_catalog(").nth(1).unwrap().split("pub(crate) fn").next().unwrap();
-    assert!(catalog.contains("if changed || ready_changed {\n            tx.wake_all_on_commit();"));
+    assert!(include_str!("../../../../src/store/models.rs").contains("mod claude_catalog;"));
+    let catalog=include_str!("../../../../src/store/models/claude_catalog.rs")
+        .split("fn observe_claude_catalog(").nth(1).unwrap().split("pub(crate) fn").next().unwrap()
+        .split_whitespace().collect::<String>();
+    let wake=catalog.find("ifchanged||ready_changed{tx.wake_all_on_commit();").unwrap();
+    let commit=catalog.find("tx.commit()?").unwrap();
+    assert!(wake<commit,"catalogue/readiness changes must queue the inbox wakeup in the transaction");
+    assert!(commit<catalog.find("ifchanged||ready_changed{self.wake_scheduler();}").unwrap(),
+        "scheduler notification must follow the committed catalogue snapshot");
 }

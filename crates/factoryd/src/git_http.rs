@@ -62,6 +62,7 @@ struct Running {
     input: tokio::task::JoinHandle<std::io::Result<()>>,
     _permit: tokio::sync::OwnedSemaphorePermit,
     deadline: tokio::time::Instant,
+    _group: factory_platform::process::Group,
 }
 impl Drop for Running {
     fn drop(&mut self) {
@@ -113,7 +114,9 @@ pub async fn backend(repository: PathBuf, path: String, uri: axum::http::Uri,
         anyhow::ensure!(protocol=="version=2" || protocol=="version=1","Unsupported Git protocol version");
         command.env("GIT_PROTOCOL",protocol);
     }
+    factory_platform::process::isolate(&mut command);
     let mut child=tokio::process::Command::from(command).kill_on_drop(true).spawn()?;
+    let group=factory_platform::process::Group::new(child.id());
     let mut input=child.stdin.take().context("Git stdin missing")?;
     let mut stdout=BufReader::new(child.stdout.take().context("Git stdout missing")?);
     let input=tokio::spawn(async move {
@@ -124,7 +127,7 @@ pub async fn backend(repository: PathBuf, path: String, uri: axum::http::Uri,
         }
         input.shutdown().await
     });
-    let running=Running {child,input,_permit:permit,deadline};
+    let running=Running {child,input,_permit:permit,deadline,_group:group};
     let mut response=axum::http::Response::builder().status(StatusCode::OK);
     let mut bytes=0;
     loop {
@@ -149,6 +152,7 @@ pub async fn backend(repository: PathBuf, path: String, uri: axum::http::Uri,
             Some(chunk)=>Ok(Some((chunk?,(output,running)))),
             None=>{
                 let status=running.child.wait().await?;
+                running._group.finished();
                 if !status.success() {return Err(std::io::Error::other("Factory Git transport process failed"));}
                 Ok(None)
             },

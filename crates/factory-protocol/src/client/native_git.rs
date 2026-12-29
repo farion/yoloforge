@@ -22,7 +22,8 @@ impl FactoryClient {
         command.args(["-c","core.longpaths=true","-c","core.hooksPath=/dev/null",
             "-c","core.fsmonitor=false","-c","credential.helper=",
             "-c","http.followRedirects=false","-c","http.proxy=","-c","http.sslVerify=true",
-            "-c","fetch.fsckObjects=true","-c","gc.auto=0"]);
+            "-c","fetch.fsckObjects=true","-c","gc.auto=0",
+            "-c","http.lowSpeedLimit=1","-c","http.lowSpeedTime=60"]);
         // Avoid Git for Windows' explicit long GIT_DIR limit for bare caches.
         if repository.join("HEAD").is_file() && repository.join("objects").is_dir()
             && !repository.join(".git").exists() {
@@ -60,9 +61,10 @@ impl FactoryClient {
         let errors=tempfile::tempfile()?;
         command.arg("--").arg(&remote).args(specs)
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(errors.try_clone()?);
-        let mut child=tokio::process::Command::from(command).kill_on_drop(true).spawn()?;
-        let status=tokio::time::timeout(Duration::from_secs(15*60),child.wait()).await
-            .context("Factory Git transfer timed out; automatic retry follows")??;
+        let status=factory_platform::process::status(command,Duration::from_secs(15*60)).await
+            .map_err(|error|if error.kind()==std::io::ErrorKind::TimedOut {
+                anyhow::Error::new(ClientError::RequestTimeout)
+            } else {error.into()})?;
         if !status.success() {
             use std::io::{Read,Seek,SeekFrom};
             let mut errors=errors;
@@ -72,8 +74,8 @@ impl FactoryClient {
             let diagnostic=diagnostic.to_ascii_lowercase();
             let cause=if diagnostic.contains("403") || diagnostic.contains("401") || diagnostic.contains("authentication failed") {
                 "Factory rejected the existing device credentials or project access"
-            } else if diagnostic.contains("could not resolve") || diagnostic.contains("failed to connect") {
-                "Factory HTTPS connection unavailable"
+            } else if transport_failure(&diagnostic) {
+                return Err(ClientError::Transport("Factory Git HTTPS connection interrupted; automatic retry follows".into()).into());
             } else if diagnostic.contains("not found") || diagnostic.contains("404") || diagnostic.contains("410") {
                 "Factory and client must be updated together for native Git synchronization"
             } else if diagnostic.contains("certificate") {
@@ -129,3 +131,14 @@ impl FactoryClient {
         Self::decode(request.body("").send().await).await
     }
 }
+
+fn transport_failure(diagnostic: &str) -> bool {
+    ["could not resolve","failed to connect","connection reset","connection timed out","operation timed out",
+        "broken pipe","network is unreachable","cannot decrypt peer's message","decryption failed",
+        "tls connection was non-properly terminated","unexpected eof","early eof"]
+        .iter().any(|cause|diagnostic.contains(cause))
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/client/git_transport_failures.rs"]
+mod tests;

@@ -22,7 +22,7 @@ struct Sample<T> {
 }
 
 fn due<T>(sample: Option<&Sample<T>>) -> bool {
-    // Called only for a project event (or startup), never because time elapsed.
+    // Called for project events, startup or a failed job's targeted retry.
     sample.is_none_or(|sample| sample.value.is_none() && !sample.running)
 }
 
@@ -66,6 +66,7 @@ impl Store {
     /// Read leases are dropped before spawning processes. Immutable identity keys
     /// prevent late results from being displayed for a newer head/target.
     pub fn refresh_read_observations(&self, project: ProjectId) -> Result<()> {
+        let mut failed=false;
         let projects = {
             let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
             let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
@@ -96,6 +97,7 @@ impl Store {
                 self.4.lock().map_err(|_| StoreError::Internal)?.scripts
                     .insert((project,head.clone()),Sample {value:None,running:true});
                 let value = super::project_checks::validation_script(&self.2.join(project.to_string()), &head);
+                failed |= value.is_none();
                 self.4.lock().map_err(|_| StoreError::Internal)?.scripts
                     .insert((project,head.clone()),Sample {value,running:false});
             }
@@ -123,13 +125,14 @@ impl Store {
                 let mut cache = self.4.lock().map_err(|_| StoreError::Internal)?;
                 let value = match result {
                     Ok(value) => { cache.errors.remove(&key); Some(value) }
-                    Err(error) => { cache.errors.insert(key.clone(), error); None }
+                    Err(error) => { failed=true;cache.errors.insert(key.clone(), error); None }
                 };
                 cache.distances
                     .insert(key,Sample {value,running:false});
             }
         }
-        Ok(())
+        if failed {Err(StoreError::Invalid("Git-Beobachtung fehlgeschlagen; automatischer Neuversuch folgt"))}
+        else {Ok(())}
     }
 }
 

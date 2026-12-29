@@ -8,6 +8,7 @@ mod process_logging;
 pub mod database;
 pub mod orchestration;
 mod sync_work;
+pub mod sync_background;
 mod read_diagnostics;
 mod desktop_observations;
 #[cfg(test)]

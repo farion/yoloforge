@@ -34,8 +34,20 @@ class ProjectSyncTest {
             R.drawable.ic_clock.toLong(),
             ProjectSync.runnerCheckoutStatus(checkout).icon().toLong()
         )
-        checkout.put("error", "Git index is locked")
+        checkout.put("phase", "unavailable").put("error", "Git index is locked")
         assertEquals(ProjectSync.Status.UNAVAILABLE, ProjectSync.runnerCheckoutStatus(checkout))
+    }
+
+    @Test
+    fun temporaryConnectionWaitIsBlueAndOfflineCheckoutNeverLooksRunning() {
+        val checkout = JSONObject().put("phase", "waiting").put("error", "Factory transport failed")
+        val status = ProjectSync.checkoutStatus(ProjectSync.Status.CURRENT, checkout, true)
+        assertEquals(ProjectSync.Status.CONNECTION_WAITING, status)
+        assertEquals(FactoryStyle.BLUE, status.color())
+        assertEquals(R.drawable.ic_clock, status.icon())
+        checkout.put("phase", "syncing").remove("error")
+        assertEquals(ProjectSync.Status.CHECKOUT_OFFLINE,
+            ProjectSync.checkoutStatus(ProjectSync.Status.RUNNING, checkout, false))
     }
 
     @Test

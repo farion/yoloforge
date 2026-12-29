@@ -1,8 +1,8 @@
 use super::*;
 
-pub(super) fn wake_local_sync(wakeup: &tokio::sync::Notify, event: &FactoryEvent) {
+pub(super) fn wake_local_sync(wakeup: &local_copies::SyncWake, event: &FactoryEvent) {
     if event.kind == "project.sync" {
-        wakeup.notify_one();
+        if let Ok(project)=event.aggregate_id.parse() { wakeup.project(project); }
     }
 }
 

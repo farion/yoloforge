@@ -1,5 +1,5 @@
-//! Connection-scoped background work. Dropping an attempt cancels HTTP transfers;
-//! completed Git transactions and the execution journal remain untouched.
+//! Connection-aware background work. Durable synchronization keeps its in-flight
+//! transactions across disconnects; maintenance shutdown still owns its lifetime.
 use factory_protocol::Registration;
 use std::future::Future;
 use tokio::sync::watch;
@@ -10,26 +10,18 @@ impl Drop for Task {
     fn drop(&mut self) { self.0.abort(); }
 }
 
-pub(crate) fn spawn<F, W>(
-    mut connection: watch::Receiver<Option<Registration>>, mut work: F,
+/// Connectivity is an input to the durable worker, not a cancellation boundary.
+/// Only maintenance shutdown drops the task. In-flight Git/ref transactions and
+/// pending status acknowledgements survive heartbeat disconnects.
+pub(crate) fn spawn_durable<F, W>(
+    mut connection: watch::Receiver<Option<Registration>>, work: F,
 ) -> Task
 where
-    F: FnMut() -> W + Send + 'static,
+    F: FnOnce(watch::Receiver<Option<Registration>>) -> W + Send + 'static,
     W: Future<Output = ()> + Send + 'static,
 {
     Task(crate::lifecycle::spawn(async move {
-        loop {
-            if connection.wait_for(Option::is_some).await.is_err() { return; }
-            // Work owns its event subscriptions. Completion/error does not
-            // manufacture a retry: only a new connection starts another attempt.
-            let completed = tokio::select! {
-                biased;
-                _ = async { connection.wait_for(Option::is_none).await.map(|_|()) } => false,
-                () = work() => true,
-            };
-            if completed && connection.wait_for(Option::is_none).await.is_err() { return; }
-            if connection.has_changed().is_err() { return; }
-        }
+        if connection.wait_for(Option::is_some).await.is_ok() { work(connection).await; }
     }))
 }
 

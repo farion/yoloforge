@@ -116,8 +116,7 @@ fn now_ms() -> u64 {
 
 #[test]
 fn background_checkout_sync_is_event_driven_and_independent_of_intent_admission() {
-    let source=include_str!("../../src/project_sync.rs");
-    let worker=source.split("async fn run(").nth(1).unwrap().split("fn sync_event_error").next().unwrap();
+    let worker=include_str!("../../src/project_sync_workers.rs");
     assert!(worker.contains("FileChanges::new"));
     assert!(worker.contains("wait_sync_event"));
     assert!(worker.contains("sleep_until"));

@@ -1,0 +1,131 @@
+use super::*;
+use factory_platform::checkout as checkout;
+use std::sync::{Arc,atomic::{AtomicBool,AtomicUsize,Ordering}};
+use std::time::Duration;
+
+struct Gate {
+    step: usize,
+    used: AtomicBool,
+    reached: tokio::sync::Notify,
+    resume: tokio::sync::Notify,
+}
+
+impl Gate {
+    async fn pause(&self, step: usize) {
+        if self.step==step && !self.used.swap(true,Ordering::SeqCst) {
+            self.reached.notify_one();
+            self.resume.notified().await;
+        }
+    }
+}
+
+#[tokio::test(flavor="multi_thread")]
+async fn interruption_at_each_transport_boundary_resumes_without_losing_edits_or_repeating_commits() {
+    use axum::{routing::{put,post},Json,Router,extract::Request,middleware::{self,Next}};
+    for step in 0..7 {
+        let directory=tempfile::tempdir().unwrap();
+        let root=directory.path().canonicalize().unwrap();
+        let path=root.to_str().unwrap();
+        checkout::prepare(path,"main").unwrap();
+        checkout::git(&root,&["-c","user.name=Test","-c","user.email=test@example.invalid","commit","--allow-empty","-m","base"]).unwrap();
+        let base=checkout::current(path).unwrap().unwrap();
+        fs::write(root.join("local"),"user contents").unwrap();
+        let remote_directory=tempfile::tempdir().unwrap();
+        let remote=remote_directory.path().join("remote.git");
+        checkout::git(&root,&["init","--bare",remote.to_str().unwrap()]).unwrap();
+        let project=ProjectId::new();let runner=RunnerId::new();let reg=RegistrationId::new();let request=RequestId::new();
+        let gate=Arc::new(Gate {step,used:AtomicBool::new(false),reached:Default::default(),resume:Default::default()});
+        let accepted=Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new()));
+        let completed=Arc::new(AtomicBool::new(false));
+        let packs=Arc::new(AtomicUsize::new(0));
+        let app=Router::new()
+            .route(&format!("/v1/runners/{runner}/sync/{project}/checkout"),put({
+                let gate=gate.clone();
+                move |Json(report):Json<wire::TargetReport>|{
+                    let gate=gate.clone();
+                    async move {gate.pause(if report.phase==wire::TargetPhase::Syncing {0} else {5}).await;Json(())}
+                }
+            }))
+            .route(&format!("/v1/runners/{runner}/sync/{project}/checkout/integrate"),put({
+                let gate=gate.clone();let accepted=accepted.clone();
+                move |axum::extract::Query(input):axum::extract::Query<wire::PersonalSubmission>|{
+                    let gate=gate.clone();let accepted=accepted.clone();
+                    async move {
+                        gate.pause(3).await;
+                        accepted.lock().unwrap().insert(input.oid.clone());
+                        gate.pause(4).await;
+                        Json(serde_json::json!({"sequence":1,"source":format!("personal/{runner}"),"oid":input.oid,
+                            "command":null,"status":"queued","base":null,"resolution":null,"result":null}))
+                    }
+                }
+            }))
+            .route(&format!("/v1/runners/{runner}/sync/{project}/checkout/{request}"),post({
+                let gate=gate.clone();let completed=completed.clone();
+                move ||{
+                    let gate=gate.clone();let completed=completed.clone();
+                    async move {completed.store(true,Ordering::SeqCst);gate.pause(6).await;Json(())}
+                }
+            }));
+        let app=crate::native_git_fixture::routes(app,remote.clone()).layer(middleware::from_fn({
+            let gate=gate.clone();let packs=packs.clone();
+            move |request:Request,next:Next|{
+                let gate=gate.clone();let packs=packs.clone();
+                async move {
+                    let pack=request.uri().path().ends_with("/git-receive-pack");
+                    if pack {gate.pause(1).await;}
+                    let response=next.run(request).await;
+                    if pack {
+                        packs.fetch_add(1,Ordering::SeqCst);
+                        gate.pause(2).await;
+                    }
+                    response
+                }
+            }
+        }));
+        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client=FactoryClient::new(&format!("http://{}",listener.local_addr().unwrap()),&"x".repeat(32)).unwrap();
+        let server=tokio::spawn(async move {axum::serve(listener,app).await.unwrap();});
+        let attempt=|force| {
+            let client=client.clone();let root=root.clone();let base=base.clone();
+            async move {
+                let path=root.to_str().unwrap();
+                let mut report=wire::TargetReport {name:"Runner".into(),path:path.into(),commit:None,phase:wire::TargetPhase::Waiting,auto_submit_at_ms:None};
+                let state=wire::CheckoutState {head:Some(base),branch:"main".into(),conflicted:false};
+                let owner=wire::QuietOwner::Runner(runner,reg);
+                let done=client.synchronize_checkout(project,path,false,state,owner,&mut report,&mut checkout::QuietPeriod::default(),force,|_|{}).await?;
+                if done {
+                    client.checkout_report(project,owner,&report).await?;
+                    client.finish_runner_checkout(runner,reg,project,request).await?;
+                }
+                Ok::<_,anyhow::Error>(done)
+            }
+        };
+        let worker=tokio::spawn(attempt(true));
+        tokio::time::timeout(Duration::from_secs(5),gate.reached.notified()).await.unwrap();
+        if step==2 {
+            // Headers alone do not mean receive-pack has committed its refs.
+            // Lose the answer only after the actual Git transaction completed.
+            let oid=checkout::current(path).unwrap().unwrap();
+            tokio::time::timeout(Duration::from_secs(3),async {
+                while checkout::git(&remote,&["rev-parse","--verify",&format!("refs/factory/incoming/{oid}")]).ok().as_deref()!=Some(&oid) {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }).await.unwrap();
+        }
+        worker.abort();
+        let _=worker.await;
+        gate.resume.notify_one();
+        tokio::time::timeout(Duration::from_secs(5),async {
+            loop {
+                if attempt(false).await.unwrap() {break;}
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.unwrap();
+        assert_eq!(fs::read_to_string(root.join("local")).unwrap(),"user contents","boundary {step}");
+        assert_eq!(checkout::git(&root,&["rev-list","--count",&format!("{base}..HEAD")]).unwrap(),"1","boundary {step}: no duplicate commit");
+        assert_eq!(accepted.lock().unwrap().len(),1,"boundary {step}: stable integration identity");
+        assert!(completed.load(Ordering::SeqCst),"boundary {step}: durable manual request completed");
+        assert_eq!(packs.load(Ordering::SeqCst),1,"boundary {step}: existing Git objects are negotiated instead of retransferred");
+        server.abort();
+    }
+}

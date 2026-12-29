@@ -9,7 +9,7 @@ pub(super) fn confirmed_checkout_base(db: &Connection, project: ProjectId) -> Re
         .ok_or(StoreError::Invalid("Zuerst den bestätigten Factory-Stand in Sync klären."))
 }
 use factory_protocol::project_sync as wire;
-use std::{collections::BTreeMap, fs, path::PathBuf, process::Command};
+use std::{collections::BTreeMap, fs, path::PathBuf, process::Command, time::Duration};
 
 pub(crate) fn state(db: &Connection, id: ProjectId) -> Result<Option<wire::State>> {
     Ok(super::project_sync_storage::query(db,"WHERE p.project_id=$1",[id.to_string()])?.remove(&id))
@@ -165,11 +165,12 @@ fn git_env(repo: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<(bool, St
 fn git_output(repo: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<std::process::Output> {
     let started=crate::unix_ms();
     let flags=["-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "transfer.fsckObjects=true"];
-    let output = git_command(repo)
-        .env("GIT_AUTHOR_NAME", "YoloForge").env("GIT_AUTHOR_EMAIL", "factory@yoloforge.invalid")
+    let mut command=git_command(repo);
+    command.env("GIT_AUTHOR_NAME", "YoloForge").env("GIT_AUTHOR_EMAIL", "factory@yoloforge.invalid")
         .env("GIT_COMMITTER_NAME", "YoloForge").env("GIT_COMMITTER_EMAIL", "factory@yoloforge.invalid")
         .envs(env.iter().copied())
-        .args(flags).args(args).output();
+        .args(flags).args(args);
+    let output=factory_platform::process::output(&mut command,Duration::from_secs(120));
     super::git_journal::record(repo,&flags.into_iter().chain(args.iter().copied()).collect::<Vec<_>>(),started,&output);
     output.map_err(|_| StoreError::Internal)
 }

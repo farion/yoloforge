@@ -353,8 +353,12 @@ class ReadBoundaries(unittest.TestCase):
         body = function("crates/factory-gui/src/backend.rs", "configure_local_copies")
         for timer in ("sleep(", "interval(", ".tick()"):
             self.assertNotIn(timer, body)
-        self.assertIn("FileChanges::new(", body)
-        self.assertIn("changed.notified().await", body)
+        self.assertIn("workers.spawn(copy_worker(", body)
+        copy = function("crates/factory-gui/src/backend/local_copies.rs", "copy_worker")
+        self.assertIn("FileChanges::new(", copy)
+        self.assertIn("changed.notified()", copy)
+        self.assertNotIn("interval(", copy)
+        self.assertIn("retry.next_delay()", copy)
         self.assertNotIn("sync_event(", body)
         backend = source("crates/factory-gui/src/backend.rs")
         connection = function("crates/factory-gui/src/backend.rs", "connect")
@@ -369,11 +373,14 @@ class ReadBoundaries(unittest.TestCase):
         feed = function("crates/factoryd/src/live.rs", "stream_response")
         self.assertIn('headers.get("x-factory-client-id")', feed)
         self.assertIn("feed.app.store.sync_desktop_connected(desktop)", feed)
-        runner = function("crates/factory-runner/src/project_sync.rs", "run")
+        runner = source("crates/factory-runner/src/project_sync_workers.rs")
         self.assertIn("FileChanges::new(", runner)
         self.assertIn("wait_sync_event(", runner)
-        for timer in ("sleep(", "interval(", ".tick()"):
+        for timer in ("interval(", ".tick()"):
             self.assertNotIn(timer, runner)
+        project = function("crates/factory-runner/src/project_sync_workers.rs", "project_worker")
+        self.assertNotIn("sync_projects(", project)
+        self.assertNotIn("step_external(", project)
         self.assertNotIn("tokio::time::sleep", source("crates/factory-runner/src/connected_sync.rs"))
         watcher = source("crates/factory-platform/src/file_changes.rs")
         self.assertIn("recommended_watcher(", watcher)
@@ -394,13 +401,17 @@ class ReadBoundaries(unittest.TestCase):
     def test_project_sync_worker_is_exclusively_event_driven(self):
         main = source("crates/factoryd/src/main.rs")
         worker = main.split("let observation_worker = {", 1)[1].split("let decision_worker", 1)[0]
+        self.assertIn("factoryd::sync_background::run(store, stopping)", worker)
+        worker = source("crates/factoryd/src/sync_background.rs")
         self.assertIn("initialize_sync_work()", worker)
-        self.assertIn("projects=store.next_sync_work()=>projects", worker)
-        self.assertIn("_=wakeup.notified()=>continue", worker)
-        for periodic in ("interval(", "sleep(", ".tick()", "timeout("):
+        self.assertIn("store.next_sync_work().await", worker)
+        self.assertIn("wakeup.notified()", worker)
+        self.assertIn("retry.next_delay()", worker)
+        self.assertIn("completed[index]", worker)
+        for periodic in ("interval(", ".tick()"):
             self.assertNotIn(periodic, worker)
-        for operation in ("refresh_project_sync_step(project)", "refresh_read_observations(project)",
-                          "prepare_project_merger_step(project)"):
+        for operation in ("Store::refresh_project_sync_step", "Store::refresh_read_observations",
+                          "Store::prepare_project_merger_step"):
             self.assertIn(operation, worker)
         for path, name in [
             ("crates/factoryd/src/store/project_sync.rs", "refresh_project_sync_step"),
@@ -457,7 +468,7 @@ class ReadBoundaries(unittest.TestCase):
             self.assertNotIn(forbidden, body)
         maintenance = function("crates/factoryd/src/store/project_merger.rs", "prepare_project_merger_step")
         self.assertIn("prepared(", maintenance)
-        self.assertIn("prepare_project_merger_step(project)", source("crates/factoryd/src/main.rs"))
+        self.assertIn("Store::prepare_project_merger_step", source("crates/factoryd/src/sync_background.rs"))
 
     def test_release_gets_do_not_expire(self):
         for name in ("overview", "detail"):

@@ -9,6 +9,12 @@ use std::{fs, path::{Path, PathBuf}};
 #[path = "../tests/unit/runner_checkout_tests.rs"]
 mod runner_checkout_tests;
 #[cfg(test)]
+#[path = "../tests/unit/sync_failure_recovery.rs"]
+mod sync_failure_recovery;
+#[cfg(test)]
+#[path = "../tests/unit/sync_interruptions.rs"]
+mod sync_interruptions;
+#[cfg(test)]
 #[path = "../tests/unit/checkout_recovery_flow.rs"]
 mod checkout_recovery_flow;
 
@@ -215,12 +221,8 @@ fn cache_branch_checked_out(cache: &Path, reference: &str) -> Result<bool> {
 }
 
 async fn report_failure(client: &FactoryClient, runner: RunnerId, reg: RegistrationId,
-    project: ProjectId, error: &anyhow::Error,
+    project: ProjectId, head: Option<String>, error: &anyhow::Error,
 ) -> Result<()> {
-    // Fetch the current generation: an offer may have advanced the server
-    // since this pass began. Stale success acknowledgements remain fenced.
-    let spec = client.sync_projects(runner, reg).await?.into_iter().find(|p| p.id == project)
-        .context("Projekt für Sync-Fehlermeldung nicht gefunden")?;
     let mut reason = if error.downcast_ref::<factory_protocol::client::ClientError>().is_some() {
         format!("Factory-Sync: {error:#}. Warte auf Wiederverbindung oder Projektänderung.")
     } else {
@@ -232,31 +234,20 @@ async fn report_failure(client: &FactoryClient, runner: RunnerId, reg: Registrat
         reason.truncate(end);
     }
     client.sync_ack(runner, project, &wire::Input {
-        registration: reg, source: String::new(), oid: spec.state.head.unwrap_or_default(), error: Some(reason),
+        registration: reg, source: String::new(), oid: head.unwrap_or_default(), error: Some(reason),
     }).await?;
     Ok(())
 }
 
-pub(crate) async fn report_worker_failure(client: &FactoryClient, args: &Args, reg: RegistrationId,
-    error: &anyhow::Error,
-) {
-    let Ok(projects)=client.sync_projects(args.id,reg).await else { return; };
-    for spec in projects {
-        let reason=format!("Projekt-Sync fehlgeschlagen: {error:#}");
-        let input=wire::Input {registration:reg,source:String::new(),
-            oid:spec.state.head.unwrap_or_default(),error:Some(reason.chars().take(4000).collect())};
-        if let Err(report)=client.sync_ack(args.id,spec.id,&input).await {
-            eprintln!("Projekt-Sync {}: Blocker konnte nicht gemeldet werden: {report}",spec.id);
-        }
-    }
-}
-
 async fn project(client: &FactoryClient, runner: RunnerId, root: &Path, reg: RegistrationId, p: wire::Project, journal: &Path) -> Result<()> {
     let id = p.id;
+    let head=p.state.head.clone();
     let result = project_inner(client, runner, root, reg, p, journal).await;
     if let Err(error) = &result {
-        if let Err(report) = report_failure(client, runner, reg, id, error).await {
-            eprintln!("Projekt-Sync {id}: Blocker konnte nicht gemeldet werden: {report:#}");
+        if !error.downcast_ref::<factory_protocol::client::ClientError>().is_some_and(|e|e.transient()) {
+            if let Err(report) = report_failure(client, runner, reg, id, head, error).await {
+                eprintln!("Projekt-Sync {id}: Blocker konnte nicht gemeldet werden: {report:#}");
+            }
         }
     }
     result
@@ -379,18 +370,22 @@ async fn offer(client: &FactoryClient, runner: RunnerId, reg: RegistrationId, p:
     Ok(())
 }
 
-fn external(root: &Path, url: &str, reference: &str, previous: Option<&str>) -> Result<Option<(tempfile::TempDir, PathBuf, String)>> {
+fn external(root: &Path, id: ProjectId, url: &str, reference: &str, previous: Option<&str>) -> Result<Option<(PathBuf, String)>> {
     let opts = ["-c", "protocol.allow=never", "-c", "protocol.ssh.allow=always", "-c", "protocol.https.allow=always"];
     let remote = git_network(root, &[&opts[..], &["ls-remote", "--refs", "--", url, reference]].concat())?;
     let (oid, actual) = remote.split_once('\t').context("Externer Basisbranch fehlt")?;
     ensure!(valid_git_oid(oid) && actual == reference, "Ungültige externe Git-Referenz");
     if previous == Some(oid) { return Ok(None); }
-    let tmp = tempfile::tempdir()?;
-    let path = fs::canonicalize(tmp.path())?;
+    // Keep successfully fetched objects in the established project cache across
+    // failed offers/restarts. Only the external tracking ref is touched.
+    let path = repo(root,id);
     init(&path, oid)?;
+    if tip(&path,"refs/factory/external").as_deref()==Some(oid) {
+        return Ok(Some((path,oid.to_owned())));
+    }
     git_network(&path, &[&opts[..], &["fetch", "--no-tags", "--no-write-fetch-head", "--", url, &format!("{reference}:refs/factory/external")]].concat())?;
     let fetched = tip(&path, "refs/factory/external").context("Externer Commit fehlt")?;
-    Ok(Some((tmp, path, fetched)))
+    Ok(Some((path, fetched)))
 }
 
 async fn project_inner(client: &FactoryClient, runner: RunnerId, root: &Path, reg: RegistrationId, mut p: wire::Project, journal: &Path) -> Result<()> {
@@ -410,12 +405,6 @@ async fn project_inner(client: &FactoryClient, runner: RunnerId, root: &Path, re
         if (inactive && current.as_deref() != Some(&head)) || applied.as_deref() != Some(&head) {
             with_activity(client, runner, reg, p.id, &head, apply).await?;
         } else { apply.await?; }
-        // Personal checkouts receive a tracking ref only. Never change HEAD,
-        // local branches, the index or files, and never block runner readiness.
-        for raw in &p.personal {
-            let result=tokio::task::block_in_place(||update_personal_tracking(raw,&cache,&p.branch,&head));
-            if let Err(error) = result { eprintln!("Persönliche Arbeitskopie {}: {error:#}", p.id); }
-        }
         return Ok(());
     }
     if let Some(oid) = current.as_ref().filter(|oid| Some(*oid) != applied.as_ref()) {
@@ -516,143 +505,9 @@ async fn report_busy_checkout(client: &FactoryClient, runner: RunnerId, reg: Reg
     Ok(())
 }
 
-pub(crate) async fn maintain(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: &Path) {
-    loop {
-        match run(client, args, reg, journal).await {
-            Ok(()) => return,
-            Err(error) => {
-                eprintln!("Projekt-Sync fehlgeschlagen; automatischer Neuversuch folgt: {error:#}");
-                report_worker_failure(client, args, reg, &error).await;
-            }
-        }
-        // The enclosing connection task cancels this wait when the heartbeat
-        // goes offline. Only failed attempts retry; idle keepalives never run Git.
-        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-    }
-}
-
-async fn run(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: &Path) -> Result<()> {
-    let configured = args.workspace_root.as_deref().context("Workspace root missing")?;
-    fs::create_dir_all(configured)?;
-    let root = fs::canonicalize(configured)?;
-    // Capture the cursor before the initial check; changes during that check
-    // are returned immediately by the next event request.
-    let mut cursor = client.sync_event(None, Some((args.id,reg))).await.map_err(sync_event_error)?;
-    let changed = std::sync::Arc::new(tokio::sync::Notify::new());
-    let wake = changed.clone();
-    let mut watcher = factory_platform::file_changes::FileChanges::new(move ||wake.notify_one())?;
-    let mut quiet = std::collections::BTreeMap::<ProjectId, factory_platform::checkout::QuietPeriod>::new();
-    let mut retries = std::collections::BTreeMap::<ProjectId,std::time::Instant>::new();
-    loop {
-        let projects = client.sync_projects(args.id, reg).await?;
-        let requests = client.runner_checkouts(args.id, reg).await?;
-        let mut paths = Vec::new();
-        for project in &projects {
-            paths.push(root.join(".project-main").join(project.id.to_string()));
-            paths.extend(project.local.iter().chain(&project.personal).map(PathBuf::from));
-            if project.legacy.is_some() {
-                if let Some(path) = tokio::task::block_in_place(||legacy(&root, project, args.id, journal, client.base_url()))? {
-                    paths.push(path);
-                }
-            }
-        }
-        watcher.update(paths)?;
-        watcher.check()?;
-        let mut next_wake = None;
-        for p in projects {
-            let id = p.id;
-            let checkout_state = wire::CheckoutState { head:p.state.head.clone(),branch:p.branch.clone(),
-                conflicted:!p.state.conflict.is_empty() };
-            let can_complete=checkout_state.head.is_some() && !checkout_state.conflicted;
-            let previous=requests.iter().find(|row|row.project==id);
-            if previous.is_some_and(|row|row.repair_command.is_some()) {
-                // The Integrator owns the damaged checkout and may be repairing
-                // its cache as well. Resume only after the ordinary command ends.
-                let due=std::time::Instant::now()+std::time::Duration::from_secs(30);
-                next_wake=Some(next_wake.map_or(due,|old:std::time::Instant|old.min(due)));
-                continue;
-            }
-            if let Err(error) = project(client, args.id, &root, reg, p, journal).await { eprintln!("Projekt-Sync {id}: {error:#}"); }
-            let path=root.join(".project-main").join(id.to_string());
-            if !path.try_exists()? {
-                if let Some(previous)=previous {
-                    let mut report=previous.report.clone();
-                    report.phase=wire::TargetPhase::Unavailable;
-                    report.auto_submit_at_ms=None;
-                    client.runner_checkout_failure(args.id,reg,id,report,
-                        "Runner-Projekt-Checkout fehlt; wartet auf Wiederherstellung des Projektordners.".into()).await?;
-                }
-                continue;
-            }
-            if let Some(due)=retries.get(&id).copied().filter(|due|*due>std::time::Instant::now()) {
-                next_wake=Some(next_wake.map_or(due,|old:std::time::Instant|old.min(due)));
-                continue;
-            }
-            retries.remove(&id);
-            let path=path.to_str().context("Runner checkout path is not UTF-8")?;
-            let request=previous.and_then(|row|row.request);
-            let gate=quiet.entry(id).or_default();
-            let mut report=wire::TargetReport {name:args.name.clone(),path:path.into(),commit:None,
-                phase:wire::TargetPhase::Waiting,auto_submit_at_ms:None};
-            let validated=tokio::task::block_in_place(|| -> Result<()> {
-                let path=Path::new(path);
-                let parent=path.parent().context("Runner main parent missing")?;
-                ensure!(path.canonicalize()?==path && parent.canonicalize()?==parent,
-                    "Runner-Projekt-Checkout wurde durch einen Link ersetzt; ursprünglichen Projektordner wiederherstellen");
-                // Root identity is checked by the shared checkout pipeline.
-                // Do not reject damaged Git metadata before its recovery path.
-                Ok(())
-            });
-            let result=match validated {
-                Ok(())=>client.synchronize_checkout(id,path,false,checkout_state,wire::QuietOwner::Runner(args.id,reg),
-                    &mut report,gate,request.is_some(), |_|{}).await,
-                Err(error)=>Err(error),
-            };
-            match result {
-                Ok(true)=>{
-                    client.checkout_report(id,wire::QuietOwner::Runner(args.id,reg),&report).await?;
-                    if let Some(request)=request.filter(|_|can_complete) {
-                        client.finish_runner_checkout(args.id,reg,id,request).await?;
-                    }
-                    if let Some(due)=gate.wake_at().filter(|due|*due>std::time::Instant::now()) {
-                        next_wake=Some(next_wake.map_or(due,|old:std::time::Instant|old.min(due)));
-                    }
-                },
-                Ok(false)=>{
-                    // A specific operation owns the checkout; retry only this
-                    // outstanding attempt, never poll idle checkouts.
-                    report_busy_checkout(client,args.id,reg,id,report).await?;
-                    let due=std::time::Instant::now()+std::time::Duration::from_secs(3);
-                    retries.insert(id,due);
-                    next_wake=Some(next_wake.map_or(due,|old:std::time::Instant|old.min(due)));
-                },
-                Err(error)=>{
-                    report.phase=wire::TargetPhase::Unavailable;
-                    report.auto_submit_at_ms=None;
-                    if error.downcast_ref::<factory_platform::checkout_recovery::RepairRequired>().is_some() {
-                        client.request_checkout_repair(args.id,reg,id,report,format!("{error:#}")).await?;
-                    } else {
-                        client.runner_checkout_failure(args.id,reg,id,report,format!("{error:#}")).await?;
-                    }
-                    eprintln!("Runner-Arbeitsstand {id}: {error:#}");
-                    let due=std::time::Instant::now()+std::time::Duration::from_secs(30);
-                    retries.insert(id,due);
-                    next_wake=Some(next_wake.map_or(due,|old:std::time::Instant|old.min(due)));
-                },
-            }
-        }
-        step_external(client, args, reg).await?;
-        check_personal_path(client, args, reg).await;
-        tokio::select! {
-            _ = changed.notified() => {},
-            next = client.wait_sync_event(cursor, Some((args.id,reg))) => { cursor = next.map_err(sync_event_error)?; },
-            _ = async {
-                if let Some(due)=next_wake {tokio::time::sleep_until(due.into()).await;}
-                else {std::future::pending::<()>().await;}
-            } => {},
-        }
-    }
-}
+#[path = "project_sync_workers.rs"]
+mod workers;
+pub(crate) use workers::maintain;
 
 fn sync_event_error(error: factory_protocol::client::ClientError) -> anyhow::Error {
     let missing = matches!(&error, factory_protocol::client::ClientError::Http {
@@ -667,28 +522,14 @@ fn sync_event_error(error: factory_protocol::client::ClientError) -> anyhow::Err
     }
 }
 
-pub(crate) async fn step_external(client: &FactoryClient, args: &Args, reg: RegistrationId) -> Result<()> {
-    let root = fs::canonicalize(args.workspace_root.as_deref().context("Workspace root missing")?)?;
-    let mut jobs = tokio::task::JoinSet::new();
-    for mut project in client.sync_projects(args.id, reg).await? {
-        let Some(url) = project.external.take() else { continue; };
-        if jobs.len() >= 4 { jobs.join_next().await; }
-        let (client, root, runner) = (client.clone(), root.clone(), args.id);
-        jobs.spawn(async move {
-            let result = async {
-                let reference = format!("refs/heads/{}", project.branch);
-                if let Some((_tmp, path, oid)) = tokio::task::block_in_place(|| {
-                    external(&root, &url, &reference, project.state.observed.get("external").map(String::as_str))
-                })? {
-                    offer(&client, runner, reg, &mut project, "external".into(), "external".into(), &path, oid).await?;
-                }
-                Ok::<_, anyhow::Error>(())
-            }.await;
-            if let Err(error) = result {
-                eprintln!("Externe Git-Quelle für {} nicht verfügbar: {error:#}", project.id);
-            }
-        });
+async fn step_external(client: &FactoryClient, runner: RunnerId, reg: RegistrationId, root: &Path,
+    mut project: wire::Project) -> Result<()> {
+    let Some(url)=project.external.take() else {return Ok(());};
+    let reference=format!("refs/heads/{}",project.branch);
+    if let Some((path,oid))=tokio::task::block_in_place(|| {
+        external(root,project.id,&url,&reference,project.state.observed.get("external").map(String::as_str))
+    })? {
+        offer(client,runner,reg,&mut project,"external".into(),"external".into(),&path,oid).await?;
     }
-    while jobs.join_next().await.is_some() {}
     Ok(())
 }

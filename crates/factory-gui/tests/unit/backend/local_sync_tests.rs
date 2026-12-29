@@ -1,4 +1,8 @@
 use super::*;
+#[path = "local_copy_failures.rs"]
+mod local_copy_failures;
+#[path = "local_copy_configuration.rs"]
+mod local_copy_configuration;
 
 async fn native_sync_fixture(project:ProjectId,desktop:RequestId,edit:Option<std::path::PathBuf>)
     -> (String,tokio::task::JoinHandle<()>,tempfile::TempDir,std::sync::Arc<std::sync::atomic::AtomicUsize>) {
@@ -110,15 +114,17 @@ async fn dirty_checkout_waits_without_network_or_commits_and_cancels_when_revert
     let state = || project_sync::CheckoutState { head: Some(head.clone()), branch: "main".into(), conflicted: false };
     let mut quiet = checkout::QuietPeriod::default();
     std::fs::write(dir.path().join("file"), "edit one").unwrap();
+    let before=crate::overview::now_ms();
     assert!(sync_checkout_with_quiet(&client, &copy, &mut report, &sender, state(), None, &mut quiet, false).await.unwrap());
     assert_eq!(report.phase, project_sync::TargetPhase::LocalChanges);
-    assert!(report.auto_submit_at_ms.unwrap() > crate::overview::now_ms() + 299_000);
+    assert!((before+300_000..=crate::overview::now_ms()+300_000).contains(&report.auto_submit_at_ms.unwrap()));
     // Simulate 299 seconds of silence, then another write to the same file.
     quiet.observe(None, std::time::Instant::now());
     quiet.observe(checkout::changes(path).unwrap(), std::time::Instant::now() - Duration::from_secs(299));
     std::fs::write(dir.path().join("file"), "edit two").unwrap();
+    let before=crate::overview::now_ms();
     assert!(sync_checkout_with_quiet(&client, &copy, &mut report, &sender, state(), None, &mut quiet, false).await.unwrap());
-    assert!(report.auto_submit_at_ms.unwrap() > crate::overview::now_ms() + 299_000);
+    assert!((before+300_000..=crate::overview::now_ms()+300_000).contains(&report.auto_submit_at_ms.unwrap()));
     assert_eq!(checkout::current(path).unwrap(), Some(head.clone()));
     std::fs::write(dir.path().join("file"), "base").unwrap();
     assert!(sync_checkout_with_quiet(&client, &copy, &mut report, &sender, state(), None, &mut quiet, false).await.unwrap());
@@ -217,16 +223,21 @@ fn local_sync_starts_and_resumes_without_a_separate_sync_events_route() {
 
 #[tokio::test]
 async fn local_sync_ignores_unrelated_events_and_coalesces_sync_events() {
-    let wakeup = tokio::sync::Notify::new();
+    let sync=local_copies::SyncWake::default();
+    let project=ProjectId::new();
+    let wakeup=sync.register(project,"checkout".into());
+    let unrelated=sync.register(ProjectId::new(),"other".into());
     let mut event = FactoryEvent { sequence: 1, kind: "command.updated".into(),
         aggregate_id: CommandId::new().to_string(), created_unix_ms: 0, payload: Value::Null };
-    wake_local_sync(&wakeup, &event);
+    wake_local_sync(&sync, &event);
     assert!(tokio::time::timeout(Duration::from_millis(10), wakeup.notified()).await.is_err());
     event.kind = "project.sync".into();
-    wake_local_sync(&wakeup, &event);
-    wake_local_sync(&wakeup, &event);
+    event.aggregate_id=project.to_string();
+    wake_local_sync(&sync, &event);
+    wake_local_sync(&sync, &event);
     tokio::time::timeout(Duration::from_secs(1), wakeup.notified()).await.unwrap();
     assert!(tokio::time::timeout(Duration::from_millis(10), wakeup.notified()).await.is_err());
+    assert!(tokio::time::timeout(Duration::from_millis(10), unrelated.notified()).await.is_err());
 }
 
 #[tokio::test]

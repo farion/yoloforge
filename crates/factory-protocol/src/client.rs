@@ -89,6 +89,14 @@ impl fmt::Display for ClientError {
 impl std::error::Error for ClientError {}
 
 impl ClientError {
+    pub fn transient(&self) -> bool {
+        match self {
+            Self::Transport(_) | Self::RequestTimeout | Self::DesktopSnapshotTimeout=>true,
+            Self::Http {status,..}=>status.is_server_error() || status.as_u16()==429,
+            _=>false,
+        }
+    }
+
     fn request(error: reqwest::Error) -> Self {
         if error.is_timeout() { return Self::RequestTimeout; }
         // Never retain URL credentials, query strings or request headers.

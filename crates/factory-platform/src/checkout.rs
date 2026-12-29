@@ -13,9 +13,10 @@ pub(super) fn git_output(path: &Path, args: &[&str]) -> Result<std::process::Out
     for (key, _) in std::env::vars_os().filter(|(k,_)| k.to_string_lossy().starts_with("GIT_")) {
         command.env_remove(key);
     }
-    Ok(command.current_dir(path).env("GIT_OPTIONAL_LOCKS", "0").env("LC_ALL", "C")
+    command.current_dir(path).env("GIT_OPTIONAL_LOCKS", "0").env("LC_ALL", "C")
         .args(["-c", "core.longpaths=true", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"])
-        .args(args).output()?)
+        .args(args);
+    Ok(super::process::output(&mut command,std::time::Duration::from_secs(120))?)
 }
 
 fn git_bytes(path: &Path, args: &[&str]) -> Result<Vec<u8>> {
@@ -58,13 +59,17 @@ pub fn changes(path: &str) -> Result<Option<u64>> {
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     status.hash(&mut hash);
     git_bytes(root, &["diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv"])?.hash(&mut hash);
-    let mut names = match git_bytes(root, &["diff", "--name-only", "-z", "HEAD"]) {
-        Ok(names) => names,
-        Err(_) => git_bytes(root, &["ls-files", "--cached", "-z"])?,
-    };
-    names.extend(git_bytes(root, &["diff", "--cached", "--name-only", "-z"])?);
-    names.extend(git_bytes(root, &["ls-files", "--others", "--exclude-standard", "-z"])?);
-    let mut names = names.split(|b| *b == 0).filter(|name| !name.is_empty()).collect::<Vec<_>>();
+    // Porcelain -z already contains every changed/untracked filename, including
+    // non-UTF8 paths. Rename/copy entries have a second, source-path field.
+    let mut fields=status.split(|b|*b==0).filter(|field|!field.is_empty());
+    let mut names=Vec::new();
+    while let Some(field)=fields.next() {
+        ensure!(field.len()>=4,"Invalid Git porcelain entry");
+        names.push(&field[3..]);
+        if field[..2].iter().any(|code|matches!(code,b'R'|b'C')) {
+            names.push(fields.next().context("Git rename source missing")?);
+        }
+    }
     names.sort_unstable();
     names.dedup();
     for name in names {
@@ -109,6 +114,18 @@ pub struct QuietPeriod {
 }
 
 impl QuietPeriod {
+    /// Keep a manual request in the existing Git quiet-period record until
+    /// submission succeeds. Zero is an expired deadline across process restarts.
+    pub fn request_now(path: &str, scope: &str) -> Result<()> {
+        Self::save_identity(&Self::saved_path(path,scope)?,0,0)
+    }
+
+    pub fn finish_request(&mut self, path: &str, scope: &str) -> Result<()> {
+        if self.reported_due_ms==Some(0) {
+            self.observe_saved(path,scope,None,std::time::Instant::now(),0)?;
+        }
+        Ok(())
+    }
     fn saved_path(path: &str, scope: &str) -> Result<PathBuf> {
         use std::hash::{Hash,Hasher};
         let mut hash=std::collections::hash_map::DefaultHasher::new();
@@ -150,7 +167,7 @@ impl QuietPeriod {
             Err(error)=>return Err(error.into()),
         };
         if let Some(identity) = fingerprint {
-            let due = previous.filter(|(old,_)| *old == identity).map(|(_,due)|due)
+            let due = previous.filter(|(old,due)| *old == identity || *due==0).map(|(_,due)|due)
                 .unwrap_or_else(||unix_ms.saturating_add(300_000));
             self.observed = fingerprint;
             self.due = Some(now + std::time::Duration::from_millis(due.saturating_sub(unix_ms)));
@@ -303,6 +320,18 @@ pub fn local_phase(path: &str, head: &str) -> Result<(Option<String>,TargetPhase
 /// Include unpublished commits as well as dirty contents, but not a clean
 /// checkout merely waiting to fast-forward to the Factory.
 pub fn pending_contents(path: &str, head: &str, scope: &str) -> Result<Option<u64>> {
+    Ok(observe_contents(path,head,scope)?.pending)
+}
+
+pub struct Contents {
+    pub current: Option<String>,
+    pub dirty: bool,
+    pub pending: Option<u64>,
+}
+
+/// One content observation per decision; callers must reobserve after writes,
+/// not rehash the same checkout for adjacent branches of the same decision.
+pub fn observe_contents(path: &str, head: &str, scope: &str) -> Result<Contents> {
     use std::hash::{Hash, Hasher};
     let dirty = changes(path)?;
     let current = current(path)?;
@@ -310,11 +339,11 @@ pub fn pending_contents(path: &str, head: &str, scope: &str) -> Result<Option<u6
         !awaiting_integration(path, head, Some(oid), scope)?
             && !is_ancestor(Path::new(path), oid, head)?
     } else { false };
-    if dirty.is_none() && !unpublished { return Ok(None); }
+    if dirty.is_none() && !unpublished { return Ok(Contents {current,dirty:false,pending:None}); }
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     current.hash(&mut hash);
     dirty.hash(&mut hash);
-    Ok(Some(hash.finish()))
+    Ok(Contents {current,dirty:dirty.is_some(),pending:Some(hash.finish())})
 }
 
 pub fn contains(path: &str, head: &str) -> bool {

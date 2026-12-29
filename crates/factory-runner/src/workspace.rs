@@ -175,7 +175,8 @@ fn classify_git_failure(stderr: &str) -> GitNetworkFailure {
         GitNetworkFailure::Rejected
     } else if text.lines().map(str::trim_start).filter(|line| !line.starts_with("remote:")).any(|line|
         ["could not resolve host", "could not resolve hostname", "failed to connect to", "connection refused",
-            "connection reset by peer", "connection timed out", "operation timed out", "broken pipe", "network is unreachable"]
+            "connection reset by peer", "connection timed out", "operation timed out", "broken pipe", "network is unreachable",
+            "cannot decrypt peer's message", "tls connection was non-properly terminated"]
             .iter().any(|p| line.contains(p))) {
         GitNetworkFailure::Connection
     } else {
@@ -399,11 +400,8 @@ fn git_bytes_with_input(
     if bare_init {
         command.arg(git_path(repository)?.as_ref());
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
+    factory_platform::process::isolate(&mut command);
+    factory_platform::process::parent_lifetime(&mut command);
     let mut child = command.spawn()?;
     let deadline = Instant::now() + timeout;
     let success = loop {
@@ -446,13 +444,7 @@ fn git_bytes_with_input(
         }
         if Instant::now() >= deadline {
             // Stop filters/helpers as well as Git itself, then reap the child.
-            #[cfg(unix)]
-            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
-            #[cfg(windows)]
-            let _ = factory_platform::background_command("taskkill")
-                .args(["/PID", &child.id().to_string(), "/T", "/F"]).status();
-            let _ = child.kill();
-            let _ = child.wait();
+            factory_platform::process::kill_tree(&mut child);
             bail!("{}", git_timeout_message(repository, args, timeout));
         }
         std::thread::sleep(Duration::from_millis(10));

@@ -1,4 +1,5 @@
 use super::*;
+mod restart_failures;
 
 #[test]
 fn index_lock_failure_identifies_the_write_and_preserves_the_lock_and_files() {
