@@ -110,15 +110,17 @@ async fn dirty_checkout_waits_without_network_or_commits_and_cancels_when_revert
     let state = || project_sync::CheckoutState { head: Some(head.clone()), branch: "main".into(), conflicted: false };
     let mut quiet = checkout::QuietPeriod::default();
     std::fs::write(dir.path().join("file"), "edit one").unwrap();
+    let edited = crate::overview::now_ms();
     assert!(sync_checkout_with_quiet(&client, &copy, &mut report, &sender, state(), None, &mut quiet, false).await.unwrap());
     assert_eq!(report.phase, project_sync::TargetPhase::LocalChanges);
-    assert!(report.auto_submit_at_ms.unwrap() > crate::overview::now_ms() + 299_000);
+    assert!(report.auto_submit_at_ms.unwrap() >= edited + 300_000);
     // Simulate 299 seconds of silence, then another write to the same file.
     quiet.observe(None, std::time::Instant::now());
     quiet.observe(checkout::changes(path).unwrap(), std::time::Instant::now() - Duration::from_secs(299));
     std::fs::write(dir.path().join("file"), "edit two").unwrap();
+    let edited = crate::overview::now_ms();
     assert!(sync_checkout_with_quiet(&client, &copy, &mut report, &sender, state(), None, &mut quiet, false).await.unwrap());
-    assert!(report.auto_submit_at_ms.unwrap() > crate::overview::now_ms() + 299_000);
+    assert!(report.auto_submit_at_ms.unwrap() >= edited + 300_000);
     assert_eq!(checkout::current(path).unwrap(), Some(head.clone()));
     std::fs::write(dir.path().join("file"), "base").unwrap();
     assert!(sync_checkout_with_quiet(&client, &copy, &mut report, &sender, state(), None, &mut quiet, false).await.unwrap());
@@ -152,6 +154,7 @@ async fn manual_takeover_preserves_edits_during_upload_and_restarts_the_quiet_pe
         name: "Desktop".into(), path: path.into(), commit: None, phase: project_sync::TargetPhase::Waiting };
     let state = || project_sync::CheckoutState { head: Some(head.clone()), branch: "main".into(), conflicted: false };
     let mut quiet = checkout::QuietPeriod::default();
+    let started = crate::overview::now_ms();
     assert!(sync_checkout_with_quiet(&client, &copy, &mut report, &sender, state(), Some(desktop), &mut quiet, true).await.unwrap());
     assert_eq!(uploads.load(std::sync::atomic::Ordering::SeqCst),1);
     worker.abort();
@@ -159,7 +162,7 @@ async fn manual_takeover_preserves_edits_during_upload_and_restarts_the_quiet_pe
     assert_eq!(checkout::git(dir.path(), &["show", "HEAD:file"]).unwrap(), "local edit");
     assert_eq!(std::fs::read_to_string(dir.path().join("file")).unwrap(), "edited during upload");
     assert_eq!(report.phase, project_sync::TargetPhase::LocalChanges);
-    assert!(report.auto_submit_at_ms.unwrap() > crate::overview::now_ms() + 299_000);
+    assert!(report.auto_submit_at_ms.unwrap() >= started + 300_000);
     assert!(sync_checkout_with_quiet(&client, &copy, &mut report, &sender, state(), Some(desktop), &mut quiet, false).await.unwrap());
     assert_eq!(checkout::current(path).unwrap(), committed);
 }

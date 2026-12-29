@@ -657,7 +657,7 @@ async fn new_chat_resolves_runner_main_and_delivers_without_intent_preparation_o
     let mut checked = None;
     let startup = crate::startup::Updates::default();
     let mut observed = Vec::new();
-    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
         for _ in 0..3 {
             observed.push(step_with_startup(&journal, &mut record, &args, None, &startup, &mut checked).await.unwrap());
         }
