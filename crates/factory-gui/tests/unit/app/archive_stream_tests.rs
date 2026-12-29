@@ -121,3 +121,71 @@ fn completed_reply_survives_compact_snapshots_while_the_next_turn_runs() {
         entry.message["content"][0]["text"].as_str().unwrap()).collect::<Vec<_>>(),
         ["Antwort unter dem Bild","Antwort auf ja"]);
 }
+
+#[test]
+fn streamed_updates_in_a_long_history_use_identity_indices_and_keep_every_other_message() {
+    let mut tab=App::new_session_tab(ProjectId::new(),CommandId::new(),"Large history".into(),None);
+    let id=CommandId::new();
+    let mut initial=window(1,"initial");
+    initial.entries=(1..=10_000).map(|sequence| {
+        let mut entry=window(sequence,"history").entries.remove(0);
+        entry.message["id"]=json!(format!("message-{sequence}"));
+        entry
+    }).collect();
+    initial.latest_sequence=10_000;
+    tab.merge_archive_window(id,&initial,true);
+    let untouched=tab.archives[&id][0].clone();
+    let started=std::time::Instant::now();
+    for sequence in 10_001..=11_000 {
+        let mut update=window(sequence,"streaming");
+        update.entries[0].message["id"]=json!("message-5000");
+        tab.merge_archive_window(id,&update,true);
+    }
+    eprintln!("1000 streamed revisions in 10000 messages: {:?}",started.elapsed());
+    assert_eq!(tab.archives[&id].len(),10_000);
+    assert!(std::sync::Arc::ptr_eq(&untouched,&tab.archives[&id][0]),"Unchanged messages are not cloned or rebuilt");
+    let index=&tab.archive_indices[&id];
+    assert_eq!(index.messages.len(),10_000);
+    assert_eq!(index.sequences.len(),10_000,"Replaced revisions must not accumulate");
+    assert_eq!(tab.archives[&id][index.messages["message-5000"]].sequence,11_000);
+    tab.merge_archive_window(id,&initial,true);
+    assert_eq!(tab.archives[&id].len(),10_000);
+    assert_eq!(tab.archives[&id][index_position(&tab,id,"message-5000")].sequence,11_000,
+        "A delayed full-history read cannot revert a streamed message");
+}
+
+fn index_position(tab:&SessionTab,id:CommandId,message:&str)->usize {
+    tab.archive_indices[&id].messages[message]
+}
+
+#[test]
+fn unknown_message_ids_and_version_history_are_not_hidden_by_stream_deduplication() {
+    let mut tab=App::new_session_tab(ProjectId::new(),CommandId::new(),"History".into(),None);
+    let id=CommandId::new();
+    let mut unknown=window(1,"unknown");
+    unknown.entries[0].message.as_object_mut().unwrap().remove("id");
+    tab.merge_archive_window(id,&unknown,true);
+    unknown.entries[0].sequence=2;
+    tab.merge_archive_window(id,&unknown,true);
+    assert_eq!(tab.archives[&id].len(),2,"Unknown messages are distinct by archive sequence");
+    let versions=CommandId::new();
+    tab.show_versions=true;
+    for sequence in [3,1,2,3,1] {tab.merge_archive_window(versions,&window(sequence,"version"),true);}
+    assert_eq!(tab.archives[&versions].len(),3,"All versions are kept, but repeated sequences are not");
+    tab.show_versions=false;
+    tab.merge_archive_window(versions,&window(4,"latest"),true);
+    assert_eq!(tab.archives[&versions].len(),1);
+    assert_eq!(tab.archives[&versions][0].sequence,4);
+}
+
+#[test]
+fn cleared_archives_rebuild_their_lookup_before_the_next_streamed_window() {
+    let mut tab=App::new_session_tab(ProjectId::new(),CommandId::new(),"Reconnect".into(),None);
+    let id=CommandId::new();
+    tab.merge_archive_window(id,&window(10,"before reset"),true);
+    tab.archives.clear();
+    tab.merge_archive_window(id,&window(1,"after reset"),true);
+    assert_eq!(tab.archives[&id].len(),1);
+    assert_eq!(tab.archives[&id][0].sequence,1);
+    assert_eq!(tab.archive_indices[&id].sequences.len(),1);
+}

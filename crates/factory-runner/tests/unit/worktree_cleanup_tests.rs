@@ -1,4 +1,6 @@
 use super::*;
+#[path = "worktree_cleanup_retry_tests.rs"]
+mod retries;
 
 #[test]
 fn housekeeping_has_no_idle_timer_and_only_retries_concrete_failures() {
@@ -6,6 +8,7 @@ fn housekeeping_has_no_idle_timer_and_only_retries_concrete_failures() {
     assert_eq!(retry_delay(&Ok(Step::Empty)),None);
     assert_eq!(retry_delay(&Ok(Step::Completed)),None);
     assert_eq!(retry_delay(&Ok(Step::Busy(StreamId::new()))),None);
+    assert_eq!(retry_delay(&Ok(Step::Deferred("failed-worktree".into()))),Some(Duration::from_secs(30)));
     assert_eq!(retry_delay(&Err(anyhow::anyhow!("Filesystem access denied"))),Some(Duration::from_secs(30)));
 }
 use clap::Parser;
@@ -42,7 +45,7 @@ async fn historical_denied_worktrees_are_checked_in_one_batch_not_one_request_ea
         "--workspace-root",f.root.to_str().unwrap()]);
     let client=FactoryClient::new(&url,&"t".repeat(32)).unwrap();
     let result=step(&client,&f.journal,&args,RegistrationId::new(),&mut VecDeque::new(),
-        &crate::health::Health::default()).await.unwrap();
+        &crate::health::Health::default(),&BTreeMap::new()).await.unwrap();
     assert!(matches!(result,CleanupStep::Empty));
     assert_eq!(calls.load(Ordering::SeqCst),1);
     assert!(f.worktree.path.exists());
@@ -465,19 +468,19 @@ async fn factory_denial_unavailability_and_local_stream_claims_never_delete_work
     let client=FactoryClient::new(&url,&"t".repeat(32)).unwrap();
     let reg=RegistrationId::new();
     let health=crate::health::Health::default();
-    step(&client,&f.journal,&args,reg,&mut VecDeque::new(),&health).await.unwrap();
+    step(&client,&f.journal,&args,reg,&mut VecDeque::new(),&health,&BTreeMap::new()).await.unwrap();
     assert!(f.worktree.path.exists(),"Factory denied: active stream or Chat");
     allowed.store(2,Ordering::SeqCst);
-    let failed=step(&client,&f.journal,&args,reg,&mut VecDeque::new(),&health).await;
+    let failed=step(&client,&f.journal,&args,reg,&mut VecDeque::new(),&health,&BTreeMap::new()).await;
     assert_eq!(retry_delay(&failed),Some(Duration::from_secs(30)));
     assert!(!health.issues().is_empty(),"Failed cleanup remains visible and retryable");
     assert!(f.worktree.path.exists(),"No Factory connection never grants deletion");
     allowed.store(1,Ordering::SeqCst);
     let claim=f.journal.claim(Some(f.worktree.candidate.stream),CommandId::new()).unwrap();
-    step(&client,&f.journal,&args,reg,&mut VecDeque::new(),&health).await.unwrap();
+    step(&client,&f.journal,&args,reg,&mut VecDeque::new(),&health,&BTreeMap::new()).await.unwrap();
     assert!(f.worktree.path.exists(),"Local execution still owns the stream");
     drop(claim);
-    step(&client,&f.journal,&args,reg,&mut VecDeque::new(),&health).await.unwrap();
+    step(&client,&f.journal,&args,reg,&mut VecDeque::new(),&health,&BTreeMap::new()).await.unwrap();
     assert!(!f.worktree.path.exists());
     assert!(health.issues().is_empty());
     server.abort();

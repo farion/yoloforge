@@ -1,5 +1,61 @@
 use super::*;
 
+/// Native message identity and archive sequence are separate: streamed revisions
+/// replace one message, while version mode retains every distinct sequence.
+/// Keep lookup work proportional to the pushed window, not the loaded history.
+#[derive(Default)]
+pub(super) struct ArchiveIndex {
+    messages: std::collections::HashMap<String,usize>,
+    sequences: std::collections::HashSet<u64>,
+    len: usize,
+    versions: bool,
+}
+
+impl ArchiveIndex {
+    fn rebuild(&mut self, values: &mut Vec<std::sync::Arc<ArchivedMessage>>, versions: bool) {
+        self.messages.clear();
+        self.sequences.clear();
+        for (index,entry) in values.iter().enumerate() {
+            if let Some(id)=entry.message["id"].as_str() {
+                let position=self.messages.entry(id.to_owned()).or_insert(index);
+                if values[*position].sequence<entry.sequence {*position=index;}
+            }
+        }
+        if !versions {
+            let mut index=0;
+            values.retain(|entry| {
+                let keep=entry.message["id"].as_str().is_none_or(|id|self.messages.get(id)==Some(&index));
+                index+=1;
+                keep
+            });
+        }
+        self.messages.clear();
+        for (index,entry) in values.iter().enumerate() {
+            self.sequences.insert(entry.sequence);
+            if !versions {
+                if let Some(id)=entry.message["id"].as_str() {self.messages.insert(id.to_owned(),index);}
+            }
+        }
+        self.len=values.len();
+        self.versions=versions;
+    }
+
+    fn merge(&mut self, values: &mut Vec<std::sync::Arc<ArchivedMessage>>, entry: &ArchivedMessage) {
+        if self.sequences.contains(&entry.sequence) {return;}
+        let message=(!self.versions).then(||entry.message["id"].as_str()).flatten();
+        if let Some(&index)=message.and_then(|id|self.messages.get(id)) {
+            if values[index].sequence>=entry.sequence {return;}
+            self.sequences.remove(&values[index].sequence);
+            values[index]=std::sync::Arc::new(entry.clone());
+        } else {
+            if let Some(id)=message {self.messages.insert(id.to_owned(),values.len());}
+            values.push(std::sync::Arc::new(entry.clone()));
+        }
+        self.sequences.insert(entry.sequence);
+        self.len=values.len();
+    }
+}
+
 impl App {
     pub(crate) fn archive_event(&mut self, event:Option<&FactoryEvent>) {
         let Some(event)=event else {
@@ -43,19 +99,17 @@ impl SessionTab {
             }
         }
         let values=self.archives.entry(id).or_default();
+        let index=self.archive_indices.entry(id).or_default();
+        if index.len!=values.len() || index.versions!=self.show_versions {
+            index.rebuild(values,self.show_versions);
+        }
         for entry in &p.entries {
             let message_id=entry.message["id"].as_str().unwrap_or("").to_string();
             if !self.show_versions && self.position_observed_at.get(&message_id).is_none_or(|seen|*seen<=p.latest_sequence) {
                 self.message_positions.insert(message_id.clone(),p.positions.get(&entry.sequence).copied().unwrap_or(entry.sequence));
                 self.position_observed_at.insert(message_id.clone(),p.latest_sequence);
             }
-            if !self.show_versions {
-                if values.iter().any(|old|old.message["id"]==message_id && old.sequence>=entry.sequence) {continue;}
-                values.retain(|old|old.message["id"]!=message_id);
-            }
-            if !values.iter().any(|old|old.sequence==entry.sequence) {
-                values.push(std::sync::Arc::new(entry.clone()));
-            }
+            index.merge(values,entry);
         }
     }
 }

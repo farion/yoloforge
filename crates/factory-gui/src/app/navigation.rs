@@ -443,6 +443,7 @@ impl App {
             project,
             title,
             archives: BTreeMap::new(),
+            archive_indices: BTreeMap::new(),
             cursors: BTreeMap::new(),
             older_cursors: BTreeMap::new(),
             older_requested: false,

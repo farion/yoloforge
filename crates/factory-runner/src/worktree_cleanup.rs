@@ -10,10 +10,10 @@ use tokio::sync::oneshot;
 
 // Retirement is housekeeping, never command admission or prompt delivery.
 #[derive(Debug)]
-enum CleanupStep { Empty, Completed, Busy(StreamId) }
+enum CleanupStep { Empty, Completed, Busy(StreamId), Deferred(String) }
 
 fn retry_delay(result:&Result<CleanupStep>)->Option<Duration> {
-    result.is_err().then_some(Duration::from_secs(30))
+    (result.is_err() || matches!(result,Ok(CleanupStep::Deferred(_)))).then_some(Duration::from_secs(30))
 }
 
 #[derive(Clone, Debug)]
@@ -257,15 +257,17 @@ fn retire(journal: &Journal, root: &Path, worktree: &Worktree) -> Result<()> {
 }
 
 async fn step(client: &FactoryClient, journal: &Journal, args: &Args,
-    registration: RegistrationId, queue: &mut VecDeque<Worktree>, health: &crate::health::Health) -> Result<CleanupStep> {
+    registration: RegistrationId, queue: &mut VecDeque<Worktree>, health: &crate::health::Health,
+    deferred: &BTreeMap<String,tokio::time::Instant>) -> Result<CleanupStep> {
     use CleanupStep as Step;
     let Some(configured)=args.workspace_root.as_deref() else {return Ok(Step::Empty)};
     if !configured.try_exists()? {return Ok(Step::Empty);}
     let root=configured.canonicalize()?;
     if queue.is_empty() {
-        *queue=discover(journal,&root)?;
-        health.retain_worktree_cleanups(&queue.iter().map(|worktree|worktree.key.clone()).collect::<Vec<_>>());
-        let candidates=queue.iter().filter(|worktree|!journal.stream_is_claimed(worktree.candidate.stream))
+        let mut discovered=discover(journal,&root)?;
+        health.retain_worktree_cleanups(&discovered.iter().map(|worktree|worktree.key.clone()).collect::<Vec<_>>());
+        discovered.retain(|worktree|deferred.get(&worktree.key).is_none_or(|due|*due<=tokio::time::Instant::now()));
+        let candidates=discovered.iter().filter(|worktree|!journal.stream_is_claimed(worktree.candidate.stream))
             .map(|worktree|worktree.candidate.clone()).collect::<Vec<_>>();
         let mut decisions=BTreeMap::new();
         for batch in candidates.chunks(256) {
@@ -279,7 +281,7 @@ async fn step(client: &FactoryClient, journal: &Journal, args: &Args,
             }
         }
         let mut eligible=VecDeque::new();
-        for worktree in queue.drain(..) {
+        for worktree in discovered.drain(..) {
             if decisions.get(&(worktree.candidate.project,worktree.candidate.stream,worktree.candidate.epoch))!=Some(&false) {
                 eligible.push_back(worktree);
             } else {
@@ -292,17 +294,19 @@ async fn step(client: &FactoryClient, journal: &Journal, args: &Args,
         let Some(_claim)=journal.claim(Some(worktree.candidate.stream),CommandId::new()) else {
             return Ok(Step::Busy(worktree.candidate.stream));
         };
-        let result:Result<()>=async {
-            if client.worktree_cleanup_allowed(args.id,registration,&worktree.candidate).await? {
+        let allowed=client.worktree_cleanup_allowed(args.id,registration,&worktree.candidate).await;
+        let unavailable=allowed.is_err();
+        let result:Result<()>=allowed.map_err(anyhow::Error::from).and_then(|allowed| {
+            if allowed {
                 retire(journal,&root,&worktree).with_context(||format!(
                     "Intent worktree cleanup {} (automatic retry follows)",worktree.path.display()))?;
             }
             Ok(())
-        }.await;
+        });
         health.deferred(&format!("Intent worktree cleanup {}",worktree.key),
             result.as_ref().map(|_|()).map_err(|error|anyhow::anyhow!("{error:#}")))?;
-        result?;
-        return Ok(Step::Completed);
+        if unavailable {return result.map(|_|Step::Completed);}
+        return Ok(if result.is_ok() {Step::Completed} else {Step::Deferred(worktree.key)});
     }
     Ok(Step::Empty)
 }
@@ -312,23 +316,31 @@ async fn run(client:&FactoryClient,journal:&Journal,args:&Args,registration:Regi
     let mut queue=VecDeque::new();
     let mut reconcile=true;
     let mut retry:Option<tokio::time::Instant>=None;
+    let mut deferred=BTreeMap::new();
     let mut blocked=std::collections::BTreeSet::new();
     loop {
-        if reconcile || !queue.is_empty() {
+        if retry.is_none() && (reconcile || !queue.is_empty()) {
             reconcile=false;
-            let result=step(client,journal,args,registration,&mut queue,health).await;
+            let result=step(client,journal,args,registration,&mut queue,health,&deferred).await;
             if let Ok(CleanupStep::Busy(stream))=&result {blocked.insert(*stream);}
             if let Some(delay)=retry_delay(&result) {
                 let due=tokio::time::Instant::now()+delay;
-                retry=Some(retry.map_or(due,|old|old.min(due)));
+                if let Ok(CleanupStep::Deferred(key))=&result {
+                    deferred.insert(key.clone(),due);
+                } else {
+                    // A failed batch must not fall through to per-worktree
+                    // requests, and notifications must not bypass its cooldown.
+                    retry=Some(due);
+                    queue.clear();
+                }
             }
             health.deferred("Intent worktree discovery",result.map(|_|()))?;
             if !queue.is_empty() {tokio::task::yield_now().await;continue;}
         }
+        let due=retry.into_iter().chain(deferred.values().copied()).min();
         tokio::select! {
             result=changes.changed()=>{
                 if result.is_err() {return Ok(());}
-                retry=None;
                 queue.clear();
                 blocked.clear();
                 reconcile=true;
@@ -339,10 +351,12 @@ async fn run(client:&FactoryClient,journal:&Journal,args:&Args,registration:Regi
                 reconcile=true;
             },
             _=async {
-                if let Some(due)=retry {tokio::time::sleep_until(due).await;}
+                if let Some(due)=due {tokio::time::sleep_until(due).await;}
                 else {std::future::pending::<()>().await;}
             }=>{
-                retry=None;
+                let now=tokio::time::Instant::now();
+                if retry.is_some_and(|due|due<=now) {retry=None;}
+                deferred.retain(|_,due|*due>now);
                 queue.clear();
                 blocked.clear();
                 reconcile=true;

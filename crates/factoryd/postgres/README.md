@@ -1,7 +1,7 @@
-# PostgreSQL schema 192 bridge
+# PostgreSQL schema 193 bridge
 
 `src/store/bootstrap.rs` validates an existing version before DDL, state
-recovery or vault creation. Only versions **166 through 192, inclusive**, are
+recovery or vault creation. Only versions **166 through 193, inclusive**, are
 accepted. A missing version marker is a fresh installation only when the target
 schema has no existing objects; otherwise initialization names an existing
 object and refuses to modify the schema.
@@ -50,6 +50,12 @@ commands and the owning checkout through foreign keys; diagnostics and paths
 remain in the checkout, not a second job document. The Integrator executes on
 the affected Runner, with durable retries in the existing background queue.
 The migration does not enqueue agents, rewrite Git state or replay old work.
+
+Version 193 replaces the purge event trigger and its function. Archive/progress
+notifications no longer invalidate project-wide preparation; historical owners,
+attachment evidence and first session acceptance remain inputs. Existing source
+revision fences, deletion jobs and cleanup cursors are retained unchanged. The
+trigger observes the completed metadata UPDATE, not the placeholder header INSERT.
 
 Unsupported versions are rejected before this transaction performs any write.
 Failures roll back schema changes, relation changes and the version fence

@@ -183,6 +183,7 @@ impl App {
                         self.factory_flow.clear_activity();
                         for tab in &mut self.tabs {
                             tab.archives.clear();
+                            tab.archive_indices.clear();
                             tab.phase_commands.clear();
                             tab.question_details.clear();
                             tab.question_details_loading.clear();

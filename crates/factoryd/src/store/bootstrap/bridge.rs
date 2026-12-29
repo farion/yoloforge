@@ -44,6 +44,11 @@ pub(super) fn upgrade(tx: &Transaction<'_>, mut version: u32) -> anyhow::Result<
         version = 192;
         tx.execute("UPDATE factory_schema SET version=$1", [version])?;
     }
+    if version == 192 {
+        tx.execute_batch(include_str!("../../../postgres/current/purge_events.sql"))?;
+        version = 193;
+        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
+    }
     anyhow::ensure!(version == CURRENT_SCHEMA, "Factory PostgreSQL bridge stopped at schema {version}");
     Ok(())
 }
@@ -87,7 +92,8 @@ const STEPS: &[(u32, &str)] = &[
         "INSERT INTO background_work(kind,project_id) SELECT 'capacity',id FROM projects
          ON CONFLICT(kind,project_id) DO UPDATE SET revision=excluded.revision,ready_ms=0;")),
     (178, include_str!("../../../postgres/179_release_tag_error.sql")),
-    (179, concat!(include_str!("../../../postgres/current/purge_sources.sql"),
+    (179, concat!(include_str!("../../../postgres/current/purge_events.sql"),
+        include_str!("../../../postgres/current/purge_sources.sql"),
         "UPDATE input_purges SET checked_ms=0 WHERE complete=0 AND prepared=0;")),
     (180, include_str!("../../../postgres/181_purge_retry_policy.sql")),
     (181, include_str!("../../../postgres/182_input_purge_notifications.sql")),

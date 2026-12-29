@@ -9,10 +9,12 @@ fn stateless_preparation_waits_for_changed_inputs_not_the_age_of_a_blocker() {
         .split("\"statistics\"=>").next().unwrap();
     assert!(deadlines.contains("p.prepared=0 AND p.checked_ms=0"));
     assert!(!deadlines.contains("checked_ms+"));
-    let migration=include_str!("../../../../postgres/current/purge_sources.sql");
+    let migration=concat!(include_str!("../../../../postgres/current/purge_sources.sql"),
+        include_str!("../../../../postgres/current/purge_events.sql"));
     assert!(migration.contains("AND p.complete=0 AND p.prepared=0"));
     assert!(migration.contains("AND NOT (NEW.checked_ms=0 AND OLD.checked_ms<>0) THEN RETURN NEW"));
-    assert!(migration.contains("'statistics.updated','desktop.aggregates','attachments.purge_blocked'"));
+    assert!(include_str!("../../../../postgres/current/purge_events.sql")
+        .contains("'statistics.updated','desktop.aggregates','attachments.purge_blocked'"));
     for table in ["commands","command_agents","command_attachments","runtime_terminations","runtime_bindings",
         "tickets","directs","streams","intent_input_commands","deleted_intents","ticket_attachments",
         "input_purge_commands","supervisor_evaluations","events"] {
@@ -21,6 +23,35 @@ fn stateless_preparation_waits_for_changed_inputs_not_the_age_of_a_blocker() {
     for forbidden in ["now()","interval","DELETE FROM input_purges","SET complete=1"] {
         assert!(!migration.contains(forbidden),"Pending deletions must survive, not be skipped: {forbidden}");
     }
+}
+
+#[test]
+fn stateless_archive_notifications_do_not_invalidate_project_purge_plans() {
+    let sql=include_str!("../../../../postgres/current/purge_events.sql");
+    let guard=sql.split("IF (attachment_input").nth(1).unwrap().split("THEN RETURN NEW; END IF;").next().unwrap();
+    assert!(guard.contains("IS NOT TRUE"),"NULL provenance fields are not new deletion inputs");
+    assert!(sql.contains("attachment_input:=NEW.has_attachment OR OLD.has_attachment"),
+        "Removing historical attachment evidence must also fence preparation");
+    assert!(sql.contains("EXISTS(SELECT 1 FROM event_input_hashes WHERE sequence=NEW.sequence)"),
+        "Hash-only historical input evidence must remain protected even without an inline attachment");
+    assert!(guard.contains("NEW.ticket_id=NEW.aggregate_id AND NEW.project_id IS NOT NULL"),
+        "Retained and deleted historical Intent owners must remain preparation inputs");
+    assert!(guard.contains("EXISTS(SELECT 1 FROM tickets WHERE id=NEW.ticket_id)"),
+        "Command IDs also populate ticket_id; only actual Intent owners invalidate preparation");
+    assert!(guard.contains("COALESCE(NEW.source_command_id,OLD.source_command_id) IS NOT NULL"),
+        "Supervisor provenance must remain protected");
+    assert!(guard.contains("e.entity_state='accepted' AND e.sequence<NEW.sequence"),
+        "Repeated accepted progress must not restart preparation, but the first session acceptance must");
+    assert!(!guard.contains("NEW.command_id IS NOT NULL"),"A command notification alone is not new provenance");
+    assert!(sql.contains("PERFORM factory_purge_dirty(project)"));
+    assert!(sql.contains("CREATE TRIGGER purge_input_events AFTER UPDATE OF"));
+    assert!(!sql.contains("AFTER INSERT"),"A header INSERT has not written its historical ownership yet");
+    assert!(sql.contains("IS NOT DISTINCT FROM"),"Unchanged archive metadata must not enqueue work");
+    let storage=include_str!("../../../../src/store/structured_storage/events.rs");
+    assert!(storage.find("INSERT INTO event_input_hashes").unwrap()<storage.find("event_replay::save_event(").unwrap(),
+        "The metadata trigger must see hashes before it evaluates the completed event");
+    let bridge=include_str!("../../../../src/store/bootstrap/bridge.rs");
+    assert!(bridge.contains("if version == 192 {\n        tx.execute_batch(include_str!(\"../../../postgres/current/purge_events.sql\"))?;"));
 }
 
 #[test]

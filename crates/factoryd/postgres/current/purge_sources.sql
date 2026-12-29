@@ -78,25 +78,3 @@ CREATE TRIGGER purge_input_scope AFTER INSERT OR UPDATE OR DELETE ON input_purge
     FOR EACH ROW EXECUTE FUNCTION factory_purge_source();
 CREATE TRIGGER purge_input_supervisor_links AFTER INSERT OR UPDATE OR DELETE ON supervisor_evaluations
     FOR EACH ROW EXECUTE FUNCTION factory_purge_source();
-
--- Journal ownership/provenance changes also cover historical input-hash links.
--- Projection output, presence and the preparation result itself are not inputs.
-CREATE FUNCTION factory_purge_event() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE project text;
-BEGIN
-    IF NEW.kind IN ('statistics.updated','desktop.aggregates','attachments.purge_blocked')
-        OR NEW.kind LIKE 'runner.%' OR NEW.kind LIKE 'models.%' OR NEW.kind='project.sync'
-        THEN RETURN NEW; END IF;
-    project:=NEW.project_id;
-    IF project IS NULL THEN
-        SELECT t.project_id INTO project FROM tickets t WHERE t.id=COALESCE(NEW.ticket_id,NEW.aggregate_id);
-    END IF;
-    IF project IS NULL THEN
-        SELECT s.project_id INTO project FROM commands c JOIN streams s ON s.id=c.stream_id
-            WHERE c.id=COALESCE(NEW.command_id,NEW.aggregate_id);
-    END IF;
-    PERFORM factory_purge_dirty(project);
-    RETURN NEW;
-END $$;
-CREATE TRIGGER purge_input_events AFTER INSERT ON events
-    FOR EACH ROW EXECUTE FUNCTION factory_purge_event();
