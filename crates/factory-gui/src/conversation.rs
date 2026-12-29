@@ -411,7 +411,7 @@ pub(crate) use native_messages::fold_turn_outcomes;
 pub(crate) use native_messages::fold_publication_into_footer;
 pub(crate) use native_messages::command_completion_footer;
 use selection::log_line;
-pub(crate) use selection::transcript_surface;
+pub(crate) use selection::{transcript_surface, transcript_scroll_area};
 pub(crate) use selection::settle_transcript_end;
 use selection::copy_block;
 pub use selection::transcript_style;

@@ -205,40 +205,46 @@ fn navigation_actions_are_beside_the_header_status_not_above_the_history() {
 
 #[test]
 fn footer_uses_the_current_execution_model_runner_and_native_completion() {
-    let (mut app,_,root)=setup();
-    let s=Arc::make_mut(app.snapshot.as_mut().unwrap());
-    let mut next=s.commands[0].clone();
-    next.id=CommandId::new();
-    let profile=&mut next.agent_spec.as_mut().unwrap().profile;
-    profile.model_id="Current-model".into();
-    profile.provider_id="Current-provider".into();
-    s.commands.push(next.clone());
-    s.tickets[0].execution_command=Some(next.id);
-    app.tabs[0].phase_commands.insert(next.id,next.clone());
-    app.tabs[0].initialized.insert(next.id);
-    app.tabs[0].archives.insert(next.id,vec![]);
-    for _ in 0..3 {draw(&mut app,vec![]);}
-    let text=draw(&mut app,vec![]);
-    assert!(text.iter().any(|t|t.contains("Current-model / Current-provider · Test-Runner")),"{text:?}");
-    let active=||app.backend.context().data(|d|d.get_temp::<bool>(egui::Id::new("test-intent-footer-active"))).unwrap();
-    assert!(active(),"the current execution, not the original session {root}, is running");
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.retain(|command|command.id!=next.id);
-    draw(&mut app,vec![]);
-    assert!(app.backend.context().data(|d|d.get_temp::<bool>(egui::Id::new("test-intent-footer-active"))).unwrap(),
-        "a compact snapshot does not discard the loaded current execution context");
-    let mut ended=message("idle",5,"");
-    Arc::make_mut(&mut ended).message=json!({"id":"idle","type":"idle","outcome":"succeeded"});
-    app.tabs[0].archives.get_mut(&next.id).unwrap().push(ended);
-    let text=draw(&mut app,vec![]);
-    assert!(text.iter().any(|t|t.starts_with(crate::tr!("Abgeschlossen")) && t.contains("Current-model / Current-provider")));
-    assert!(!app.backend.context().data(|d|d.get_temp::<bool>(egui::Id::new("test-intent-footer-active"))).unwrap());
-    app.tabs[0].selected_execution=Some(root);
-    let intent=app.tabs[0].intent.unwrap();
-    app.write("input","POST",format!("/v1/tasks/{intent}/inputs"),
-        json!({"request_id":RequestId::new(),"prompt":"Followup","images":[],"files":[],"delivery":"steer"}));
-    draw(&mut app,vec![]);
-    assert!(app.backend.context().data(|d|d.get_temp::<bool>(egui::Id::new("test-intent-footer-active"))).unwrap(),
-        "submission starts the dots immediately, independently of a historical section selection");
+    for variant in [None,Some("high")] {
+        let (mut app,_,root)=setup();
+        let s=Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let mut next=s.commands[0].clone();
+        next.id=CommandId::new();
+        let profile=&mut next.agent_spec.as_mut().unwrap().profile;
+        profile.model_id="Current-model".into();
+        profile.provider_id="Current-provider".into();
+        profile.reasoning_variant=variant.map(str::to_owned);
+        // Execution labels include reasoning between model and provider on all clients.
+        let expected=format!("Current-model / {} / Current-provider · Test-Runner",
+            variant.unwrap_or(crate::tr!("Modellstandard")));
+        s.commands.push(next.clone());
+        s.tickets[0].execution_command=Some(next.id);
+        app.tabs[0].phase_commands.insert(next.id,next.clone());
+        app.tabs[0].initialized.insert(next.id);
+        app.tabs[0].archives.insert(next.id,vec![]);
+        for _ in 0..3 {draw(&mut app,vec![]);}
+        let text=draw(&mut app,vec![]);
+        assert!(text.iter().any(|t|t.contains(&expected)),"{text:?}");
+        let active=||app.backend.context().data(|d|d.get_temp::<bool>(egui::Id::new("test-intent-footer-active"))).unwrap();
+        assert!(active(),"the current execution, not the original session {root}, is running");
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.retain(|command|command.id!=next.id);
+        draw(&mut app,vec![]);
+        assert!(app.backend.context().data(|d|d.get_temp::<bool>(egui::Id::new("test-intent-footer-active"))).unwrap(),
+            "a compact snapshot does not discard the loaded current execution context");
+        let mut ended=message("idle",5,"");
+        Arc::make_mut(&mut ended).message=json!({"id":"idle","type":"idle","outcome":"succeeded"});
+        app.tabs[0].archives.get_mut(&next.id).unwrap().push(ended);
+        let text=draw(&mut app,vec![]);
+        assert!(text.iter().any(|t|t.starts_with(crate::tr!("Abgeschlossen")) && t.contains(&expected)),"{text:?}");
+        assert!(!app.backend.context().data(|d|d.get_temp::<bool>(egui::Id::new("test-intent-footer-active"))).unwrap());
+        app.tabs[0].selected_execution=Some(root);
+        let intent=app.tabs[0].intent.unwrap();
+        app.write("input","POST",format!("/v1/tasks/{intent}/inputs"),
+            json!({"request_id":RequestId::new(),"prompt":"Followup","images":[],"files":[],"delivery":"steer"}));
+        draw(&mut app,vec![]);
+        assert!(app.backend.context().data(|d|d.get_temp::<bool>(egui::Id::new("test-intent-footer-active"))).unwrap(),
+            "submission starts the dots immediately, independently of a historical section selection");
+    }
 }
 
 #[test]
