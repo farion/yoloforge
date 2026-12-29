@@ -184,6 +184,14 @@ fn corrupt_catalog_is_not_silently_replaced() {
     assert_eq!(fs::read_to_string(path).unwrap(), "not a catalog");
 }
 
+// A process that another test starts holds a closed lock descriptor until its exec.
+pub(super) fn released(free: impl Fn() -> bool) -> bool {
+    (0..1000).any(|_| free() || {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        false
+    })
+}
+
 #[test]
 fn simultaneous_guis_cannot_manage_the_same_processes_twice() {
     let root = tempfile::tempdir().unwrap();
@@ -192,7 +200,7 @@ fn simultaneous_guis_cannot_manage_the_same_processes_twice() {
     assert!(matches!(action_outcome(Err(error), "https://factory.example", true, true),
         Outcome::RetryRestore { server } if server == "https://factory.example"));
     drop(first);
-    assert!(lock(root.path()).is_ok());
+    assert!(released(|| lock(root.path()).is_ok()));
     assert!(!lock(&root.path().join("missing")).unwrap_err().is::<CatalogBusy>());
 }
 

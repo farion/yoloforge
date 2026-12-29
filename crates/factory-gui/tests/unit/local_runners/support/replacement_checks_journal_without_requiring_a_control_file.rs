@@ -6,5 +6,5 @@ fn replacement_checks_journal_without_requiring_a_control_file() {
     journal.lock().unwrap();
     assert!(!runner_locks_released(root.path()).unwrap());
     drop(journal);
-    assert!(runner_locks_released(root.path()).unwrap());
+    assert!(tests::released(|| runner_locks_released(root.path()).unwrap()));
 }

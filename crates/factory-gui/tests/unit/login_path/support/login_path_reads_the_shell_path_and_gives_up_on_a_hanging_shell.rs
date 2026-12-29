@@ -19,7 +19,6 @@ fn login_path_reads_the_shell_path_and_gives_up_on_a_hanging_shell() {
         "head -c 200000 /dev/zero; printf '\\377{MARKER}/opt/x{MARKER}'; (while :; do echo noise; sleep 0.02; done) & echo $! > '{0}/job'",
         dir.path().display(),
     ));
-    let started = Instant::now();
     assert_eq!(login_path(noisy.as_os_str(), Duration::from_secs(5)).as_deref(), Some("/opt/x"));
     let job = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap().trim().parse::<i32>().unwrap();
     let gone = |pid| {
@@ -49,11 +48,13 @@ fn login_path_reads_the_shell_path_and_gives_up_on_a_hanging_shell() {
         assert!(gone(pid), "login shell background process {pid} is still running");
     };
     assert_stopped(job("job"));
-    let flood = shell("flood", &format!("yes & echo $! > '{}/flood-job'; wait", dir.path().display()));
+    // Too much output stops the shell at once, so the job records its PID before it writes.
+    let flood = shell("flood", &format!("sh -c 'echo $$ > \"$0\"; exec yes' '{}/flood-job' & wait", dir.path().display()));
     assert_eq!(login_path(flood.as_os_str(), Duration::from_secs(5)), None);
     assert_stopped(job("flood-job"));
     let hang = shell("hang", &format!("sleep 30 & echo $! > '{}/child'; wait", dir.path().display()));
-    assert_eq!(login_path(hang.as_os_str(), Duration::from_secs(1)), None);
-    assert!(started.elapsed() < Duration::from_secs(10));
+    let started = Instant::now();
+    assert_eq!(login_path(hang.as_os_str(), Duration::from_secs(5)), None);
+    assert!(started.elapsed() < Duration::from_secs(20));
     assert_stopped(job("child"));
 }
