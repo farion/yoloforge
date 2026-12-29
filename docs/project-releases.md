@@ -74,10 +74,12 @@ pushes the selected release commit to `main` and its exact `vX.Y.Z` tag to
 `https://github.com/farion/yoloforge.git`; it does not push other local tags,
 force-push, or publish a GitHub Release. `RESUME_TAG` supports retrying a failed
 push. Before preparing a new release, the private release checkout fetches
-GitHub `main` and all tags without overwriting existing tags, then merges
-`main` using native Git. Version selection therefore includes already published
-versions, and release checks/builds include the merged source. Fetch or merge
-conflicts stop before versioning/tagging. Resuming never merges or changes the
+GitHub `main` and all missing tags, then merges `main` using native Git.
+Existing local tags are excluded using negative fetch refspecs: even differing
+historical tag objects stay unchanged and do not block preparation.
+Version selection therefore includes local and already published
+versions, and release checks/builds include the merged source. Fetch failures
+and merge conflicts stop before versioning/tagging. Resuming never merges or changes the
 selected release. A conflicting remote branch or tag at push time (including
 concurrent publication) fails rather than overwriting it.
 The push always runs `python3 scripts/preflight.py --commit <release-commit>`,
