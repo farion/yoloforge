@@ -1,4 +1,7 @@
 /prompts/**/*.md text eol=lf
+# Tests compare source text by line, and the binaries embed the SQL.
+*.rs text eol=lf
+*.sql text eol=lf
 # Bash must not receive CRLF options or heredoc delimiters on Windows runners.
 *.sh text eol=lf
 # Git hooks have no .sh suffix but are POSIX shell entrypoints too.
