@@ -65,6 +65,11 @@ def check_archive(archive):
             # Absolute executable path and a fresh cwd: no sibling build assets.
             subprocess.run([str(binary), "--version"], cwd=root, check=True, timeout=30)
             if binary.stem == "yoloforge-gui":
+                if binary.suffix == ".exe":
+                    tools = binary.parent / "vips" / "bin"
+                    for tool in ("vips.exe", "vipsheader.exe"):
+                        subprocess.run([str(tools / tool), "--version"], cwd=root,
+                                       check=True, timeout=30)
                 if len(binaries) != 1:
                     raise ValueError("Desktop package must not contain companion executables")
                 subprocess.run([str(binary), "--verify-local-runtime", str(root / "runtime")],

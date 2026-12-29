@@ -160,8 +160,11 @@ fn run(command: &mut Command, directory: &Path, stop: &AtomicBool) -> anyhow::Re
     let errors = directory.join("stderr");
     command.env("TMPDIR", directory).env("TEMP", directory).env("TMP", directory)
         .stdin(Stdio::null()).stdout(std::fs::File::create(&output)?).stderr(std::fs::File::create(&errors)?);
-    let mut child = command.spawn().map_err(|error| anyhow::anyhow!(
-        "{}: {error}", crate::tr!("libvips konnte nicht gestartet werden. Installation prüfen.")))?;
+    let program = Path::new(command.get_program()).file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let runtime_error = |detail: String| anyhow::anyhow!("{}", crate::tr!(
+        "Die Bildvorschau benötigt libvips. {} konnte nicht gestartet werden: {}",
+        program, detail));
+    let mut child = command.spawn().map_err(|error| runtime_error(error.to_string()))?;
     let started = std::time::Instant::now();
     let status = loop {
         if stop.load(Ordering::Relaxed) || started.elapsed() > Duration::from_secs(120) {
@@ -172,7 +175,11 @@ fn run(command: &mut Command, directory: &Path, stop: &AtomicBool) -> anyhow::Re
         if let Some(status) = child.try_wait()? { break status; }
         std::thread::sleep(Duration::from_millis(20));
     };
-    anyhow::ensure!(status.success(), "libvips: {}", std::fs::read_to_string(errors)?.trim());
+    if !status.success() {
+        let detail = std::fs::read_to_string(errors)?;
+        if detail.trim().is_empty() { return Err(runtime_error(status.to_string())); }
+        anyhow::bail!("libvips: {}", detail.trim());
+    }
     Ok(std::fs::read_to_string(output)?)
 }
 

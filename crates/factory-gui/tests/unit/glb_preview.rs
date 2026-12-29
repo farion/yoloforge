@@ -15,13 +15,18 @@ fn invalid_or_empty_glb_is_an_error_not_an_empty_view() {
     for bytes in [vec![], b"not a model".to_vec(), b"glTFbroken".to_vec()] {
         assert!(decode(bytes).is_err());
     }
-    let handle = Handle::default();
-    handle.loaded(decode(b"broken".to_vec()));
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let handle = Handle::loading(receive);
+    drop(send);
+    let ctx = egui::Context::default();
+    let _ = ctx.run(Default::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| handle.show(ui, egui::vec2(400., 300.)));
+    });
     assert!(handle.0.lock().unwrap().error.as_ref().unwrap()
         .contains(crate::tr!("Das 3D-Modell konnte nicht geladen werden.")));
 }
 
-fn triangle() -> Vec<u8> {
+pub(crate) fn triangle() -> Vec<u8> {
     let json = r#"{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],
         "nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"material":0}]}],
         "materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1,0.2,0.1,1],"metallicFactor":0}}],
@@ -97,8 +102,9 @@ fn glb_offscreen_mouse_render_orbit_pan_zoom_and_reset() {
     // Exercise the real egui mouse event -> native GL callback path, not only camera math.
     let ctx = egui::Context::default();
     ctx.data_mut(|d| d.insert_temp(context_id(), gl));
-    let handle = Handle::default();
-    handle.0.lock().unwrap().renderer = Some(renderer);
+    drop(renderer);
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let handle = Handle::loading(receive);
     let frame = |painter: &mut egui_glow::Painter, events| {
         let output = ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600., 500.))),
@@ -110,12 +116,17 @@ fn glb_offscreen_mouse_render_orbit_pan_zoom_and_reset() {
             &ctx.tessellate(output.shapes, output.pixels_per_point), &output.textures_delta);
     };
     frame(&mut painter, vec![]);
+    assert!(handle.0.lock().unwrap().pending.is_some());
+    assert!(send.send(decode(triangle())).is_ok());
+    frame(&mut painter, vec![]);
     let surface = ctx.data(|d| d.get_temp::<egui::Rect>(id().with("surface"))).unwrap();
     let reset = ctx.data(|d| d.get_temp::<egui::Rect>(id().with("reset"))).unwrap();
     let pixels = {
         let state = handle.0.lock().unwrap();
         RenderTarget::screen(&state.renderer.as_ref().unwrap().context, 600, 500).read_color::<[u8; 4]>()
     };
+    assert!(pixels.iter().any(|pixel| pixel[0] > 80 && pixel[0] / 2 > pixel[1]),
+        "The first frame after download must show the model");
     assert!((reset.top() as usize..reset.bottom() as usize).any(|y|
         (reset.left() as usize..reset.right() as usize).any(|x| pixels[y * 600 + x][0] > 100)),
         "The model callback must not clear the reset control above its viewport");

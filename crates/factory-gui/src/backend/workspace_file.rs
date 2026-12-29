@@ -16,7 +16,12 @@ pub(crate) async fn download(
             target: target.into(), offset: Some(offset), version: version.clone(),
         }).await?;
         let Preview::Download { data, bytes, version: received } = reply else {
-            anyhow::bail!("{}", crate::tr!("Die Datei ist im Worktree nicht verfügbar."));
+            anyhow::bail!("{}", match reply {
+                Preview::RunnerUnavailable => crate::tr!("Der Runner hat auf die Vorschau nicht geantwortet."),
+                Preview::WorkspaceUnavailable => crate::tr!("Der Worktree dieser Session ist nicht mehr verfügbar."),
+                Preview::FileUnavailable => crate::tr!("Die Datei ist im Worktree nicht verfügbar."),
+                _ => crate::tr!("Dateivorschau konnte nicht von der Factory geladen werden."),
+            });
         };
         anyhow::ensure!(bytes <= limit, "{}", crate::tr!("Die Datei überschreitet das Vorschau-Budget ({} MiB).", limit / (1024 * 1024)));
         anyhow::ensure!(version.as_ref().is_none_or(|v| v == &received)

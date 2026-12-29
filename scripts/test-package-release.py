@@ -31,6 +31,7 @@ class Packages(unittest.TestCase):
             binaries.mkdir()
             (binaries / "vips/bin").mkdir(parents=True)
             (binaries / "vips/bin/vips.exe").write_bytes(b"dynamic libvips fixture")
+            (binaries / "vips/bin/vipsheader.exe").write_bytes(b"libvips header fixture")
             (binaries / "vips/LICENSE").write_text("upstream license fixture")
             for name in ("factoryd", "factory-runner", "yoloforge-gui", "opencode"):
                 for suffix in ("", ".exe"):
@@ -83,6 +84,7 @@ class Packages(unittest.TestCase):
                         self.assertIn("IMAGE-VIEWER.md", names)
                         if os == "windows":
                             self.assertIn("vips/bin/vips.exe", names)
+                            self.assertIn("vips/bin/vipsheader.exe", names)
                             self.assertIn("vips/LICENSE", names)
                         self.assertEqual("yoloforge.desktop" in names, os == "linux")
                         self.assertEqual("yoloforge.png" in names, os == "linux")
@@ -103,9 +105,13 @@ class Packages(unittest.TestCase):
                          NATIVE.check_archive(archive)
                     self.assertEqual(icon_check.call_count, 1 if os == "windows" else 0)
                     expected_binaries = 2 if kind == "gui" else 1
+                    if kind == "gui" and os == "windows":
+                        expected_binaries += 2
+                        self.assertEqual([Path(c.args[0][0]).name for c in startup.call_args_list[1:3]],
+                                         ["vips.exe", "vipsheader.exe"])
                     self.assertEqual(startup.call_count, expected_binaries)
                     for index, call in enumerate(startup.call_args_list):
-                        runtime_check = kind == "gui" and index == 1
+                        runtime_check = kind == "gui" and index == expected_binaries - 1
                         self.assertEqual(call.args[0][1], "--verify-local-runtime" if runtime_check else "--version")
                         self.assertTrue(Path(call.args[0][0]).is_absolute())
                         self.assertTrue(call.kwargs["check"])

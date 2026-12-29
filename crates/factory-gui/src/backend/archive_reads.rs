@@ -255,21 +255,24 @@ impl Backend {
         });
     }
 
-    pub(crate) fn glb_preview(&self, ctx: egui::Context, command: CommandId, target: String,
-        result: crate::glb_preview::Handle) {
-        let Some(client) = self.client.clone() else {
-            result.fail(crate::tr!("Dateivorschau konnte nicht von der Factory geladen werden.").into());
-            return;
-        };
+    pub(crate) fn glb_preview(&self, ctx: egui::Context, command: CommandId, target: String) -> crate::glb_preview::Handle {
+        let (mut send, receive) = tokio::sync::oneshot::channel();
+        let client = self.client.clone();
         self.runtime.spawn(async move {
-            let loaded = async {
+            let load = async {
+                let client = client.ok_or_else(|| anyhow::anyhow!("{}", crate::tr!("Nicht verbunden")))?;
                 let mut bytes = Vec::new();
                 super::workspace_file::download(&client, command, &target, &mut bytes, 64 * 1024 * 1024).await?;
                 tokio::task::spawn_blocking(move || crate::glb_preview::decode(bytes)).await?
-            }.await;
-            result.loaded(loaded);
-            ctx.request_repaint();
+            };
+            tokio::select! {
+                _ = send.closed() => (),
+                loaded = load => {
+                    if send.send(loaded).is_ok() { ctx.request_repaint(); }
+                }
+            }
         });
+        crate::glb_preview::Handle::loading(receive)
     }
 
     pub fn archive(&self, id: CommandId, mode: ArchiveRead, request: u64, versions: bool) {

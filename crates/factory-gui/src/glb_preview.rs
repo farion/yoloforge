@@ -25,11 +25,12 @@ pub(crate) fn decode(bytes: Vec<u8>) -> anyhow::Result<CpuModel> {
     }).unwrap_or_else(|_| Err(anyhow::anyhow!("Invalid or unsupported GLB")))
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct Handle(Arc<Mutex<State>>);
 
 #[derive(Default)]
 struct State {
+    pending: Option<tokio::sync::oneshot::Receiver<anyhow::Result<CpuModel>>>,
     cpu: Option<CpuModel>,
     renderer: Option<Renderer>,
     error: Option<String>,
@@ -58,23 +59,27 @@ pub(crate) fn id() -> egui::Id { egui::Id::new("glb-preview") }
 pub(crate) fn context_id() -> egui::Id { id().with("context") }
 
 impl Handle {
-    pub(crate) fn fail(&self, error: String) { self.0.lock().unwrap().error = Some(error); }
-
-    pub(crate) fn loaded(&self, result: anyhow::Result<CpuModel>) {
-        match result {
-            Ok(model) => self.0.lock().unwrap().cpu = Some(model),
-            Err(error) => self.fail(format!("{} {error}", crate::tr!("Das 3D-Modell konnte nicht geladen werden."))),
-        }
+    pub(crate) fn loading(receive: tokio::sync::oneshot::Receiver<anyhow::Result<CpuModel>>) -> Self {
+        Self(Arc::new(Mutex::new(State { pending: Some(receive), ..Default::default() })))
     }
 
     pub(crate) fn show(&self, ui: &mut egui::Ui, size: egui::Vec2) {
         let mut state = self.0.lock().unwrap();
+        if let Some(pending) = &mut state.pending {
+            use tokio::sync::oneshot::error::TryRecvError;
+            match pending.try_recv() {
+                Err(TryRecvError::Empty) => {
+                    crate::skeleton::show(ui, crate::skeleton::Kind::History);
+                    return;
+                }
+                Err(TryRecvError::Closed) => state.error = Some(crate::tr!("Das 3D-Modell konnte nicht geladen werden.").into()),
+                Ok(Err(error)) => state.error = Some(format!("{} {error}", crate::tr!("Das 3D-Modell konnte nicht geladen werden."))),
+                Ok(Ok(cpu)) => state.cpu = Some(cpu),
+            }
+            state.pending = None;
+        }
         if let Some(error) = &state.error {
             ui.colored_label(crate::app::RED, error);
-            return;
-        }
-        if state.cpu.is_none() && state.renderer.is_none() {
-            crate::skeleton::show(ui, crate::skeleton::Kind::History);
             return;
         }
         let Some(gl) = ui.ctx().data(|d| d.get_temp::<Arc<three_d::context::Context>>(context_id())) else {
@@ -206,4 +211,4 @@ impl Renderer {
 
 #[cfg(test)]
 #[path = "../tests/unit/glb_preview.rs"]
-mod tests;
+pub(crate) mod tests;

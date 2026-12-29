@@ -17,7 +17,7 @@ pub(crate) struct ImageViewer {
 }
 
 impl ImageViewer {
-    pub fn show(&mut self, ui: &mut egui::Ui, source: &Source, size: egui::Vec2) {
+    pub fn prepare(&mut self, ui: &egui::Ui, source: &Source) -> Option<&str> {
         if self.worker.is_none() {
             let side = ui.ctx().input(|i| i.max_texture_side).clamp(1, 512) as u32;
             self.worker = Some(worker::Worker::start(source.clone(), side, ui.ctx().clone()));
@@ -36,6 +36,11 @@ impl ImageViewer {
                 worker::Reply::Failed(error) => self.error = Some(error),
             }
         }
+        self.error.as_deref()
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, size: egui::Vec2) {
+        let Some(worker) = &self.worker else { return; };
         let ppp = ui.ctx().pixels_per_point();
         let top = ui.cursor().top();
         let mut zoom_action = None;
@@ -68,8 +73,7 @@ impl ImageViewer {
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-original-image-surface"), rect));
         let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
         let Some(info) = self.info else {
-            let text = self.error.clone().unwrap_or_else(|| crate::tr!("Bild lädt …").into());
-            painter.text(rect.center(), egui::Align2::CENTER_CENTER, text,
+            painter.text(rect.center(), egui::Align2::CENTER_CENTER, crate::tr!("Bild lädt …"),
                 egui::FontId::proportional(14.0), ui.visuals().text_color());
             return;
         };
@@ -125,10 +129,6 @@ impl ImageViewer {
                 ((clipped.max - target.min) / target.size()).to_pos2(),
             );
             painter.image(texture.id(), clipped, uv, egui::Color32::WHITE);
-        }
-        if let Some(error) = &self.error {
-            painter.text(rect.center(), egui::Align2::CENTER_CENTER, error,
-                egui::FontId::proportional(14.0), ui.visuals().error_fg_color);
         }
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Image, true,
             crate::tr!("Bildbetrachter: Zoom und Verschieben")));
