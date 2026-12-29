@@ -212,10 +212,6 @@ impl RunnerDetails<'_> {
         let activity = if self.online() || activity.is_empty() { activity } else {
             crate::tr!("{activity} (letzter Stand)", activity = activity)
         };
-        let mut issues: Vec<_> = crate::infrastructure::runner_diagnostic_lines(self.runner).collect();
-        if let Some(issue) = self.opencode_issue() {
-            issues.push(issue.to_owned());
-        }
         ComponentTooltip {
             name: self.runner.name.clone(),
             status: self.connection_label().into(),
@@ -225,7 +221,7 @@ impl RunnerDetails<'_> {
             sync: if self.show_sync { sync.into() } else { String::new() },
             resources: resource_lines(self.runner.resources.as_ref(), self.online()),
             activity,
-            notes: issues.join("\n"),
+            notes: self.opencode_issue().unwrap_or_default().into(),
         }
     }
 

@@ -69,15 +69,12 @@ internal object ConnectionHeader {
 
     private fun runnerNotes(runner: JSONObject?): String {
         if (runner == null) return ""
-        val notes = ArrayList<String>()
-        notes.addAll(Infrastructure.runnerDiagnostics(runner))
         val runtime = when (field(runner.optJSONObject("opencode"), "status")) {
             "unavailable" -> "OpenCode: nicht erreichbar"
             "unsupported" -> "OpenCode: Version nicht unterstützt"
             "not_configured" -> "OpenCode: nicht eingerichtet"
             else -> ""
         }
-        if (runtime.isNotEmpty()) notes.add(runtime)
-        return notes.joinToString("\n")
+        return runtime
     }
 }

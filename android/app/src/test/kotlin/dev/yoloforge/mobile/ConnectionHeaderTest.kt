@@ -8,6 +8,33 @@ import org.junit.Test
 
 class ConnectionHeaderTest {
     @Test
+    fun runnerTooltipOmitsTechnicalDiagnosticsButRunnerDetailsRetainThem() {
+        val cleanup = "Intent-Bereinigung: C:\\workspaces\\sources\\build\\cargo.log"
+        val runner = JSONObject().put("id", "r").put("name", "Runner").put("version", "2.3")
+            .put("connection", "online")
+            .put("resources", JSONObject().put("workspace_error", cleanup))
+            .put("opencode", JSONObject().put("status", "ready"))
+            .put("issues", JSONArray()
+                .put(JSONObject().put("operation", "Factory model catalog notifications")
+                    .put("message", "Factory nicht erreichbar").put("retrying", true))
+                .put(JSONObject().put("operation", "Command 456")
+                    .put("message", "Workspace storage full").put("retrying", false)))
+        val presence = JSONObject().put("runners", JSONArray().put(runner))
+        for (online in booleanArrayOf(true, false)) {
+            val info = ConnectionHeader.items(presence, presence, ProjectSync(null, null, false),
+                null, online, "Online", FactoryStyle.GREEN, 1000).get(1).info()
+            assertEquals("", requireNotNull(info.component()).notes())
+            for (diagnostic in listOf(cleanup, "Factory model catalog notifications",
+                "Factory nicht erreichbar", "Workspace storage full")) {
+                assertFalse(info.plainText().contains(diagnostic))
+            }
+        }
+        val problems = Infrastructure.runnerProblems(runner).map { it.message }
+        assertTrue(problems.contains(cleanup))
+        assertTrue(problems.any { it.contains("Workspace storage full") })
+    }
+
+    @Test
     fun runnerHealthIsGlobalWhileSyncBarsRemainProjectScoped() {
         val runner = JSONObject().put("id", "r").put("name", "Runner")
             .put("connection", "online").put("last_seen_unix_ms", 1000)

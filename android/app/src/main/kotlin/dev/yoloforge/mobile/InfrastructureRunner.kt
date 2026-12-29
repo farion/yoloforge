@@ -68,13 +68,6 @@ internal fun Infrastructure.projectRunner(runner: JSONObject, activity: Infrastr
     }
 
 
-internal fun Infrastructure.runnerDiagnostics(runner: JSONObject): List<String> = buildList {
-        IntentFlow.Companion.field(runner.optJSONObject("resources"), "workspace_error")
-            .takeIf { it.isNotEmpty() }?.let { add(it) }
-        for (issue in IntentFlow.Companion.records(runner.optJSONArray("issues")))
-            add(IntentFlow.Companion.field(issue, "operation") + ": " + IntentFlow.Companion.field(issue, "message"))
-    }
-
 internal fun Infrastructure.runnerProblems(runner: JSONObject): List<RunnerProblem> = buildList {
     IntentFlow.Companion.field(runner.optJSONObject("resources"),"workspace_error")
         .takeIf { it.isNotEmpty() }?.let { add(RunnerProblem(it,FactoryStyle.RED)) }

@@ -470,7 +470,7 @@ fn runner_header_health_is_global_while_sync_bars_remain_project_scoped() {
 }
 
 #[test]
-fn runner_header_delivery_wait_clears_on_fresh_presence_and_preserves_real_failures() {
+fn runner_header_omits_technical_diagnostics_without_removing_them_from_runner_details() {
     let mut app = crate::tests::fixture();
     let mut presence = DesktopPresence {
         runner_work: None, server_resources: None, instances: vec![], clients: vec![],
@@ -480,6 +480,14 @@ fn runner_header_delivery_wait_clears_on_fresh_presence_and_preserves_real_failu
         retrying: Some(true),
         operation: "Result delivery 123".into(), message: "Factory nicht erreichbar".into(),
     }];
+    presence.runners[0].resources = Some(factory_core::resources::ResourceUsage {
+        workspace_error: Some("Intent-Bereinigung: C:\\workspaces\\sources\\build\\cargo.log".into()),
+        logical_cpus: None, captured_unix_ms: 1000, host_cpu_percent: Some(30.0),
+        host_memory_used_bytes: 6 * 1024 * 1024 * 1024,
+        host_memory_total_bytes: 16 * 1024 * 1024 * 1024,
+        process_cpu_percent: Some(12.0), process_memory_bytes: 358 * 1024 * 1024,
+        own_process_memory_bytes: Some(98 * 1024 * 1024),
+    });
     app.backend.emit_for_test(Event::Presence(presence.clone()));
     app.receive();
     let read = |app: &App| {
@@ -487,7 +495,7 @@ fn runner_header_delivery_wait_clears_on_fresh_presence_and_preserves_real_failu
         (details.icon_color(), details.tooltip().plain_text())
     };
     assert_eq!(read(&app).0, GREEN);
-    assert!(read(&app).1.contains(crate::tr!("Ergebnisübertragung ausstehend")));
+    assert!(!read(&app).1.contains(crate::tr!("Ergebnisübertragung ausstehend")));
     presence.runners[0].issues.push(factory_protocol::RunnerIssue {
         retrying: Some(false),
         operation: "Command 456".into(), message: "Workspace storage full".into(),
@@ -495,7 +503,14 @@ fn runner_header_delivery_wait_clears_on_fresh_presence_and_preserves_real_failu
     app.backend.emit_for_test(Event::Presence(presence.clone()));
     app.receive();
     assert_eq!(read(&app).0, GREEN);
-    assert!(read(&app).1.contains("Workspace storage full"));
+    let (_, tooltip) = read(&app);
+    for diagnostic in ["Workspace storage full", "Factory nicht erreichbar", "Intent-Bereinigung", "cargo.log"] {
+        assert!(!tooltip.contains(diagnostic), "{tooltip}");
+    }
+    let runner = &app.header_presence.as_ref().unwrap().runners[0];
+    let diagnostics = crate::infrastructure::runner_diagnostic_lines(runner).collect::<Vec<_>>().join("\n");
+    assert!(diagnostics.contains("Workspace storage full"));
+    assert!(diagnostics.contains("cargo.log"));
     presence.runners[0].issues.clear();
     app.backend.emit_for_test(Event::Presence(presence));
     app.receive();
