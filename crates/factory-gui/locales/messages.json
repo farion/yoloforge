@@ -8,6 +8,7 @@
   "Ansicht zurücksetzen": ["Ansicht zurücksetzen", "Reset view"],
   "Ziehen: drehen · Rechts ziehen: verschieben · Mausrad: Zoom": ["Ziehen: drehen · Rechts ziehen: verschieben · Mausrad: Zoom", "Drag: rotate · Right drag: pan · Mouse wheel: zoom"],
   "Antwort (durch {agent})": ["Antwort (durch {agent})", "Answer (by {agent})"],
+  "Begründung: {reason}": ["Begründung: {reason}", "Reason: {reason}"],
   "Benötigte MCPs": ["Benötigte MCPs", "Required MCPs"],
   "Rückmeldung": ["Rückmeldung", "Result"],
   "Start": ["Start", "Start"],

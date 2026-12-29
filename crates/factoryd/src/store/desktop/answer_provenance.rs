@@ -5,6 +5,7 @@ use super::*;
 use serde_json::Value;
 
 const ANSWER_AGENT: &str = "factory_answer_agent";
+const ANSWER_REASON: &str = "factory_answer_reason";
 
 fn agent_name(answer_request: Option<&str>, evaluation_request: &str, outcome: &str, role: &str) -> Option<&'static str> {
     if answer_request != Some(evaluation_request) || evaluation_request.is_empty()
@@ -13,6 +14,7 @@ fn agent_name(answer_request: Option<&str>, evaluation_request: &str, outcome: &
     }
     match role {
         "orchestrator-question" => Some("Orchestrator"),
+        _ if outcome.starts_with("answer queued: approved project FAQ ") => Some("Factory"),
         _ => None,
     }
 }
@@ -22,7 +24,7 @@ fn parts_mut(message: &mut Value) -> Option<&mut Vec<Value>> {
     message.get_mut(key)?.as_array_mut()
 }
 
-fn project(messages: &mut BTreeMap<u64,Value>, authors: &BTreeMap<(String,String),String>) {
+fn project(messages: &mut BTreeMap<u64,Value>, authors: &BTreeMap<(String,String),(String,String)>) {
     for message in messages.values_mut() {
         let Some(id)=message["id"].as_str().map(str::to_owned) else {continue;};
         let Some(parts)=parts_mut(message) else {continue;};
@@ -30,8 +32,9 @@ fn project(messages: &mut BTreeMap<u64,Value>, authors: &BTreeMap<(String,String
             if part["name"].as_str().or_else(||part["tool"].as_str())!=Some("question") {continue;}
             let author=["id","callID"].iter().filter_map(|key|part[*key].as_str())
                 .find_map(|call|authors.get(&(id.clone(),call.to_owned())));
-            if let Some(author)=author {
+            if let Some((author,reason))=author {
                 part[ANSWER_AGENT]=Value::String(author.clone());
+                part[ANSWER_REASON]=Value::String(reason.clone());
             }
         }
     }
@@ -64,7 +67,7 @@ pub(super) fn attach(db: &Connection, sources: &[String], messages: &mut BTreeMa
     let mut authors=BTreeMap::new();
     for (message,call,answer,request,outcome,role) in rows {
         if let Some(name)=agent_name(answer.as_deref(),&request,&outcome,&role) {
-            authors.insert((message,call),name.to_owned());
+            authors.insert((message,call),(name.to_owned(),outcome["answer queued: ".len()..].to_owned()));
         }
     }
     project(messages,&authors);

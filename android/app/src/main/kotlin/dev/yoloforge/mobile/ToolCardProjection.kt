@@ -161,6 +161,11 @@ internal object ToolCardProjection {
                 pairs.add("\"$question\"=\"${if (answer.isEmpty()) "Unanswered" else answer.joinToString(", ")}\"")
             }
         }
+        val answeringAgent = (part.opt("factory_answer_agent") as? String)?.takeIf { it.isNotBlank() }
+        val reason = (part.opt("factory_answer_reason") as? String)?.takeIf { it.isNotBlank() }
+        if (answeringAgent != null && reason != null) {
+            lines.add(ToolCardLine(label(R.string.question_answer_reason).replace("%1\$s", reason)))
+        }
         val state = part.optJSONObject("state")
         val output = output(outputValue(state, part))
         val expected = "User has answered your questions: ${pairs.joinToString(", ")}. You can now continue with the user's answers in mind."

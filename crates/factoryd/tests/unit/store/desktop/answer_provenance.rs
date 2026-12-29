@@ -4,6 +4,7 @@ use serde_json::json;
 #[test]
 fn stateless_answer_provenance_requires_the_actual_answer_request_and_agent_decision() {
     assert_eq!(agent_name(Some("answer-1"),"answer-1","answer queued: follows the intent","orchestrator-question"),Some("Orchestrator"));
+    assert_eq!(agent_name(Some("answer-1"),"answer-1","answer queued: approved project FAQ source revision 2","implementer"),Some("Factory"));
     for (answer,request,outcome,role) in [
         (None,"answer-1","answer queued: follows the intent","orchestrator-question"),
         (Some("manual-answer"),"answer-1","answer queued: follows the intent","orchestrator-question"),
@@ -26,12 +27,16 @@ fn stateless_answer_provenance_annotates_only_the_exact_native_question_without_
             {"type":"tool","name":"shell","id":"call-1","state":{"output":"not a question"}}
         ]);
         let mut messages=BTreeMap::from([(1,message.clone())]);
-        let authors=BTreeMap::from([(("message-1".into(),"call-1".into()),"Orchestrator".into())]);
+        let authors=BTreeMap::from([(("message-1".into(),"call-1".into()),
+            ("Orchestrator".into(),"Follows the explicit intent, including ü and →.".into()))]);
         project(&mut messages,&authors);
         assert_eq!(messages[&1][key][0][ANSWER_AGENT],"Orchestrator");
+        assert_eq!(messages[&1][key][0][ANSWER_REASON],"Follows the explicit intent, including ü and →.");
         messages.get_mut(&1).unwrap()[key][0].as_object_mut().unwrap().remove(ANSWER_AGENT);
+        messages.get_mut(&1).unwrap()[key][0].as_object_mut().unwrap().remove(ANSWER_REASON);
         assert_eq!(messages[&1],message);
-        project(&mut messages,&BTreeMap::from([(("different-message".into(),"call-1".into()),"Orchestrator".into())]));
+        project(&mut messages,&BTreeMap::from([(("different-message".into(),"call-1".into()),
+            ("Orchestrator".into(),"Different decision".into()))]));
         assert_eq!(messages[&1],message);
     }
 }

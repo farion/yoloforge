@@ -439,13 +439,18 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
         addBlock(TranscriptHandoffView(context, IntentFlow.factoryHandoffReceipt(context, row, command, transferred), if (completed) "" else note))
     }
 
-    fun question(id: String, text: String, answer: String, status: String) {
+    fun question(id: String, text: String, answer: String, status: String, automatic: Pair<String, String>? = null) {
         flushTools()
         // A question can move when an older page arrives; its scroll anchor moves with it.
         messageKey = "question/$id"
         blockOrdinal = 0
         addBlock(TranscriptPanelView.question(context, text, status == "Beantwortet", fileDialog))
         if (answer.isNotEmpty()) user(answer)
+        if (automatic != null) {
+            addBlock(TranscriptPanelView.plain(context,
+                context.getString(R.string.question_answer_by_agent, automatic.first) + "\n" +
+                    context.getString(R.string.question_answer_reason, automatic.second), MUTED, true))
+        }
         if (status.isNotEmpty() && status != "Beantwortet") line(rows, status, MUTED).tag = blockKey()
     }
 

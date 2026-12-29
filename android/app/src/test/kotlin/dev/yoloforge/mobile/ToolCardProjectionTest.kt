@@ -153,6 +153,7 @@ class ToolCardProjectionTest {
                 .put("input", JSONObject("""{"questions":[{"question":"Which?","options":[{"label":"A"}]}]}"""))
                 .put("metadata", JSONObject("""{"answers":[["A"]]}""")).put("output", "Additional native output"))
             if (agent != null) part.put("factory_answer_agent", agent)
+            part.put("factory_answer_reason", "The intent explicitly selects A.")
             val original = part.toString()
             val lines = ToolCardProjection.from(
                 OpenCodeTranscript.Activity("tool", part, "", null, "key", null), false
@@ -160,6 +161,7 @@ class ToolCardProjectionTest {
                 when (it) {
                     R.string.question_answer -> "Antwort"
                     R.string.question_answer_by_agent -> "Antwort (durch %1\$s)"
+                    R.string.question_answer_reason -> "Begründung: %1\$s"
                     else -> "label:$it"
                 }
             }.lines
@@ -167,6 +169,8 @@ class ToolCardProjectionTest {
             assertEquals(1, lines.count { it.text == heading })
             assertTrue(lines.any { it.text == "Additional native output" })
             assertTrue(lines.any { it.text == "A" })
+            assertEquals(if (agent.isNullOrEmpty()) 0 else 1,
+                lines.count { it.text == "Begründung: The intent explicitly selects A." })
             assertEquals(original, part.toString())
         }
     }

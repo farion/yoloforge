@@ -2,6 +2,11 @@ use super::*;
 
 /// Keep submitted strings unchanged; form answers may contain custom text.
 fn record_queued_answer(question: &mut Question, body: &AnswerQuestion) {
+    // A replacement answer must not inherit the previous automatic decision.
+    // Automatic evaluation attaches its outcome after queuing this request.
+    if question.orchestration_note.starts_with("answer queued: ") {
+        question.orchestration_note.clear();
+    }
     question.answer = Some(body.answer.clone());
     question.answer_request = Some(body.request_id);
     question.state = QuestionState::AnswerQueued;
@@ -29,6 +34,8 @@ fn retry_stored_form(question: &mut Question, request: RequestId) -> Result<()> 
 
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/questions/support/stateless_form_answer_retry_preserves_data_and_never_replays_permissions_or_delivered_answers.rs"));
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/questions/support/stateless_replacing_an_automatic_answer_removes_its_old_attribution.rs"));
 
 // Terminal maintenance only reconciles already persisted handoff decisions.
 // It must neither re-import an old snapshot nor create or grant new requests.

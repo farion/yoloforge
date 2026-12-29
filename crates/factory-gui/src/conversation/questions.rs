@@ -199,6 +199,11 @@ pub(crate) fn question_with_composer(ui: &mut egui::Ui, question: &Question, app
                 question_answer(ui, question, Some(field));
             });
         }
+        if let Some((agent, reason)) = crate::model::automatic_answer_details(question) {
+            ui.add_space(line);
+            read_text(ui, &crate::tr!("Antwort (durch {agent})", agent = agent), true);
+            read_text(ui, &crate::tr!("Begründung: {reason}", reason = reason), true);
+        }
         ui.add_space(line);
     }).response;
     if let Some(background) = background {

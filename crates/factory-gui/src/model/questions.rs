@@ -16,6 +16,17 @@ pub fn question_under_automation(q: &Question) -> bool {
     q.state == QuestionState::Pending && q.orchestration_note == QUESTION_AUTOMATION_PENDING
 }
 
+pub(crate) fn automatic_answer_details(q: &Question) -> Option<(&'static str, &str)> {
+    if !has_saved_answer(q) || q.is_factory_handoff() {
+        return None;
+    }
+    let reason = q.orchestration_note.strip_prefix("answer queued: ")?
+        .trim();
+    if reason.is_empty() { return None; }
+    let agent = if reason.starts_with("approved project FAQ ") { "Factory" } else { "Orchestrator" };
+    Some((agent, reason))
+}
+
 pub fn visible_question(q: &Question) -> bool {
     !q.is_factory_handoff() && (needs_answer(q) || q.state == QuestionState::AnswerQueued) && !question_under_automation(q)
 }

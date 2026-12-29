@@ -208,6 +208,7 @@ pub use intents::task_intent_source;
 pub use intents::task_bucket;
 pub use questions::needs_answer;
 pub(crate) use questions::question_metadata_only;
+pub(crate) use questions::automatic_answer_details;
 pub use questions::question_under_automation;
 pub use questions::visible_question;
 pub use questions::question_blocks_prompt;

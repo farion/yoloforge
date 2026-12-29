@@ -110,7 +110,29 @@ fn opencode_session_view_shows_automatic_answers_without_native_messages() {
     }
     assert!(text.iter().any(|line| line == crate::tr!("Beantwortet")), "{text:?}");
     assert!(text.iter().any(|line| line == "Blau"), "{text:?}");
+    assert!(text.iter().any(|line| line == &crate::tr!("Antwort (durch {agent})",agent="Orchestrator")), "{text:?}");
+    assert!(text.iter().any(|line| line == &crate::tr!("Begründung: {reason}",reason="automatic response")), "{text:?}");
     assert!(!text.iter().any(|line| line == crate::tr!("Starte mit prompten ...")));
+}
+
+#[test]
+fn automatic_question_details_distinguish_agent_faq_and_manual_answers() {
+    let app = fixture();
+    let mut question = app.snapshot.as_ref().unwrap().questions[0].clone();
+    question.answer = Some(json!({"color":"blue"}));
+    let reason = format!("Explicit selection: {}", "ü → ".repeat(120));
+    question.orchestration_note = format!("answer queued: {reason}");
+    assert_eq!(crate::model::automatic_answer_details(&question), Some(("Orchestrator", reason.trim())));
+    question.orchestration_note = "answer queued: approved project FAQ source revision 2".into();
+    assert_eq!(crate::model::automatic_answer_details(&question),
+        Some(("Factory", "approved project FAQ source revision 2")));
+    for note in ["", "automation pending", "human: requires a decision", "answer queued: "] {
+        question.orchestration_note = note.into();
+        assert!(crate::model::automatic_answer_details(&question).is_none());
+    }
+    question.orchestration_note = "answer queued: explicit selection".into();
+    question.answer = None;
+    assert!(crate::model::automatic_answer_details(&question).is_none());
 }
 
 #[test]

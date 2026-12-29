@@ -501,7 +501,8 @@ internal fun ActivityConversation.renderQuestions(
                     q.id(),
                     q.text(),
                     q.answerText(if (pending == null) saved else pending),
-                    status
+                    status,
+                    q.automaticAnswerDetails()
                 )
             }
 

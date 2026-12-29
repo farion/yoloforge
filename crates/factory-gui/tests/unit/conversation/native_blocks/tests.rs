@@ -248,6 +248,7 @@ fn native_question_answer_names_only_the_recorded_answering_agent() {
     let mut part=serde_json::json!({"type":"tool","name":"question","state":{
         "status":"completed","input":{"questions":[{"question":"Which?","options":[{"label":"A"}]}]},
         "metadata":{"answers":[["A"]]},"output":"Additional native output"}});
+    part["factory_answer_reason"]="The intent explicitly selects A.".into();
     for agent in [None,Some(""),Some("Orchestrator")] {
         if let Some(agent)=agent {part["factory_answer_agent"]=agent.into();}
         let text=painted(|ui|assert!(question(ui,&part)),egui::vec2(820.0,900.0));
@@ -257,6 +258,9 @@ fn native_question_answer_names_only_the_recorded_answering_agent() {
         assert_eq!(text.iter().filter(|shape|shape.galley.job.text==heading).count(),1);
         assert!(text.iter().any(|shape|shape.galley.job.text=="Additional native output"));
         assert!(text.iter().any(|shape|shape.galley.job.text=="A"));
+        let reason=crate::tr!("Begründung: {reason}",reason="The intent explicitly selects A.");
+        assert_eq!(text.iter().filter(|shape|shape.galley.job.text==reason).count(),
+            usize::from(agent==Some("Orchestrator")));
     }
 }
 

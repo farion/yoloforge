@@ -21,6 +21,15 @@ internal data class OpenCodeQuestion(
     fun beforeSource(): Boolean = field(child(payload, "metadata"), "kind") == "websearch.provider"
     fun version(): String = "${id()}:${row.optLong("revision")}"
 
+    fun automaticAnswerDetails(): Pair<String, String>? {
+        if (row.isNull("answer") || IntentFlow.factoryHandoff(row)) return null
+        val note = row.optString("orchestration_note")
+        val prefix = "answer queued: "
+        if (!note.startsWith(prefix)) return null
+        val reason = note.removePrefix(prefix).trim().takeIf { it.isNotEmpty() } ?: return null
+        return Pair(if (reason.startsWith("approved project FAQ ")) "Factory" else "Orchestrator", reason)
+    }
+
     fun text(): String {
         val lines = fields.map(::questionText).filter { !TextPolicy.blank(it) }
         return if (lines.isEmpty()) payload?.optString("title", "Rückfrage") ?: "Rückfrage" else lines.joinToString("\n\n")

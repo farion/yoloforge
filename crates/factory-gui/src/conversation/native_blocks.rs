@@ -360,6 +360,11 @@ pub(super) fn question(ui: &mut egui::Ui,part: &Value) -> bool {
                 });
             }
         }
+        if part["factory_answer_agent"].as_str().is_some_and(|name| !name.trim().is_empty()) {
+            if let Some(reason)=part["factory_answer_reason"].as_str().filter(|reason|!reason.trim().is_empty()) {
+                question_text(ui,&crate::tr!("Begründung: {reason}",reason=reason),MUTED,false);
+            }
+        }
         if !output.is_empty() && expected.as_deref()!=Some(output.as_ref()) {
             ui.scope(|ui| {
                 ui.visuals_mut().override_text_color=Some(Color32::WHITE);
