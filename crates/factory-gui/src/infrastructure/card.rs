@@ -59,6 +59,13 @@ fn card_layout(ui:&egui::Ui,node:&Node,width:f32)->CardLayout {
     if node.id.starts_with("runner:") {
         let (summary,color)=problem_summary(node);
         push("problems",summary,12.0,color,false);
+        let mut shown=std::collections::BTreeSet::new();
+        for (problem,color) in &node.problems {
+            if problem.starts_with("Intent-Bereinigung: ") {
+                let action=problem.lines().next().unwrap_or_default();
+                if shown.insert(action) {push("cleanup",action.to_owned(),12.0,*color,true);}
+            }
+        }
     }
     if let Some(resources)=&node.resources {
         for (index,line) in resources.lines.iter().enumerate() {

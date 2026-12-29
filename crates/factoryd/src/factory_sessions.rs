@@ -405,7 +405,7 @@ async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &E
         }
         if let Some(observed) = observed.as_ref() {
             if observed["model"]["providerID"] != agent.profile.provider_id || observed["model"]["id"] != agent.profile.model_id
-                || observed["model"]["variant"].as_str() != agent.profile.reasoning_variant.as_deref() {
+                || !OpenCodeClient::session_reasoning_matches(observed,agent.profile.reasoning_variant.as_deref()) {
                 ensure!(agent.continuation.is_some() || !execution.prompt_attempted, "Merger model differs from its pinned profile");
                 client.set_session_model_variant(&session,&agent.profile.provider_id,&agent.profile.model_id,
                     agent.profile.reasoning_variant.as_deref()).await?;

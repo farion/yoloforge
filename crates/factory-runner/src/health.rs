@@ -6,8 +6,14 @@ use factory_protocol::RunnerIssue;
 #[derive(Clone, Default)]
 pub(crate) struct Health(Arc<State>);
 struct State {
-    issues:Mutex<BTreeMap<String,(String,bool)>>,
+    issues:Mutex<BTreeMap<String,Failure>>,
     changed:tokio::sync::watch::Sender<u64>,
+}
+#[derive(PartialEq)]
+struct Failure {
+    message:String,
+    retrying:bool,
+    workspace:Option<String>,
 }
 impl Default for State {
     fn default()->Self {Self {issues:Default::default(),changed:tokio::sync::watch::channel(0).0}}
@@ -82,9 +88,33 @@ impl Health {
     }
 
     pub(crate) fn issues(&self) -> Vec<RunnerIssue> {
-        self.0.issues.lock().unwrap().iter().take(64).map(|(operation, (message, retrying))| RunnerIssue {
-            operation: operation.clone(), message: message.clone(), retrying: Some(*retrying),
-        }).collect()
+        // Keep per-worktree lifetimes internally, but spend the heartbeat's
+        // 64 slots on distinct actions rather than copies of the same error.
+        let issues=self.0.issues.lock().unwrap();
+        let mut groups=BTreeMap::<&str,Vec<&str>>::new();
+        let mut output=Vec::new();
+        for (operation,failure) in issues.iter() {
+            if let Some(path)=&failure.workspace {
+                groups.entry(&failure.message).or_default().push(path);
+                continue;
+            }
+            output.push(RunnerIssue {operation:operation.clone(),message:failure.message.clone(),retrying:Some(failure.retrying)});
+        }
+        for (reason,paths) in groups {
+            let header=format!("{reason}\nRunner prüft automatisch erneut.");
+            let mut message=header.clone();
+            for path in paths {
+                if message.len()>header.len() && message.len()+1+path.len()>4096 {
+                    output.push(RunnerIssue {operation:"Intent-Bereinigung".into(),message,retrying:Some(true)});
+                    message=header.clone();
+                }
+                message.push('\n');
+                message.push_str(path);
+            }
+            output.push(RunnerIssue {operation:"Intent-Bereinigung".into(),message:bounded(message,4096),retrying:Some(true)});
+        }
+        output.truncate(64);
+        output
     }
 
     pub(crate) fn record<T>(&self, operation: &str, result: &anyhow::Result<T>) {
@@ -92,18 +122,22 @@ impl Health {
     }
 
     fn record_state<T>(&self, operation: &str, result: &anyhow::Result<T>, retrying: bool) {
+        self.update(operation,result,retrying,None);
+    }
+
+    pub(crate) fn cleanup_failure(&self,operation:&str,path:&std::path::Path,error:&anyhow::Error) {
+        self.update(operation,&Err::<(),_>(anyhow::anyhow!("{error:#}")),true,
+            Some(bounded(path.display().to_string(),2048)));
+    }
+
+    fn update<T>(&self, operation:&str,result:&anyhow::Result<T>,retrying:bool,workspace:Option<String>) {
         let mut issues = self.0.issues.lock().unwrap();
         let mut changed=false;
         if let Err(error) = result {
-            // Bound UTF-8 bytes, not characters, to match the protocol limit.
-            let message = format!("{error:#}");
-            let truncated = message.len() > 4096;
-            let mut end = message.len().min(if truncated { 4093 } else { 4096 });
-            while !message.is_char_boundary(end) { end -= 1; }
-            let message = if truncated { format!("{}…", &message[..end]) } else { message };
-            let value=(message,retrying);
+            let message=bounded(format!("{error:#}"),if workspace.is_some() {2000} else {4096});
+            let value=Failure {message,retrying,workspace};
             if issues.get(operation)!=Some(&value) {
-                eprintln!("{operation}: {}{}",value.0,
+                eprintln!("{operation}: {}{}",value.message,
                     if retrying {"; automatic retry follows, other commands continue"} else {""});
                 issues.insert(operation.to_owned(),value);
                 changed=true;
@@ -129,6 +163,16 @@ impl Health {
         }
         Ok(())
     }
+}
+
+fn bounded(mut text:String,limit:usize)->String {
+    if text.len()>limit {
+        let mut end=limit-"…".len();
+        while !text.is_char_boundary(end) {end-=1;}
+        text.truncate(end);
+        text.push('…');
+    }
+    text
 }
 
 #[cfg(test)]

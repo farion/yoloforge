@@ -168,7 +168,7 @@ pub(super) async fn advance(
         ));
     };
     let model_matches = session["model"]["providerID"] == *provider && session["model"]["id"] == *model;
-    let reasoning_matches = session["model"]["variant"].as_str() == spec.profile.reasoning_variant.as_deref();
+    let reasoning_matches = OpenCodeClient::session_reasoning_matches(&session, spec.profile.reasoning_variant.as_deref());
     ensure!(
         session["id"] == session_id
             && session["metadata"]["factory_command"] == command.session_root().to_string()

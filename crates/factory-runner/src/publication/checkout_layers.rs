@@ -163,10 +163,15 @@ pub(super) fn preview_local_layers(target: &Path, parent: &str, reviewed: &str) 
     Ok(LocalLayers { original_index, original_work, staged, unstaged })
 }
 
+pub(crate) fn configured_filters(target: &Path) -> Result<Vec<String>> {
+    Ok(git(target, &["config", "--list", "--name-only"])?.lines()
+        .filter_map(|key|key.strip_prefix("filter.")?.rsplit_once('.'))
+        .filter(|(_,key)|matches!(*key,"clean"|"smudge"|"process"))
+        .map(|(name,_)|name.to_owned()).collect())
+}
+
 pub(crate) fn safe_checkout_filters(target: &Path) -> Result<()> {
-    ensure!(!git(target, &["config", "--list", "--name-only"])?.lines()
-        .any(|key| key.starts_with("filter.") &&
-            (key.ends_with(".clean") || key.ends_with(".smudge") || key.ends_with(".process"))),
+    ensure!(configured_filters(target)?.is_empty(),
         "Lokaler Checkout verwendet Git-Filter; automatische Übernahme nicht möglich.");
     Ok(())
 }

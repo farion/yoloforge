@@ -1,6 +1,16 @@
 use super::*;
 
 impl OpenCodeClient {
+    /// OpenCode can materialize the omitted model variant as the native
+    /// "default" sentinel. "none" is a distinct, explicit reasoning choice.
+    pub fn session_reasoning_matches(session: &serde_json::Value, requested: Option<&str>) -> bool {
+        let variant = &session["model"]["variant"];
+        match requested {
+            None | Some("default") => variant.is_null() || variant == "default",
+            Some(id) => variant == id,
+        }
+    }
+
     pub async fn session(&self, id: &str) -> Result<Option<serde_json::Value>> {
         safe_id(id)?;
         Ok(self
@@ -176,7 +186,7 @@ impl OpenCodeClient {
             .context("OpenCode session missing while updating model")?;
         let updated = self.session(id).await?;
         ensure!(updated.is_some_and(|session| session["id"] == id && session["model"]["providerID"] == provider
-            && session["model"]["id"] == model && session["model"]["variant"].as_str() == variant),
+            && session["model"]["id"] == model && Self::session_reasoning_matches(&session, variant)),
             "OpenCode did not confirm the session model and reasoning");
         Ok(())
     }

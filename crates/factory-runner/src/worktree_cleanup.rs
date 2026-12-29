@@ -194,8 +194,27 @@ fn cleanup_generated(path: &Path) -> Result<()> {
 
 fn require_no_ignored_user_files(path: &Path) -> Result<()> {
     let ignored=ignored_directories(path)?;
-    ensure!(ignored.is_empty(),"Ignored user files prevent lossless Intent worktree removal in {}: {}",
-        path.display(),ignored.split('\0').filter(|name|!name.is_empty()).take(5).collect::<Vec<_>>().join(", "));
+    ensure!(ignored.is_empty(),"Ignorierte Dateien prüfen und aus dem Arbeitsverzeichnis verschieben: {}",
+        ignored.split('\0').filter(|name|!name.is_empty()).take(5).collect::<Vec<_>>().join(", "));
+    Ok(())
+}
+
+// Unlike publication, retirement never checks out an incoming tree. Only
+// filters applicable to the paths we would actually stage can lose data.
+fn check_retirement_filters(path:&Path)->Result<()> {
+    let drivers=crate::publication::configured_filters(path)?;
+    if drivers.is_empty() {return Ok(());}
+    let paths=git(path,&["ls-files","--cached","--others","--exclude-standard","-z"])?;
+    if paths.is_empty() {return Ok(());}
+    let attrs=crate::workspace::git_input(path,&["check-attr","-z","--stdin","filter"],paths.as_bytes())?;
+    let mut fields=attrs.split_terminator('\0');
+    for file in paths.split_terminator('\0') {
+        ensure!(fields.next()==Some(file) && fields.next()==Some("filter"),
+            "Git-Attribute konnten nicht vollständig geprüft werden");
+        let driver=fields.next().context("Git-Filterattribut fehlt")?;
+        ensure!(!drivers.iter().any(|name|name==driver),
+            "Git-Filter „{driver}“ betrifft „{file}“. Lokale Änderungen außerhalb des Arbeitsverzeichnisses sichern und die Filterregel in .gitattributes prüfen.");
+    }
     Ok(())
 }
 
@@ -208,15 +227,23 @@ fn retire(journal: &Journal, root: &Path, worktree: &Worktree) -> Result<()> {
             "Intent worktree belongs to another repository");
         let branch=format!("refs/heads/factory/{}",worktree.key);
         ensure!(git(path,&["symbolic-ref","HEAD"])?==branch,"Intent worktree branch changed");
-        crate::publication::safe_checkout_filters(path)?;
+        check_retirement_filters(path)?;
         ensure!(!git(path,&["ls-files","-v","-z"])?.split('\0').any(|entry|
             entry.starts_with('S') || entry.as_bytes().first().is_some_and(u8::is_ascii_lowercase)),
             "Skip-worktree or assume-unchanged index entries prevent lossless Intent worktree removal");
         ensure!(!git(path,&["ls-files","--stage","-z"])?.split('\0')
             .any(|entry|entry.starts_with("160000 ")),
             "Submodules prevent lossless Intent worktree removal");
-        crate::input_files::verify_untracked(path)?;
-        crate::input_files::cleanup_terminal_workspace(path)?;
+        // A historical commit can already own .factory-inputs. A clean
+        // checkout can be removed normally: the branch retains the originals.
+        // Never delete those files as cache or copy them into new snapshots.
+        let inputs=crate::input_files::ROOT;
+        let tracked=!git(path,&["ls-files","-z","--",inputs])?.is_empty()
+            || !git(path,&["ls-tree","-z","HEAD","--",inputs])?.is_empty();
+        if !tracked {
+            crate::input_files::cleanup_terminal_workspace(path)
+                .context("Fremde Dateien in .factory-inputs prüfen und aus dem Arbeitsverzeichnis verschieben")?;
+        }
         cleanup_generated(path)?;
         require_no_ignored_user_files(path)?;
         if git(path,&["status","--porcelain","--untracked-files=normal"])?.is_empty() {
@@ -225,6 +252,7 @@ fn retire(journal: &Journal, root: &Path, worktree: &Worktree) -> Result<()> {
             git_bulk(&worktree.repository,&["worktree","remove","--",&git_path(path)?])?;
             return journal.retire_workspace_plan(&worktree.key,path);
         }
+        ensure!(!tracked,".factory-inputs ist in Git erfasst. Lokale Änderungen außerhalb des Arbeitsverzeichnisses sichern und Index und Arbeitsverzeichnis auf den letzten Commit zurückführen.");
         let head=git(path,&["rev-parse","HEAD"])?;
         let head_tree=git(path,&["rev-parse","HEAD^{tree}"])?;
         let staged=git(path,&["write-tree"]).context("Intent index has unresolved conflicts or cannot be read")?;
@@ -298,13 +326,16 @@ async fn step(client: &FactoryClient, journal: &Journal, args: &Args,
         let unavailable=allowed.is_err();
         let result:Result<()>=allowed.map_err(anyhow::Error::from).and_then(|allowed| {
             if allowed {
-                retire(journal,&root,&worktree).with_context(||format!(
-                    "Intent worktree cleanup {} (automatic retry follows)",worktree.path.display()))?;
+                retire(journal,&root,&worktree)?;
             }
             Ok(())
         });
-        health.deferred(&format!("Intent worktree cleanup {}",worktree.key),
-            result.as_ref().map(|_|()).map_err(|error|anyhow::anyhow!("{error:#}")))?;
+        let operation=format!("Intent worktree cleanup {}",worktree.key);
+        if let Err(error)=&result {
+            health.cleanup_failure(&operation,&worktree.path,error);
+        } else {
+            health.deferred(&operation,Ok(()))?;
+        }
         if unavailable {return result.map(|_|Step::Completed);}
         return Ok(if result.is_ok() {Step::Completed} else {Step::Deferred(worktree.key)});
     }

@@ -245,3 +245,24 @@ fn delivery_completed_by_another_path_clears_its_error() {
     health.retain_deliveries(&[]);
     assert!(health.issues().is_empty());
 }
+#[test]
+fn cleanup_reports_group_before_heartbeat_limit_and_clear_independently() {
+    let health=Health::default();
+    let error=anyhow::anyhow!("Ignorierte Dateien verschieben: .factory-data/");
+    for i in 0..100 {
+        health.cleanup_failure(&format!("Intent worktree cleanup {i}"),
+            std::path::Path::new(&format!("/workspace/{i}")),&error);
+    }
+    health.record("Upload",&Err::<(),_>(anyhow::anyhow!("HTTP 500")));
+    let issues=health.issues();
+    assert_eq!(issues.len(),2);
+    assert!(issues.iter().all(RunnerIssue::valid));
+    let group=issues.iter().find(|i|i.operation=="Intent-Bereinigung").unwrap();
+    assert_eq!(group.message.lines().filter(|line|line.starts_with("/workspace/")).count(),100);
+    health.retain_worktree_cleanups(&["42".into()]);
+    let issues=health.issues();
+    assert!(issues.iter().any(|i|i.message.ends_with("/workspace/42") && !i.message.contains("/workspace/43")));
+    health.deferred("Intent worktree cleanup 42",Ok(())).unwrap();
+    assert_eq!(health.issues().len(),1);
+    assert_eq!(health.issues()[0].operation,"Upload");
+}

@@ -247,7 +247,7 @@ fn ignored_user_files_and_foreign_input_folders_block_removal_without_data_loss(
     let path=&f.worktree.path;
     fs::write(path.join(".gitignore"),"secret\n").unwrap();
     fs::write(path.join("secret"),"private").unwrap();
-    assert!(retire(&f.journal,&f.root,&f.worktree).unwrap_err().to_string().contains("Ignored user files"));
+    assert!(retire(&f.journal,&f.root,&f.worktree).unwrap_err().to_string().contains("Ignorierte Dateien"));
     assert_eq!(fs::read_to_string(path.join("secret")).unwrap(),"private");
     fs::remove_file(path.join("secret")).unwrap();
     fs::create_dir(path.join(".factory-inputs")).unwrap();
@@ -310,7 +310,7 @@ fn kotlin_build_caches_allow_cleanup_for_directory_and_sessions_only_ignore_rule
             fs::write(path.join("android/.kotlin/sessions/kotlin-compiler.salive"),"generated").unwrap();
             fs::write(path.join(".env"),"private").unwrap();
             let error=retire(&f.journal,&f.root,&f.worktree).unwrap_err();
-            assert!(error.to_string().contains("Ignored user files"),"{error:#}");
+            assert!(error.to_string().contains("Ignorierte Dateien"),"{error:#}");
             assert!(!path.join("android/.kotlin/sessions").exists(),"{manifest}: {ignored}");
             assert_eq!(fs::read_to_string(path.join(".env")).unwrap(),"private");
             fs::remove_file(path.join(".env")).unwrap();
@@ -417,6 +417,55 @@ fn assumed_unchanged_files_are_not_silently_deleted_by_clean_status() {
     assert!(git(path,&["status","--porcelain"]).unwrap().is_empty());
     assert!(retire(&f.journal,&f.root,&f.worktree).is_err());
     assert_eq!(fs::read_to_string(path.join("file")).unwrap(),"hidden edit");
+}
+
+#[test]
+fn configured_filter_only_blocks_paths_it_transforms() {
+    for staged in [false,true] {
+        let f=fixture();
+        let path=&f.worktree.path;
+        fs::write(path.join(".gitattributes"),"*.bin filter=demo\n").unwrap();
+        let draft=path.join("draft\nwith spaces.bin");
+        fs::write(&draft,"original").unwrap();
+        if staged {git(path,&["add","--all"]).unwrap();}
+        git(path,&["config","filter.demo.clean","false"]).unwrap();
+        let error=retire(&f.journal,&f.root,&f.worktree).unwrap_err().to_string();
+        assert!(error.contains("demo") && error.contains("with spaces.bin"),"{error}");
+        assert_eq!(fs::read_to_string(&draft).unwrap(),"original");
+        fs::write(path.join(".gitattributes"),"*.other filter=demo\n").unwrap();
+        retire(&f.journal,&f.root,&f.worktree).unwrap();
+        assert!(!path.exists());
+    }
+}
+
+#[test]
+fn committed_inputs_survive_clean_retirement_on_the_original_branch() {
+    let f=fixture();
+    let path=&f.worktree.path;
+    fs::create_dir(path.join(".factory-inputs")).unwrap();
+    fs::write(path.join(".factory-inputs/original"),"private").unwrap();
+    git(path,&["add","--force",".factory-inputs"]).unwrap();
+    let head=snapshot(path,&git(path,&["write-tree"]).unwrap(),&f.head).unwrap();
+    git(path,&["reset","--soft",&head]).unwrap();
+    retire(&f.journal,&f.root,&f.worktree).unwrap();
+    assert!(!path.exists());
+    assert_eq!(git(&f.repository,&["show",&format!("factory/{}:.factory-inputs/original",f.worktree.key)]).unwrap(),"private");
+    assert!(git(&f.repository,&["for-each-ref","refs/yoloforge/workspace-results"]).unwrap().is_empty());
+}
+
+#[test]
+fn ignored_factory_data_requires_a_specific_action_and_recovers_after_move() {
+    let f=fixture();
+    let path=&f.worktree.path;
+    fs::write(path.join(".gitignore"),".factory-data/\n").unwrap();
+    let data=path.join(".factory-data");
+    fs::create_dir(&data).unwrap();
+    fs::write(data.join("runner.sqlite3"),"private").unwrap();
+    let error=retire(&f.journal,&f.root,&f.worktree).unwrap_err().to_string();
+    assert!(error.contains(".factory-data/") && error.contains("verschieben"),"{error}");
+    fs::rename(data,f.root.join("retained")).unwrap();
+    retire(&f.journal,&f.root,&f.worktree).unwrap();
+    assert_eq!(fs::read_to_string(f.root.join("retained/runner.sqlite3")).unwrap(),"private");
 }
 
 #[test]

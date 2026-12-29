@@ -249,7 +249,7 @@ pub(crate) use merger::unchanged_target;
 use merger::protect_local_edits;
 use checkout_layers::tracked_checkout_layers;
 use checkout_layers::preview_local_layers;
-pub(crate) use checkout_layers::safe_checkout_filters;
+pub(crate) use checkout_layers::{configured_filters, safe_checkout_filters};
 pub(crate) use managed::intent_commit_message;
 use managed::summary_commit_message;
 use managed::managed_commit;
