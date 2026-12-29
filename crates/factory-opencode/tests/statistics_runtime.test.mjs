@@ -332,6 +332,12 @@ test("native wrappers preserve tool results/errors and record shell and revert f
     })}],["custom_update",{id:"custom_update",execute:()=>Effect.promise(async()=>{
       await writeFile(path.join(checkout,"a.rs"),"custom\n");return result;
     })}]]);
+    const controls=["factory_handoff","factory_turn_signal","factory_runner_logs"];
+    const controlCalls=[];
+    for (const name of controls) registry.set(name,{id:name,execute:()=>Effect.sync(()=>{
+      controlCalls.push(name);
+      return result;
+    })});
     const scope=await Effect.runPromise(Scope.make());
     let transforms=0;
     const nested=wrapTool({
@@ -352,6 +358,17 @@ test("native wrappers preserve tool results/errors and record shell and revert f
     },scope);
     const [nestedSnapshot]=await Promise.all([Effect.runPromise(nested.snapshot()),Effect.runPromise(nested.snapshot())]);
     assert.equal(transforms,1);
+    const beforeControls=enumerations;
+    const legacyControls=await Effect.runPromise(wrapTool({snapshot:()=>Effect.succeed({
+      execute:input=>registry.get(input.call.name).execute(),
+    })}).snapshot());
+    for (const executor of [nestedSnapshot,legacyControls]) {
+      for (const name of controls) assert.strictEqual(await Effect.runPromise(executor.execute({
+        sessionID:"ses_child",call:{id:name,name},
+      })),result);
+    }
+    assert.deepEqual(controlCalls,[...controls,...controls]);
+    assert.equal(enumerations,beforeControls,"Handoff and metadata must never wait for checkout scans");
     const beforeNested=facts().length;
     assert.strictEqual(await Effect.runPromise(nestedSnapshot.execute({
       sessionID:"ses_child",call:{id:"outer_execute",name:"execute"},

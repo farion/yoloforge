@@ -350,12 +350,24 @@ class PreflightTests(unittest.TestCase):
             (checkout / ".gitignore").write_bytes((root / ".gitignore").read_bytes())
             paths = [".build-cache/tools/python/python.exe",
                      ".build-cache/chat-reference-tests/debug/build/dependency/out/lib.rlib",
-                     "crates/factoryd/src/lib.rs", "scripts/preflight.py"]
+                     ".factory/android-sdk/platforms/android-36/android.jar", ".factory/image-jdk/lib/modules",
+                     ".factory/image-tools/python3.exe", ".factory/image-java-temp/fonts/a.ttf",
+                     ".factory/image-runtime/vips.dll", ".image-viewer-tests.log", "android/app/hs_err_pid123.log",
+                     ".factory/validate.sh", "crates/factoryd/src/lib.rs", "scripts/install-image-runtime.py"]
             result = subprocess.run(
                 ["git", "-c", "core.excludesFile=", "check-ignore", "--no-index", "--stdin"],
                 input="\n".join(paths) + "\n", text=True, capture_output=True,
                 cwd=checkout, env=env, check=True)
-            self.assertEqual(result.stdout.splitlines(), paths[:2])
+            self.assertEqual(result.stdout.splitlines(), paths[:-3])
+
+    def test_integration_rejects_force_added_toolchains_before_reading_contents(self):
+        for name in (".factory/android-sdk/platforms/android.jar", ".factory/image-jdk/lib/modules",
+                     ".factory/image-java-temp/fonts/test.ttf", ".factory/image-tools/python3.exe",
+                     ".factory/image-runtime/vips.dll"):
+            with self.subTest(name=name), patch.object(preflight.subprocess, "check_output",
+                                                       return_value=name.encode() + b"\0"):
+                with self.assertRaisesRegex(ValueError, "local toolchains"):
+                    preflight.integration_contracts(Path("."), {})
 
     def test_integration_rejects_tracked_build_cache_even_when_missing_on_disk(self):
         for name in (".build-cache", ".build-cache/tools/python/python.exe",
