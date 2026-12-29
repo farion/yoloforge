@@ -31,6 +31,7 @@ pub(super) fn direct_row(row: &pg::Row) -> pg::Result<Direct> {
         None => None,
     };
     Ok(Direct { queue_wait: None, decision_pending: false,
+        deferred_release_command_id: opt_id(row, "deferred_release_command_id")?,
         reference: row.get("reference")?,
         id: id(row, "id")?,
         project_id: id(row, "project_id")?,
@@ -146,13 +147,15 @@ pub(in super::super) fn save_direct(tx: &Transaction<'_>, d: &Direct) -> Result<
     let model = sel.and_then(|s| s.model.as_ref());
     tx.execute(
         "INSERT INTO directs(id,project_id,stream_id,release_agent,state,created_ms,selection_runner,
-            model_access_id,model_id,optional_mcps_selected,root_command_id,current_command_id,preparation_failed)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+            model_access_id,model_id,optional_mcps_selected,root_command_id,current_command_id,preparation_failed,
+            deferred_release_command_id)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
          ON CONFLICT(id) DO UPDATE SET stream_id=EXCLUDED.stream_id,release_agent=EXCLUDED.release_agent,
             state=EXCLUDED.state,created_ms=EXCLUDED.created_ms,selection_runner=EXCLUDED.selection_runner,
             model_access_id=EXCLUDED.model_access_id,model_id=EXCLUDED.model_id,
             optional_mcps_selected=EXCLUDED.optional_mcps_selected,root_command_id=EXCLUDED.root_command_id,
-            current_command_id=EXCLUDED.current_command_id,preparation_failed=EXCLUDED.preparation_failed",
+            current_command_id=EXCLUDED.current_command_id,preparation_failed=EXCLUDED.preparation_failed,
+            deferred_release_command_id=EXCLUDED.deferred_release_command_id",
         params![
             d.id.to_string(),
             d.project_id.to_string(),
@@ -167,6 +170,7 @@ pub(in super::super) fn save_direct(tx: &Transaction<'_>, d: &Direct) -> Result<
             d.root_command_id.map(|v| v.to_string()),
             d.current_command_id.map(|v| v.to_string()),
             d.preparation_failed,
+            d.deferred_release_command_id.map(|v| v.to_string()),
         ],
     )?;
     tx.execute("UPDATE directs SET reasoning_variant=$2 WHERE id=$1",

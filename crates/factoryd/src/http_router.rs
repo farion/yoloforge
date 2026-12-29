@@ -290,6 +290,7 @@ pub fn router_with_shutdown(
         .route("/v1/commands/{id}/manual-prompt", post(review_routes::manual_prompt)
             .layer(axum::extract::DefaultBodyLimit::max(TASK_INPUT_BODY_BYTES)))
         .route("/v1/directs/{id}/archive", post(direct_routes::archive))
+        .route("/v1/directs/{id}/defer-release", post(direct_routes::defer_release))
         .route("/v1/directs/{id}", delete(direct_routes::delete))
         .route("/v1/commands/{id}/session-options", get(direct_routes::session_options).put(direct_routes::set_session_options))
         .route("/v1/directs/{id}/finish", get(direct_routes::preview).post(direct_routes::finish))

@@ -271,7 +271,7 @@ internal fun ActivityConversation.renderMessages() {
                 (toolQuestions.toString() + "\n" + submittedAnswers + "\n" + manualDirectActions(
                     direct
                 )
-                        + "\n" + toolQuestions.stream()
+                        + "\n" + DirectAction.releaseDeferred(direct) + "\n" + toolQuestions.stream()
                     .filter { q -> IntentFlow.factoryHandoff(q.row()) }
                     .map<String> { q ->
                         val command = find("commands", q.command())
@@ -442,6 +442,22 @@ internal fun ActivityConversation.renderMessages() {
                             composeDirectAction = actionKey
                         }
                         else toast("Keine Verbindung zur Factory.")
+                    },
+                    DirectAction.releaseDeferred(direct),
+                    Runnable {
+                        val blocked = directActionBlocker(intentFlow(), "direct-defer-release-v1")
+                        if (blocked != null) { toast(blocked); return@Runnable }
+                        val chat = direct ?: return@Runnable
+                        val current = chat.optString("current_command_id")
+                        if (current.isNotEmpty() && current != "null") {
+                            write("/v1/directs/${chat.optString("id")}/defer-release",
+                                newRequest().put("command_id", current))
+                        }
+                    },
+                    Runnable {
+                        val blocked = directActionBlocker(intentFlow(), "direct-archive-v1")
+                        if (blocked != null) toast(blocked)
+                        else direct?.let { confirmChatArchive(it.optString("id")) }
                     })
                 renderQuestions(renderer, anchored)
             }

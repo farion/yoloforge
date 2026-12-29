@@ -353,7 +353,7 @@ fn role(direct: &Direct) -> &'static str {
 }
 
 fn insert(tx: &Transaction<'_>, project_id: ProjectId, release_agent: bool) -> Result<Direct> {
-    let mut direct = Direct { queue_wait: None, decision_pending: false, id: CommandId::new(), reference: None, project_id, release_agent, state: DirectState::Open,
+    let mut direct = Direct { deferred_release_command_id: None, queue_wait: None, decision_pending: false, id: CommandId::new(), reference: None, project_id, release_agent, state: DirectState::Open,
         created_unix_ms: crate::unix_ms(), stream_id: None, selection: None, root_command_id: None,
         current_command_id: None, preparation_failed: false };
     super::workflow_storage::save_direct(tx, &direct)?;
@@ -381,7 +381,8 @@ pub(super) fn list(db: &Connection, project: Option<ProjectId>) -> Result<Vec<Di
 pub(super) fn completed_decisions(db: &Connection, ids: &[String]) -> Result<BTreeSet<String>> {
     if ids.is_empty() {return Ok(Default::default());}
     let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Decisions);
-    Ok(db.prepare("SELECT command_id FROM direct_decision_cache WHERE command_id=ANY($1::text[])")?
+    Ok(db.prepare("SELECT command_id FROM direct_decision_cache cache WHERE command_id=ANY($1::text[])
+        AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.deferred_release_command_id=cache.command_id)")?
         .query_map([ids.to_vec()],|row|row.get(0))?.collect::<pg::Result<_>>()?)
 }
 
@@ -390,7 +391,7 @@ pub(super) fn evaluate_decisions(db: &Connection, ids: &[String]) -> Result<BTre
     let mut pending = BTreeSet::new();
     if ids.is_empty() { return Ok(pending); }
     let mut stmt = db.prepare(DECISION_FACTS_SQL)?;
-    let rows = stmt.query_map([ids.to_vec()], |r| Ok((
+    let rows = stmt.query_map(params![ids.to_vec(),false], |r| Ok((
         r.get::<_, String>(0)?, r.get::<_, Option<Vec<u8>>>(1)?,
         r.get::<_, bool>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, bool>(4)?)))?;
     for row in rows {
@@ -437,16 +438,16 @@ SELECT t.id,
     CASE WHEN (anchor.command_id IS NULL AND b.command_id IS NULL
         OR anchor.command_id IS NOT NULL AND (b.command_id IS NULL
             OR (anchor.created,anchor.message_id)>(b.created,b.message_id)))
-        AND position(convert_to('yoloforge://direct/','UTF8') in t.summary_utf8)>0
+        AND ($2 OR position(convert_to('yoloforge://direct/','UTF8') in t.summary_utf8)>0)
         THEN t.summary_utf8 END,false,NULL::text,false
 FROM turns t LEFT JOIN boundary b ON b.command_id=t.id
 LEFT JOIN headers anchor ON anchor.command_id=t.id AND anchor.message_id=t.message_id
 UNION ALL SELECT t.id,NULL::bytea,
     COALESCE(h.finish_utf8=convert_to('stop','UTF8'),false),
-    CASE WHEN h.finish_utf8=convert_to('stop','UTF8') AND EXISTS (
+    CASE WHEN h.finish_utf8=convert_to('stop','UTF8') AND ($2 OR EXISTS (
         SELECT 1 FROM archive_native_content candidate WHERE candidate.sequence=h.sequence
             AND candidate.type_utf8=convert_to('text','UTF8')
-            AND position(convert_to('yoloforge://direct/','UTF8') in candidate.text_utf8)>0) THEN (
+            AND position(convert_to('yoloforge://direct/','UTF8') in candidate.text_utf8)>0)) THEN (
         SELECT string_agg(convert_from(part.text_utf8,'UTF8'), E'\\n' ORDER BY part.position_0)
         FROM archive_native_content part WHERE part.sequence=h.sequence
             AND part.type_utf8=convert_to('text','UTF8')) END,

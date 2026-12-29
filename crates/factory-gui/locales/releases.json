@@ -1,4 +1,7 @@
 {
+  "Ich release später": ["Ich release später", "I'll release later"],
+  "Release auf später verschieben": ["Release auf später verschieben", "Defer release"],
+  "Release auf später verschoben.": ["Release auf später verschoben.", "Release deferred."],
   "Release vorbereiten": ["Release vorbereiten", "Prepare release"],
   "Runner nicht erreichbar. Das Skript kann noch laufen.": ["Runner nicht erreichbar. Das Skript kann noch laufen.", "Runner unreachable. The script may still be running."],
   "Wird abgebrochen …": ["Wird abgebrochen …", "Cancelling …"],

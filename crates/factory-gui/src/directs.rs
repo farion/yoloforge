@@ -321,6 +321,17 @@ pub(crate) fn suggestion(text: &str) -> Option<(Action, &str)> {
 }
 
 pub(crate) fn action_link(ui: &mut egui::Ui, app: &mut App, direct: &Direct, message: &str, action: Action, brief: &str) {
+    if action == Action::Release && direct.release_deferred() {
+        ui.label(crate::tr!("Release auf später verschoben."));
+        let blocked = app.snapshot.as_ref().and_then(|s| archive_blocker(app, s, direct));
+        let link = design::disabled_tooltip(ui.add_enabled(blocked.is_none(), egui::Link::new(crate::tr!("Chat archivieren"))), blocked);
+        #[cfg(test)]
+        ui.data_mut(|d| d.insert_temp(egui::Id::new("test-deferred-release-archive"), link.rect));
+        if link.clicked() {
+            confirm_archive(app, direct);
+        }
+        return;
+    }
     let key = (app.server.clone(), direct.id, message.to_owned());
     if action != Action::Release && app.settings.executed_direct_actions.contains(&key) {
         ui.add_enabled(false, egui::Link::new(format!("{} {}", action.label(), crate::tr!("[ausgeführt]"))));
@@ -341,6 +352,21 @@ pub(crate) fn action_link(ui: &mut egui::Ui, app: &mut App, direct: &Direct, mes
             }
             Action::Release => {
                 crate::releases::open_context_from_direct(app, direct, brief);
+            }
+        }
+    }
+    if action == Action::Release {
+        let path = format!("/v1/directs/{}/defer-release", direct.id);
+        let blocked = design::offline(app.online)
+            .or(design::incompatible(!app.snapshot.as_ref().is_some_and(|s| server_supports(s, DEFER_RELEASE_CAPABILITY))))
+            .or(design::pending(pending(app, &path)));
+        let link = design::disabled_tooltip(ui.add_enabled(blocked.is_none(), egui::Link::new(crate::tr!("Ich release später"))), blocked);
+        #[cfg(test)]
+        ui.data_mut(|d| d.insert_temp(egui::Id::new("test-defer-release"), link.rect));
+        if link.clicked() {
+            if let Some(command_id) = direct.current_command_id {
+                app.write(crate::tr!("Release auf später verschieben"), "POST", path,
+                    json!(DeferDirectRelease { request_id: RequestId::new(), command_id }));
             }
         }
     }
@@ -730,3 +756,7 @@ pub(crate) fn saved_intent_link(ui: &mut egui::Ui, app: &mut App, ticket: Ticket
 #[cfg(test)]
 #[path = "../tests/unit/directs/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/directs/deferred_release.rs"]
+mod deferred_release_tests;

@@ -153,6 +153,9 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
         prompt: TranscriptPrompt.Metadata? = null,
         action: DirectAction? = null,
         openAction: Runnable? = null,
+        releaseDeferred: Boolean = false,
+        deferRelease: Runnable? = null,
+        archiveChat: Runnable? = null,
     ) {
         val role = message.optString("type", message.optString("role"))
         if (TranscriptNoticeProjection.recovered(message)) {
@@ -175,8 +178,15 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
         bluePromptRendered = null
         if (action != null) {
             flushTools()
-            val title = if (action.kind() == DirectAction.Kind.FOLLOW_UP) "Folge-Intent erstellen …" else "Release vorbereiten"
-            addLogBlock(TranscriptActionView(context, title, openAction, action.consumeOnOpen()))
+            if (action.kind() == DirectAction.Kind.RELEASE && releaseDeferred) {
+                addLogBlock(TranscriptActionView(context, "Chat archivieren", archiveChat, false))
+            } else {
+                val title = if (action.kind() == DirectAction.Kind.FOLLOW_UP) "Folge-Intent erstellen …" else "Release vorbereiten"
+                addLogBlock(TranscriptActionView(context, title, openAction, action.consumeOnOpen()))
+                if (action.kind() == DirectAction.Kind.RELEASE) {
+                    addLogBlock(TranscriptActionView(context, "Ich release später", deferRelease, false))
+                }
+            }
         }
         val openPreview = preview ?: return
         try {

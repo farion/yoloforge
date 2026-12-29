@@ -1,7 +1,44 @@
 //! Decode decision facts only on changed current turns, never in view requests.
 use super::super::*;
 
+fn can_defer_release(direct: &factory_protocol::directs::Direct, command: CommandId,
+    state: CommandState, busy: bool) -> bool {
+    !direct.release_agent && direct.state == factory_protocol::directs::DirectState::Open
+        && direct.current_command_id == Some(command) && state == CommandState::Succeeded && !busy
+}
+
+fn release_offered(rows: Vec<(Option<Vec<u8>>, Option<String>)>) -> bool {
+    rows.into_iter().any(|(summary,text)| {
+        summary.and_then(|bytes|String::from_utf8(bytes).ok()).into_iter().chain(text)
+            .any(|text|matches!(factory_protocol::directs::suggestion(&text),
+                Some((factory_protocol::directs::SuggestedAction::Release,_))))
+    })
+}
+
 impl Store {
+    pub fn defer_direct_release(&self, id: CommandId, body: factory_protocol::directs::DeferDirectRelease) -> Result<factory_protocol::directs::Direct> {
+        self.mutate(body.request_id, "direct.defer_release", &body, |tx| {
+            let mut direct = super::load(tx, id)?;
+            let command = super::super::command_storage::load(tx, body.command_id)?;
+            if !can_defer_release(&direct, command.id, command.state, super::busy(tx, &direct)?) {
+                return Err(StoreError::WorkConflict);
+            }
+            if direct.release_deferred() { return Ok(direct); }
+            // Explicit writes also validate plain rollout offers; background
+            // navigation projection keeps its cheap link-prefiltered reads.
+            let rows = tx.prepare(super::DECISION_FACTS_SQL)?
+                .query_map(params![vec![command.id.to_string()],true], |row| Ok((
+                    row.get::<_,Option<Vec<u8>>>(1)?, row.get::<_,Option<String>>(3)?)))?
+                .collect::<pg::Result<Vec<_>>>()?;
+            if !release_offered(rows) { return Err(StoreError::Invalid("This turn has no release suggestion")); }
+            direct.deferred_release_command_id = Some(command.id);
+            direct.decision_pending = false;
+            super::save(tx, &direct)?;
+            event(tx, "direct.state", id.to_string(), &direct)?;
+            Ok(direct)
+        })
+    }
+
     pub fn refresh_direct_decisions(&self) -> Result<usize> {
         let mut db=self.0.projection()?;
         {

@@ -12,6 +12,12 @@ internal data class DirectAction(private val kind: Kind, private val source: Str
     fun consumeOnOpen(): Boolean = false
 
     companion object {
+        fun releaseDeferred(direct: JSONObject?): Boolean {
+            val current = direct?.optString("current_command_id").orEmpty()
+            return current.isNotEmpty() && current != "null" &&
+                current == direct?.optString("deferred_release_command_id")
+        }
+
         @JvmStatic
         fun followUpChat(path: String): String? =
             Regex("^/v1/directs/([^/]+)/finish/intent/[^/]+(?:/without-changes|/with-changes)?$")
