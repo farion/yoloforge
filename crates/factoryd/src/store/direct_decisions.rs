@@ -25,7 +25,7 @@ impl Store {
         let current=tx.prepare("SELECT DISTINCT current_command_id FROM directs
             WHERE current_command_id=ANY($1::text[]) AND NOT deleted AND state<>'archived'")?
             .query_map([ids],|row|row.get::<_,String>(0))?.collect::<pg::Result<Vec<_>>>()?;
-        let pending=super::evaluate_decisions(&tx,&current)?;
+        let decisions=super::evaluate_decisions(&tx,&current)?;
         tx.commit()?;
         drop(db);
         // The source snapshot and its connection are released before the bounded
@@ -38,7 +38,9 @@ impl Store {
                 params![id,revision])?!=1 {continue;}
             let old:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM direct_decision_cache WHERE command_id=$1)",
                 [&id],|row|row.get(0))?;
-            let next=pending.contains(&id);
+            // Only explicit, decision-free completions enter the read model.
+            // Missing archives/signals can never briefly publish a green tick.
+            let next=decisions.get(&id)==Some(&false);
             if next {
                 tx.execute("INSERT INTO direct_decision_cache(command_id) VALUES($1) ON CONFLICT DO NOTHING",[&id])?;
             } else {

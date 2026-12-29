@@ -1,7 +1,7 @@
 use super::*;
 use factory_protocol::{directs::*, models::ModelSelection};
 use factory_protocol::releases as release_protocol;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 pub(super) mod logic;
 use factory_core::direct_recovery::{terminal_agent_progress, terminal_command_state, terminal_stream_state, NextPrompt};
 
@@ -376,39 +376,42 @@ pub(super) fn list(db: &Connection, project: Option<ProjectId>) -> Result<Vec<Di
     super::workflow_storage::list_directs(db, project)
 }
 
-/// Read the instance-local background projection, never decode Chat history
-/// while serving a navigation/list request.
+/// The cache contains explicit completions, not execution successes. A settled
+/// Chat without a completion stays with the user, including archive sync gaps.
+/// Never decode Chat history while serving a navigation/list request.
 pub(super) fn completed_decisions(db: &Connection, ids: &[String]) -> Result<BTreeSet<String>> {
     if ids.is_empty() {return Ok(Default::default());}
     let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Decisions);
-    Ok(db.prepare("SELECT command_id FROM direct_decision_cache WHERE command_id=ANY($1::text[])")?
+    Ok(db.prepare("SELECT c.id FROM commands c
+        WHERE c.id=ANY($1::text[]) AND c.kind='run_agent' AND c.state='succeeded'
+            AND (NOT EXISTS(SELECT 1 FROM direct_decision_cache done WHERE done.command_id=c.id)
+                OR EXISTS(SELECT 1 FROM direct_decision_work dirty WHERE dirty.command_id=c.id))")?
         .query_map([ids.to_vec()],|row|row.get(0))?.collect::<pg::Result<_>>()?)
 }
 
-pub(super) fn evaluate_decisions(db: &Connection, ids: &[String]) -> Result<BTreeSet<String>> {
+pub(super) fn evaluate_decisions(db: &Connection, ids: &[String]) -> Result<BTreeMap<String, bool>> {
     let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Decisions);
-    let mut pending = BTreeSet::new();
-    if ids.is_empty() { return Ok(pending); }
+    let mut decisions = BTreeMap::<String, factory_protocol::directs::TurnDecision>::new();
+    if ids.is_empty() { return Ok(Default::default()); }
     let mut stmt = db.prepare(DECISION_FACTS_SQL)?;
     let rows = stmt.query_map([ids.to_vec()], |r| Ok((
         r.get::<_, String>(0)?, r.get::<_, Option<Vec<u8>>>(1)?,
-        r.get::<_, bool>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, bool>(4)?)))?;
+        r.get::<_, bool>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, bool>(4)?, r.get::<_, bool>(5)?)))?;
     for row in rows {
-        let (id, summary, stopped, text, needs_input) = row?;
+        let (id, summary, stopped, text, needs_input, completed) = row?;
         let summary = summary.map(String::from_utf8).transpose().map_err(|_| StoreError::Internal)?;
-        if summary.as_deref().is_some_and(|text| suggestion(text).is_some())
-            || factory_protocol::directs::assistant_decision(stopped, text.as_deref().unwrap_or(""), needs_input) {
-            pending.insert(id);
-        }
+        let decision = decisions.entry(id).or_default();
+        decision.observe(stopped, text.as_deref().unwrap_or(""), needs_input, completed);
+        decision.observe(true, summary.as_deref().unwrap_or(""), false, false);
     }
-    Ok(pending)
+    Ok(decisions.into_iter().map(|(id, decision)| (id, decision.needs_input())).collect())
 }
 
 #[path = "direct_decisions.rs"]
 mod decisions;
 
 // One set-based query for every selected chat. Only assistant text needed for
-// Markdown offers and the two signal scalars are read, never tool outputs,
+// Markdown offers and signal status scalars are read, never tool outputs,
 // attachments, native layouts, reasoning or complete native messages.
 const DECISION_FACTS_SQL: &str = "WITH turns AS MATERIALIZED (
     SELECT c.id,p.message_id,p.summary_utf8 FROM commands c
@@ -438,7 +441,7 @@ SELECT t.id,
         OR anchor.command_id IS NOT NULL AND (b.command_id IS NULL
             OR (anchor.created,anchor.message_id)>(b.created,b.message_id)))
         AND position(convert_to('yoloforge://direct/','UTF8') in t.summary_utf8)>0
-        THEN t.summary_utf8 END,false,NULL::text,false
+        THEN t.summary_utf8 END,false,NULL::text,false,false
 FROM turns t LEFT JOIN boundary b ON b.command_id=t.id
 LEFT JOIN headers anchor ON anchor.command_id=t.id AND anchor.message_id=t.message_id
 UNION ALL SELECT t.id,NULL::bytea,
@@ -450,7 +453,12 @@ UNION ALL SELECT t.id,NULL::bytea,
         SELECT string_agg(convert_from(part.text_utf8,'UTF8'), E'\\n' ORDER BY part.position_0)
         FROM archive_native_content part WHERE part.sequence=h.sequence
             AND part.type_utf8=convert_to('text','UTF8')) END,
-    EXISTS(SELECT 1 FROM archive_native_content part
+    signal.needs_input,signal.completed
+FROM turns t JOIN assistants h ON h.command_id=t.id
+LEFT JOIN LATERAL (
+    SELECT COALESCE(bool_or(attention.text_utf8=convert_to('needs_input','UTF8')),false) AS needs_input,
+        COALESCE(bool_or(attention.text_utf8=convert_to('completed','UTF8')),false) AS completed
+    FROM archive_native_content part
         JOIN archive_native_content_tool_payload state ON state.sequence=part.sequence AND state.position_0=part.position_0
             AND state.parent_signed IS NULL AND state.key_utf8=convert_to('state','UTF8')
         JOIN archive_native_content_tool_payload status ON status.sequence=state.sequence AND status.position_0=state.position_0
@@ -460,10 +468,9 @@ UNION ALL SELECT t.id,NULL::bytea,
             AND input.parent_signed=state.position_1 AND input.key_utf8=convert_to('input','UTF8')
         JOIN archive_native_content_tool_payload attention ON attention.sequence=input.sequence AND attention.position_0=input.position_0
             AND attention.parent_signed=input.position_1 AND attention.key_utf8=convert_to('status','UTF8')
-            AND attention.text_utf8=convert_to('needs_input','UTF8')
         WHERE part.sequence=h.sequence AND part.type_utf8=convert_to('tool','UTF8')
-            AND part.name_utf8=convert_to('factory_turn_signal','UTF8'))
-FROM turns t JOIN assistants h ON h.command_id=t.id";
+            AND part.name_utf8=convert_to('factory_turn_signal','UTF8')
+) signal ON true";
 
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/directs/support/stateless_navigation_decisions_do_not_reconstruct_or_query_each_chat.rs"));

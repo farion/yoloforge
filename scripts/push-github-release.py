@@ -56,11 +56,15 @@ def prepare_release():
     """Reconcile the private release checkout before choosing/building a version."""
     with github_git() as (git, env):
         # Fetch main explicitly; tag fetching must not replace its FETCH_HEAD.
-        # No '+' refspec: an existing local tag is never overwritten.
         subprocess.run([*git, "fetch", "--no-tags", REPOSITORY, "refs/heads/main"],
                        env=env, check=True)
-        subprocess.run([*git, "fetch", "--no-tags", "--no-write-fetch-head",
-                        REPOSITORY, "refs/tags/*:refs/tags/*"], env=env, check=True)
+        # Track GitHub tags separately, just like remote branches. Historical
+        # local tags are immutable and may differ from GitHub's tag objects.
+        # Force/prune applies only to this remote snapshot, never refs/tags.
+        subprocess.run([*git, "fetch", "--atomic", "--prune", "--no-tags",
+                        "--no-write-fetch-head", REPOSITORY,
+                        "+refs/tags/*:refs/remotes/github-release/tags/*"],
+                       env=env, check=True)
         # Native Git handles fast-forward and divergent histories. Conflicts stop
         # here, before any version commit, release gate, tag or publication.
         subprocess.run([*git, "merge", "--no-edit", "--no-stat", "FETCH_HEAD"],

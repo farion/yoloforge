@@ -303,24 +303,43 @@ fn explicit_suggestion(text: &str) -> Option<(SuggestedAction, &str)> {
     }).then_some((action, brief.trim_end()))
 }
 
-/// Execution completion and user attention are independent. An idle signal or
-/// another assistant message cannot dismiss a decision; a new user turn can.
+/// Execution completion and chat completion are independent. Only an explicit
+/// completed signal can finish a chat; offers/decisions survive until a user turn.
 pub fn pending_turn_decision(messages: &[serde_json::Value], completed_answer: &str) -> bool {
-    let mut pending = false;
+    let mut decision = TurnDecision::default();
+    let mut answered = false;
     for message in messages {
         if message["type"] == "user" && !message["id"].as_str().is_some_and(|id| id.starts_with("msg_factory_signal_")) {
-            pending = false;
+            decision = TurnDecision::default();
+            answered = false;
         } else if message["type"] == "assistant" {
             let Some(parts) = message["content"].as_array() else { continue; };
             let text = parts.iter().filter(|p| p["type"] == "text")
                 .filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n");
-            let needs_input = parts.iter().any(|p| p["type"] == "tool"
+            let signals = parts.iter().filter(|p| p["type"] == "tool"
                 && p["name"] == "factory_turn_signal" && p["state"]["status"] == "completed"
-                && p["state"]["input"]["status"] == "needs_input");
-            pending |= assistant_decision(message["finish"] == "stop", &text, needs_input);
+                ).filter_map(|p| p["state"]["input"]["status"].as_str()).collect::<Vec<_>>();
+            let stopped = message["finish"] == "stop";
+            answered |= stopped || !signals.is_empty();
+            decision.observe(stopped, &text, signals.contains(&"needs_input"), signals.contains(&"completed"));
         }
     }
-    pending || suggestion(completed_answer).is_some()
+    decision.pending || suggestion(completed_answer).is_some()
+        || (answered || !completed_answer.is_empty()) && decision.needs_input()
+}
+
+/// Small, shared aggregation for native messages and background relational facts.
+/// A later completion must not erase an outstanding offer or explicit decision.
+#[derive(Default)]
+pub struct TurnDecision { completed: bool, pending: bool }
+
+impl TurnDecision {
+    pub fn observe(&mut self, stopped: bool, text: &str, needs_input: bool, completed: bool) {
+        self.pending |= assistant_decision(stopped, text, needs_input);
+        self.completed |= completed;
+    }
+
+    pub fn needs_input(&self) -> bool { self.pending || !self.completed }
 }
 
 /// Minimal facts shared by native rendering and relational navigation reads.

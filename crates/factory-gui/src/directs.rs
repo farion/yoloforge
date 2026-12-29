@@ -134,7 +134,7 @@ pub(crate) fn navigation_indicator(s: &Snapshot, project: ProjectId, online: boo
             }))
     };
     match attention {
-        DirectsAttention::NeedsInput => Some(design::RowIndicator::Status(egui_phosphor::regular::QUESTION, PURPLE, crate::tr!("Eingabe nötig"))),
+        DirectsAttention::NeedsInput => Some(design::RowIndicator::Status(egui_phosphor::regular::CHAT_CIRCLE_TEXT, PURPLE, crate::tr!("Bei dir"))),
         DirectsAttention::Working => Some(design::RowIndicator::Activity(BLUE, crate::tr!("Arbeitende Sessions"))),
         DirectsAttention::WorkingNeedsInput => Some(design::RowIndicator::Activity(PURPLE, crate::tr!("Eingabe nötig"))),
         DirectsAttention::Idle => None,
@@ -159,20 +159,25 @@ pub(crate) fn prompt_received(command: &RunnerCommand) -> bool {
             matches!(p.phase, AgentPhase::Running | AgentPhase::WaitingInput | AgentPhase::Finalizing | AgentPhase::Succeeded)))
 }
 
+pub(crate) fn input_status(s: &Snapshot, command: Option<CommandId>, continuation: bool) -> design::SessionTabStatus {
+    let (question, approval) = s.questions.iter().filter(|q| Some(q.command_id) == command
+            && matches!(q.state, QuestionState::Pending | QuestionState::Rejected)
+            && !q.is_factory_handoff())
+        .fold((false, false), |(_, approval), q| (true, approval || q.external.kind == QuestionKind::Permission));
+    activity(if approval { crate::tr!("Freigabe erforderlich") }
+        else if continuation && !question { crate::tr!("Bei dir") }
+        else { crate::tr!("Deine Antwort erforderlich") }, PURPLE, false)
+}
+
 pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool, ended: bool) -> design::SessionTabStatus {
     let active = |label: &'static str| activity(label, BLUE, true);
-    let input = || {
-        let approval = s.questions.iter().any(|q| Some(q.command_id) == direct.current_command_id
-            && matches!(q.state, QuestionState::Pending | QuestionState::Rejected)
-            && q.external.kind == QuestionKind::Permission && !q.is_factory_handoff());
-        activity(if approval { crate::tr!("Freigabe erforderlich") } else { crate::tr!("Deine Antwort erforderlich") }, PURPLE, false)
-    };
+    let input = || input_status(s, direct.current_command_id, false);
     let failed = || activity(crate::tr!("Fehlgeschlagen"), RED, false);
     let wait = || activity(crate::tr!("Warte auf Runner-Verbindung …"), AMBER, false);
     if !online { return activity(crate::tr!("Keine Verbindung zur Factory."), AMBER, false); }
     if direct.state == DirectState::Archived { return activity(crate::tr!("Archiviert"), MUTED, false); }
     if sending { return active(crate::tr!("Wird gesendet …")); }
-    if direct.decision_pending { return input(); }
+    if direct.decision_pending { return input_status(s, direct.current_command_id, true); }
     if let Some(wait) = &direct.queue_wait {
         return match wait {
             DirectQueueWait::Publication => activity(crate::tr!("Wartet auf Git-Übernahme"), AMBER, false),
@@ -192,7 +197,7 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
         };
     }
     let idle = || activity(crate::tr!("Bereit"), GREEN, false);
-    let Some(id) = direct.current_command_id else { return idle(); };
+    let Some(id) = direct.current_command_id else { return activity(crate::tr!("Neuer Chat"), MUTED, false); };
     let Some(command) = s.commands.iter().find(|c| c.id == id) else {
         if direct.preparation_failed { return failed(); }
         // The prompt receipt can arrive before the first scoped command read.

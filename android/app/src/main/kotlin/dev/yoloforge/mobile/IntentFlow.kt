@@ -288,7 +288,8 @@ internal class IntentFlow(snapshot: JSONObject?, internal val view: ApiView? = n
                     "Wartet auf "
                 )
             ) FactoryStyle.AMBER else when (label) {
-                "Eingabe nötig", "Deine Antwort erforderlich", "Freigabe erforderlich" -> FactoryStyle.PURPLE
+                "Eingabe nötig", "Deine Antwort erforderlich", "Freigabe erforderlich", "Bei dir" -> FactoryStyle.PURPLE
+                "Neuer Chat" -> FactoryStyle.MUTED
                 "Projekt pausiert" -> FactoryStyle.AMBER
                 "Prompt wartet auf den aktuellen Turn", "In Warteschlange" -> FactoryStyle.AMBER
                 "Keine Verbindung zur Factory.", "Warte auf Runner-Verbindung …" -> FactoryStyle.AMBER
@@ -311,7 +312,7 @@ internal class IntentFlow(snapshot: JSONObject?, internal val view: ApiView? = n
             "Arbeitende Sessions"
         ),
         WORKING_NEEDS_INPUT(R.drawable.ic_gear_six, FactoryStyle.PURPLE, "Eingabe nötig"),
-        NEEDS_INPUT(R.drawable.ic_question, FactoryStyle.PURPLE, "Eingabe nötig")
+        NEEDS_INPUT(R.drawable.ic_chat_circle_text, FactoryStyle.PURPLE, "Bei dir")
     }
 
     fun directsAttention(

@@ -440,10 +440,17 @@ fn completed_answer_preserves_server_decision_until_handled() {
         created_unix_ms: 1, stream_id: Some(command.stream_id), selection: None,
         root_command_id: Some(command.id), current_command_id: Some(command.id), preparation_failed: false,
     };
-    assert_eq!(status(s, &direct, true, false, true).label.as_deref(), Some(crate::tr!("Deine Antwort erforderlich")));
+    let attention = status(s, &direct, true, false, true);
+    assert_eq!(attention.label.as_deref(), Some(crate::tr!("Bei dir")));
+    assert_eq!(attention.glyph, egui_phosphor::regular::CHAT_CIRCLE_TEXT);
+    assert_eq!(attention.color, crate::app::PURPLE);
     assert!(!status(s, &direct, true, false, true).working);
     direct.decision_pending = false;
     assert_eq!(status(s, &direct, true, false, true).label.as_deref(), Some(crate::tr!("Bereit")));
+    direct.current_command_id = None;
+    let empty = status(s, &direct, true, false, false);
+    assert_eq!(empty.label.as_deref(), Some(crate::tr!("Neuer Chat")));
+    assert_eq!(empty.color, MUTED);
 }
 
 #[test]
