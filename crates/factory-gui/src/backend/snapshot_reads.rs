@@ -17,9 +17,8 @@ pub(super) fn desktop_event_relevant(query: &factory_protocol::desktop_reads::Vi
     true
 }
 
-pub(super) fn decode_preview(
+pub(super) fn decode_thumbnail(
     bytes: Vec<u8>,
-    full: bool,
     max_texture_side: usize,
 ) -> anyhow::Result<egui::ColorImage> {
     let mut reader =
@@ -31,11 +30,7 @@ pub(super) fn decode_preview(
     reader.limits(limits);
     let decoded = reader.decode()?;
     let max_texture_side = u32::try_from(max_texture_side.max(1)).unwrap_or(u32::MAX);
-    let (max_width, max_height) = if full {
-        (max_texture_side, max_texture_side)
-    } else {
-        (256.min(max_texture_side), 192.min(max_texture_side))
-    };
+    let (max_width, max_height) = (256.min(max_texture_side), 192.min(max_texture_side));
     let decoded = decoded.thumbnail(max_width, max_height).into_rgba8();
     Ok(egui::ColorImage::from_rgba_unmultiplied(
         [decoded.width() as usize, decoded.height() as usize],

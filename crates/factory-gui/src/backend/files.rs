@@ -111,13 +111,12 @@ impl Backend {
         &self,
         key: String,
         image: PromptImage,
-        full: bool,
         max_texture_side: usize,
     ) {
         let s = self.sender();
         self.runtime.spawn_blocking(move || {
             let bytes = crate::persistence::image_bytes(&image);
-            let result = decode_preview(bytes, full, max_texture_side);
+            let result = decode_thumbnail(bytes, max_texture_side);
             s.send(Event::Preview(key, result.map_err(|e| e.to_string())));
         });
     }

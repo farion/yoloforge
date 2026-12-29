@@ -524,7 +524,7 @@ impl Drop for AbortTask {
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/backend/support/clipboard_attachment_keeps_the_screenshot_bytes.rs"));
 
 #[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/backend/support/full_preview_respects_the_renderer_texture_limit.rs"));
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/backend/support/thumbnail_respects_the_renderer_texture_limit.rs"));
 
 #[path = "backend/connection.rs"]
 mod connection;
@@ -534,7 +534,7 @@ mod requests;
 mod local_copies;
 #[path = "backend/archive_reads.rs"]
 mod archive_reads;
-mod workspace_file;
+pub(crate) mod workspace_file;
 #[path = "backend/files.rs"]
 mod files;
 #[path = "backend/snapshot_reads.rs"]
@@ -545,7 +545,7 @@ mod request_transport;
 mod attachment_decode;
 use snapshot_reads::wake_local_sync;
 use snapshot_reads::desktop_event_relevant;
-use snapshot_reads::decode_preview;
+use snapshot_reads::decode_thumbnail;
 use snapshot_reads::snapshot_retry_delay;
 use snapshot_reads::wait_for_snapshot;
 use snapshot_reads::snapshot_error;

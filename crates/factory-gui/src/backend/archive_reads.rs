@@ -218,6 +218,12 @@ impl Backend {
         });
     }
 
+    pub(crate) fn workspace_image_source(&self, command: CommandId, target: String) -> crate::image_viewer::Source {
+        crate::image_viewer::Source::Workspace {
+            client: self.client.clone(), runtime: self.runtime.handle().clone(), command, target,
+        }
+    }
+
     pub(crate) fn file_preview(&self, ctx: egui::Context, command: CommandId, target: String,
         result: crate::conversation::FilePreviewResult) {
         let Some(client) = self.client.clone() else {

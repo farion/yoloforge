@@ -3,14 +3,15 @@
 # Invoke with powershell.exe -NoProfile -ExecutionPolicy Bypass -File
 # scripts/test-gui-windows.ps1 -TestFilter <filter> (policy applies only to that process).
 param(
-    [Parameter(Mandatory = $true)]
     [string[]]$TestFilter,
+    [switch]$CheckAllTargets,
     [string]$Package = 'factory-gui',
     [switch]$Library,
     [string]$Features
 )
 
 $ErrorActionPreference = 'Stop'
+if (!$CheckAllTargets -and !$TestFilter) { throw 'Specify -TestFilter or -CheckAllTargets.' }
 $root = Split-Path $PSScriptRoot -Parent
 $location = Get-Location
 $mounts = @{}
@@ -148,10 +149,13 @@ public static class GuiBuildDrives {
     $env:CARGO_ENCODED_RUSTFLAGS = $flags + '-C' + [char]31 + "linker=$linker"
     Set-Location $workspaceDrive
     $testArgs = @('test', '--locked', '-p', $Package)
+    if ($CheckAllTargets) { $testArgs = @('check', '--locked', '-p', $Package, '--all-targets') }
     if ($Library) { $testArgs += '--lib' }
     if ($Features) { $testArgs += @('--features', $Features) }
-    $testArgs += '--'
-    $testArgs += $TestFilter
+    if (!$CheckAllTargets) {
+        $testArgs += '--'
+        $testArgs += $TestFilter
+    }
     & cargo @testArgs
     $exitCode = $LASTEXITCODE
 }

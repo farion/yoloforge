@@ -18,11 +18,11 @@ class ImagePreviewRepositoryTest {
         return file
     }
 
-    @Test fun rejectedLateDeliveryRecyclesPixelsAndDeletesTheStoredBlob() = runBlocking {
+    @Test fun rejectedLateDeliveryDeletesTheStoredBlob() = runBlocking {
         val file = image()
-        var delivered: Bitmap? = null
+        var delivered: PreviewImage? = null
         try {
-            ImagePreviewRepository {
+            ImagePreviewRepository(file.parentFile!!) {
                 assertNotSame(Looper.getMainLooper(), Looper.myLooper())
                 PreviewBitmapSource.Stored(file)
             }.load {
@@ -30,20 +30,24 @@ class ImagePreviewRepositoryTest {
                 delivered = it
                 false
             }
-            assertTrue(requireNotNull(delivered).isRecycled)
+            assertEquals(20, requireNotNull(delivered).width)
             assertFalse(file.exists())
         } finally { file.delete() }
     }
 
-    @Test fun acceptedWindowOwnsPixelsWhileTheDownloadIsAlwaysRemoved() = runBlocking {
+    @Test fun acceptedWindowRetainsOriginalUntilItsDecoderCloses() = runBlocking {
         val file = image()
-        var delivered: Bitmap? = null
+        var delivered: PreviewImage? = null
         try {
-            ImagePreviewRepository { PreviewBitmapSource.Stored(file) }.load { delivered = it; true }
-            assertFalse(requireNotNull(delivered).isRecycled)
+            ImagePreviewRepository(file.parentFile!!) { PreviewBitmapSource.Stored(file) }.load { delivered = it; true }
+            assertTrue(file.exists())
             assertEquals(20, requireNotNull(delivered).width)
+            val decoder = requireNotNull(delivered).retain()
+            requireNotNull(delivered).close()
+            assertTrue(file.exists())
+            decoder.close()
             assertFalse(file.exists())
-        } finally { delivered?.recycle(); file.delete() }
+        } finally { delivered?.close(); file.delete() }
     }
 
     @Test fun decodeFailureDeletesTheTemporaryFileAndNeverCallsTheWindow() = runBlocking {
@@ -52,7 +56,7 @@ class ImagePreviewRepositoryTest {
         file.writeText("not an image")
         try {
             try {
-                ImagePreviewRepository { PreviewBitmapSource.Stored(file) }.load { fail("Invalid image delivered"); true }
+                ImagePreviewRepository(file.parentFile!!) { PreviewBitmapSource.Stored(file) }.load { fail("Invalid image delivered"); true }
                 fail("Invalid image accepted")
             } catch (_: java.io.IOException) { }
             assertFalse(file.exists())

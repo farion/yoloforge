@@ -62,23 +62,22 @@ internal fun MainActivity.previewImage(
     read = lifecycleScope.launch {
         try {
             val client = if (!promptAttachment && descriptor.optString("status") == "stored_blob") api() else null
-            ImagePreviewRepository {
+            ImagePreviewRepository(cache) {
                 if (promptAttachment) PreviewBitmapSource.Inline(promptImageBytes(descriptor))
                 else if (client != null) {
                     PreviewBitmapSource.Stored(ArchiveBlobs.download(client, descriptor, cache))
                 } else PreviewBitmapSource.Inline(ArchiveContent.bytes(descriptor))
-            }.load { bitmap ->
+            }.load { image ->
                 if (archiveImageDialog !== dialog || generation != started) false
                 else {
-                    dialog.showBitmap(bitmap)
+                    dialog.showImage(image)
                     true
                 }
             }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (e: Exception) {
             if (archiveImageDialog === dialog) {
-                dialog.dismiss()
-                toast(if (promptAttachment) "Bildvorschau nicht verfügbar." else "Bildvorschau nicht verfügbar. Der Anhang kann im Archiv gespeichert werden.")
+                dialog.showFailure()
             }
         }
     }

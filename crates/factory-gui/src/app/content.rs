@@ -22,7 +22,7 @@ impl App {
             }
         }
         // Draw last so the image owns the backdrop and Escape, not the dialog below.
-        if let Some(preview) = self.image_preview.take() {
+        if let Some(mut preview) = self.image_preview.take() {
             if !preview.show(ctx, self) {
                 self.image_preview = Some(preview);
             }
@@ -173,7 +173,7 @@ impl App {
         image: &PromptImage,
         size: egui::Vec2,
     ) -> egui::Response {
-        let response = self.preview_image_surface(ui, key, image, size, false);
+        let response = self.preview_image_surface(ui, key, image, size);
         if response.clicked() {
             self.image_preview = Some(ImagePreview::new(image.clone()));
         }
@@ -186,7 +186,6 @@ impl App {
         key: String,
         image: &PromptImage,
         size: egui::Vec2,
-        full: bool,
     ) -> egui::Response {
         if !ui.is_rect_visible(egui::Rect::from_min_size(ui.next_widget_position(), size)) {
             return ui.allocate_exact_size(size, egui::Sense::hover()).1;
@@ -195,12 +194,11 @@ impl App {
             self.previews.insert(key.clone(), None);
             let max_texture_side = ui.ctx().input(|input| input.max_texture_side);
             self.backend
-                .preview(key.clone(), image.clone(), full, max_texture_side);
+                .preview(key.clone(), image.clone(), max_texture_side);
         }
-        let sense = if full { egui::Sense::hover() } else { egui::Sense::click() };
         // Every state reserves the same space. Loading a texture changes pixels,
         // never the measured transcript row or its scroll anchor.
-        let (rect, response) = ui.allocate_exact_size(size, sense);
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
         match self.previews.get(&key).and_then(Option::as_ref) {
             Some(Ok(texture)) => {
                 let fit = texture.size_vec2();
@@ -223,12 +221,10 @@ impl App {
         } else { response };
         #[cfg(test)]
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-image-surface", &key)), response.rect));
-        if !full {
-            response.widget_info(|| egui::WidgetInfo::labeled(
-                egui::WidgetType::Button, ui.is_enabled(),
-                crate::tr!("Bild {name} vergrößern", name = image.name),
-            ));
-        }
+        response.widget_info(|| egui::WidgetInfo::labeled(
+            egui::WidgetType::Button, ui.is_enabled(),
+            crate::tr!("Bild {name} vergrößern", name = image.name),
+        ));
         response
     }
 

@@ -1,6 +1,16 @@
 /target/
 /.build-cache/
 /.test-toolchain/
+/.factory/*-sdk/
+/.factory/sdk/
+/.factory/jdk/
+/.factory/*-jdk/
+/.factory/*-java-temp/
+/.factory/image-runtime/
+/.factory/image-tools/
+/.factory/*.log
+/.*.log
+hs_err_pid*.log
 /crates/factory-opencode/runtime/node_modules/
 /spikes/opencode/workspace/
 /spikes/opencode/.runtime/

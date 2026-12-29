@@ -43,6 +43,9 @@
 
 ## Test und Deployment
 
+- SDKs, JDKs, Toolchains, heruntergeladene Laufzeiten, Build-Caches, temporäre Dateien und Test- oder Crashlogs gehören weder in den Quellbaum noch in Review-Snapshots, Commits oder Übergaben. Das gilt ausdrücklich auch für `.factory/`. Vorhandene Installationen und Runner-Caches nutzen; fehlende Werkzeuge ausschließlich außerhalb des Checkouts bereitstellen. Temporäre Ausgaben im System-Tempverzeichnis ablegen. Keine lokalen Installationen mit `git add -f` aufnehmen.
+- Vor jeder Übergabe die geänderten und neu angelegten Dateien auf Build-Artefakte prüfen. Eigene versehentlich erzeugte Artefakte vor der Übergabe entfernen, fremde Änderungen erhalten. Ins Projekt gehören reproduzierbare Installationsskripte, Versionsangaben und Prüfsummen, keine lokal installierten Werkzeuge.
+
 - Builds und Compile-Checks müssen ohne Compiler-Warnungen durchlaufen, einschließlich aller Test-Targets. Warnungen an ihrer Ursache beheben, nicht durch `allow`-Attribute, deaktivierte Warnungen oder vergleichbare Unterdrückung kaschieren.
 
 - Rust-Produktivcode und Rust-Tests sind strikt nach Verzeichnissen getrennt: Sämtliche Tests, Testmodule, Fixtures und reinen Testhilfen liegen im Verzeichnis `tests/` der jeweiligen Crate, niemals unter `src/`. Das gilt ausdrücklich auch für Unit-Tests, abweichend von der üblichen Rust-Konvention. Externe Unit-Testmodule werden unter `#[cfg(test)]` per `#[path = "..."]` eingebunden; für Testhilfen im bestehenden Modulkontext ist `include!` erlaubt. Modulpfade und private Zugriffe erhalten, keine Produktivschnittstellen nur für Tests öffnen. In `src/` bleiben lediglich die Einbindungen und technisch notwendige Test-Hooks an Produktivtypen oder Ausführungspunkten, keine Testfälle oder Fixtures. Die 800-Codezeilen-Grenze gilt auch unter `tests/`.

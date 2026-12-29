@@ -84,6 +84,14 @@ def main():
                 "See docs/deployment.md for ownership, backup and upgrade instructions.\n",
                 encoding="utf-8")
         elif args.kind == "gui":
+            # Windows does not have a system libvips package. Stage the reviewed
+            # dynamic distribution with install-image-runtime.py before packaging.
+            if args.os == "windows":
+                runtime = args.binaries / "vips"
+                if not (runtime / "bin/vips.exe").is_file():
+                    parser.error("Missing libvips runtime; run scripts/install-image-runtime.py <binaries>/vips")
+                shutil.copytree(runtime, binary_dir / "vips")
+            shutil.copy2(ROOT / "docs/image-viewer.md", package / "IMAGE-VIEWER.md")
             shutil.copy2(ROOT / "deploy/OPENCODE-LICENSE", package / "OPENCODE-LICENSE")
             shutil.copy2(ROOT / "docs/gui.md", package / "README.md")
             if args.os == "linux":

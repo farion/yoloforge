@@ -205,13 +205,11 @@ fn image_preview_stays_above_the_opencode_tab_and_new_intent_dialog() {
             assert!(app.image_preview.is_some(), "clicking the thumbnail opens the overlay");
             assert!(app.clipboard_image_target().is_none());
             for _ in 0..2 { draw(&mut app, vec![]); }
-            let full = app.previews.iter().map(|(key, _)| key).find(|key| key.starts_with("full/")).unwrap().clone();
-            app.previews.insert(full.clone(), Some(Ok(texture)));
             for _ in 0..2 { draw(&mut app, vec![]); }
             let output = draw(&mut app, vec![]);
             let bounds = rect(egui::Id::new("test-image-preview-bounds"));
             let close = rect(egui::Id::new("test-image-preview-close"));
-            let enlarged = rect(egui::Id::new(("test-image-surface", &full)));
+            let enlarged = rect(egui::Id::new("test-original-image-surface"));
             assert!(screen.shrink(30.0).contains_rect(bounds), "preview outside margins: {bounds:?}");
             assert!(bounds.contains_rect(close) && bounds.contains_rect(enlarged));
             assert!(enlarged.width() > thumb.width() && enlarged.height() > thumb.height());
