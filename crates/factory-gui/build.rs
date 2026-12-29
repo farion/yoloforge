@@ -57,15 +57,36 @@ fn embed_factory_runtime() {
     println!("cargo:rerun-if-env-changed=YOLOFORGE_BUNDLE_DIR");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("factory_runtime.rs");
     let mut source = String::from("const EMBEDDED_RUNTIME: &[(&str, &[u8])] = &[\n");
+    let mut image_bin = None;
     if let Some(directory) = env::var_os("YOLOFORGE_BUNDLE_DIR") {
         let directory = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap())
             .join("../..").join(directory);
         let suffix = if env::var("CARGO_CFG_TARGET_OS").unwrap() == "windows" { ".exe" } else { "" };
+        if suffix == ".exe" { image_bin = Some(directory.join("vips/bin")); }
         for name in ["factoryd", "factory-runner", "opencode"] {
             let path = directory.join(format!("{name}{suffix}")).canonicalize()
                 .unwrap_or_else(|error| panic!("Missing runtime binary {name}: {error}"));
             println!("cargo:rerun-if-changed={}", path.display());
             source.push_str(&format!("    ({name:?}, include_bytes!({:?})),\n", path.to_str().unwrap()));
+        }
+    }
+    source.push_str("];\nconst EMBEDDED_VIPS: &[(&str, &[u8])] = &[\n");
+    println!("cargo:rerun-if-env-changed=YOLOFORGE_VIPS_HOME");
+    if env::var("CARGO_CFG_TARGET_OS").unwrap() == "windows" {
+        if let Some(bin) = image_bin.or_else(|| env::var_os("YOLOFORGE_VIPS_HOME").map(|p| PathBuf::from(p).join("bin"))) {
+            let bin = bin.canonicalize().expect("Stage libvips with scripts/install-image-runtime.py");
+            println!("cargo:rerun-if-changed={}", bin.display());
+            for name in ["vips.exe", "vipsheader.exe", "libvips-42.dll"] {
+                assert!(bin.join(name).is_file(), "Missing Windows image runtime file: {name}");
+            }
+            let mut files: Vec<_> = fs::read_dir(bin).unwrap().map(|entry| entry.unwrap().path()).collect();
+            files.sort();
+            for path in files {
+                let name = path.file_name().unwrap().to_str().unwrap();
+                if matches!(name, "vips.exe" | "vipsheader.exe") || name.ends_with(".dll") {
+                    source.push_str(&format!("    ({name:?}, include_bytes!({:?})),\n", path.to_str().unwrap()));
+                }
+            }
         }
     }
     source.push_str("];\n");

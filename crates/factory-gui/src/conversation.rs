@@ -1,5 +1,7 @@
 //! A native CLI-style transcript, not an archive-card inspector or terminal emulator.
 mod markdown_table;
+mod file_menu;
+use file_menu::FileAction;
 mod markdown_prepare;
 mod subagent_results;
 mod orchestrator_title;

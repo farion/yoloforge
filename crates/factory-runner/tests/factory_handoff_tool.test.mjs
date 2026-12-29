@@ -106,6 +106,27 @@ test("handoff is visible only in an explicitly pinned top-level implementation",
   }
 })
 
+test("implementation go-aheads and ready proposals offer Intents on every Runner", async () => {
+  for (const noIntents of [false, true]) {
+    const f = await fixture({ metadata: { factory_direct: true } }, async () => {}, source, noIntents)
+    const event = { sessionID, system: [], tools: { patch: {} } }
+    await f.hook(event)
+    const instructions = event.system.map(block => block.text).join("\n\n")
+    assert.match(instructions, /do not limit this suggestion to substantial or complex tasks/u)
+    for (const wording of ["mach", "mach das", "umsetzen", "umsetzten", "implementiere das"]) {
+      assert.ok(instructions.includes(`"${wording}"`))
+    }
+    assert.match(instructions, /implementation-ready proposal with a concrete goal and enough requirements/u)
+    assert.match(instructions, /Do not wait for the user to say "Intent" or confirm/u)
+    assert.match(instructions, /mark unapproved proposals as proposals in the brief/u)
+    assert.match(instructions, /instead of silently starting implementation or asking another confirmation question/u)
+    assert.match(instructions, /A general go-ahead is not by itself a request to implement here/u)
+    assert.match(instructions, /do not override the direct-execution exceptions below or an explicit request to work here/u)
+    assert.match(instructions, /authorization alone does not specify that implementation must happen in this Chat/u)
+    assert.match(instructions, /\[Folge-Intent erstellen\]\(yoloforge:\/\/direct\/follow-up\)/u)
+  }
+})
+
 test("substantial work and Blender remain allowed after declining an Intent on every Runner", async () => {
   for (const noIntents of [false, true]) {
     const f = await fixture({ metadata: { factory_direct: true } }, async () => {}, source, noIntents)

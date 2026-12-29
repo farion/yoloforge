@@ -5,6 +5,13 @@ authorization/worktree checks. Desktop opens the existing preview dialog;
 Android opens a full-screen model viewer after the initial file lookup.
 Other file types retain their existing preview selection.
 
+For GLB and image links, right-click on desktop or long-press on Android
+to open the original in the default application or save a copy. Both viewers
+also offer **Open externally**. The Runner path is never used as a local OS
+command: the client downloads the version-checked original to temporary storage.
+Desktop keeps the copy until the application exits; Android grants read-only
+access through FileProvider.
+
 - Desktop: three-d 0.19 with three-d-asset 0.10, using the window's native SDL
   OpenGL context. Drag to orbit, right/middle drag to pan, wheel to zoom.
 - Android: Google Filament 1.75.1 (`ModelViewer` and its gesture controller).

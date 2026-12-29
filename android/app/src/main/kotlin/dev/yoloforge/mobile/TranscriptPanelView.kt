@@ -82,7 +82,7 @@ internal class TranscriptPanelView(
     }
 
     @Composable
-    override fun Content() { YoloTheme { TranscriptPanelScreen(parts, fileDialog?.let { callback -> { callback.accept(it) } }, subagent, subagentStart, open) } }
+    override fun Content() { YoloTheme { TranscriptPanelScreen(parts, fileDialog?.linkCallback(), subagent, subagentStart, open) } }
 
     companion object {
         fun orchestratorTitle(context: Context, result: TranscriptOrchestratorTitle.Result): TranscriptPanelView {

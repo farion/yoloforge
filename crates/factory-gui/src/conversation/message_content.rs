@@ -106,7 +106,7 @@ pub(super) fn message_content(
     let frame = egui::Frame::new().inner_margin(egui::Margin::symmetric(inset, 0));
     let content = parts(value);
     let mut target = None;
-    let mut local = |link: &str| target = Some(link.to_owned());
+    let mut local = |link: &str, action| target = Some((link.to_owned(), action));
     let mut resized = false;
     let mut response = frame
         .show(ui, |ui| {
@@ -244,7 +244,13 @@ pub(super) fn message_content(
             }
         })
         .response;
-    if let Some(target) = target { open_file_preview(ui.ctx(), app, command, target); }
+    if let Some((target, action)) = target {
+        match action {
+            FileAction::Preview => open_file_preview(ui.ctx(), app, command, target),
+            FileAction::Save => app.backend.save_workspace_file(command, target),
+            FileAction::External => app.backend.open_external(app.backend.workspace_image_source(command, target)),
+        }
+    }
     if let Some(background) = background {
         let (fill, marker) = if factory_prompt { (FACTORY_BACKGROUND, PETROL) } else { (USER_BACKGROUND, BLUE) };
         paint_marked_background(ui, background, response.rect, fill, marker, USER_MARKER_WIDTH);

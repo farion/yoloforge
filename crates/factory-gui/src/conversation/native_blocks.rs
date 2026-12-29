@@ -55,7 +55,7 @@ pub(super) fn empty_assistant_model(value: &Value) -> Option<&str> {
     value["model"]["id"].as_str().filter(|id| !id.is_empty())
 }
 
-pub(super) fn prompt(ui: &mut egui::Ui,cache: &mut CommonMarkCache,text: &str,spec: Option<&AgentSpec>,native: bool,local: &mut impl FnMut(&str)) -> bool {
+pub(super) fn prompt(ui: &mut egui::Ui,cache: &mut CommonMarkCache,text: &str,spec: Option<&AgentSpec>,native: bool,local: &mut impl FnMut(&str, FileAction)) -> bool {
     let Some(spec)=spec.filter(|_|native) else {prompt_text_with_links(ui,cache,text,local);return false;};
     let mut resized = false;
     let mut before="";

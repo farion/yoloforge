@@ -103,6 +103,23 @@ fn development_runtime_preserves_missing_optional_binary_fallback() {
 }
 
 #[test]
+fn embedded_image_runtime_preserves_windows_filenames_and_repairs_dlls() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime: &[(&str, &[u8])] = &[
+        ("vips.exe", b"vips"), ("vipsheader.exe", b"header"), ("libvips-42.dll", b"runtime")
+    ];
+    let cache = root.path().join("image-runtime");
+    let dir = unpack_runtime(runtime, &cache).unwrap();
+    for (name, data) in runtime {
+        assert_eq!(fs::read(dir.join(name)).unwrap(), *data);
+    }
+    let dll = dir.join("libvips-42.dll");
+    fs::write(&dll, b"damaged").unwrap();
+    assert_eq!(unpack_runtime(runtime, &cache).unwrap(), dir);
+    assert_eq!(fs::read(dll).unwrap(), b"runtime");
+}
+
+#[test]
 fn embedded_runtime_extracts_privately_and_repairs_damaged_cache() {
     let root = tempfile::tempdir().unwrap();
     let runtime: &[(&str, &[u8])] = &[("factoryd", b"factory fixture"), ("opencode", b"open fixture")];

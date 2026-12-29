@@ -42,7 +42,7 @@ internal class TranscriptRichTextView(context: Context) : AbstractComposeView(co
 
     @Composable
     override fun Content() {
-        YoloTheme { TranscriptRichText(blocks, fileDialog?.let { callback -> { callback.accept(it) } }) }
+        YoloTheme { TranscriptRichText(blocks, fileDialog?.linkCallback()) }
     }
 
     private val preview by lazy(LazyThreadSafetyMode.NONE) { TranscriptPreview.lines(blocks) }
@@ -117,7 +117,7 @@ internal fun TranscriptRichText(blocks: List<RichTranscriptBlock>, fileDialog: (
 @Composable
 private fun TranscriptProse(runs: List<TranscriptDocument.Inline>, fileDialog: ((String) -> Unit)?) {
     val uriHandler = LocalUriHandler.current
-    TranscriptText(transcriptAnnotatedText(runs, fileDialog != null) { target ->
+    val text = transcriptAnnotatedText(runs, fileDialog != null) { target ->
         if (TranscriptMarkdown.webTarget(target)) {
             try {
                 uriHandler.openUri(target)
@@ -127,7 +127,9 @@ private fun TranscriptProse(runs: List<TranscriptDocument.Inline>, fileDialog: (
                 // No installed URL handler, never fall back to executing another scheme.
             }
         } else fileDialog?.invoke(target)
-    }, FactoryStyle.TEXT)
+    }
+    if (fileDialog is MediaLinks && runs.any { it.target != null }) MediaLinkText(text, fileDialog)
+    else TranscriptText(text, FactoryStyle.TEXT)
 }
 
 internal fun transcriptAnnotatedText(
@@ -184,9 +186,10 @@ internal fun TranscriptCodeBlock(block: RichTranscriptBlock.Code) {
 }
 
 @Composable
-private fun TranscriptText(text: AnnotatedString, color: Int, modifier: Modifier = Modifier) {
+internal fun TranscriptText(text: AnnotatedString, color: Int, modifier: Modifier = Modifier,
+    layout: (androidx.compose.ui.text.TextLayoutResult) -> Unit = {}) {
     Text(
-        text, modifier, color = Color(color),
+        text, modifier, color = Color(color), onTextLayout = layout,
         style = TextStyle(
             fontSize = 14.sp, fontFamily = FontFamily.Monospace,
             platformStyle = PlatformTextStyle(includeFontPadding = false),

@@ -37,8 +37,8 @@ internal fun MainActivity.previewImage(
 ) {
     if (archiveImageDialog != null) return
     val started = generation
-    val action: (Boolean) -> Unit = { share ->
-        exportPreview(descriptor.optString("name", "Bild"), descriptor.optString("mime", "application/octet-stream"), share) { output ->
+    fun action(share: Boolean, external: Boolean = false) {
+        exportPreview(descriptor.optString("name", "Bild"), descriptor.optString("mime", "application/octet-stream"), share, external) { output ->
             if (promptAttachment) output.write(promptImageBytes(descriptor))
             else if (descriptor.optString("status") == "stored_blob") {
                 val file = ArchiveBlobs.download(api(), descriptor, cacheDir)
@@ -47,7 +47,7 @@ internal fun MainActivity.previewImage(
         }
     }
     val dialog = ImagePreviewDialog(this, descriptor.optString("name", "Bild"), remove,
-        { action(false) }, { action(true) })
+        { action(false) }, { action(true) }, { action(false, true) })
     var read: Job? = null
     archiveImageDialog = dialog
     dialog.setOnDismissListener(DialogInterface.OnDismissListener setOnDismissListener@{ d ->

@@ -59,6 +59,13 @@ fn launch_command(path:&Path,terminal:bool)->Command {
     }
 }
 
+pub(crate) fn open_file(path: &Path) -> std::io::Result<()> {
+    let status = launch_command(path, false)
+        .current_dir(path.parent().expect("private preview directory"))
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status()?;
+    if status.success() { Ok(()) } else { Err(std::io::Error::other(status.to_string())) }
+}
+
 fn launch(path:&Path,terminal:bool)->Result<(),String> {
     if !local_directory(path) {return Err(crate::tr!("Arbeitsverzeichnis existiert lokal nicht.").into());}
     let mut command=launch_command(path,terminal);

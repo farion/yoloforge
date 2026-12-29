@@ -29,7 +29,12 @@ transport independently of preview budgets.
 - Windows: package the dynamically linked, checksum-pinned libvips 8.19.0 web
   distribution using `python scripts/install-image-runtime.py <binaries>/vips`.
   The packaging script includes the complete upstream directory, including
-  licenses. Do not remove its shared libraries or notices.
+  licenses. Do not remove its shared libraries or notices. Windows release builds
+  also embed both tools and their DLLs in the GUI executable. If the external
+  distribution is absent, the image worker extracts them into the private
+  per-user `image-runtime` cache. No network access is needed at runtime.
+  For a local Windows build, set `YOLOFORGE_VIPS_HOME` to the staged directory
+  before running Cargo to embed the same runtime.
 - Linux: install the distribution's `libvips-tools` package.
 - macOS: install `vips` using Homebrew. The existing GUI login-PATH mechanism
   also applies to the image runtime.

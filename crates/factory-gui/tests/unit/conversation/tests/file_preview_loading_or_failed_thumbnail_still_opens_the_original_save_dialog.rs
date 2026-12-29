@@ -508,7 +508,7 @@ fn internal_action_links_never_open_a_browser() {
     }, |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
             render_markdown_links(ui, &mut cache, "[Veraltet](yoloforge://direct/follow-up)", false,
-                &mut |target| targets.push(target.to_owned()));
+                &mut |target, _| targets.push(target.to_owned()));
         });
     });
     let frame = draw(vec![]);
@@ -539,7 +539,7 @@ fn worktree_file_link_calls_preview_instead_of_opening_a_browser() {
         egui::CentralPanel::default().show(ctx, |ui| {
             transcript_style(ui);
             render_markdown_links(ui, &mut cache, &source, false,
-                &mut |target| targets.push(target.to_owned()));
+                &mut |target, _| targets.push(target.to_owned()));
         });
     });
     let frame = draw(vec![]);

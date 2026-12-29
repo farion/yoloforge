@@ -56,6 +56,7 @@ internal class ImagePreviewDialog(
     context: Context, name: String, remove: Runnable?,
     private val save: (() -> Unit)? = null,
     private val share: (() -> Unit)? = null,
+    private val external: (() -> Unit)? = null,
 ) : ComponentDialog(context) {
     private var image by mutableStateOf<PreviewImage?>(null)
     private var failed by mutableStateOf(false)
@@ -69,7 +70,7 @@ internal class ImagePreviewDialog(
                 YoloTheme {
                     ImagePreviewScreen(name, image, ::dismiss, remove?.let { action ->
                         { dismiss(); action.run() }
-                    }, save, share, failed)
+                    }, save, share, failed, external)
                 }
             }
         })
@@ -102,6 +103,7 @@ internal fun ImagePreviewScreen(
     save: (() -> Unit)? = null,
     share: (() -> Unit)? = null,
     loadingFailed: Boolean = false,
+    external: (() -> Unit)? = null,
 ) {
     Surface(color = Color(FactoryStyle.PANEL)) {
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp)) {
@@ -118,6 +120,7 @@ internal fun ImagePreviewScreen(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (save != null) TextButton(onClick = save) { Text(stringResource(R.string.preview_save)) }
                 if (share != null) TextButton(onClick = share) { Text(stringResource(R.string.preview_share)) }
+                if (external != null) TextButton(onClick = external) { Text(stringResource(R.string.preview_external)) }
             }
             if (image == null) {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {

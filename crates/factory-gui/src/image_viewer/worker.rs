@@ -96,11 +96,11 @@ impl Pyramid {
         anyhow::ensure!(info.disk_bytes(std::fs::metadata(&input)?.len()) <= 4 * 1024 * 1024 * 1024,
             "{}", crate::tr!("Das Bild überschreitet das temporäre Speicherbudget des Betrachters (4 GiB)."));
         let oriented = directory.path().join("oriented.v");
-        run(tool("vips").args(["autorot"]).arg(&input).arg(&oriented), directory.path(), stop)?;
+        run(tool("vips")?.args(["autorot"]).arg(&input).arg(&oriented), directory.path(), stop)?;
         let width = dimension(&oriented, "width", directory.path(), stop)?;
         let height = dimension(&oriented, "height", directory.path(), stop)?;
         let tiles = directory.path().join("tiles");
-        run(tool("vips").args(["dzsave"]).arg(&oriented).arg(tiles)
+        run(tool("vips")?.args(["dzsave"]).arg(&oriented).arg(tiles)
             .args(["--layout", "google", "--tile-size", &side.to_string(), "--overlap", "0",
                 "--suffix", ".png", "--depth", "onetile", "--background", "0"]), directory.path(), stop)?;
         // Keep only the bounded tile pyramid. Source bytes remain in the attachment.
@@ -140,19 +140,29 @@ impl Write for CancellableFile<'_> {
     fn flush(&mut self) -> std::io::Result<()> { self.file.flush() }
 }
 
-fn tool(name: &str) -> Command {
+fn tool(name: &str) -> anyhow::Result<Command> {
     let executable = format!("{name}{}", std::env::consts::EXE_SUFFIX);
-    let bundled = std::env::current_exe().ok().and_then(|path| path.parent().map(|p| p.join("vips/bin").join(&executable)));
-    let path = std::env::var_os("YOLOFORGE_VIPS_HOME").map(|p| PathBuf::from(p).join("bin").join(&executable))
-        .or_else(|| bundled.filter(|p| p.is_file())).unwrap_or_else(|| executable.into());
+    let configured = std::env::var_os("YOLOFORGE_VIPS_HOME").map(PathBuf::from);
+    let bundled = std::env::current_exe().ok().and_then(|path| path.parent().map(|p| p.join("vips")));
+    let external = [configured, bundled].into_iter().flatten().map(|root| root.join("bin"))
+        .find(|bin| ["vips", "vipsheader"].iter().all(|tool|
+            bin.join(format!("{tool}{}", std::env::consts::EXE_SUFFIX)).is_file()));
+    let path = if let Some(bin) = external {
+        bin.join(&executable)
+    } else if let Some(bin) = crate::persistence::embedded_image_bin()
+        .map_err(|error| anyhow::anyhow!("libvips: {error}"))? {
+        bin.join(&executable)
+    } else {
+        executable.into()
+    };
     let mut command = factory_platform::background_command(path);
     command.env("VIPS_CONCURRENCY", "2").env("VIPS_DISC_THRESHOLD", "16m")
         .args(["--vips-cache-max-memory", "16777216", "--vips-cache-max", "0"]);
-    command
+    Ok(command)
 }
 
 fn dimension(input: &Path, field: &str, directory: &Path, stop: &AtomicBool) -> anyhow::Result<u32> {
-    run(tool("vipsheader").args(["-f", field]).arg(input), directory, stop)?.trim().parse().map_err(Into::into)
+    run(tool("vipsheader")?.args(["-f", field]).arg(input), directory, stop)?.trim().parse().map_err(Into::into)
 }
 
 fn run(command: &mut Command, directory: &Path, stop: &AtomicBool) -> anyhow::Result<String> {

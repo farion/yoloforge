@@ -7,6 +7,7 @@ impl Backend {
             project: Some(project), navigation_project: Some(project), ..Default::default()
         });
         let mut backend = Self {
+            external_files: self.external_files.clone(),
             sender_id: RequestId::new(),
             runtime: self.runtime.clone(), shared: self.shared.clone(), connection_revision: 0,
             tx, rx, ctx, client: None, desktop_id: None, connection: None,
@@ -75,6 +76,7 @@ impl Backend {
         Self {
             sender_id: RequestId::new(),
             runtime: std::sync::Arc::new(RuntimeGuard(Some(runtime))),
+            external_files: Default::default(),
             shared: Default::default(),
             connection_revision: 0,
             tx,

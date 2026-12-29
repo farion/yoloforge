@@ -109,6 +109,9 @@ class Packages(unittest.TestCase):
                         expected_binaries += 2
                         self.assertEqual([Path(c.args[0][0]).name for c in startup.call_args_list[1:3]],
                                          ["vips.exe", "vipsheader.exe"])
+                        isolated = startup.call_args_list[-1]
+                        self.assertEqual(Path(isolated.args[0][0]).parent, isolated.kwargs["cwd"])
+                        self.assertNotIn("YOLOFORGE_VIPS_HOME", isolated.kwargs["env"])
                     self.assertEqual(startup.call_count, expected_binaries)
                     for index, call in enumerate(startup.call_args_list):
                         runtime_check = kind == "gui" and index == expected_binaries - 1

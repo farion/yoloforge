@@ -87,6 +87,10 @@ impl ImagePreview {
             let close = design::dialog_header(ui, &self.name);
             let mut close_button_clicked = false;
             ui.horizontal_wrapped(|ui| {
+                if crate::backend::workspace_file::media_extension(&self.name).is_some()
+                    && ui.button(crate::tr!("Extern öffnen")).clicked() {
+                    app.backend.open_external(self.source.clone());
+                }
                 if ui.link(crate::tr!("Originaldatei herunterladen …")).clicked() {
                     match &self.source {
                         crate::image_viewer::Source::Attachment(image) =>
