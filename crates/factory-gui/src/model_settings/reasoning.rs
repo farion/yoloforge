@@ -33,6 +33,8 @@ pub(crate) fn reasoning_choice(ui: &mut egui::Ui, id: impl std::hash::Hash,
             }
         }
     })).inner;
+    #[cfg(test)]
+    ui.data_mut(|d| d.insert_temp(egui::Id::new("test-reasoning-choice"), (response.id, response.rect)));
     design::disabled_tooltip(response,disabled);
     changed
 }

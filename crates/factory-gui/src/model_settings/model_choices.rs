@@ -138,14 +138,42 @@ pub(super) fn roles(ui: &mut egui::Ui, scope: &str, catalog: &[ModelAccess], mod
         ("Integrator","merger",&mut models.merger,&inherited.merger),
     ] {
         let reasoning = preferences.entry(key.into()).or_default();
-        design::settings_field(ui, name, |ui| {
-            if choice(ui, (scope, name), catalog, selection, "Default", blocked) {
-                normalize_reasoning(catalog,selection.as_ref().or(parent.as_ref()).or(default),reasoning);
-            }
-        });
-        design::settings_field(ui, crate::tr!("Reasoning"), |ui| {
-            reasoning_choice(ui,(scope,key,"reasoning"),catalog,selection.as_ref().or(parent.as_ref()).or(default),reasoning,blocked);
-        });
+        model_reasoning_row(ui, (scope, key), name, catalog, selection, reasoning,
+            parent.as_ref().or(default), "Default", blocked);
     }
     preferences.retain(|_,value| !value.is_inherited());
+}
+
+/// Keep each model and its reasoning preference on the same baseline.
+pub(super) fn model_reasoning_row(
+    ui: &mut egui::Ui, id: impl std::hash::Hash, name: &str, catalog: &[ModelAccess],
+    selection: &mut Option<ModelSelection>, reasoning: &mut Reasoning,
+    inherited_model: Option<&ModelSelection>, inherited_label: &str, blocked: Option<&str>,
+) {
+    let id = egui::Id::new(id);
+    let gap = 16.0;
+    let width = (ui.available_width() - gap).max(0.0).min(640.0);
+    let model_width = width * 0.65625;
+    let reasoning_width = width - model_width;
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        ui.allocate_ui_with_layout(egui::vec2(model_width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+            design::settings_field(ui, name, |ui| {
+                if choice_with_width(ui, id.with("model"), catalog, selection, inherited_label, blocked, model_width) {
+                    normalize_reasoning(catalog, selection.as_ref().or(inherited_model), reasoning);
+                }
+            });
+        });
+        ui.allocate_ui_with_layout(egui::vec2(reasoning_width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+            design::settings_field(ui, crate::tr!("Reasoning"), |ui| {
+                reasoning_choice(ui, id.with("reasoning"), catalog, selection.as_ref().or(inherited_model), reasoning, blocked);
+            });
+        });
+    });
+    #[cfg(test)]
+    ui.data_mut(|d| {
+        let model = d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-model-choice")).unwrap();
+        let reasoning = d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-reasoning-choice")).unwrap();
+        d.insert_temp(id.with("test-fields"), (model.1, reasoning.1));
+    });
 }

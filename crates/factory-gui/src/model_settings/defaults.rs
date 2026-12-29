@@ -265,7 +265,6 @@ impl FactoryPane {
             .id_salt("factory-default-models-fields")
             .max_height((bottom - ui.cursor().top()).max(0.0))
             .show(ui, |ui| {
-                design::section_heading(ui, crate::tr!("Standardmodell"));
                 if saved
                     .accesses
                     .iter()
@@ -274,23 +273,9 @@ impl FactoryPane {
                     ui.label(egui::RichText::new(crate::tr!("Verbinde zuerst einen Anbieter.")).color(MUTED));
                     ui.add_space(6.0);
                 }
-                ui.add_enabled_ui(blocked.is_none(), |ui| {
-                    if choice(
-                        ui,
-                        "factory-default",
-                        &ready,
-                        &mut draft.default_model,
-                        crate::tr!("Nicht eingerichtet"),
-                        blocked,
-                    ) {
-                        let reasoning = draft.reasoning.entry("default".into()).or_default();
-                        normalize_reasoning(&ready,draft.default_model.as_ref(),reasoning);
-                    }
-                });
-                design::settings_field(ui,crate::tr!("Reasoning"),|ui| {
-                    reasoning_choice(ui,"factory-default-reasoning",&ready,draft.default_model.as_ref(),
-                        draft.reasoning.entry("default".into()).or_default(),blocked);
-                });
+                model_choices::model_reasoning_row(ui, "factory-default", crate::tr!("Standardmodell"),
+                    &ready, &mut draft.default_model, draft.reasoning.entry("default".into()).or_default(),
+                    None, crate::tr!("Nicht eingerichtet"), blocked);
                 draft.reasoning.retain(|_,value| !value.is_inherited());
                 ui.add_space(16.0);
                 design::section_heading(ui, crate::tr!("Agenten Overrides"));
