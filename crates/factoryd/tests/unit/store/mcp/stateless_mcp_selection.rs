@@ -169,6 +169,47 @@ fn ids(values: &[&str]) -> Vec<String> {
 }
 
 #[test]
+fn stateless_pinned_mcp_follows_the_current_catalog_entry() {
+    let [windows, mac] = [RunnerId::new(), RunnerId::new()];
+    let blender = |command: &str, all_runners, runners: &[RunnerId]| LocalMcp {
+        id: "blender".into(),
+        name: "Blender".into(),
+        command: vec![command.into()],
+        all_runners,
+        runners: runners.to_vec(),
+        excluded_runners: vec![],
+    };
+    let pinned = McpProfile {
+        local: vec![blender("/old", true, &[])],
+        remote: vec![],
+    };
+    let grants = ProjectLocalMcps {
+        revision: Revision(0),
+        required: vec![],
+        optional: ids(&["blender"]),
+    };
+    let current = blender("/new", false, &[windows]);
+    let catalog = LocalMcpCatalog {
+        revision: Revision(1),
+        entries: vec![current.clone()],
+    };
+    assert_eq!(
+        filter_runtime_profile(&pinned, &grants, &catalog, &[], windows).local,
+        [current]
+    );
+    assert!(filter_runtime_profile(&pinned, &grants, &catalog, &[], mac).is_empty());
+    // Neither a revoked grant nor an MCP that was not selected comes back.
+    let revoked = ProjectLocalMcps {
+        optional: vec![],
+        ..grants.clone()
+    };
+    assert!(filter_runtime_profile(&pinned, &revoked, &catalog, &[], windows).is_empty());
+    assert!(
+        filter_runtime_profile(&McpProfile::default(), &grants, &catalog, &[], windows).is_empty()
+    );
+}
+
+#[test]
 fn promoted_optional_is_required_exactly_once() {
     assert_eq!(
         selected_ids(&grants(), &ids(&["required", "remote"])).unwrap(),
