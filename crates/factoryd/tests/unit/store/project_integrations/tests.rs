@@ -235,6 +235,28 @@ fn stateless_content_conflict_does_not_stop_an_independent_git_submission() {
 }
 
 #[test]
+fn stateless_merger_prompts_leave_validation_to_runner() {
+    let policy=embedded_prompt!("merger/factory-git.md");
+    let conflict=integration_repair_prompt("conflict","base","source",None).unwrap();
+    let repair=integration_repair_prompt("proposed","base","source",Some(("failed",b"runner diagnostic"))).unwrap();
+    assert!(repair.contains("runner diagnostic") && repair.contains("static inspection only"));
+    for prompt in [
+        format!("{conflict}\n\n{policy}"),
+        format!("{repair}\n\n{policy}"),
+        format!("{}\n\n{policy}",embedded_prompt!("merger/maintenance.md")),
+        embedded_prompt!("merger/resolve-conflict.md",original_id="source").to_string(),
+        embedded_prompt!("merger/retry-reviewed-delivery.md",diagnosis="failed").to_string(),
+    ] {
+        assert!(prompt.contains("Only the Runner validates the candidate."));
+        assert!(prompt.contains("Never execute `.factory/validate.sh`"));
+        let lower=prompt.to_lowercase();
+        for forbidden in ["run the relevant tests","run appropriate checks","run the failing check","use syntax checks"] {
+            assert!(!lower.contains(forbidden),"{prompt}");
+        }
+    }
+}
+
+#[test]
 fn stateless_validation_failures_schedule_pinned_repairs_without_becoming_git_conflicts() {
     let source=include_str!("../../../../src/store/project_integrations.rs").split("fn personal_merger_tick").nth(1).unwrap()
         .split("const PERSONAL_RETRYABLE").next().unwrap();

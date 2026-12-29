@@ -108,6 +108,8 @@ pub(super) fn enqueue(db: &Transaction<'_>, project: ProjectId, prompt: String) 
         Err(StoreError::Invalid(_))=>return Err(StoreError::Invalid("Merger-Modellzugang ist nicht bereit; Default-Modelle und Provider prüfen")),
         Err(error)=>return Err(error),Ok(())=>{},
     }
+    let policy=factory_core::embedded_prompt!("merger/factory-git.md");
+    let prompt=format!("{prompt}\n\n{policy}");
     let command=Store::enqueue_personal_merger(db,&owner,&EnqueueCommand {request_id:RequestId::new(),
         expected_revision:owner.revision,kind:CommandKind::RunAgent,prompt:Some(prompt)},&model,&prepare)?;
     db.execute("UPDATE project_mergers SET command_id=$1 WHERE project_id=$2",

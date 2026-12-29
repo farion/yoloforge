@@ -1,4 +1,35 @@
 #[test]
+fn stateless_factory_merger_only_grants_exact_git_commands_for_pinned_inputs() {
+    let base="a".repeat(40);
+    let source="b".repeat(64);
+    let policy=super::merger_permissions(&[&base,&source]).unwrap();
+    let rules=policy.as_array().unwrap();
+    assert_eq!(rules[0],serde_json::json!({"action":"*","resource":"*","effect":"deny"}));
+    let mut shell=Vec::new();
+    for rule in &rules[1..] {
+        assert_eq!(rule["effect"],"allow");
+        match rule["action"].as_str().unwrap() {
+            "shell"=>shell.push(rule["resource"].as_str().unwrap()),
+            "read"|"glob"|"grep"|"edit"|"write"|"patch"|"apply_patch"=>(),
+            other=>panic!("Unexpected Merger capability: {other}"),
+        }
+    }
+    for command in &shell {
+        assert!(command.starts_with("git "));
+        assert!(command.bytes().all(|c|c.is_ascii_alphanumeric() || matches!(c,b'-'|b' ')));
+    }
+    for oid in [&base,&source] {
+        assert!(shell.contains(&format!("git merge --no-edit {oid}").as_str()));
+    }
+    assert!(shell.contains(&"git add -u") && shell.contains(&"git commit --no-edit"));
+    for forbidden in ["sh .factory/validate.sh","python3 -m unittest","git push",
+        "git status --short && python3 test.py","git merge --no-edit HEAD"] {
+        assert!(!shell.contains(&forbidden));
+    }
+    assert!(super::merger_permissions(&["*"]).is_err());
+}
+
+#[test]
 fn orchestrator_first_start_creates_its_owned_directory_hierarchy_and_preserves_it() {
     let root=tempfile::tempdir().unwrap();
     let directory=root.path().join("factory-control").join("model-profile");

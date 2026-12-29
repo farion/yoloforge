@@ -11,6 +11,26 @@ use std::{path::Path,sync::{Arc,atomic::{AtomicBool,Ordering}},time::Duration};
 
 fn store_error(error: impl std::fmt::Debug) -> anyhow::Error {anyhow::anyhow!("{error:?}")}
 
+fn merger_permissions(commits: &[&str]) -> Result<serde_json::Value> {
+    let mut rules = vec![serde_json::json!({"action":"*","resource":"*","effect":"deny"})];
+    for action in ["read", "grep", "glob", "edit", "write", "patch", "apply_patch"] {
+        rules.push(serde_json::json!({"action":action,"resource":"*","effect":"allow"}));
+    }
+    // No shell prefix grants: even Git can launch arbitrary programs via options.
+    for resource in [
+        "git status --short", "git ls-files -u", "git rev-parse HEAD",
+        "git diff --stat", "git diff --cached --stat", "git diff --cached --check",
+        "git add -u", "git commit --no-edit", "git commit -m Factory-integration",
+    ] {
+        rules.push(serde_json::json!({"action":"shell","resource":resource,"effect":"allow"}));
+    }
+    for oid in commits {
+        ensure!(valid_git_oid(oid), "Invalid Merger input commit");
+        rules.push(serde_json::json!({"action":"shell","resource":format!("git merge --no-edit {oid}"),"effect":"allow"}));
+    }
+    Ok(serde_json::Value::Array(rules))
+}
+
 fn may_send_initial(admitted: bool, active: bool) -> bool {
     // Called only after BOTH native projections were read successfully and
     // contain no matching message. Reuse the durable message ID, never a new
@@ -326,14 +346,30 @@ async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &E
             store.poll_session_selection(command.runner_id,command.id,poll).map_err(store_error)?;
         }
     }
-    let mut permissions=serde_json::json!([{"action":"*","resource":"*","effect":"allow"}]);
-    permissions.as_array_mut().context("Invalid Factory permissions")?.push(
-        serde_json::json!({"action":"shell","resource":"git push *","effect":"deny"}));
-    if observed.is_none() {
+    let mut commits=Vec::new();
+    let repairs;
+    if let Some((sequence,base,source))=personal_merger(command) {
+        commits.extend([base,source]);
+        // A live turn with exactly its two pinned inputs needs no repair lookup.
+        // Reconcile the complete policy, not just its default effect.
+        if !execution.prompt_admitted || observed.as_ref().map(|s|&s["permissions"])!=Some(&merger_permissions(&commits)?) {
+            repairs=tokio::task::block_in_place(||store.engineer_repair_commits(project,sequence)).map_err(store_error)?;
+            commits.extend(repairs.iter().map(String::as_str));
+            commits[2..].sort_unstable();
+        }
+    } else if let Some(base)=project_merger_base(command) {commits.push(base);}
+    let permissions=merger_permissions(&commits)?;
+    if let Some(native)=observed.as_ref() {
+        ensure!(native["metadata"]["factory_command"]==command.session_root().to_string(),
+            "Merger session identity differs");
+        if native["permissions"]!=permissions {
+            client.set_session_permissions(&session,&permissions).await?;
+        }
+    } else {
         ensure!(!execution.prompt_admitted && !execution.prompt_attempted && agent.continuation.is_none(),
             "Bestehende OpenCode-Session ist nicht erreichbar; automatische Wiederholung ohne neue Session oder Prompt-Ausführung");
         client.create_session(&session,path,&command.session_root().to_string(),&agent.profile.provider_id,&agent.profile.model_id,
-            Some(permissions.clone()),false).await?;
+            Some(permissions),false).await?;
         if agent.profile.reasoning_variant.is_some() {
             client.set_session_model_variant(&session,&agent.profile.provider_id,&agent.profile.model_id,
                 agent.profile.reasoning_variant.as_deref()).await?;
@@ -368,8 +404,6 @@ async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &E
             return Ok(());
         }
         if let Some(observed) = observed.as_ref() {
-            ensure!(observed["metadata"]["factory_command"] == command.session_root().to_string(),
-                "Merger session identity differs");
             if observed["model"]["providerID"] != agent.profile.provider_id || observed["model"]["id"] != agent.profile.model_id
                 || observed["model"]["variant"].as_str() != agent.profile.reasoning_variant.as_deref() {
                 ensure!(agent.continuation.is_some() || !execution.prompt_attempted, "Merger model differs from its pinned profile");
@@ -378,12 +412,6 @@ async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &E
             }
         }
         tokio::task::block_in_place(|| -> Result<()> {
-            let mut commits=Vec::new();
-            let repairs=if let Some((sequence,_,_))=personal_merger(command) {
-                store.engineer_repair_commits(project,sequence).map_err(store_error)?
-            } else {vec![]};
-            if let Some((_,base,source))=personal_merger(command) {commits.extend([base,source]);commits.extend(repairs.iter().map(String::as_str));}
-            else if let Some(base)=project_merger_base(command) {commits.push(base);}
             for oid in commits {
                 git(store,execution,&execution.directory,&["fetch","--no-tags","--no-write-fetch-head","--",
                     execution.repository.to_str().context("Factory Git path encoding")?,
