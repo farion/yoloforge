@@ -137,6 +137,7 @@ impl App {
                     let mut dialog = Dialog::task(self.server.clone(), ticket.project_id, None);
                     if let Dialog::Task(task) = &mut dialog {
                         task.draft = crate::persistence::TaskDraft {
+                            reasoning: serde_json::from_value(pending.body["reasoning"].clone()).unwrap_or_default(),
                             base: None,
                             queue_resolution: None,
                             edit_token: submitted.edit_token,

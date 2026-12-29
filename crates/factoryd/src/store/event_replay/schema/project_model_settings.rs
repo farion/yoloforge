@@ -22,4 +22,10 @@ Column { path:&["roles","memorizer","model_id"],name:"roles_memorizer_model_id",
 Column { path:&["roles","merger"],name:"roles_merger",kind:Kind::Object,source:None,scope:false },
 Column { path:&["roles","merger","access_id"],name:"roles_merger_access_id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["roles","merger","model_id"],name:"roles_merger_model_id",kind:Kind::Text,source:None,scope:false },
+Column { path:&["reasoning"],name:"reasoning",kind:Kind::Map,source:None,scope:false },
+]};
+pub(super) const HISTORY_PROJECT_MODEL_SETTINGS_REASONING: Table = Table { name:"history_project_model_settings_reasoning", parent:Some(48), path:&["reasoning"],depth:1, named:true, columns:&[
+Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
+Column { path:&["id"],name:"id",kind:Kind::Text,source:None,scope:false },
+Column { path:&["mode"],name:"mode",kind:Kind::Text,source:None,scope:false },
 ]};

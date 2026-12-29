@@ -88,7 +88,7 @@ pub(crate) async fn connect(
     let Some(models) = discover(&gateway).await else {
         return error(StatusCode::BAD_GATEWAY, "Kostenlose OpenCode-Modelle sind gerade nicht verfügbar.");
     };
-    let access = ModelAccess { id: OPENCODE_FREE_ACCESS.into(), name, models, transports: Default::default() };
+    let access = ModelAccess { id: OPENCODE_FREE_ACCESS.into(), name, models, transports: Default::default(), details: Default::default() };
     match tokio::task::spawn_blocking(move || store.add_opencode_free_access(access)).await {
         Ok(Ok(default)) => private_json(json!({"connected":true,"automatic_default":default})),
         Ok(Err(err)) => crate::db_error(err, RequestId::new()),

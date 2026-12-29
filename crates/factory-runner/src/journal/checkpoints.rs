@@ -82,11 +82,11 @@ pub(super) fn save(tx: &Transaction<'_>, record: &Record) -> Result<()> {
             project_id,goal,branch,predecessor_command,predecessor_commit,predecessor_sha256,predecessor_bytes,
             toolchain,start_command,test_command,provider_id,model_id,tokenizer,knowledge_tokens,knowledge,
             archives_may_be_incomplete,workspace_path,workspace_branch,workspace_base_commit,directory,
-            parent,tree,commit_oid,bundle_path,bundle_sha256,bundle_bytes,manifest_path)
+            parent,tree,commit_oid,bundle_path,bundle_sha256,bundle_bytes,manifest_path,reasoning_variant)
          VALUES(:id,:committed,:origin_runner,:origin_repository,:origin_path,:origin_branch,
             :project,:goal,:branch,:predecessor,:predecessor_commit,:predecessor_sha,:predecessor_bytes,
             :toolchain,:start,:test,:provider,:model,:tokenizer,:tokens,:knowledge,:incomplete,
-            :workspace,:workspace_branch,:base,:directory,:parent,:tree,:commit,:bundle,:sha,:bytes,:manifest)
+            :workspace,:workspace_branch,:base,:directory,:parent,:tree,:commit,:bundle,:sha,:bytes,:manifest,:reasoning)
          ON CONFLICT(command_id) DO UPDATE SET
             bundle_path=excluded.bundle_path,bundle_sha256=excluded.bundle_sha256,
             bundle_bytes=excluded.bundle_bytes,manifest_path=excluded.manifest_path",
@@ -113,6 +113,7 @@ pub(super) fn save(tx: &Transaction<'_>, record: &Record) -> Result<()> {
             ":bundle": artifact.map(|a| &a.bundle_path), ":sha": artifact.map(|a| &a.bundle_sha256),
             ":bytes": artifact.map(|a| a.bundle_bytes.to_string()),
             ":manifest": artifact.map(|a| &a.manifest_path),
+            ":reasoning": context.profile.reasoning_variant,
         },
     )?;
     if existing {
@@ -157,7 +158,7 @@ pub(super) fn load(db: &Connection, command: CommandId) -> Result<Option<Plan>> 
         "SELECT p.committed_only,p.origin_runner,p.origin_repository,p.origin_path,p.origin_base_branch,
             p.project_id,c.stream_id,p.goal,p.branch,p.predecessor_command,p.predecessor_commit,
             p.predecessor_sha256,p.predecessor_bytes,p.toolchain,p.start_command,p.test_command,
-            p.provider_id,p.model_id,p.tokenizer,p.knowledge_tokens,p.knowledge,p.archives_may_be_incomplete,
+            p.provider_id,p.model_id,p.tokenizer,p.knowledge_tokens,p.knowledge,p.archives_may_be_incomplete,p.reasoning_variant,
             p.workspace_path,p.workspace_branch,p.workspace_base_commit,p.directory,p.parent,p.tree,p.commit_oid,
             p.bundle_path,p.bundle_sha256,p.bundle_bytes,p.manifest_path
          FROM checkpoint_operations p JOIN commands c ON c.id=p.command_id WHERE p.command_id=?1",
@@ -193,7 +194,7 @@ pub(super) fn load(db: &Connection, command: CommandId) -> Result<Option<Plan>> 
                 profile: ExecutionProfile {
                     toolchain: r.get("toolchain")?, start_command: r.get("start_command")?,
                     test_command: r.get("test_command")?, provider_id: r.get("provider_id")?,
-                    model_id: r.get("model_id")?, context_planning: planning,
+                    model_id: r.get("model_id")?, context_planning: planning,reasoning_variant:r.get("reasoning_variant")?,
                 },
                 knowledge: r.get("knowledge")?, archives_may_be_incomplete: r.get("archives_may_be_incomplete")?,
             };

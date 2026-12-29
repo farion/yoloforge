@@ -41,6 +41,8 @@ pub(crate) fn show_setup_wizard(ui: &mut egui::Ui, app: &mut App, height: f32) {
         .or((!admin).then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")));
     let mut chosen = app.models.factory.value.as_ref().and_then(|settings| settings.default_model.clone());
     if let Some(draft) = &pane.draft { chosen = draft.default_model.clone(); }
+    let mut chosen_reasoning = pane.draft.as_ref().or(app.models.factory.value.as_ref())
+        .and_then(|settings|settings.reasoning.get("default").cloned()).unwrap_or_default();
     if access_connected && admin && ready.iter().any(|access| access.id == CLAUDE_AGENT_ACCESS) {
         pane.refresh_claude_runners(app);
         if pane.claude_options.error.is_some() {
@@ -75,7 +77,12 @@ pub(crate) fn show_setup_wizard(ui: &mut egui::Ui, app: &mut App, height: f32) {
                     ui.label(crate::tr!("Der Provider liefert noch keine nutzbaren Modelle. Du kannst einen anderen Provider verbinden."));
                 }
                 design::action_scope(ui, blocked, |ui| {
-                    choice(ui, "setup-default-model", &ready, &mut chosen, crate::tr!("Modell auswählen"), blocked);
+                    if choice(ui, "setup-default-model", &ready, &mut chosen, crate::tr!("Modell auswählen"), blocked) {
+                        normalize_reasoning(&ready,chosen.as_ref(),&mut chosen_reasoning);
+                    }
+                });
+                design::settings_field(ui,crate::tr!("Reasoning"),|ui| {
+                    reasoning_choice(ui,"setup-default-reasoning",&ready,chosen.as_ref(),&mut chosen_reasoning,blocked);
                 });
             } else {
                 ui.label(egui::RichText::new(crate::tr!("Schritt 1: Modellprovider hinzufügen")).strong());
@@ -120,6 +127,8 @@ pub(crate) fn show_setup_wizard(ui: &mut egui::Ui, app: &mut App, height: f32) {
                 if let Some(mut settings) = app.models.factory.value.clone() {
                     pane.defaults_base = Some(settings.clone());
                     settings.default_model = chosen.clone();
+                    settings.reasoning.insert("default".into(),chosen_reasoning.clone());
+                    settings.reasoning.retain(|_,value| !value.is_inherited());
                     pane.draft = Some(settings.clone());
                     pane.send(app, settings);
                 }
@@ -139,6 +148,8 @@ pub(crate) fn show_setup_wizard(ui: &mut egui::Ui, app: &mut App, height: f32) {
     if access_connected {
         if let Some(mut settings) = app.models.factory.value.clone() {
             settings.default_model = chosen;
+            settings.reasoning.insert("default".into(),chosen_reasoning);
+            settings.reasoning.retain(|_,value| !value.is_inherited());
             pane.draft = Some(settings);
         }
     }

@@ -4,7 +4,7 @@ use sha2::{Digest,Sha256};
 
 const COLUMNS: &str = "command_id,prompt_utf8,user_prompt_utf8,role,read_only,factory_handoff,discussion,manual_turn,
     defer_publication,direct_merge_prompt,merge_source,merge_parent,approved_publication_source,merge_recovery,reviewed_merger,repo_skills_selected,review_of,review_source,continuation_root,continuation_previous,
-    toolchain,start_command,test_command,provider_id,model_id,context_tokenizer,context_knowledge_tokens";
+    toolchain,start_command,test_command,provider_id,model_id,context_tokenizer,context_knowledge_tokens,reasoning_variant";
 
 fn tokenizer(value: ContextTokenizer) -> &'static str {
     match value {
@@ -59,8 +59,8 @@ pub(super) fn write(tx: &Transaction<'_>,id: CommandId,value: Option<&AgentSpec>
         value.repo_skills.is_some(),value.review_of.map(|id|id.to_string()),value.review_source.map(|id|id.to_string()),
         continuation.map(|c|c.root_command_id.to_string()),continuation.map(|c|c.previous_command_id.to_string()),
         value.profile.toolchain,value.profile.start_command,value.profile.test_command,value.profile.provider_id,
-        value.profile.model_id,context.map(|c|tokenizer(c.tokenizer)),context.map(|c|c.knowledge_tokens)];
-    let placeholders=(1..=27).map(|i|format!("${i}")).collect::<Vec<_>>().join(",");
+        value.profile.model_id,context.map(|c|tokenizer(c.tokenizer)),context.map(|c|c.knowledge_tokens),value.profile.reasoning_variant];
+    let placeholders=(1..=28).map(|i|format!("${i}")).collect::<Vec<_>>().join(",");
     tx.execute(&format!("INSERT INTO command_agents({COLUMNS}) VALUES({placeholders})"),values)?;
     for (position,skill) in value.repo_skills.as_deref().unwrap_or_default().iter().enumerate() {
         tx.execute("INSERT INTO command_repo_skills(command_id,position,skill_id) VALUES($1,$2,$3)",
@@ -120,7 +120,8 @@ fn agent(row: &pg::Row) -> pg::Result<AgentSpec> {
         read_only:row.get("read_only")?,continuation,
         prompt:String::from_utf8(row.get("prompt_utf8")?).map_err(|_|pg::Error::Conversion)?,
         profile:ExecutionProfile {toolchain:row.get("toolchain")?,start_command:row.get("start_command")?,
-            test_command:row.get("test_command")?,provider_id:row.get("provider_id")?,model_id:row.get("model_id")?,context_planning},
+            test_command:row.get("test_command")?,provider_id:row.get("provider_id")?,model_id:row.get("model_id")?,
+            reasoning_variant:row.get("reasoning_variant")?,context_planning},
     })
 }
 

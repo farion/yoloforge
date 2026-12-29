@@ -311,19 +311,21 @@ fn git_status_with_input(
     repository: &Path, args: &[&str], env: &[(&str, &str)], timeout: Duration,
     allow_conflict: bool, input: Stdio,
 ) -> Result<(bool, String)> {
-    let (success,bytes)=git_bytes_with_input(repository,args,env,timeout,allow_conflict,input,1_048_576)?;
+    // Repository data must be complete: path lists and blobs have no fixed size.
+    // Keep file-backed output and command deadlines, not a blanket byte cutoff.
+    let (success,bytes)=git_bytes_with_input(repository,args,env,timeout,allow_conflict,input,None)?;
     let text=String::from_utf8(bytes)?;
     Ok((success, if args.contains(&"-z") || args.starts_with(&["cat-file", "blob"]) { text } else { text.trim().to_string() }))
 }
 
 pub(crate) fn statistics_blob(repository:&Path,object:&str)->Result<Vec<u8>> {
     Ok(git_bytes_with_input(repository,&["cat-file","blob",object],&[],Duration::from_secs(10),
-        false,Stdio::null(),8*1024*1024)?.1)
+        false,Stdio::null(),Some(8*1024*1024))?.1)
 }
 
 fn git_bytes_with_input(
     repository: &Path, args: &[&str], env: &[(&str, &str)], timeout: Duration,
-    allow_conflict: bool, input: Stdio,limit:usize,
+    allow_conflict: bool, input: Stdio,limit:Option<usize>,
 ) -> Result<(bool, Vec<u8>)> {
     let network = timeout == Duration::from_secs(60);
     let timeout = remaining_git_budget(timeout, GIT_DEADLINE.get(), Instant::now())?;
@@ -459,13 +461,19 @@ fn git_bytes_with_input(
     let mut out = out;
     out.seek(SeekFrom::Start(0))?;
     let mut text = Vec::new();
-    out.take(limit as u64+1).read_to_end(&mut text)?;
-    ensure!(
-        text.len() <= limit,
-        "Git output exceeds inspection limit"
-    );
+    if let Some(limit) = limit {
+        out.take(limit as u64 + 1).read_to_end(&mut text)?;
+        ensure!(text.len() <= limit,
+            "Git {} output exceeds inspection limit of {limit} bytes in {}",
+            git_operation(args), repository.display());
+    } else {
+        out.read_to_end(&mut text)?;
+    }
     Ok((success,text))
 }
+
+#[cfg(test)]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/workspace/support/git_large_output.rs"));
 
 pub(crate) fn common_dir(repository: &Path) -> Result<PathBuf> {
     Ok(fs::canonicalize(git(

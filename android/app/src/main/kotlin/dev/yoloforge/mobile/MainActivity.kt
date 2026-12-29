@@ -113,6 +113,7 @@ class MainActivity : ComponentActivity() {
     internal var prompt: IntentComposer? = null
 
     internal var composeModel: JSONObject? = null
+    internal var composeReasoning: JSONObject = ReasoningOptions.inherit()
 
     internal var composeMcps: JSONArray? = null
 

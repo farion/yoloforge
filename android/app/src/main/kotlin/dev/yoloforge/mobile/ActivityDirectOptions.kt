@@ -147,9 +147,16 @@ internal fun MainActivity.renderDirectOptions(
         factoryEngineer,
         options.models.stream().map<String> { it.label() }.collect(Collectors.toList()),
         live.initialModel,
-        IntConsumer { position -> live.initialModel = position },
+        IntConsumer { position ->
+            live.initialModel = position
+            live.initialReasoning = ReasoningOptions.normalize(live.initialReasoning,
+                options.variants(options.models[position].value()))
+            live.refreshInitialReasoning()
+            live.updateDirect(intentFlow())
+        },
         Runnable { openSessionOptions(live, false) })
     live.initialOptionsView = fields
+    live.refreshInitialReasoning()
     for (m in options.mcps) if (!m.required()) live.initialMcps.add(m.id())
     watchMcps(
         live.direct!!.optString("project_id"),
@@ -173,8 +180,21 @@ internal fun MainActivity.renderDirectOptions(
                 choices.get(fields.runnerIndex())!!.getString("id"),
                 live.initialModel,
                 live.initialMcps
-            )
+            ).put("reasoning", live.initialReasoning)
         }, null
     )
     live.updateDirect(intentFlow())
+}
+
+internal fun ActivityConversation.refreshInitialReasoning() {
+    val options = initialOptions ?: return
+    val variants = options.variants(options.models[initialModel].value())
+    val choices = ReasoningOptions.choices(variants)
+    val index = choices.indexOfFirst { it.toString() == initialReasoning.toString() }.coerceAtLeast(0)
+    initialOptionsView?.reasoning(choices.map { ReasoningOptions.label(it,owner.getString(R.string.reasoning_inherit),
+        owner.getString(R.string.reasoning_model_default)) }, index, variants.isNotEmpty(),
+        IntConsumer {
+            initialReasoning = choices[it]
+            updateDirect(owner.intentFlow())
+        })
 }

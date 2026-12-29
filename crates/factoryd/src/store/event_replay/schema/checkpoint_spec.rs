@@ -25,6 +25,7 @@ Column { path:&["context","profile","start_command"],name:"context_profile_start
 Column { path:&["context","profile","test_command"],name:"context_profile_test_command",kind:Kind::Text,source:None,scope:false },
 Column { path:&["context","profile","provider_id"],name:"context_profile_provider_id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["context","profile","model_id"],name:"context_profile_model_id",kind:Kind::Text,source:None,scope:false },
+Column { path:&["context","profile","reasoning_variant"],name:"context_profile_reasoning_variant",kind:Kind::Text,source:None,scope:false },
 Column { path:&["context","knowledge"],name:"context_knowledge",kind:Kind::Text,source:None,scope:false },
 Column { path:&["context","archives_may_be_incomplete"],name:"context_archives_may_be_incomplete",kind:Kind::Boolean,source:None,scope:false },
 Column { path:&["committed_only"],name:"committed_only",kind:Kind::Boolean,source:None,scope:false },
@@ -34,10 +35,10 @@ Column { path:&["project_result","repository"],name:"project_result_repository",
 Column { path:&["project_result","repository_path"],name:"project_result_repository_path",kind:Kind::Text,source:None,scope:false },
 Column { path:&["project_result","base_branch"],name:"project_result_base_branch",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_CHECKPOINT_SPEC_SOURCE_COMMANDS: Table = Table { name:"history_checkpoint_spec_source_commands", parent:Some(117), path:&["source_commands"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_CHECKPOINT_SPEC_SOURCE_COMMANDS: Table = Table { name:"history_checkpoint_spec_source_commands", parent:Some(121), path:&["source_commands"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_CHECKPOINT_SPEC_STOPPED_RUNTIMES: Table = Table { name:"history_checkpoint_spec_stopped_runtimes", parent:Some(117), path:&["stopped_runtimes"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_CHECKPOINT_SPEC_STOPPED_RUNTIMES: Table = Table { name:"history_checkpoint_spec_stopped_runtimes", parent:Some(121), path:&["stopped_runtimes"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["runtime"],name:"runtime",kind:Kind::Object,source:None,scope:false },
 Column { path:&["runtime","container_id"],name:"runtime_container_id",kind:Kind::Text,source:None,scope:false },
@@ -45,6 +46,6 @@ Column { path:&["runtime","started_at"],name:"runtime_started_at",kind:Kind::Tex
 Column { path:&["daemon_id"],name:"daemon_id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["observed_unix_ms"],name:"observed_unix_ms",kind:Kind::Unsigned,source:None,scope:false },
 ]};
-pub(super) const HISTORY_CHECKPOINT_SPEC_CONTEXT_TICKET_IDS: Table = Table { name:"history_checkpoint_spec_context_ticket_ids", parent:Some(117), path:&["context","ticket_ids"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_CHECKPOINT_SPEC_CONTEXT_TICKET_IDS: Table = Table { name:"history_checkpoint_spec_context_ticket_ids", parent:Some(121), path:&["context","ticket_ids"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};

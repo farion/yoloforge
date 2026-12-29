@@ -8,7 +8,7 @@ Column { path:&["outcome"],name:"outcome",kind:Kind::Text,source:Some("outcome")
 Column { path:&["knowledge_id"],name:"knowledge_id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["candidates"],name:"candidates",kind:Kind::Array,source:None,scope:false },
 ]};
-pub(super) const HISTORY_MEMORY_EVALUATION_CANDIDATES: Table = Table { name:"history_memory_evaluation_candidates", parent:Some(130), path:&["candidates"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_MEMORY_EVALUATION_CANDIDATES: Table = Table { name:"history_memory_evaluation_candidates", parent:Some(134), path:&["candidates"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["id"],name:"id",kind:Kind::Text,source:None,scope:true },
 Column { path:&["expected_revision"],name:"expected_revision",kind:Kind::Unsigned,source:None,scope:false },

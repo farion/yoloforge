@@ -65,7 +65,7 @@ async fn receive_catalog(app:App,runner:RunnerId,headers:HeaderMap,principal:Pri
         store.claude_catalog_enabled()
     }).await.map_err(|_|db_error(StoreError::Internal,RequestId::new()))?
         .map_err(|error|db_error(error,RequestId::new()))?;
-    Ok(CatalogState {revision,claude_enabled:enabled})
+    Ok(CatalogState {revision,claude_enabled:enabled,model_details:true})
 }
 
 pub(super) async fn setup(

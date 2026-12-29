@@ -7,11 +7,19 @@ impl App {
         let Some(request) = self.settings.pending.iter().find(|r| r.id == id && r.server == self.server
             && r.path.starts_with("/v1/commands/") && r.path.ends_with("/session-options"))
         else { return; };
-        if let (Some(root), Ok(SetSessionOptions { change: SessionOptionChange::Model(model), .. }), Some(snapshot)) =
+        if let (Some(root), Ok(SetSessionOptions { change, .. }), Some(snapshot)) =
             (request.path.split('/').nth(3).and_then(|id| id.parse().ok()),
                 serde_json::from_value(request.body.clone()), self.snapshot.as_mut())
         {
-            std::sync::Arc::make_mut(snapshot).session_models.insert(root, model);
+            let snapshot = std::sync::Arc::make_mut(snapshot);
+            match change {
+                SessionOptionChange::Model(model) => {snapshot.session_models.insert(root,model);}
+                SessionOptionChange::Selection {model,reasoning} => {
+                    snapshot.session_models.insert(root,model);
+                    snapshot.session_reasoning.insert(root,reasoning);
+                }
+                SessionOptionChange::OptionalMcps(_) => {}
+            }
         }
     }
 }

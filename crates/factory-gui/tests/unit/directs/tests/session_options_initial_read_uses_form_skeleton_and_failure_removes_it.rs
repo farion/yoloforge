@@ -5,6 +5,7 @@ fn session_options_initial_read_uses_form_skeleton_and_failure_removes_it() {
     let mut app = crate::tests::fixture();
     let ctx = app.backend.context().clone();
     let mut dialog = OptionsDialog {
+        reasoning: Default::default(),
         kind: OptionKind::Model, project: app.settings.project.unwrap(), initial: None,
         root: CommandId::new(), read: Some(900), write: None, mcp_check: None,
         loaded: false, mcp_editable: true, model: None, mcps: None, error: None,
@@ -359,7 +360,7 @@ fn failed_native_turn_is_not_input_needed_and_missing_scoped_commands_do_not_loc
         reference: None, release_agent: false,
         id: CommandId::new(), project_id: snapshot.projects[0].id, state: DirectState::Open,
         created_unix_ms: 1, stream_id: Some(command.stream_id),
-        selection: Some(DirectSelection { runner_id: command.runner_id, model: None, optional_mcps: None }),
+        selection: Some(DirectSelection { reasoning: Default::default(), runner_id: command.runner_id, model: None, optional_mcps: None }),
         root_command_id: Some(command_id), current_command_id: Some(command_id), preparation_failed: false,
     };
     snapshot.directs.push(direct.clone());

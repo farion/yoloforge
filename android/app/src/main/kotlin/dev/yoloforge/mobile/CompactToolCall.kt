@@ -37,7 +37,7 @@ internal data class CompactToolCall(val name: String, val input: String, val sta
             val input = patchPaths ?: keys.firstNotNullOfOrNull { key ->
                 ((raw as? JSONObject)?.opt(key) as? String)?.takeIf { it.isNotBlank() }
             } ?: (raw as? String)?.takeUnless { TranscriptToolHeading.shell(name) }.orEmpty()
-            return CompactToolCall(name.ifEmpty { unnamed }, input.split(Regex("\\s+")).joinToString(" ").trim(),
+            return CompactToolCall(TranscriptToolHeading.displayName(name).ifEmpty { unnamed }, input.split(Regex("\\s+")).joinToString(" ").trim(),
                 ProjectAutomation.toolStatus(part))
         }
     }

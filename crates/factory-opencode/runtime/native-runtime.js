@@ -75,7 +75,7 @@ export function nativePlugin(mode) {
         info.settings.baseURL ??= module.model(ids[0] ?? "model",info.settings).route.endpoint.baseURL
         let models = ids.map(id => ({
           ...Model.Info.default(providerID,id),...structuredClone(known.get(id) ?? {}),
-          id,providerID,
+          id,providerID,enabled:true,
           package:known.get(id)?.package ?? info.package,
           settings:{...info.settings,...known.get(id)?.settings,
             ...endpoint ? {baseURL:endpoint} : {},apiKey:""},

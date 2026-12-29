@@ -69,18 +69,18 @@ impl Store {
     }
 
     pub fn submit_task(&self, submission: SubmitTask) -> Result<Ticket> {
-        self.submit_task_in(submission, None, None, None)
+        self.submit_task_in(submission, None, None, None, None)
     }
 
     pub fn submit_task_with_model(&self, body: SubmitTaskWithModel) -> Result<Ticket> {
-        self.submit_task_in(body.submission, Some(&body.implementer), body.local_mcps.as_deref(), None)
+        self.submit_task_in(body.submission, Some(&body.implementer), body.local_mcps.as_deref(), None, body.reasoning.as_ref())
     }
 
     pub fn submit_direct_conversion(&self, direct: CommandId, source: Option<CommandId>, with_changes: bool, body: SubmitTaskWithModel) -> Result<Ticket> {
         if body.submission.task.id.is_some() || body.submission.task.requested_session.is_some() {
             return Err(StoreError::Invalid("Ein Chat muss einen neuen Intent erzeugen"));
         }
-        self.submit_task_in(body.submission, Some(&body.implementer), body.local_mcps.as_deref(), Some((direct,source,with_changes)))
+        self.submit_task_in(body.submission, Some(&body.implementer), body.local_mcps.as_deref(), Some((direct,source,with_changes)), body.reasoning.as_ref())
     }
 
     pub fn prompt_session(&self, root: CommandId, body: PromptSession) -> Result<Ticket> {
@@ -114,17 +114,19 @@ impl Store {
         })
     }
 
-    pub(super) fn submit_task_in(&self, submission: SubmitTask, implementer: Option<&Option<ModelSelection>>, requested_mcps: Option<&[String]>, direct: Option<(CommandId,Option<CommandId>,bool)>) -> Result<Ticket> {
+    pub(super) fn submit_task_in(&self, submission: SubmitTask, implementer: Option<&Option<ModelSelection>>, requested_mcps: Option<&[String]>, direct: Option<(CommandId,Option<CommandId>,bool)>, reasoning: Option<&Reasoning>) -> Result<Ticket> {
         let b = &submission.task;
         #[derive(serde::Serialize)]
         #[serde(untagged)]
         enum Fingerprint<'a> {
             Extended(&'a SubmitTask),
             WithModel { submission: &'a SubmitTask, implementer: &'a Option<ModelSelection>,
+                #[serde(skip_serializing_if = "Option::is_none")] reasoning: Option<&'a Reasoning>,
                 #[serde(skip_serializing_if = "Option::is_none")] local_mcps: Option<&'a [String]> },
         }
         let fingerprint = if let Some(implementer) = implementer {
-            Fingerprint::WithModel { submission: &submission, implementer, local_mcps: requested_mcps }
+            Fingerprint::WithModel { submission: &submission, implementer, local_mcps: requested_mcps,
+                reasoning }
         } else {
             Fingerprint::Extended(&submission)
         };
@@ -134,13 +136,14 @@ impl Store {
             previous
         });
         let legacy_fingerprint = legacy_submission.as_ref().map(|submission| match implementer {
-            Some(implementer) => Fingerprint::WithModel { submission, implementer, local_mcps: requested_mcps },
+            Some(implementer) => Fingerprint::WithModel { submission, implementer, local_mcps: requested_mcps,
+                reasoning },
             None => Fingerprint::Extended(submission),
         });
          let operation = direct.map(|(id,source,with_changes)|format!("direct.convert/{id}/{}/{with_changes}",source.map_or_else(||"none".into(), |id|id.to_string())));
           let result = self.mutate_with_legacy(b.request_id,operation.as_deref().unwrap_or(if implementer.is_some() { "task.submit_with_model" } else { "task.submit" }),&fingerprint,legacy_fingerprint.as_ref(),|tx|
               {
-                  let ticket=submit_in_transaction(tx, &submission, implementer, requested_mcps, direct)?;
+                   let ticket=submit_with_reasoning(tx, &submission, implementer, requested_mcps, direct, reasoning)?;
                   if !ticket.draft {
                       super::super::statistics::user_prompt(tx,b.request_id,"intent",&ticket.id.to_string())?;
                   }
@@ -157,6 +160,14 @@ pub(in super::super) fn submit_in_transaction(
     tx: &Transaction<'_>, submission: &SubmitTask,
     implementer: Option<&Option<ModelSelection>>, requested_mcps: Option<&[String]>,
     direct: Option<(CommandId, Option<CommandId>, bool)>,
+) -> Result<Ticket> {
+    submit_with_reasoning(tx, submission, implementer, requested_mcps, direct, None)
+}
+
+fn submit_with_reasoning(
+    tx: &Transaction<'_>, submission: &SubmitTask,
+    implementer: Option<&Option<ModelSelection>>, requested_mcps: Option<&[String]>,
+    direct: Option<(CommandId, Option<CommandId>, bool)>, reasoning: Option<&Reasoning>,
 ) -> Result<Ticket> {
     let b = &submission.task;
               let chat = direct.map(|(id,source,with_changes)| {
@@ -232,7 +243,7 @@ pub(in super::super) fn submit_in_transaction(
             t.title=b.prompt.lines().next().unwrap_or("").chars().take(80).collect();if t.title.trim().is_empty(){t.title=if !submission.files.is_empty() { "Dateiaufgabe" } else { "Bildaufgabe" }.into();}
             t.description=b.prompt.clone();t.prompt=Some(b.prompt.clone());t.images=b.images.clone();t.revision.0+=1;t.updated_unix_ms=now;
               t.requested_session=None;t.routing_note=routing_note.into();
-               let models = super::super::models::for_task(tx, t.id, t.project_id, implementer, t.draft)?;
+               let models = super::super::models::for_task(tx, t.id, t.project_id, implementer, reasoning, t.draft)?;
                let repo_skills = super::super::skills::selected(tx, t.project_id)?;
                  let optional_mcps = super::super::mcp::submission_optional(
                      tx, t.project_id, t.id, requested_mcps, b.id.is_none(),

@@ -51,7 +51,7 @@ fn check_merger_recovery(success: bool, block: MergerBlock) {
     store
         .set_factory_models(SetFactoryModels {
             request_id: RequestId::new(),
-            settings: FactoryModelSettings {
+            settings: FactoryModelSettings { reasoning: Default::default(),
                 revision: Revision(0),
                 default_model: Some(selection("worker")),
                 roles: RoleModels {
@@ -60,7 +60,7 @@ fn check_merger_recovery(success: bool, block: MergerBlock) {
                 },
                 accesses: ["worker", "merge"]
                     .into_iter()
-                    .map(|name| ModelAccess {
+                    .map(|name| ModelAccess { details: Default::default(),
                         id: format!("factory-{name}"),
                         name: name.into(),
                         models: vec![name.into()],

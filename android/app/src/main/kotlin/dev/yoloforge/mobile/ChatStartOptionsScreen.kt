@@ -42,6 +42,9 @@ internal data class ChatStartOptionsUiState(
     val fixedRunner: Boolean,
     val models: List<String>,
     val model: Int,
+    val reasonings: List<String> = listOf("Erben", "Modellstandard"),
+    val reasoning: Int = 0,
+    val reasoningEnabled: Boolean = false,
 )
 
 /** Java boundary has no Spinner or mutable widget-derived selection. */
@@ -58,6 +61,12 @@ internal class ChatStartOptionsView private constructor(
     private var state by mutableStateOf(
         ChatStartOptionsUiState(runners.toList(), runner, fixedRunner, models.toList(), model),
     )
+    private var reasoningSelected = IntConsumer {}
+
+    fun reasoning(choices: List<String>, index: Int, enabled: Boolean, select: IntConsumer) {
+        reasoningSelected = select
+        state = state.copy(reasonings = choices, reasoning = index, reasoningEnabled = enabled)
+    }
 
     init {
         require(runners.isNotEmpty() && runner in runners.indices)
@@ -87,6 +96,10 @@ internal class ChatStartOptionsView private constructor(
                     modelSelected.accept(it)
                 },
                 openMcps = { openMcps.run() },
+                selectReasoning = {
+                    state = state.copy(reasoning = it)
+                    reasoningSelected.accept(it)
+                },
             )
         }
     }
@@ -114,9 +127,10 @@ internal fun ChatStartOptionsScreen(
     selectRunner: (Int) -> Unit,
     selectModel: (Int) -> Unit,
     openMcps: () -> Unit,
+    selectReasoning: (Int) -> Unit = {},
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        val stacked = maxWidth < 368.dp
+        val stacked = maxWidth < 508.dp
         val controls: @Composable () -> Unit = {
             Box(Modifier.width(if (stacked) 220.dp else 132.dp)) {
                 if (state.fixedRunner) {
@@ -125,6 +139,9 @@ internal fun ChatStartOptionsScreen(
             }
             Box(Modifier.width(if (stacked) 220.dp else 132.dp)) {
                 StartPicker("Modell", state.models, state.model, selectModel)
+            }
+            Box(Modifier.width(if (stacked) 220.dp else 132.dp)) {
+                StartPicker("Reasoning", state.reasonings, state.reasoning, selectReasoning, state.reasoningEnabled)
             }
             Box(Modifier.width(if (stacked) 220.dp else 88.dp)) {
                 StartControl("MCPs", stringResource(R.string.session_mcps), openMcps)
@@ -138,9 +155,9 @@ internal fun ChatStartOptionsScreen(
 }
 
 @Composable
-private fun StartControl(label: String, value: String, click: () -> Unit) {
+private fun StartControl(label: String, value: String, click: () -> Unit, enabled: Boolean = true) {
     Button(
-        onClick = click, shape = FactoryControlShape,
+        onClick = click, shape = FactoryControlShape, enabled = enabled,
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         colors = ButtonDefaults.buttonColors(containerColor = Color(FactoryStyle.CONTROL), contentColor = Color(FactoryStyle.TEXT)),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = label },
@@ -151,10 +168,10 @@ private fun StartControl(label: String, value: String, click: () -> Unit) {
 }
 
 @Composable
-private fun StartPicker(label: String, choices: List<String>, index: Int, select: (Int) -> Unit) {
+internal fun StartPicker(label: String, choices: List<String>, index: Int, select: (Int) -> Unit, enabled: Boolean = true) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        StartControl(label, choices[index]) { expanded = true }
+        StartControl(label, choices[index], { expanded = true }, enabled)
         DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
             for ((position, title) in choices.withIndex()) {
                 DropdownMenuItem(

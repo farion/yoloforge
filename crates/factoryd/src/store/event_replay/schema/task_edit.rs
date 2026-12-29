@@ -33,22 +33,22 @@ Column { path:&["ticket","__yoloforge_deleted_inputs_v1"],name:"ticket___yolofor
 Column { path:&["edit_token"],name:"edit_token",kind:Kind::Text,source:None,scope:false },
 Column { path:&["local_mcps"],name:"local_mcps",kind:Kind::Array,source:None,scope:false },
 ]};
-pub(super) const HISTORY_TASK_EDIT_TICKET_FILES: Table = Table { name:"history_task_edit_ticket_files", parent:Some(68), path:&["ticket","files"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_TASK_EDIT_TICKET_FILES: Table = Table { name:"history_task_edit_ticket_files", parent:Some(72), path:&["ticket","files"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["name"],name:"name",kind:Kind::Text,source:None,scope:false },
 Column { path:&["mime"],name:"mime",kind:Kind::Text,source:None,scope:false },
 Column { path:&["data"],name:"data",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_TASK_EDIT_TICKET_IMAGES: Table = Table { name:"history_task_edit_ticket_images", parent:Some(68), path:&["ticket","images"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_TASK_EDIT_TICKET_IMAGES: Table = Table { name:"history_task_edit_ticket_images", parent:Some(72), path:&["ticket","images"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["name"],name:"name",kind:Kind::Text,source:None,scope:false },
 Column { path:&["mime"],name:"mime",kind:Kind::Text,source:None,scope:false },
 Column { path:&["data"],name:"data",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_TASK_EDIT_TICKET_DEPENDS_ON: Table = Table { name:"history_task_edit_ticket_depends_on", parent:Some(68), path:&["ticket","depends_on"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_TASK_EDIT_TICKET_DEPENDS_ON: Table = Table { name:"history_task_edit_ticket_depends_on", parent:Some(72), path:&["ticket","depends_on"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_TASK_EDIT_TICKET___YOLOFORGE_DELETED_INPUTS_V1: Table = Table { name:"history_task_edit_ticket___yoloforge_deleted_inputs_v1", parent:Some(68), path:&["ticket","__yoloforge_deleted_inputs_v1"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_TASK_EDIT_TICKET___YOLOFORGE_DELETED_INPUTS_V1: Table = Table { name:"history_task_edit_ticket___yoloforge_deleted_inputs_v1", parent:Some(72), path:&["ticket","__yoloforge_deleted_inputs_v1"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["name"],name:"name",kind:Kind::Text,source:None,scope:false },
 Column { path:&["mime"],name:"mime",kind:Kind::Text,source:None,scope:false },
@@ -56,6 +56,6 @@ Column { path:&["status"],name:"status",kind:Kind::Text,source:None,scope:false 
 Column { path:&["sha256"],name:"sha256",kind:Kind::Text,source:None,scope:false },
 Column { path:&["bytes"],name:"bytes",kind:Kind::Unsigned,source:None,scope:false },
 ]};
-pub(super) const HISTORY_TASK_EDIT_LOCAL_MCPS: Table = Table { name:"history_task_edit_local_mcps", parent:Some(68), path:&["local_mcps"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_TASK_EDIT_LOCAL_MCPS: Table = Table { name:"history_task_edit_local_mcps", parent:Some(72), path:&["local_mcps"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};

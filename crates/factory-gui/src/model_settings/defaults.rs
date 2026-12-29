@@ -276,21 +276,30 @@ impl FactoryPane {
                     ui.add_space(6.0);
                 }
                 ui.add_enabled_ui(blocked.is_none(), |ui| {
-                    choice(
+                    if choice(
                         ui,
                         "factory-default",
                         &ready,
                         &mut draft.default_model,
                         crate::tr!("Nicht eingerichtet"),
                         blocked,
-                    );
+                    ) {
+                        let reasoning = draft.reasoning.entry("default".into()).or_default();
+                        normalize_reasoning(&ready,draft.default_model.as_ref(),reasoning);
+                    }
                 });
+                design::settings_field(ui,crate::tr!("Reasoning"),|ui| {
+                    reasoning_choice(ui,"factory-default-reasoning",&ready,draft.default_model.as_ref(),
+                        draft.reasoning.entry("default".into()).or_default(),blocked);
+                });
+                draft.reasoning.retain(|_,value| !value.is_inherited());
                 ui.add_space(16.0);
                 design::section_heading(ui, crate::tr!("Agenten Overrides"));
                 ui.label(egui::RichText::new(crate::tr!("Überschreibe die Modelle pro Agent")).color(MUTED));
                 ui.add_space(6.0);
                 ui.add_enabled_ui(blocked.is_none(), |ui| {
-                    roles(ui, "factory-models", &ready, &mut draft.roles, blocked);
+                    roles(ui, "factory-models", &ready, &mut draft.roles, &mut draft.reasoning,
+                        &RoleModels::default(), draft.default_model.as_ref(), blocked);
                 });
             });
         let base = self.defaults_base.get_or_insert(saved);

@@ -12,7 +12,7 @@ pub(super) fn validate(db: &Connection, server: &str, runner: RunnerId) -> Resul
         ensure!(objects == 0, "runner journal schema 0 is not empty");
         return Ok(version);
     }
-    ensure!(matches!(version, 36 | 37 | SCHEMA_VERSION),
+    ensure!(matches!(version, 36 | 37 | 38 | SCHEMA_VERSION),
         "unsupported runner journal schema {version}; upgrade through release 0.2.142 first");
     let (saved_server, saved_runner): (String, String) = db.query_row(
         "SELECT server,runner FROM identity WHERE id=1", [],
@@ -47,11 +47,13 @@ pub(super) fn install(tx: &Transaction<'_>, version: u32, server: &str, runner: 
             tx.execute_batch("ALTER TABLE statistics_sessions ADD COLUMN import_error TEXT NOT NULL DEFAULT '';
                 ALTER TABLE statistics_sessions ADD COLUMN import_registration TEXT NOT NULL DEFAULT '';")?;
         }
-        37 => {}
+        37 | 38 => {}
         SCHEMA_VERSION => return Ok(()),
         _ => anyhow::bail!("unsupported runner journal schema {version}"),
     }
-    // Schema 38 fences older executables without changing historical records.
+    tx.execute_batch("ALTER TABLE command_inputs ADD COLUMN agent_reasoning_variant TEXT;
+        ALTER TABLE checkpoint_operations ADD COLUMN reasoning_variant TEXT;")?;
+    // Schema 39 retains the immutable reasoning selection on restart.
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     Ok(())
 }

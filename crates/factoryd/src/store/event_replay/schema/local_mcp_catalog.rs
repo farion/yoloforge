@@ -5,7 +5,7 @@ Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false }
 Column { path:&["revision"],name:"revision",kind:Kind::Unsigned,source:None,scope:false },
 Column { path:&["entries"],name:"entries",kind:Kind::Array,source:None,scope:false },
 ]};
-pub(super) const HISTORY_LOCAL_MCP_CATALOG_ENTRIES: Table = Table { name:"history_local_mcp_catalog_entries", parent:Some(96), path:&["entries"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_LOCAL_MCP_CATALOG_ENTRIES: Table = Table { name:"history_local_mcp_catalog_entries", parent:Some(100), path:&["entries"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["id"],name:"id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["name"],name:"name",kind:Kind::Text,source:None,scope:false },
@@ -14,12 +14,12 @@ Column { path:&["runners"],name:"runners",kind:Kind::Array,source:None,scope:fal
 Column { path:&["all_runners"],name:"all_runners",kind:Kind::Boolean,source:None,scope:false },
 Column { path:&["excluded_runners"],name:"excluded_runners",kind:Kind::Array,source:None,scope:false },
 ]};
-pub(super) const HISTORY_LOCAL_MCP_CATALOG_ENTRIES_COMMAND: Table = Table { name:"history_local_mcp_catalog_entries_command", parent:Some(97), path:&["command"],depth:2, named:false, columns:&[
+pub(super) const HISTORY_LOCAL_MCP_CATALOG_ENTRIES_COMMAND: Table = Table { name:"history_local_mcp_catalog_entries_command", parent:Some(101), path:&["command"],depth:2, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_LOCAL_MCP_CATALOG_ENTRIES_RUNNERS: Table = Table { name:"history_local_mcp_catalog_entries_runners", parent:Some(97), path:&["runners"],depth:2, named:false, columns:&[
+pub(super) const HISTORY_LOCAL_MCP_CATALOG_ENTRIES_RUNNERS: Table = Table { name:"history_local_mcp_catalog_entries_runners", parent:Some(101), path:&["runners"],depth:2, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_LOCAL_MCP_CATALOG_ENTRIES_EXCLUDED_RUNNERS: Table = Table { name:"history_local_mcp_catalog_entries_excluded_runners", parent:Some(97), path:&["excluded_runners"],depth:2, named:false, columns:&[
+pub(super) const HISTORY_LOCAL_MCP_CATALOG_ENTRIES_EXCLUDED_RUNNERS: Table = Table { name:"history_local_mcp_catalog_entries_excluded_runners", parent:Some(101), path:&["excluded_runners"],depth:2, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};

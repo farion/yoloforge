@@ -204,6 +204,7 @@ const REMOTE_MCP_COLS: &str = "id,revision::text AS revision,name,url,auth_kind,
 mod releases;
 #[path = "catalog_storage/models.rs"]
 mod models;
+mod reasoning;
 #[path = "catalog_storage/skills.rs"]
 mod skills;
 #[path = "catalog_storage/mcps.rs"]
@@ -218,7 +219,6 @@ pub(super) use models::enable_factory_models;
 pub(super) use models::load_project_models;
 pub(super) use models::all_project_models;
 pub(super) use models::save_project_models;
-pub(super) use models::task_models_row;
 pub(super) use models::load_task_models;
 pub(super) use models::save_task_models;
 pub(super) use models::save_oauth_outcome;

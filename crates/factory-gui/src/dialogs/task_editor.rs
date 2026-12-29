@@ -250,12 +250,14 @@ impl TaskDialog {
             if !self.draft.model_loaded {
                 if let Some(value) = &self.model.value {
                     self.draft.implementer = value.as_ref().and_then(|models| models.implementer_override.clone());
+                    self.draft.reasoning = value.as_ref().and_then(|models|models.reasoning.get("override").cloned()).unwrap_or_default();
                     if let Some(base) = &mut self.draft.base {
                         if !base.model_known && app.snapshot.as_ref().is_some_and(|snapshot|
                             snapshot.tickets.iter().any(|t| t.id == ticket && t.revision == self.draft.revision))
                         {
                             base.model_known = true;
                             base.implementer = self.draft.implementer.clone();
+                            base.reasoning = self.draft.reasoning.clone();
                         }
                     }
                     self.draft.model_loaded = true;
@@ -280,13 +282,27 @@ impl TaskDialog {
                 crate::model_settings::label(&catalog.accesses, model)));
         let available = app.models.ready_catalog();
         ui.add_enabled_ui(self.draft.ticket.is_none() || self.draft.model_loaded, |ui| {
-            if crate::model_settings::choice(ui, ("task-implementer", self.id), &available,
+            let width = ui.available_width();
+            let stacked = width < 280.0;
+            let model_width = if stacked {width} else {width - 140.0 - ui.spacing().item_spacing.x};
+            let mut fields = |ui: &mut egui::Ui| {
+            if crate::model_settings::choice_with_width(ui, ("task-implementer", self.id), &available,
                 &mut self.draft.implementer, &default_label, design::pending(self.request.is_some())
-                    .or((self.draft.ticket.is_some() && !self.draft.model_loaded).then_some(crate::tr!("Bitte die gespeicherte Modellauswahl abwarten."))))
+                    .or((self.draft.ticket.is_some() && !self.draft.model_loaded).then_some(crate::tr!("Bitte die gespeicherte Modellauswahl abwarten."))),model_width)
             {
                 self.dirty = true;
                 self.draft.model_loaded = true;
+                crate::model_settings::normalize_reasoning(&available,self.draft.implementer.as_ref()
+                    .or_else(||crate::model_settings::effective_implementer(app,self.draft.project)),&mut self.draft.reasoning);
             }
+            if crate::model_settings::reasoning_choice(ui,("task-reasoning",self.id),&available,
+                self.draft.implementer.as_ref().or_else(||crate::model_settings::effective_implementer(app,self.draft.project)),
+                &mut self.draft.reasoning,design::pending(self.request.is_some())) {
+                self.dirty = true;
+                self.draft.model_loaded = true;
+            }
+            };
+            if stacked {ui.vertical(&mut fields);} else {ui.horizontal(&mut fields);}
         });
     }
 

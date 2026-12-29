@@ -26,6 +26,7 @@ Column { path:&["roles","merger"],name:"roles_merger",kind:Kind::Object,source:N
 Column { path:&["roles","merger","access_id"],name:"roles_merger_access_id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["roles","merger","model_id"],name:"roles_merger_model_id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["accesses"],name:"accesses",kind:Kind::Array,source:None,scope:false },
+Column { path:&["reasoning"],name:"reasoning",kind:Kind::Map,source:None,scope:false },
 ]};
 pub(super) const HISTORY_FACTORY_MODEL_SETTINGS_ACCESSES: Table = Table { name:"history_factory_model_settings_accesses", parent:Some(41), path:&["accesses"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
@@ -33,10 +34,24 @@ Column { path:&["id"],name:"id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["name"],name:"name",kind:Kind::Text,source:None,scope:false },
 Column { path:&["models"],name:"models",kind:Kind::Array,source:None,scope:false },
 Column { path:&["transports"],name:"transports",kind:Kind::Map,source:None,scope:false },
+Column { path:&["details"],name:"details",kind:Kind::Map,source:None,scope:false },
 ]};
 pub(super) const HISTORY_FACTORY_MODEL_SETTINGS_ACCESSES_MODELS: Table = Table { name:"history_factory_model_settings_accesses_models", parent:Some(42), path:&["models"],depth:2, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
 pub(super) const HISTORY_FACTORY_MODEL_SETTINGS_ACCESSES_TRANSPORTS: Table = Table { name:"history_factory_model_settings_accesses_transports", parent:Some(42), path:&["transports"],depth:2, named:true, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
+]};
+pub(super) const HISTORY_FACTORY_MODEL_SETTINGS_ACCESSES_DETAILS: Table = Table { name:"history_factory_model_settings_accesses_details", parent:Some(42), path:&["details"],depth:2, named:true, columns:&[
+Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
+Column { path:&["name"],name:"name",kind:Kind::Text,source:None,scope:false },
+Column { path:&["variants"],name:"variants",kind:Kind::Array,source:None,scope:false },
+]};
+pub(super) const HISTORY_FACTORY_MODEL_SETTINGS_ACCESSES_DETAILS_VARIANTS: Table = Table { name:"history_factory_model_settings_accesses_details_variants", parent:Some(45), path:&["variants"],depth:3, named:false, columns:&[
+Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
+]};
+pub(super) const HISTORY_FACTORY_MODEL_SETTINGS_REASONING: Table = Table { name:"history_factory_model_settings_reasoning", parent:Some(41), path:&["reasoning"],depth:1, named:true, columns:&[
+Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
+Column { path:&["id"],name:"id",kind:Kind::Text,source:None,scope:false },
+Column { path:&["mode"],name:"mode",kind:Kind::Text,source:None,scope:false },
 ]};

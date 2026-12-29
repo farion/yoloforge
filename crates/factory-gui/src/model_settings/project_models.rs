@@ -62,7 +62,8 @@ impl ProjectPane {
                 ui.label(crate::tr!("Ohne eigene Auswahl gilt das jeweilige Rollenmodell der Factory."));
                 ui.add_space(6.0);
                 ui.add_enabled_ui(editable, |ui| {
-                    roles(ui, "project-models", &ready, &mut draft.roles, design::offline(editable))
+                    roles(ui, "project-models", &ready, &mut draft.roles, &mut draft.reasoning,
+                        &factory.roles, factory.default_model.as_ref(), design::offline(editable))
                 });
             });
         self.draft = (draft != *saved).then(|| draft.clone());

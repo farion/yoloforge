@@ -31,6 +31,8 @@ internal fun MainActivity.chooseIntentOptions(model: Boolean) {
             if (!composeOptionsChanged && settings != null) {
                 composeModel =
                     IntentFlow.child(settings, "models")!!.optJSONObject("implementer_override")
+                composeReasoning = settings.optJSONObject("models")?.optJSONObject("reasoning")
+                    ?.optJSONObject("override") ?: ReasoningOptions.inherit()
                 composeMcps = settings.optJSONArray("local_mcps")
             }
             if (model) {
@@ -54,16 +56,17 @@ internal fun MainActivity.chooseIntentOptions(model: Boolean) {
                         selected = models.size - 1
                     }
                 }
-                ChoicePickerDialog(
+                ModelOptionsDialog(
                     this,
                     "Modell",
-                    models.stream().map<String> { it.label() }
-                        .collect(Collectors.toList()),
+                    choices,
+                    models,
                     selected,
-                    true,
+                    composeReasoning,
                     null,
-                    IntConsumer { which ->
+                    { which, reasoning ->
                         composeModel = models.get(which)!!.value()
+                        composeReasoning = reasoning
                         composeOptionsChanged = true
                         persistIntentDraft()
                     }).show()

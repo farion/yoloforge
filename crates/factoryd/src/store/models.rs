@@ -1,6 +1,11 @@
 use super::*;
 use factory_protocol::models::*;
 use std::collections::HashSet;
+#[path = "models/reasoning.rs"]
+mod reasoning;
+mod claude_catalog;
+pub(super) use reasoning::for_role as reasoning_for_role;
+pub(super) use reasoning::for_command as command_reasoning;
 
 fn rename_model_access(settings: &mut FactoryModelSettings, alias: &str, name: &str) -> Result<()> {
     if !crate::valid_text(name, 120) {
@@ -21,6 +26,7 @@ pub(super) fn factory(db: &Connection) -> Result<Option<FactoryModelSettings>> {
     if let Some(access) = settings.as_mut().and_then(|s| s.accesses.iter_mut().find(|a| a.id == CLAUDE_AGENT_ACCESS)) {
         if let Some(runner) = claude_runner(db)? {
             access.models = claude_models(db, runner)?;
+            access.details = reasoning::claude_details(db,runner)?;
         }
     }
     Ok(settings)
@@ -30,6 +36,7 @@ fn save_factory(tx: &Transaction<'_>, settings: &FactoryModelSettings) -> Result
     let mut stored = settings.clone();
     if let Some(access) = stored.accesses.iter_mut().find(|a| a.id == CLAUDE_AGENT_ACCESS) {
         access.models.clear(); // The bound runner's catalog is the sole source of IDs.
+        access.details.clear();
     }
     super::catalog_storage::save_factory_models(tx, &stored)?;
     notify_catalog_changed(tx)
@@ -79,6 +86,7 @@ fn project(db: &Connection, id: ProjectId) -> Result<ProjectModelSettings> {
     Ok(super::catalog_storage::load_project_models(db, id)?.unwrap_or(ProjectModelSettings {
         revision: Revision(0),
         roles: RoleModels::default(),
+        reasoning: Default::default(),
     }))
 }
 
@@ -87,20 +95,19 @@ pub(super) fn ticket(db: &Connection, id: TicketId) -> Result<Option<TaskModels>
 }
 
 pub(super) fn for_command(db: &Connection, command: &RunnerCommand) -> Result<Option<TaskModels>> {
-    Ok(db
+    let ticket = db
         .query_row(
-            &format!(
-                "SELECT {} FROM stream_tickets st JOIN tickets t ON t.id=st.ticket_id
+                "SELECT t.id FROM stream_tickets st JOIN tickets t ON t.id=st.ticket_id
          JOIN task_models m ON m.ticket_id=t.id WHERE st.stream_id=$1
          AND (t.execution_command=$2 OR EXISTS(
-             SELECT 1 FROM validations v WHERE v.ticket_id=t.id AND v.source_id=$2 AND v.retired=0))
-         LIMIT 1",
-                super::catalog_storage::TASK_MODEL_COLS
-            ),
+              SELECT 1 FROM validations v WHERE v.ticket_id=t.id AND v.source_id=$2 AND v.retired=0))
+          LIMIT 1",
             params![command.stream_id.to_string(), command.id.to_string()],
-            super::catalog_storage::task_models_row,
+            |row| row.get::<_, String>(0),
         )
-        .optional()?)
+        .optional()?;
+    ticket.map(|id| super::catalog_storage::load_task_models(db, id.parse().map_err(|_|StoreError::Internal)?))
+        .transpose().map(Option::flatten)
 }
 
 fn verify_project(db: &Connection, id: ProjectId) -> Result<()> {
@@ -281,9 +288,15 @@ pub(super) fn for_task(
     id: TicketId,
     project_id: ProjectId,
     choice: Option<&Option<ModelSelection>>,
+    reasoning_choice: Option<&Reasoning>,
     draft: bool,
 ) -> Result<Option<TaskModels>> {
     let previous = ticket(db, id)?;
+    let reasoning_override = reasoning_choice.cloned().unwrap_or_else(|| previous.as_ref()
+        .and_then(|previous|previous.reasoning.get("override").cloned()).unwrap_or_default());
+    if reasoning_override.variant().is_some_and(|id| !crate::valid_text(id,200)) {
+        return Err(StoreError::Invalid("Invalid reasoning variant"));
+    }
     let chosen = choice.cloned().unwrap_or_else(|| {
         previous
             .as_ref()
@@ -308,6 +321,7 @@ pub(super) fn for_task(
             reviewer: None,
             supervisor: None,
             memorizer: None,
+            reasoning: std::collections::BTreeMap::from([("override".into(), reasoning_override)]),
         }));
     }
     if factory.default_model.is_none() {
@@ -315,7 +329,8 @@ pub(super) fn for_task(
             "OpenCode zuerst in der Factory einrichten",
         ));
     }
-    let roles = project(db, project_id)?.roles;
+    let project = project(db, project_id)?;
+    let roles = &project.roles;
     let required = |selection: Option<ModelSelection>| {
         selection.ok_or(StoreError::Invalid(
             "OpenCode zuerst in der Factory einrichten",
@@ -335,6 +350,12 @@ pub(super) fn for_task(
     check_selection(&factory, &supervisor)?;
     check_selection(&factory, &reviewer)?;
     check_selection(&factory, &memorizer)?;
+    let mut reasoning = std::collections::BTreeMap::from([("override".into(), reasoning_override.clone())]);
+    for (role, model) in [("orchestrator",&orchestrator),("implementer",&implementer),
+        ("reviewer",&reviewer),("supervisor",&supervisor),("memorizer",&memorizer)] {
+        let preference = if role == "implementer" { &reasoning_override } else { &Reasoning::Inherit };
+        reasoning.insert(role.into(), reasoning::effective(&factory, &project, role, model, preference));
+    }
     Ok(Some(TaskModels {
         implementer_override: chosen,
         orchestrator: Some(orchestrator),
@@ -342,6 +363,7 @@ pub(super) fn for_task(
         reviewer: Some(reviewer),
         supervisor: Some(supervisor),
         memorizer: Some(memorizer),
+        reasoning,
     }))
 }
 
@@ -492,61 +514,6 @@ impl Store {
         self.add_model_access(access, None, None)
     }
 
-    pub(crate) fn observe_claude_catalog(&self, runner: RunnerId, catalog: ClaudeCatalog) -> Result<()> {
-        let mut conn = self.0.get().map_err(|_| StoreError::Internal)?;
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if super::runner_identities::is_removed(&tx, runner)? { return Ok(()); }
-        let key = runner.to_string();
-        let was_ready = claude_catalog_ready(&tx, runner)?;
-        let mut changed = false;
-        match catalog {
-            ClaudeCatalog::Models(mut models) if models.len() <= 256 && models.iter().all(|id| valid_claude_model_id(id)) => {
-                models.sort_unstable();
-                models.dedup();
-                changed = claude_models(&tx, runner)? != models;
-                tx.execute("INSERT INTO claude_runner_catalogs VALUES($1,$2)
-                    ON CONFLICT(runner_id) DO UPDATE SET verified_ms=excluded.verified_ms",
-                    params![key, super::super::unix_ms()])?;
-                if changed {
-                    tx.execute("DELETE FROM claude_runner_models WHERE runner_id=$1", [&key])?;
-                    for model in models {
-                        tx.execute("INSERT INTO claude_runner_models VALUES($1,$2)", params![key, model])?;
-                    }
-                    tx.execute("UPDATE factory_model_settings SET revision=revision+1 WHERE id=1 AND claude_runner_id=$1", [&key])?;
-                }
-            }
-            _ => { tx.execute("UPDATE claude_runner_catalogs SET verified_ms=0 WHERE runner_id=$1 AND verified_ms<>0", [&key])?; }
-        }
-        // A saved provider can precede its first real catalogue (e.g. consent
-        // takes effect only for newly started OpenCode processes).
-        let selected = claude_runner(&tx)?;
-        let eligible = selected.is_none() && local_runner(&tx, runner)?
-            && claude_catalog_ready(&tx, runner)? && !claude_models(&tx, runner)?.is_empty();
-        if eligible {
-            if let Some(mut settings) = factory(&tx)?.filter(|settings|
-                bind_pending_claude_catalog(settings, selected, eligible)) {
-                tx.execute("UPDATE factory_model_settings SET claude_runner_id=$1 WHERE id=1", [&key])?;
-                settings.revision.0 = settings.revision.0.checked_add(1).ok_or(StoreError::Internal)?;
-                save_factory(&tx, &settings)?;
-                settings.accesses.iter_mut().find(|access| access.id == CLAUDE_AGENT_ACCESS)
-                    .ok_or(StoreError::Internal)?.models = claude_models(&tx, runner)?;
-                event(&tx, "models.factory_changed", "factory".into(), &settings)?;
-                changed = true;
-            }
-        }
-        let ready_changed = was_ready != claude_catalog_ready(&tx, runner)?;
-        if changed && selected==Some(runner) { notify_catalog_changed(&tx)?; }
-        if changed || ready_changed {
-            tx.wake_all_on_commit();
-            tx.execute("INSERT INTO background_work(kind,project_id)
-                SELECT kind,id FROM active_projects CROSS JOIN (VALUES('orchestration'),('desktop')) work(kind)
-                ON CONFLICT(kind,project_id) DO UPDATE SET revision=excluded.revision,ready_ms=0",[])?;
-        }
-        tx.commit()?;
-        if changed || ready_changed { self.wake_scheduler(); }
-        Ok(())
-    }
-
     pub(crate) fn save_claude_agent_access(&self, name: String, runner: Option<RunnerId>) -> Result<()> {
         let mut conn = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -571,7 +538,7 @@ impl Store {
             access.name = name;
             access.models = models;
         } else {
-            settings.accesses.push(ModelAccess { id: CLAUDE_AGENT_ACCESS.into(), name, models, transports: Default::default() });
+            settings.accesses.push(ModelAccess { details: Default::default(), id: CLAUDE_AGENT_ACCESS.into(), name, models, transports: Default::default() });
         }
         settings.revision.0 = settings.revision.0.checked_add(1).ok_or(StoreError::Internal)?;
         save_factory(&tx, &settings)?;
@@ -722,6 +689,7 @@ impl Store {
             default_model: None,
             roles: RoleModels::default(),
             accesses: vec![],
+            reasoning: Default::default(),
         }))
     }
 
@@ -729,7 +697,7 @@ impl Store {
         let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
         let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         let settings=factory(&db)?.unwrap_or(FactoryModelSettings {
-            revision:Revision(0),default_model:None,roles:RoleModels::default(),accesses:vec![],
+            revision:Revision(0),default_model:None,roles:RoleModels::default(),accesses:vec![],reasoning:Default::default(),
         });
         let mut statement=db.prepare("SELECT access_id,credential_id FROM model_access_bindings")?;
         let bindings=statement.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?
@@ -744,6 +712,13 @@ impl Store {
     pub(super) fn set_factory_models_in(tx: &Transaction<'_>, body: &SetFactoryModels) -> Result<FactoryModelSettings> {
             let previous = factory(tx)?;
             let mut next = body.settings.clone();
+            reasoning::validate(&next.reasoning, true)?;
+            for access in &mut next.accesses {
+                access.details = previous.as_ref().and_then(|settings|settings.accesses.iter()
+                    .find(|previous|previous.id == access.id)).map(|previous|previous.details.iter()
+                    .filter(|(id,_)|access.models.contains(id)).map(|(id,details)|(id.clone(),details.clone())).collect())
+                    .unwrap_or_default();
+            }
             let revision = previous.as_ref().map_or(Revision(0), |v| v.revision);
             if next.revision != revision { return Err(StoreError::RevisionConflict(revision)); }
             let mut ids = HashSet::new();
@@ -813,6 +788,7 @@ impl Store {
                 verify_project(tx, id)?;
                 let original = project(tx, id)?;
                 let mut next = body.settings.clone();
+                reasoning::validate(&next.reasoning, false)?;
                 if next.revision != original.revision {
                     return Err(StoreError::RevisionConflict(original.revision));
                 }

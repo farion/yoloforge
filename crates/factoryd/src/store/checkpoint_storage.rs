@@ -24,7 +24,7 @@ fn fields(value: &serde_json::Value,allowed: &[&str]) -> anyhow::Result<()> {
 const COLUMNS: &str = "command_id,committed_only,origin_runner,origin_repository,origin_path,origin_base_branch,
     project_id,stream_id,goal_utf8,branch,predecessor_command,predecessor_commit,predecessor_sha256,
     predecessor_bytes::text AS predecessor_bytes,toolchain,start_command,test_command,provider_id,model_id,
-    context_tokenizer,knowledge_tokens::text AS knowledge_tokens,knowledge_utf8,archives_may_be_incomplete";
+    context_tokenizer,knowledge_tokens::text AS knowledge_tokens,knowledge_utf8,archives_may_be_incomplete,reasoning_variant";
 
 fn id<T: std::str::FromStr>(row: &pg::Row,column: &str) -> pg::Result<T> {
     row.get::<_,String>(column)?.parse().map_err(|_|pg::Error::Conversion)
@@ -60,7 +60,7 @@ pub(super) fn load(db: &Connection,command: CommandId) -> Result<Option<Checkpoi
             ticket_ids:Vec::new(),branch:row.get("branch")?,predecessor_checkpoint:predecessor,
             profile:ExecutionProfile {toolchain:row.get("toolchain")?,start_command:row.get("start_command")?,
                 test_command:row.get("test_command")?,provider_id:row.get("provider_id")?,model_id:row.get("model_id")?,
-                context_planning:planning},
+                context_planning:planning,reasoning_variant:row.get("reasoning_variant")?},
             knowledge:text(row,"knowledge_utf8")?,archives_may_be_incomplete:row.get("archives_may_be_incomplete")?,
         }))
     }).optional()?;
@@ -109,6 +109,8 @@ pub(super) fn save(tx: &Transaction<'_>,value: &CheckpointSpec) -> Result<()> {
             context.profile.toolchain,context.profile.start_command,context.profile.test_command,
             context.profile.provider_id,context.profile.model_id,tokenizer,planning.map(|p|p.knowledge_tokens),
             context.knowledge.as_bytes(),context.archives_may_be_incomplete])?;
+    tx.execute("UPDATE checkpoints SET reasoning_variant=$2 WHERE command_id=$1",
+        params![value.command_id.to_string(),context.profile.reasoning_variant])?;
     for table in ["checkpoint_source_commands","checkpoint_context_tickets","checkpoint_removal_proofs"] {
         tx.execute(&format!("DELETE FROM {table} WHERE command_id=$1"),[value.command_id.to_string()])?;
     }

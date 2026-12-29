@@ -6,10 +6,19 @@ Column { path:&["id"],name:"id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["name"],name:"name",kind:Kind::Text,source:None,scope:false },
 Column { path:&["models"],name:"models",kind:Kind::Array,source:None,scope:false },
 Column { path:&["transports"],name:"transports",kind:Kind::Map,source:None,scope:false },
+Column { path:&["details"],name:"details",kind:Kind::Map,source:None,scope:false },
 ]};
-pub(super) const HISTORY_MODEL_ACCESS_MODELS: Table = Table { name:"history_model_access_models", parent:Some(166), path:&["models"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_MODEL_ACCESS_MODELS: Table = Table { name:"history_model_access_models", parent:Some(170), path:&["models"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_MODEL_ACCESS_TRANSPORTS: Table = Table { name:"history_model_access_transports", parent:Some(166), path:&["transports"],depth:1, named:true, columns:&[
+pub(super) const HISTORY_MODEL_ACCESS_TRANSPORTS: Table = Table { name:"history_model_access_transports", parent:Some(170), path:&["transports"],depth:1, named:true, columns:&[
+Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
+]};
+pub(super) const HISTORY_MODEL_ACCESS_DETAILS: Table = Table { name:"history_model_access_details", parent:Some(170), path:&["details"],depth:1, named:true, columns:&[
+Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
+Column { path:&["name"],name:"name",kind:Kind::Text,source:None,scope:false },
+Column { path:&["variants"],name:"variants",kind:Kind::Array,source:None,scope:false },
+]};
+pub(super) const HISTORY_MODEL_ACCESS_DETAILS_VARIANTS: Table = Table { name:"history_model_access_details_variants", parent:Some(173), path:&["variants"],depth:2, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};

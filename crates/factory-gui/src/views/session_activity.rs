@@ -49,13 +49,29 @@ impl App {
         selection: Option<&factory_protocol::directs::DirectSelection>, project: ProjectId) -> String {
         let catalog = self.models.factory.value.as_ref().map_or(&[][..], |settings| settings.accesses.as_slice());
         let model = execution.and_then(|c| self.snapshot.as_ref()?.session_models.get(&c.session_root()))
-            .map(|model| crate::model_settings::label(catalog, model))
+            .map(|model| {
+                let preference = execution.and_then(|c|self.snapshot.as_ref()?.session_reasoning.get(&c.session_root()));
+                let fallback = execution.and_then(|c|c.agent_spec.as_ref()).and_then(|spec|spec.profile.reasoning_variant.as_deref());
+                let mut reasoning = preference.map_or_else(||fallback.map_or(Reasoning::ModelDefault,
+                    |id|Reasoning::Variant {id:id.into()}),|value|crate::model_settings::effective_reasoning(self,project,"implementer",value));
+                crate::model_settings::normalize_reasoning(catalog,Some(model),&mut reasoning);
+                crate::model_settings::execution_label(catalog,model,reasoning.variant())
+            })
             .or_else(|| execution.and_then(|c| c.agent_spec.as_ref())
-                .and_then(|spec| crate::overview::card_model_label(&spec.profile, catalog)))
+                .filter(|spec| !spec.profile.model_id.is_empty()).map(|spec| {
+                    let model = factory_protocol::models::ModelSelection {
+                        access_id:spec.profile.provider_id.clone(),model_id:spec.profile.model_id.clone(),
+                    };
+                    crate::model_settings::execution_label(catalog,&model,spec.profile.reasoning_variant.as_deref())
+                }))
             .or_else(|| selection.and_then(|selection| {
                 selection.model.as_ref().or_else(|| crate::model_settings::effective_implementer(self, project))
                     .or_else(|| self.models.factory.value.as_ref().and_then(|settings| settings.default_model.as_ref()))
-                    .map(|model| crate::model_settings::label(catalog, model))
+                    .map(|model| {
+                        let mut reasoning = crate::model_settings::effective_reasoning(self,project,"implementer",&selection.reasoning);
+                        crate::model_settings::normalize_reasoning(catalog,Some(model),&mut reasoning);
+                        crate::model_settings::execution_label(catalog,model,reasoning.variant())
+                    })
                     .or_else(|| self.snapshot.as_ref()?.projects.iter().find(|p| p.id == project)
                         .and_then(|p| crate::overview::card_model_label(&p.profile, catalog)))
             }));

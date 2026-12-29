@@ -13,6 +13,7 @@ CREATE TABLE history_factory_model_settings_accesses (
     CHECK(name_present IS TRUE OR name_value IS NULL),
     CHECK(name_present IS NOT TRUE OR name_value IS NOT NULL),
     models_present boolean,
-    transports_present boolean
+    transports_present boolean,
+    details_present boolean
 );
 

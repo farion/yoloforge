@@ -39,7 +39,7 @@ fn direct_turn_is_durable_and_follow_up_leaves_session_open() {
     assert!(store.pending(runner).unwrap().is_empty());
     let first = PromptDirect {
         request_id: RequestId::new(), prompt: "What should we build?".into(),
-        selection: Some(DirectSelection { runner_id: runner, model: None, optional_mcps: None }),
+        selection: Some(DirectSelection { reasoning: Default::default(), runner_id: runner, model: None, optional_mcps: None }),
         images: vec![], files: vec![],
     };
     let prepare = store.prompt_direct(direct.id, first.clone()).unwrap().current_command_id.unwrap();
@@ -240,7 +240,7 @@ fn direct_turn_is_durable_and_follow_up_leaves_session_open() {
     assert!(store.pending(runner).unwrap().is_empty());
 
     let another = store.create_direct(CreateDirect { request_id: RequestId::new(), project_id: project.id }).unwrap();
-    let submit = |prompt: &str, draft| SubmitTaskWithModel { implementer: None, local_mcps: None, submission: SubmitTask {
+    let submit = |prompt: &str, draft| SubmitTaskWithModel { reasoning: Default::default(), implementer: None, local_mcps: None, submission: SubmitTask {
         task: SaveTask { request_id:RequestId::new(), id:None, expected_revision:Revision(0),
             project_id:project.id, requested_session:None, prompt:prompt.into(), images:vec![] },
         draft, files:vec![], runner_selection:None, include_project_knowledge:Some(false), grill_me:None, edit_token:None,
@@ -268,7 +268,7 @@ fn direct_turn_is_durable_and_follow_up_leaves_session_open() {
 
     let another = store.create_direct(CreateDirect { request_id: RequestId::new(), project_id: project.id }).unwrap();
     let prepare = store.prompt_direct(another.id, PromptDirect {
-        selection: Some(DirectSelection { runner_id: runner, model: None, optional_mcps: None }),
+        selection: Some(DirectSelection { reasoning: Default::default(), runner_id: runner, model: None, optional_mcps: None }),
         ..follow("Start preparing a new workspace")
     }).unwrap().current_command_id;
     assert!(prepare.is_some());

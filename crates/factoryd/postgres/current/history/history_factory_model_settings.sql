@@ -76,6 +76,7 @@ CREATE TABLE history_factory_model_settings (
     roles_merger_model_id_value bytea,
     CHECK(roles_merger_model_id_present IS TRUE OR roles_merger_model_id_value IS NULL),
     CHECK(roles_merger_model_id_present IS NOT TRUE OR roles_merger_model_id_value IS NOT NULL),
-    accesses_present boolean
+    accesses_present boolean,
+    reasoning_present boolean
 );
 

@@ -254,5 +254,6 @@ CREATE TABLE IF NOT EXISTS history_chat_admin_mutation_event (
     CHECK(operation_body_settings_roles_merger_model_id_present IS TRUE OR operation_body_settings_roles_merger_model_id_value IS NULL),
     CHECK(operation_body_settings_roles_merger_model_id_present IS NOT TRUE OR operation_body_settings_roles_merger_model_id_value IS NOT NULL),
     operation_body_settings_accesses_present boolean,
+    operation_body_settings_reasoning_present boolean,
     operation_body_permissions_present boolean
 );

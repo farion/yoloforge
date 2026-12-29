@@ -3,9 +3,9 @@ fn connected_provider_remains_in_sidebar_when_quota_route_is_missing_or_empty() 
     for failed in [false,true] {
         let mut app=crate::tests::fixture();
         let id="factory-openai-legacy".to_string();
-        app.models.factory.value=Some(FactoryModelSettings {
+        app.models.factory.value=Some(FactoryModelSettings { reasoning: Default::default(),
             revision:factory_core::Revision(0),roles:RoleModels::default(),default_model:None,
-            accesses:vec![ModelAccess {id:id.clone(),name:"OpenAI".into(),
+            accesses:vec![ModelAccess { details: Default::default(),id:id.clone(),name:"OpenAI".into(),
                 models:vec!["native-model".into()],transports:Default::default()}],
         });
         app.models.pane.status.entry(id.clone()).or_default().value=
@@ -37,9 +37,9 @@ fn connected_provider_remains_in_sidebar_when_quota_route_is_missing_or_empty() 
 fn claude_agent_catalog_status_enables_native_model_selection() {
     let mut state = Models::default();
     let (id, path) = Provider::ClaudeAgent.new_access();
-    state.factory.value = Some(FactoryModelSettings {
+    state.factory.value = Some(FactoryModelSettings { reasoning: Default::default(),
         revision: factory_core::Revision(0), roles: RoleModels::default(), default_model: None,
-        accesses: vec![ModelAccess { id: id.clone(), name: "Claude Agent".into(),
+        accesses: vec![ModelAccess { details: Default::default(), id: id.clone(), name: "Claude Agent".into(),
             models: vec!["opus".into()], transports: Default::default() }],
     });
     assert_eq!(path, "/v1/model-settings/claude-agent");
@@ -133,7 +133,7 @@ fn same_model_on_two_accounts_has_different_display_labels() {
     let mut app = crate::tests::fixture();
     seed(&mut app, true);
     let catalog = &mut app.models.factory.value.as_mut().unwrap().accesses;
-    catalog.push(ModelAccess {
+    catalog.push(ModelAccess { details: Default::default(),
         id: "factory-private".into(),
         name: "OpenAI Privat".into(),
         models: vec!["demo".into()],

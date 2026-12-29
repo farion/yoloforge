@@ -256,15 +256,23 @@ impl Store {
         }
         let mut profile=super::relational::load_project(tx,owner.project_id)?.profile;
         super::models::apply(&mut profile,model);
+        profile.reasoning_variant=super::models::command_reasoning(tx,owner.project_id,None,MERGER_ROLE,model)?;
         let mut previous=super::command_storage::select(tx,"SELECT c.id FROM project_mergers m JOIN commands c ON c.id=m.command_id
             JOIN archive_status a ON a.command_id=c.id AND a.final_scan_complete
             WHERE m.stream_id=$1 AND c.state IN ('succeeded','failed')",
             [owner.id.to_string()])?.pop();
         if let Some(command) = &previous {
             let selected = super::session_options::model(tx,command.session_root())?;
+            if let Some(reasoning) = super::session_options::reasoning(tx,command.session_root())? {
+                profile.reasoning_variant = super::models::reasoning_for_role(tx,owner.project_id,MERGER_ROLE,model,&reasoning)?
+                    .variant().map(str::to_owned);
+            }
             if !command.agent_spec.as_ref().is_some_and(|spec| {
                 let mut prior = spec.profile.clone();
-                if let Some(model) = &selected {super::models::apply(&mut prior,model);}
+                if let Some(model) = &selected {
+                    super::models::apply(&mut prior,model);
+                    prior.reasoning_variant=profile.reasoning_variant.clone();
+                }
                 prior == profile
             }) {previous=None;}
         }
@@ -334,7 +342,7 @@ impl Store {
             if previous.is_some() {
                 return Err(StoreError::Invalid("Orchestrator evaluations use fresh Factory sessions"));
             }
-            return super::factory_orchestrator::enqueue(tx, id, body, role, pinned);
+            return super::factory_orchestrator::enqueue(tx, id, body, role, pinned, intent_key);
         }
         if role == factory_protocol::releases::AGENT_ROLE {
             return Err(StoreError::Invalid("Der Projekt-Engineer wurde entfernt. Bitte einen neuen Chat öffnen."));
@@ -566,6 +574,9 @@ impl Store {
                     super::models::require_available(tx, model)?;
                 }
                 super::models::apply(&mut project.profile, model);
+                if !(direct || manual_turn) || previous.is_none() {
+                    project.profile.reasoning_variant = super::models::command_reasoning(tx, owner.project_id, intent_key, role, model)?;
+                }
             }
             // Publishing an approved snapshot is a Git-only runner operation.
             if !publication {
@@ -611,6 +622,13 @@ impl Store {
                 // Session settings apply to automatic rework as well as manual
                 // turns; both continue the same native session.
                 let model_override = super::session_options::model(tx,parent.session_root())?;
+                if let Some(reasoning) = super::session_options::reasoning(tx, parent.session_root())? {
+                    let selection = factory_protocol::models::ModelSelection {
+                        access_id:project.profile.provider_id.clone(),model_id:project.profile.model_id.clone(),
+                    };
+                    project.profile.reasoning_variant = super::models::reasoning_for_role(tx,owner.project_id,
+                        if role.is_empty() {"implementer"} else {role},&selection,&reasoning)?.variant().map(str::to_owned);
+                }
                 if !(can_continue_after(&parent, direct || intent_recovery || project_merger)
                         || deferred && matches!(parent.state, CommandState::Pending | CommandState::Accepted))
                     || parent.runner_id != owner.runner_id

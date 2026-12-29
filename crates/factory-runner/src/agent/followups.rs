@@ -1,5 +1,34 @@
 use super::*;
 
+#[cfg(test)]
+#[path = "../../tests/unit/agent/selection_tests.rs"]
+mod selection_tests;
+
+pub(super) async fn deliver_selection(
+    factory: &FactoryClient, registration: RegistrationId, command: &RunnerCommand,
+    client: &OpenCodeClient, session: &str,
+) {
+    let delivery: Result<()> = async {
+        let mut poll = factory_protocol::directs::SessionSelectionPoll {
+            ownership_epoch: command.ownership_epoch, settled: None,
+        };
+        let update = match factory.poll_session_selection(command.runner_id,registration,command.id,&poll).await {
+            // Older Factories do not advertise or accept live selection.
+            Err(factory_protocol::client::ClientError::Http {status,..}) if status.as_u16()==404 => return Ok(()),
+            result => result?,
+        };
+        let Some(update) = update else {return Ok(())};
+        client.set_session_model_variant(session,&update.model.access_id,&update.model.model_id,
+            update.reasoning_variant.as_deref()).await?;
+        poll.settled = Some(update.request_id);
+        factory.poll_session_selection(command.runner_id,registration,command.id,&poll).await?;
+        Ok(())
+    }.await;
+    if let Err(error) = delivery {
+        eprintln!("Session selection delivery for {} will retry: {error:#}",command.id);
+    }
+}
+
 pub(super) fn queues_followups(command: &RunnerCommand) -> bool {
     implementer_needs_review_snapshot(command) || command.agent_spec.as_ref().is_some_and(|spec| spec.manual_turn || spec.discussion
         || factory_protocol::directs::is_manual_role(&spec.role))

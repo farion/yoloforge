@@ -6,10 +6,10 @@ Column { path:&["revision"],name:"revision",kind:Kind::Unsigned,source:None,scop
 Column { path:&["repo_skills"],name:"repo_skills",kind:Kind::Array,source:None,scope:false },
 Column { path:&["factory_skills"],name:"factory_skills",kind:Kind::Array,source:None,scope:false },
 ]};
-pub(super) const HISTORY_PROJECT_SKILLS_REPO_SKILLS: Table = Table { name:"history_project_skills_repo_skills", parent:Some(92), path:&["repo_skills"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_PROJECT_SKILLS_REPO_SKILLS: Table = Table { name:"history_project_skills_repo_skills", parent:Some(96), path:&["repo_skills"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_PROJECT_SKILLS_FACTORY_SKILLS: Table = Table { name:"history_project_skills_factory_skills", parent:Some(92), path:&["factory_skills"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_PROJECT_SKILLS_FACTORY_SKILLS: Table = Table { name:"history_project_skills_factory_skills", parent:Some(96), path:&["factory_skills"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["id"],name:"id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["version"],name:"version",kind:Kind::Unsigned,source:None,scope:false },

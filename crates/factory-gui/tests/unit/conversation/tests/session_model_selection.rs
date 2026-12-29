@@ -25,6 +25,36 @@ fn session_model_selection_updates_footer_without_a_new_execution() {
 }
 
 #[test]
+fn session_reasoning_selection_updates_footer_and_preserves_execution_pin() {
+    let mut app = crate::tests::fixture();
+    let execution = app.snapshot.as_ref().unwrap().commands[0].clone();
+    let original = execution.agent_spec.as_ref().unwrap().profile.clone();
+    let project = app.snapshot.as_ref().unwrap().projects[0].id;
+    app.models.factory.value = Some(serde_json::from_value(serde_json::json!({
+        "revision":0,"default_model":null,"roles":{},"accesses":[{
+            "id":"openai-test","name":"OpenAI","models":["gpt-6.1-sol-fast"],
+            "details":{"gpt-6.1-sol-fast":{"name":"GPT 6.1 Sol Fast","variants":["low","high"]}}
+        }]
+    })).unwrap());
+    app.settings.pending.push(serde_json::from_value(serde_json::json!({
+        "id":902,"server":app.server,"method":"PUT","label":"Reasoning",
+        "path":format!("/v1/commands/{}/session-options",execution.session_root()),
+        "body":{"request_id":factory_core::RequestId::new(),"change":{"selection":{
+            "model":{"access_id":"openai-test","model_id":"gpt-6.1-sol-fast"},
+            "reasoning":{"mode":"variant","id":"low"}
+        }}}
+    })).unwrap());
+    app.apply_session_model_receipt(902,&Ok(serde_json::json!({"saved":true})));
+    let details = app.session_execution_details(Some(&execution),None,project);
+    assert!(details.contains("gpt-6.1-sol-fast / low / OpenAI"),"{details}");
+    assert_eq!(execution.agent_spec.as_ref().unwrap().profile,original);
+    let mut reasoning = factory_core::Reasoning::Variant {id:"unsupported".into()};
+    let model = factory_protocol::models::ModelSelection {access_id:"openai-test".into(),model_id:"gpt-6.1-sol-fast".into()};
+    crate::model_settings::normalize_reasoning(&app.models.factory.value.as_ref().unwrap().accesses,Some(&model),&mut reasoning);
+    assert_eq!(reasoning,factory_core::Reasoning::ModelDefault);
+}
+
+#[test]
 fn native_model_switch_is_readable_without_changing_original_data() {
     let message = serde_json::json!({"id":"msg_switch","type":"model-switched","time":{"created":42},
         "previous":{"id":"old","providerID":"provider","variant":"default"},

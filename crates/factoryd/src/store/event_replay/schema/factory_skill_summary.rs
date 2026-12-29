@@ -10,10 +10,10 @@ Column { path:&["description"],name:"description",kind:Kind::Text,source:None,sc
 Column { path:&["files"],name:"files",kind:Kind::Array,source:None,scope:false },
 Column { path:&["__yoloforge_deleted_inputs_v1"],name:"__yoloforge_deleted_inputs_v1",kind:Kind::Array,source:None,scope:false },
 ]};
-pub(super) const HISTORY_FACTORY_SKILL_SUMMARY_FILES: Table = Table { name:"history_factory_skill_summary_files", parent:Some(105), path:&["files"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_FACTORY_SKILL_SUMMARY_FILES: Table = Table { name:"history_factory_skill_summary_files", parent:Some(109), path:&["files"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_FACTORY_SKILL_SUMMARY___YOLOFORGE_DELETED_INPUTS_V1: Table = Table { name:"history_factory_skill_summary___yoloforge_deleted_inputs_v1", parent:Some(105), path:&["__yoloforge_deleted_inputs_v1"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_FACTORY_SKILL_SUMMARY___YOLOFORGE_DELETED_INPUTS_V1: Table = Table { name:"history_factory_skill_summary___yoloforge_deleted_inputs_v1", parent:Some(109), path:&["__yoloforge_deleted_inputs_v1"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["name"],name:"name",kind:Kind::Text,source:None,scope:false },
 Column { path:&["mime"],name:"mime",kind:Kind::Text,source:None,scope:false },

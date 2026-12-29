@@ -501,6 +501,7 @@ impl Store {
                 .collect::<std::collections::BTreeSet<_>>();
             let roots=closure_roots.iter().cloned().collect::<Vec<_>>();
             snapshot.session_models=super::session_options::models(&tx,Some(roots.clone()))?;
+            snapshot.session_reasoning=super::session_options::reasonings(&tx,Some(roots.clone()))?;
             if !closure_roots.is_empty() {
                 let mut statement=tx.prepare(&format!("SELECT {} FROM session_closures
                     WHERE root_command_id=ANY($1::text[]) ORDER BY root_command_id",

@@ -142,6 +142,7 @@ Column { path:&["result","profile","start_command"],name:"result_profile_start_c
 Column { path:&["result","profile","test_command"],name:"result_profile_test_command",kind:Kind::Text,source:None,scope:false },
 Column { path:&["result","profile","provider_id"],name:"result_profile_provider_id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["result","profile","model_id"],name:"result_profile_model_id",kind:Kind::Text,source:None,scope:false },
+Column { path:&["result","profile","reasoning_variant"],name:"result_profile_reasoning_variant",kind:Kind::Text,source:None,scope:false },
 Column { path:&["result","enabled"],name:"result_enabled",kind:Kind::Boolean,source:None,scope:false },
 Column { path:&["result","runner_ids"],name:"result_runner_ids",kind:Kind::Array,source:None,scope:false },
 Column { path:&["result","max_parallel"],name:"result_max_parallel",kind:Kind::Unsigned,source:None,scope:false },
@@ -168,24 +169,25 @@ Column { path:&["result","roles","merger"],name:"result_roles_merger",kind:Kind:
 Column { path:&["result","roles","merger","access_id"],name:"result_roles_merger_access_id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["result","roles","merger","model_id"],name:"result_roles_merger_model_id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["result","accesses"],name:"result_accesses",kind:Kind::Array,source:None,scope:false },
+Column { path:&["result","reasoning"],name:"result_reasoning",kind:Kind::Map,source:None,scope:false },
 Column { path:&["result","permissions"],name:"result_permissions",kind:Kind::Array,source:None,scope:false },
 ]};
-pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_FILES: Table = Table { name:"history_chat_admin_mutation_receipt_result_files", parent:Some(209), path:&["result","files"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_FILES: Table = Table { name:"history_chat_admin_mutation_receipt_result_files", parent:Some(218), path:&["result","files"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["name"],name:"name",kind:Kind::Text,source:None,scope:false },
 Column { path:&["mime"],name:"mime",kind:Kind::Text,source:None,scope:false },
 Column { path:&["data"],name:"data",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_IMAGES: Table = Table { name:"history_chat_admin_mutation_receipt_result_images", parent:Some(209), path:&["result","images"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_IMAGES: Table = Table { name:"history_chat_admin_mutation_receipt_result_images", parent:Some(218), path:&["result","images"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["name"],name:"name",kind:Kind::Text,source:None,scope:false },
 Column { path:&["mime"],name:"mime",kind:Kind::Text,source:None,scope:false },
 Column { path:&["data"],name:"data",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_DEPENDS_ON: Table = Table { name:"history_chat_admin_mutation_receipt_result_depends_on", parent:Some(209), path:&["result","depends_on"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_DEPENDS_ON: Table = Table { name:"history_chat_admin_mutation_receipt_result_depends_on", parent:Some(218), path:&["result","depends_on"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT____FF8B929BAD5F: Table = Table { name:"history_chat_admin_mutation_receipt_result____ff8b929bad5f", parent:Some(209), path:&["result","__yoloforge_deleted_inputs_v1"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT____FF8B929BAD5F: Table = Table { name:"history_chat_admin_mutation_receipt_result____ff8b929bad5f", parent:Some(218), path:&["result","__yoloforge_deleted_inputs_v1"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["name"],name:"name",kind:Kind::Text,source:None,scope:false },
 Column { path:&["mime"],name:"mime",kind:Kind::Text,source:None,scope:false },
@@ -193,35 +195,49 @@ Column { path:&["status"],name:"status",kind:Kind::Text,source:None,scope:false 
 Column { path:&["sha256"],name:"sha256",kind:Kind::Text,source:None,scope:false },
 Column { path:&["bytes"],name:"bytes",kind:Kind::Unsigned,source:None,scope:false },
 ]};
-pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_RUNNER_BINDINGS: Table = Table { name:"history_chat_admin_mutation_receipt_result_runner_bindings", parent:Some(209), path:&["result","runner_bindings"],depth:1, named:true, columns:&[
+pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_RUNNER_BINDINGS: Table = Table { name:"history_chat_admin_mutation_receipt_result_runner_bindings", parent:Some(218), path:&["result","runner_bindings"],depth:1, named:true, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["repository_path"],name:"repository_path",kind:Kind::Text,source:None,scope:false },
 Column { path:&["service_registration"],name:"service_registration",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_MIRRORS: Table = Table { name:"history_chat_admin_mutation_receipt_result_mirrors", parent:Some(209), path:&["result","mirrors"],depth:1, named:true, columns:&[
+pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_MIRRORS: Table = Table { name:"history_chat_admin_mutation_receipt_result_mirrors", parent:Some(218), path:&["result","mirrors"],depth:1, named:true, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["path"],name:"path",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_SE_65ED35E977C0: Table = Table { name:"history_chat_admin_mutation_receipt_result_se_65ed35e977c0", parent:Some(209), path:&["result","setup","harness","instructions"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_SE_65ED35E977C0: Table = Table { name:"history_chat_admin_mutation_receipt_result_se_65ed35e977c0", parent:Some(218), path:&["result","setup","harness","instructions"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_RUNNER_IDS: Table = Table { name:"history_chat_admin_mutation_receipt_result_runner_ids", parent:Some(209), path:&["result","runner_ids"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_RUNNER_IDS: Table = Table { name:"history_chat_admin_mutation_receipt_result_runner_ids", parent:Some(218), path:&["result","runner_ids"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_ACCESSES: Table = Table { name:"history_chat_admin_mutation_receipt_result_accesses", parent:Some(209), path:&["result","accesses"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_ACCESSES: Table = Table { name:"history_chat_admin_mutation_receipt_result_accesses", parent:Some(218), path:&["result","accesses"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["id"],name:"id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["name"],name:"name",kind:Kind::Text,source:None,scope:false },
 Column { path:&["models"],name:"models",kind:Kind::Array,source:None,scope:false },
 Column { path:&["transports"],name:"transports",kind:Kind::Map,source:None,scope:false },
+Column { path:&["details"],name:"details",kind:Kind::Map,source:None,scope:false },
 ]};
-pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_ACCESSES_MODELS: Table = Table { name:"history_chat_admin_mutation_receipt_result_accesses_models", parent:Some(218), path:&["models"],depth:2, named:false, columns:&[
+pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_ACCESSES_MODELS: Table = Table { name:"history_chat_admin_mutation_receipt_result_accesses_models", parent:Some(227), path:&["models"],depth:2, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_AC_A8EEA70A97EB: Table = Table { name:"history_chat_admin_mutation_receipt_result_ac_a8eea70a97eb", parent:Some(218), path:&["transports"],depth:2, named:true, columns:&[
+pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_AC_A8EEA70A97EB: Table = Table { name:"history_chat_admin_mutation_receipt_result_ac_a8eea70a97eb", parent:Some(227), path:&["transports"],depth:2, named:true, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_PERMISSIONS: Table = Table { name:"history_chat_admin_mutation_receipt_result_permissions", parent:Some(209), path:&["result","permissions"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_ACCESSES_DETAILS: Table = Table { name:"history_chat_admin_mutation_receipt_result_accesses_details", parent:Some(227), path:&["details"],depth:2, named:true, columns:&[
+Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
+Column { path:&["name"],name:"name",kind:Kind::Text,source:None,scope:false },
+Column { path:&["variants"],name:"variants",kind:Kind::Array,source:None,scope:false },
+]};
+pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_AC_E9D4C5622998: Table = Table { name:"history_chat_admin_mutation_receipt_result_ac_e9d4c5622998", parent:Some(230), path:&["variants"],depth:3, named:false, columns:&[
+Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
+]};
+pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_REASONING: Table = Table { name:"history_chat_admin_mutation_receipt_result_reasoning", parent:Some(218), path:&["result","reasoning"],depth:1, named:true, columns:&[
+Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
+Column { path:&["id"],name:"id",kind:Kind::Text,source:None,scope:false },
+Column { path:&["mode"],name:"mode",kind:Kind::Text,source:None,scope:false },
+]};
+pub(super) const HISTORY_CHAT_ADMIN_MUTATION_RECEIPT_RESULT_PERMISSIONS: Table = Table { name:"history_chat_admin_mutation_receipt_result_permissions", parent:Some(218), path:&["result","permissions"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["capability"],name:"capability",kind:Kind::Text,source:None,scope:false },
 Column { path:&["resource"],name:"resource",kind:Kind::Text,source:None,scope:false },

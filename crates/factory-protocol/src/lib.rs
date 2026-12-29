@@ -498,6 +498,8 @@ pub struct Snapshot {
     /// Current selection for the next turn, separate from immutable execution profiles.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub session_models: std::collections::BTreeMap<CommandId, models::ModelSelection>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub session_reasoning: std::collections::BTreeMap<CommandId, factory_core::Reasoning>,
     #[serde(default)]
     pub compactions: Vec<Compaction>,
     #[serde(default)]

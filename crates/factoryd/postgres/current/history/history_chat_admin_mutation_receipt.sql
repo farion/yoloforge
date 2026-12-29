@@ -492,6 +492,10 @@ CREATE TABLE history_chat_admin_mutation_receipt (
     result_profile_model_id_value bytea,
     CHECK(result_profile_model_id_present IS TRUE OR result_profile_model_id_value IS NULL),
     CHECK(result_profile_model_id_present IS NOT TRUE OR result_profile_model_id_value IS NOT NULL),
+    result_profile_reasoning_variant_present boolean,
+    result_profile_reasoning_variant_value bytea,
+    CHECK(result_profile_reasoning_variant_present IS TRUE OR result_profile_reasoning_variant_value IS NULL),
+    CHECK(result_profile_reasoning_variant_present IS NOT TRUE OR result_profile_reasoning_variant_value IS NOT NULL),
     result_enabled_present boolean,
     result_enabled_value boolean,
     CHECK(result_enabled_present IS TRUE OR result_enabled_value IS NULL),
@@ -567,6 +571,7 @@ CREATE TABLE history_chat_admin_mutation_receipt (
     CHECK(result_roles_merger_model_id_present IS TRUE OR result_roles_merger_model_id_value IS NULL),
     CHECK(result_roles_merger_model_id_present IS NOT TRUE OR result_roles_merger_model_id_value IS NOT NULL),
     result_accesses_present boolean,
+    result_reasoning_present boolean,
     result_permissions_present boolean
 );
 

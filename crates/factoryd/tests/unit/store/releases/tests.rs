@@ -305,7 +305,7 @@ fn release_agent_reopens_after(reopen_reason: &str) {
     };
     let next = || store.pending(runner).unwrap().pop().unwrap();
     prompt(
-        Some(DirectSelection {
+        Some(DirectSelection { reasoning: Default::default(),
             runner_id: runner,
             model: None,
             optional_mcps: None,

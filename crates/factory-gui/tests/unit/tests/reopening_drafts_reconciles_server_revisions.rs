@@ -26,6 +26,7 @@ fn reopening_drafts_reconciles_server_revisions_without_losing_edits() {
         let local_mcps = if scenario == "mcp-change" { vec!["retired-mcp".into()] } else { vec![] };
         local.draft.local_mcps = Some(local_mcps.clone());
         local.draft.base = Some(TaskDraftBase {
+            reasoning: Default::default(),
             content: local.draft.content_digest(), model_known: false, implementer: None,
         });
         if scenario != "server-only" { local.draft.prompt = "Local edit".into(); }
@@ -139,6 +140,7 @@ fn reopening_drafts_reconciles_models_and_preserves_full_local_options() {
     baseline.local_mcps = Some(vec!["blender".into()]);
     baseline.model_loaded = true;
     baseline.base = Some(TaskDraftBase {
+        reasoning: Default::default(),
         content: baseline.content_digest(), model_known: true, implementer: None,
     });
     let model = factory_protocol::models::ModelSelection {

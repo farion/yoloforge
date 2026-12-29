@@ -37,6 +37,7 @@ Column { path:&["project","profile","start_command"],name:"project_profile_start
 Column { path:&["project","profile","test_command"],name:"project_profile_test_command",kind:Kind::Text,source:None,scope:false },
 Column { path:&["project","profile","provider_id"],name:"project_profile_provider_id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["project","profile","model_id"],name:"project_profile_model_id",kind:Kind::Text,source:None,scope:false },
+Column { path:&["project","profile","reasoning_variant"],name:"project_profile_reasoning_variant",kind:Kind::Text,source:None,scope:false },
 Column { path:&["stream"],name:"stream",kind:Kind::Object,source:None,scope:false },
 Column { path:&["stream","checkpoint"],name:"stream_checkpoint",kind:Kind::Object,source:None,scope:false },
 Column { path:&["stream","checkpoint","command_id"],name:"stream_checkpoint_command_id",kind:Kind::Text,source:None,scope:true },
@@ -161,6 +162,7 @@ Column { path:&["command","agent_spec","profile","start_command"],name:"command_
 Column { path:&["command","agent_spec","profile","test_command"],name:"command_agent_spec_profile_test_command",kind:Kind::Text,source:None,scope:false },
 Column { path:&["command","agent_spec","profile","provider_id"],name:"command_agent_spec_profile_provider_id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["command","agent_spec","profile","model_id"],name:"command_agent_spec_profile_model_id",kind:Kind::Text,source:None,scope:false },
+Column { path:&["command","agent_spec","profile","reasoning_variant"],name:"command_agent_spec_profile_reasoning_variant",kind:Kind::Text,source:None,scope:false },
 Column { path:&["command","agent_spec","__yoloforge_deleted_inputs_v1"],name:"command_agent_spec___yoloforge_deleted_inputs_v1",kind:Kind::Array,source:None,scope:false },
 Column { path:&["command","agent_progress"],name:"command_agent_progress",kind:Kind::Object,source:None,scope:false },
 Column { path:&["command","agent_progress","session_id"],name:"command_agent_progress_session_id",kind:Kind::Text,source:None,scope:false },
@@ -169,33 +171,33 @@ Column { path:&["command","agent_progress","phase"],name:"command_agent_progress
 Column { path:&["command","agent_progress","summary"],name:"command_agent_progress_summary",kind:Kind::Text,source:None,scope:false },
 Column { path:&["command","created_unix_ms"],name:"command_created_unix_ms",kind:Kind::Unsigned,source:None,scope:false },
 ]};
-pub(super) const HISTORY_PROJECT_SETUP_RESULT_PROJECT_RUNNER_BINDINGS: Table = Table { name:"history_project_setup_result_project_runner_bindings", parent:Some(46), path:&["project","runner_bindings"],depth:1, named:true, columns:&[
+pub(super) const HISTORY_PROJECT_SETUP_RESULT_PROJECT_RUNNER_BINDINGS: Table = Table { name:"history_project_setup_result_project_runner_bindings", parent:Some(50), path:&["project","runner_bindings"],depth:1, named:true, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["repository_path"],name:"repository_path",kind:Kind::Text,source:None,scope:false },
 Column { path:&["service_registration"],name:"service_registration",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_PROJECT_SETUP_RESULT_PROJECT_MIRRORS: Table = Table { name:"history_project_setup_result_project_mirrors", parent:Some(46), path:&["project","mirrors"],depth:1, named:true, columns:&[
+pub(super) const HISTORY_PROJECT_SETUP_RESULT_PROJECT_MIRRORS: Table = Table { name:"history_project_setup_result_project_mirrors", parent:Some(50), path:&["project","mirrors"],depth:1, named:true, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["path"],name:"path",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_PROJECT_SETUP_RESULT_PROJECT_SETUP_HA_5CF91591E939: Table = Table { name:"history_project_setup_result_project_setup_ha_5cf91591e939", parent:Some(46), path:&["project","setup","harness","instructions"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_PROJECT_SETUP_RESULT_PROJECT_SETUP_HA_5CF91591E939: Table = Table { name:"history_project_setup_result_project_setup_ha_5cf91591e939", parent:Some(50), path:&["project","setup","harness","instructions"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_PROJECT_SETUP_RESULT_STREAM_TICKET_IDS: Table = Table { name:"history_project_setup_result_stream_ticket_ids", parent:Some(46), path:&["stream","ticket_ids"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_PROJECT_SETUP_RESULT_STREAM_TICKET_IDS: Table = Table { name:"history_project_setup_result_stream_ticket_ids", parent:Some(50), path:&["stream","ticket_ids"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_PROJECT_SETUP_RESULT_COMMAND_WORKSPAC_B531DE1E7DB4: Table = Table { name:"history_project_setup_result_command_workspac_b531de1e7db4", parent:Some(46), path:&["command","workspace_spec","setup","harness","instructions"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_PROJECT_SETUP_RESULT_COMMAND_WORKSPAC_B531DE1E7DB4: Table = Table { name:"history_project_setup_result_command_workspac_b531de1e7db4", parent:Some(50), path:&["command","workspace_spec","setup","harness","instructions"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_PROJECT_SETUP_RESULT_COMMAND_AGENT_SPEC_REPO_SKILLS: Table = Table { name:"history_project_setup_result_command_agent_spec_repo_skills", parent:Some(46), path:&["command","agent_spec","repo_skills"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_PROJECT_SETUP_RESULT_COMMAND_AGENT_SPEC_REPO_SKILLS: Table = Table { name:"history_project_setup_result_command_agent_spec_repo_skills", parent:Some(50), path:&["command","agent_spec","repo_skills"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_PROJECT_SETUP_RESULT_COMMAND_AGENT_SP_6D78E93D166D: Table = Table { name:"history_project_setup_result_command_agent_sp_6d78e93d166d", parent:Some(46), path:&["command","agent_spec","factory_skills"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_PROJECT_SETUP_RESULT_COMMAND_AGENT_SP_6D78E93D166D: Table = Table { name:"history_project_setup_result_command_agent_sp_6d78e93d166d", parent:Some(50), path:&["command","agent_spec","factory_skills"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["id"],name:"id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["version"],name:"version",kind:Kind::Unsigned,source:None,scope:false },
 ]};
-pub(super) const HISTORY_PROJECT_SETUP_RESULT_COMMAND_AGENT_SPEC_LOCAL_MCPS: Table = Table { name:"history_project_setup_result_command_agent_spec_local_mcps", parent:Some(46), path:&["command","agent_spec","local_mcps"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_PROJECT_SETUP_RESULT_COMMAND_AGENT_SPEC_LOCAL_MCPS: Table = Table { name:"history_project_setup_result_command_agent_spec_local_mcps", parent:Some(50), path:&["command","agent_spec","local_mcps"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["id"],name:"id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["name"],name:"name",kind:Kind::Text,source:None,scope:false },
@@ -204,34 +206,34 @@ Column { path:&["runners"],name:"runners",kind:Kind::Array,source:None,scope:fal
 Column { path:&["all_runners"],name:"all_runners",kind:Kind::Boolean,source:None,scope:false },
 Column { path:&["excluded_runners"],name:"excluded_runners",kind:Kind::Array,source:None,scope:false },
 ]};
-pub(super) const HISTORY_PROJECT_SETUP_RESULT_COMMAND_AGENT_SP_745A0CAAC30A: Table = Table { name:"history_project_setup_result_command_agent_sp_745a0caac30a", parent:Some(54), path:&["command"],depth:2, named:false, columns:&[
+pub(super) const HISTORY_PROJECT_SETUP_RESULT_COMMAND_AGENT_SP_745A0CAAC30A: Table = Table { name:"history_project_setup_result_command_agent_sp_745a0caac30a", parent:Some(58), path:&["command"],depth:2, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_PROJECT_SETUP_RESULT_COMMAND_AGENT_SP_127C221B958A: Table = Table { name:"history_project_setup_result_command_agent_sp_127c221b958a", parent:Some(54), path:&["runners"],depth:2, named:false, columns:&[
+pub(super) const HISTORY_PROJECT_SETUP_RESULT_COMMAND_AGENT_SP_127C221B958A: Table = Table { name:"history_project_setup_result_command_agent_sp_127c221b958a", parent:Some(58), path:&["runners"],depth:2, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_PROJECT_SETUP_RESULT_COMMAND_AGENT_SP_1DC8302C3A69: Table = Table { name:"history_project_setup_result_command_agent_sp_1dc8302c3a69", parent:Some(54), path:&["excluded_runners"],depth:2, named:false, columns:&[
+pub(super) const HISTORY_PROJECT_SETUP_RESULT_COMMAND_AGENT_SP_1DC8302C3A69: Table = Table { name:"history_project_setup_result_command_agent_sp_1dc8302c3a69", parent:Some(58), path:&["excluded_runners"],depth:2, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_PROJECT_SETUP_RESULT_COMMAND_AGENT_SPEC_REMOTE_MCPS: Table = Table { name:"history_project_setup_result_command_agent_spec_remote_mcps", parent:Some(46), path:&["command","agent_spec","remote_mcps"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_PROJECT_SETUP_RESULT_COMMAND_AGENT_SPEC_REMOTE_MCPS: Table = Table { name:"history_project_setup_result_command_agent_spec_remote_mcps", parent:Some(50), path:&["command","agent_spec","remote_mcps"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["id"],name:"id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["name"],name:"name",kind:Kind::Text,source:None,scope:false },
 Column { path:&["revision"],name:"revision",kind:Kind::Unsigned,source:None,scope:false },
 ]};
-pub(super) const HISTORY_PROJECT_SETUP_RESULT_COMMAND_AGENT_SPEC_FILES: Table = Table { name:"history_project_setup_result_command_agent_spec_files", parent:Some(46), path:&["command","agent_spec","files"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_PROJECT_SETUP_RESULT_COMMAND_AGENT_SPEC_FILES: Table = Table { name:"history_project_setup_result_command_agent_spec_files", parent:Some(50), path:&["command","agent_spec","files"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["name"],name:"name",kind:Kind::Text,source:None,scope:false },
 Column { path:&["mime"],name:"mime",kind:Kind::Text,source:None,scope:false },
 Column { path:&["data"],name:"data",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_PROJECT_SETUP_RESULT_COMMAND_AGENT_SPEC_IMAGES: Table = Table { name:"history_project_setup_result_command_agent_spec_images", parent:Some(46), path:&["command","agent_spec","images"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_PROJECT_SETUP_RESULT_COMMAND_AGENT_SPEC_IMAGES: Table = Table { name:"history_project_setup_result_command_agent_spec_images", parent:Some(50), path:&["command","agent_spec","images"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["name"],name:"name",kind:Kind::Text,source:None,scope:false },
 Column { path:&["mime"],name:"mime",kind:Kind::Text,source:None,scope:false },
 Column { path:&["data"],name:"data",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_PROJECT_SETUP_RESULT_COMMAND_AGENT_SP_69A5E1E1F48D: Table = Table { name:"history_project_setup_result_command_agent_sp_69a5e1e1f48d", parent:Some(46), path:&["command","agent_spec","__yoloforge_deleted_inputs_v1"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_PROJECT_SETUP_RESULT_COMMAND_AGENT_SP_69A5E1E1F48D: Table = Table { name:"history_project_setup_result_command_agent_sp_69a5e1e1f48d", parent:Some(50), path:&["command","agent_spec","__yoloforge_deleted_inputs_v1"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["name"],name:"name",kind:Kind::Text,source:None,scope:false },
 Column { path:&["mime"],name:"mime",kind:Kind::Text,source:None,scope:false },

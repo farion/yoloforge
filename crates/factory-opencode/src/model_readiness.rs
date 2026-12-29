@@ -109,13 +109,23 @@ impl OpenCodeClient {
     }
 
     pub async fn claude_agent_models(&self, directory: Option<&str>) -> Result<Vec<String>> {
+        claude_agent_model_ids(&self.claude_agent_catalog_value(directory).await?)
+    }
+
+    pub async fn claude_agent_catalog(&self, directory: Option<&str>)
+        -> Result<std::collections::BTreeMap<String, factory_protocol::models::ModelDetails>> {
+        factory_protocol::models::native_model_details(&self.claude_agent_catalog_value(directory).await?,"claude-agent")
+            .context("Invalid OpenCode model catalog")
+    }
+
+    async fn claude_agent_catalog_value(&self, directory: Option<&str>) -> Result<serde_json::Value> {
         let response = self.client
             .get(format!("{}/api/model", self.registration.url.trim_end_matches('/')))
             .query(&directory.map(|directory| [("location[directory]", directory)]))
             .basic_auth("opencode", Some(&self.registration.password))
             .timeout(std::time::Duration::from_secs(3))
             .send().await?.error_for_status()?;
-        claude_agent_model_ids(&response.json().await?)
+        Ok(response.json().await?)
     }
 
     /// Whether OpenCode already holds a Claude Agent credential; credentials are not per directory.

@@ -148,7 +148,7 @@ fn stateless_engineer_open_receipt_and_events_replay_exactly() {
             direct.stream_id = Some(StreamId::new());
             direct.root_command_id = (stage > 1).then(CommandId::new);
             direct.current_command_id = Some(CommandId::new());
-            direct.selection = Some(DirectSelection {
+            direct.selection = Some(DirectSelection { reasoning: Default::default(),
                 runner_id: RunnerId::new(),
                 model: (stage > 1).then(|| factory_protocol::models::ModelSelection {
                     access_id: "native".into(), model_id: "engineer-model".into(),

@@ -1,5 +1,43 @@
 use crate::{RequestId, Revision, SubmitTask};
 use serde::{Deserialize, Serialize};
+pub use factory_core::Reasoning;
+use std::collections::BTreeMap;
+
+pub type ReasoningPreferences = BTreeMap<String, Reasoning>;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ModelDetails {
+    pub name: String,
+    #[serde(default)]
+    pub variants: Vec<String>,
+}
+
+impl ModelDetails {
+    pub fn normalize(&self, reasoning: Reasoning) -> Reasoning {
+        match reasoning {
+            Reasoning::Variant { ref id } if !self.variants.contains(id) => Reasoning::ModelDefault,
+            other => other,
+        }
+    }
+}
+
+pub fn native_model_details(value: &serde_json::Value, provider: &str) -> Option<BTreeMap<String, ModelDetails>> {
+    let rows = value["data"].as_array()?;
+    let mut result = BTreeMap::new();
+    for model in rows {
+        if model["providerID"] != provider || model["enabled"] == false
+            || model["type"].as_str().is_some_and(|kind|kind != "chat") { continue; }
+        let valid = |id: &str| !id.trim().is_empty() && id.len() <= 200 && !id.chars().any(char::is_control);
+        let Some(id) = model["id"].as_str().filter(|id|valid(id)) else { continue; };
+        let mut variants = Vec::new();
+        for id in model["variants"].as_array().into_iter().flatten().filter_map(|variant|variant["id"].as_str()) {
+            if valid(id) && !variants.iter().any(|existing|existing == id) { variants.push(id.to_owned()); }
+        }
+        result.insert(id.into(), ModelDetails {name:model["name"].as_str().unwrap_or(id).into(),variants});
+    }
+    Some(result)
+}
 
 pub const CATALOG_REFRESH_SECONDS: u64 = 60 * 60;
 
@@ -19,6 +57,8 @@ pub struct ModelAccess {
     pub models: Vec<String>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub transports: std::collections::BTreeMap<String, ModelTransport>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub details: BTreeMap<String, ModelDetails>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -50,6 +90,7 @@ pub const CLAUDE_AGENT_ACCESS: &str = "claude-agent";
 #[serde(rename_all = "snake_case")]
 pub enum ClaudeCatalog {
     Models(Vec<String>),
+    Detailed(BTreeMap<String, ModelDetails>),
     Unavailable,
 }
 
@@ -57,6 +98,8 @@ pub enum ClaudeCatalog {
 pub struct CatalogState {
     pub revision:factory_core::RequestId,
     pub claude_enabled:bool,
+    #[serde(default)]
+    pub model_details:bool,
 }
 
 pub fn valid_claude_model_id(id: &str) -> bool {
@@ -207,6 +250,9 @@ pub struct FactoryModelSettings {
     pub roles: RoleModels,
     #[serde(default)]
     pub accesses: Vec<ModelAccess>,
+    /// Keys are role names or "default"; omitted roles inherit independently.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reasoning: BTreeMap<String, Reasoning>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -221,6 +267,8 @@ pub struct SetFactoryModels {
 pub struct ProjectModelSettings {
     pub revision: Revision,
     pub roles: RoleModels,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reasoning: BTreeMap<String, Reasoning>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -238,6 +286,8 @@ pub struct SubmitTaskWithModel {
     pub implementer: Option<ModelSelection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_mcps: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<Reasoning>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -251,4 +301,7 @@ pub struct TaskModels {
     pub supervisor: Option<ModelSelection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memorizer: Option<ModelSelection>,
+    /// "override" is the editable preference; role keys are pinned at enqueue.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reasoning: BTreeMap<String, Reasoning>,
 }

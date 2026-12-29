@@ -7,3 +7,4 @@ include!("tests/factory_prompt_purpose.rs");
 include!("tests/activity_spinner_keeps_the_small_format_in_wider_header_slots.rs");
 include!("tests/session_model_selection.rs");
 include!("tests/mixed_tool_json.rs");
+include!("tests/mcp_tool_names.rs");

@@ -62,6 +62,7 @@ pub(in super::super) fn load_factory_models(db: &Connection) -> Result<Option<Fa
             name: row.get(1)?,
             models: Vec::new(),
             transports: BTreeMap::new(),
+            details: BTreeMap::new(),
         })
     })?.collect::<pg::Result<Vec<_>>>()?;
     let mut idx = BTreeMap::new();
@@ -86,7 +87,9 @@ pub(in super::super) fn load_factory_models(db: &Connection) -> Result<Option<Fa
             accesses[i].models.push(model_id);
         }
     }
-    Ok(Some(FactoryModelSettings { revision, default_model, roles, accesses }))
+    super::reasoning::read_details(db, &mut accesses)?;
+    let reasoning = super::reasoning::read_reasoning(db, "factory_reasoning", "settings_id", "1")?;
+    Ok(Some(FactoryModelSettings { revision, default_model, roles, accesses, reasoning }))
 }
 
 pub(in super::super) fn save_factory_models(tx: &Transaction<'_>, s: &FactoryModelSettings) -> Result<()> {
@@ -127,7 +130,9 @@ pub(in super::super) fn save_factory_models(tx: &Transaction<'_>, s: &FactoryMod
                 params![access.id, mpos, model_id, transport],
             )?;
         }
+        super::reasoning::write_details(tx, access)?;
     }
+    super::reasoning::write_reasoning(tx, "factory_reasoning", "settings_id", "1", &s.reasoning)?;
     Ok(())
 }
 
@@ -147,8 +152,11 @@ pub(in super::super) fn load_project_models(db: &Connection, project_id: Project
             memorizer_access_id,memorizer_model_id,merger_access_id,merger_model_id
          FROM project_model_settings WHERE project_id=$1",
         [project_id.to_string()],
-        |row| Ok(ProjectModelSettings { revision: Revision(num(row, "revision")?), roles: read_roles(row)? }),
-    ).optional()?)
+        |row| Ok(ProjectModelSettings { revision: Revision(num(row, "revision")?), roles: read_roles(row)?, reasoning: BTreeMap::new() }),
+    ).optional()?.map(|mut settings| {
+        settings.reasoning = super::reasoning::read_reasoning(db, "project_reasoning", "project_id", &project_id.to_string())?;
+        Ok::<_, StoreError>(settings)
+    }).transpose()?)
 }
 
 pub(in super::super) fn all_project_models(db: &Connection) -> Result<Vec<(String, ProjectModelSettings)>> {
@@ -159,12 +167,16 @@ pub(in super::super) fn all_project_models(db: &Connection) -> Result<Vec<(Strin
             memorizer_access_id,memorizer_model_id,merger_access_id,merger_model_id
          FROM project_model_settings ORDER BY project_id",
     )?;
-    Ok(stmt.query_map([], |row| {
+    let mut projects = stmt.query_map([], |row| {
         Ok((
             row.get::<_, String>("project_id")?,
-            ProjectModelSettings { revision: Revision(num(row, "revision")?), roles: read_roles(row)? },
+            ProjectModelSettings { revision: Revision(num(row, "revision")?), roles: read_roles(row)?, reasoning: BTreeMap::new() },
         ))
-    })?.collect::<pg::Result<Vec<_>>>()?)
+    })?.collect::<pg::Result<Vec<_>>>()?;
+    for (id, settings) in &mut projects {
+        settings.reasoning = super::reasoning::read_reasoning(db, "project_reasoning", "project_id", id)?;
+    }
+    Ok(projects)
 }
 
 pub(in super::super) fn save_project_models(db: &Connection, project_id: &str, s: &ProjectModelSettings) -> Result<()> {
@@ -190,6 +202,7 @@ pub(in super::super) fn save_project_models(db: &Connection, project_id: &str, s
             merger_access_id=EXCLUDED.merger_access_id,merger_model_id=EXCLUDED.merger_model_id",
         params![project_id, s.revision.0, oa, om, ia, im, ra, rm, sa, sm, ma, mm, mga, mgm],
     )?;
+    super::reasoning::write_reasoning(db, "project_reasoning", "project_id", project_id, &s.reasoning)?;
     Ok(())
 }
 
@@ -201,15 +214,20 @@ pub(in super::super) fn task_models_row(row: &pg::Row) -> pg::Result<TaskModels>
         reviewer: read_selection(row, "reviewer_access_id", "reviewer_model_id")?,
         supervisor: read_selection(row, "supervisor_access_id", "supervisor_model_id")?,
         memorizer: read_selection(row, "memorizer_access_id", "memorizer_model_id")?,
+        reasoning: BTreeMap::new(),
     })
 }
 
 pub(in super::super) fn load_task_models(db: &Connection, ticket_id: TicketId) -> Result<Option<TaskModels>> {
-    Ok(db.query_row(
+    let mut models = db.query_row(
         &format!("SELECT {TASK_MODEL_COLS} FROM task_models m WHERE m.ticket_id=$1"),
         [ticket_id.to_string()],
         task_models_row,
-    ).optional()?)
+    ).optional()?;
+    if let Some(models) = models.as_mut() {
+        models.reasoning = super::reasoning::read_reasoning(db, "task_reasoning", "ticket_id", &ticket_id.to_string())?;
+    }
+    Ok(models)
 }
 
 pub(in super::super) fn save_task_models(db: &Connection, ticket_id: TicketId, m: &TaskModels) -> Result<()> {
@@ -235,6 +253,7 @@ pub(in super::super) fn save_task_models(db: &Connection, ticket_id: TicketId, m
             memorizer_access_id=EXCLUDED.memorizer_access_id,memorizer_model_id=EXCLUDED.memorizer_model_id",
         params![ticket_id.to_string(), ova, ovm, oa, om, ia, im, ra, rm, sa, sm, ma, mm],
     )?;
+    super::reasoning::write_reasoning(db, "task_reasoning", "ticket_id", &ticket_id.to_string(), &m.reasoning)?;
     Ok(())
 }
 

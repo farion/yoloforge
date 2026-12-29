@@ -317,7 +317,7 @@ fn task_tile_uses_the_ticket_reference_without_repeating_the_project_name() {
     let profile = &mut snapshot.commands[0].agent_spec.as_mut().unwrap().profile;
     profile.model_id = "gpt-5".into();
     profile.provider_id = "factory-openai-test".into();
-    let accesses = [ModelAccess {
+    let accesses = [ModelAccess { details: Default::default(),
         id: profile.provider_id.clone(),
         name: "OpenAI Sub".into(),
         models: vec![profile.model_id.clone()],

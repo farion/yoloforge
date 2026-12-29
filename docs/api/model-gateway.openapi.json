@@ -410,12 +410,37 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/protocol.models.ModelTransport"
             }
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/protocol.models.ModelDetails"
+            }
           }
         },
         "required": [
           "id",
           "name",
           "models"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/models.rs"
+      },
+      "protocol.models.ModelDetails": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "variants": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "name"
         ],
         "additionalProperties": false,
         "x-rust-source": "crates/factory-protocol/src/models.rs"

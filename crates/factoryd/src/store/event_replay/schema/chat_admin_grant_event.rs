@@ -10,7 +10,7 @@ Column { path:&["grant"],name:"grant",kind:Kind::Object,source:None,scope:false 
 Column { path:&["grant","revision"],name:"grant_revision",kind:Kind::Unsigned,source:None,scope:false },
 Column { path:&["grant","permissions"],name:"grant_permissions",kind:Kind::Array,source:None,scope:false },
 ]};
-pub(super) const HISTORY_CHAT_ADMIN_GRANT_EVENT_GRANT_PERMISSIONS: Table = Table { name:"history_chat_admin_grant_event_grant_permissions", parent:Some(196), path:&["grant","permissions"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_CHAT_ADMIN_GRANT_EVENT_GRANT_PERMISSIONS: Table = Table { name:"history_chat_admin_grant_event_grant_permissions", parent:Some(202), path:&["grant","permissions"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["capability"],name:"capability",kind:Kind::Text,source:None,scope:false },
 Column { path:&["resource"],name:"resource",kind:Kind::Text,source:None,scope:false },

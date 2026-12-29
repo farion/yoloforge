@@ -15,6 +15,6 @@ Column { path:&["checkout_dirty"],name:"checkout_dirty",kind:Kind::Boolean,sourc
 Column { path:&["tag"],name:"tag",kind:Kind::Text,source:None,scope:false },
 Column { path:&["attributes"],name:"attributes",kind:Kind::Map,source:None,scope:false },
 ]};
-pub(super) const HISTORY_RELEASE_ATTRIBUTES: Table = Table { name:"history_release_attributes", parent:Some(75), path:&["attributes"],depth:1, named:true, columns:&[
+pub(super) const HISTORY_RELEASE_ATTRIBUTES: Table = Table { name:"history_release_attributes", parent:Some(79), path:&["attributes"],depth:1, named:true, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Scalar,source:None,scope:false },
 ]};

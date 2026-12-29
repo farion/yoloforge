@@ -1,5 +1,18 @@
 use super::*;
 
+/// Presentation only: keep native names intact for routing, classification and details.
+pub(super) fn tool_display_name(name: &str) -> &str {
+    let Some((server, tool)) = name.split_once('_') else { return name; };
+    if tool.is_empty() { return name; }
+    let remote = server.strip_prefix("yfr-").and_then(|value| value.rsplit_once('-'))
+        .is_some_and(|(id, revision)| factory_core::valid_repo_skill_id(id)
+            && !revision.is_empty() && revision.bytes().all(|byte| byte.is_ascii_digit()));
+    let local = server.strip_prefix("yf-").and_then(|value| value.rsplit_once('-'))
+        .is_some_and(|(id, digest)| factory_core::valid_repo_skill_id(id)
+            && digest.len() == 12 && digest.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
+    if remote || local { tool } else { name }
+}
+
 pub(crate) fn tool_row(ui: &mut egui::Ui, part: &Value) {
     render_tool_row(ui, part, None, TOOL_BACKGROUND);
 }
@@ -215,7 +228,7 @@ pub(super) fn compact_activity_row(ui: &mut egui::Ui, name: &str, argument: &str
     if reserve_offscreen_compact_row(ui) { return; }
     #[cfg(test)]
     ui.data_mut(|data| *data.get_temp_mut_or_default::<usize>(egui::Id::new("test-compact-layout-count")) += 1);
-    let title = format!("{} {}", if name.is_empty() { crate::tr!("Tool-Aufruf ohne Namen") } else { name }, argument)
+    let title = format!("{} {}", if name.is_empty() { crate::tr!("Tool-Aufruf ohne Namen") } else { tool_display_name(name) }, argument)
         .split_whitespace().collect::<Vec<_>>().join(" ");
     let height = line_height(ui) + 8.0;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::click());

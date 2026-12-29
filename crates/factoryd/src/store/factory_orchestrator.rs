@@ -21,7 +21,7 @@ pub(super) fn controller(tx: &Transaction<'_>, project: ProjectId) -> Result<Wor
 }
 
 pub(super) fn enqueue(tx: &Transaction<'_>, stream: StreamId, body: &EnqueueCommand,
-    role: &str, pinned: Option<&factory_protocol::models::ModelSelection>) -> Result<RunnerCommand> {
+    role: &str, pinned: Option<&factory_protocol::models::ModelSelection>, intent_key: Option<&str>) -> Result<RunnerCommand> {
     if !is_role(role) || body.kind != CommandKind::RunAgent {
         return Err(StoreError::Invalid("Orchestrator accepts only model evaluations"));
     }
@@ -40,6 +40,7 @@ pub(super) fn enqueue(tx: &Transaction<'_>, stream: StreamId, body: &EnqueueComm
     if let Some(model) = selected.as_ref() {
         super::models::require_available(tx, model)?;
         super::models::apply(&mut profile, model);
+        profile.reasoning_variant = super::models::command_reasoning(tx,owner.project_id,intent_key,"orchestrator",model)?;
     }
     if profile.provider_id.is_empty() || profile.model_id.is_empty() {
         return Err(StoreError::Invalid("Orchestrator-Modell in den Factory-Settings konfigurieren."));
@@ -47,6 +48,7 @@ pub(super) fn enqueue(tx: &Transaction<'_>, stream: StreamId, body: &EnqueueComm
     super::token_budgets::admit(tx, owner.project_id, role)?;
     let prompt = body.prompt.clone().ok_or(StoreError::Invalid("Orchestrator prompt missing"))?;
     let mut command = command(&owner, profile, prompt, role);
+    command.intent_key = intent_key.map(str::to_owned);
     Store::queue_command(tx, &mut owner, &mut command)?;
     tx.execute("INSERT INTO factory_merger_executions(command_id,project_id,workspace_path)
         VALUES($1,$2,'')", params![command.id.to_string(), owner.project_id.to_string()])?;

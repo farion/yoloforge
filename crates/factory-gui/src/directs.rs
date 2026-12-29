@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 pub(crate) struct Options {
     runner: Option<RunnerId>,
     pub(crate) model: Option<ModelSelection>,
+    pub(crate) reasoning: Reasoning,
     pub(crate) mcps: Option<Vec<String>>,
 }
 
@@ -375,7 +376,7 @@ pub(crate) fn follow_up_menu(ui: &mut egui::Ui, app: &mut App, index: usize, dir
 pub(crate) fn show_initial_choices(ui: &mut egui::Ui, app: &mut App, index: usize, direct: &Direct) {
     const GAP: f32 = 8.0;
     let viewport = ui.max_rect();
-    let width = viewport.width().min(420.0);
+    let width = viewport.width().min(600.0);
     let padding = ui.spacing().button_padding;
     let mcp_width = ui.painter().layout_no_wrap("MCPs".into(),
         egui::TextStyle::Button.resolve(ui.style()), MUTED).size().x + 2.0 * padding.x;
@@ -383,10 +384,10 @@ pub(crate) fn show_initial_choices(ui: &mut egui::Ui, app: &mut App, index: usiz
         + 2.0 * padding.y;
     // Both dropdowns keep room for their value and caret. Stack the controls
     // when the transcript is too narrow for the full row.
-    let stacked = width < 2.0 * 132.0 + mcp_width + 2.0 * GAP;
+    let stacked = width < 3.0 * 132.0 + mcp_width + 3.0 * GAP;
     let height = control_height.max(ui.spacing().interact_size.y);
     let hint_height = ui.text_style_height(&egui::TextStyle::Body);
-    let controls_height = if stacked { 3.0 * height + 2.0 * GAP } else { height };
+    let controls_height = if stacked { 4.0 * height + 3.0 * GAP } else { height };
     let top = (viewport.center().y - (hint_height + GAP + controls_height) / 2.0).max(viewport.top());
     let rect = |x, y, w, h| egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h));
     let left = viewport.center().x - width / 2.0;
@@ -396,11 +397,12 @@ pub(crate) fn show_initial_choices(ui: &mut egui::Ui, app: &mut App, index: usiz
     hint.add(egui::Label::new(egui::RichText::new(crate::tr!("Starte mit prompten ...")).color(MUTED)).truncate());
 
     let row_top = top + hint_height + GAP;
-    let dropdown_width = if stacked { width.min(220.0) } else { (width - mcp_width - 2.0 * GAP) / 2.0 };
+    let dropdown_width = if stacked { width.min(220.0) } else { (width - mcp_width - 3.0 * GAP) / 3.0 };
     let slots = if stacked {
-        [dropdown_width, dropdown_width, mcp_width.min(width)].map(|w| (viewport.center().x - w / 2.0, w))
+        [dropdown_width, dropdown_width, dropdown_width, mcp_width.min(width)].map(|w| (viewport.center().x - w / 2.0, w))
     } else {
-        [(left, dropdown_width), (left + dropdown_width + GAP, dropdown_width), (left + width - mcp_width, mcp_width)]
+        [(left, dropdown_width), (left + dropdown_width + GAP, dropdown_width),
+            (left + 2.0 * (dropdown_width + GAP),dropdown_width), (left + width - mcp_width, mcp_width)]
     };
     let controls = std::array::from_fn(|i| {
         let (x, w) = slots[i];
@@ -413,7 +415,7 @@ pub(crate) fn show_initial_choices(ui: &mut egui::Ui, app: &mut App, index: usiz
     initial_choices(Some(controls), app, index, direct);
 }
 
-fn initial_choices(controls: Option<[egui::Ui; 3]>, app: &mut App, index: usize, direct: &Direct) -> Option<DirectSelection> {
+fn initial_choices(controls: Option<[egui::Ui; 4]>, app: &mut App, index: usize, direct: &Direct) -> Option<DirectSelection> {
         if direct.selection.is_some() || direct.state == DirectState::Archived { return None; }
         let s = app.snapshot.clone()?;
         let project = s.projects.iter().find(|p| p.id == direct.project_id)?;
@@ -429,7 +431,7 @@ fn initial_choices(controls: Option<[egui::Ui; 3]>, app: &mut App, index: usize,
                 .or_else(|| runners.first().map(|r| r.id))};
         let mut options = std::mem::take(&mut app.tabs[index].direct_options);
         let selected = if factory_engineer {default} else {options.runner.or(default)};
-        if let Some([mut runner_ui, mut model_ui, mut mcps_ui]) = controls {
+        if let Some([mut runner_ui, mut model_ui, mut reasoning_ui, mut mcps_ui]) = controls {
             let blocked = design::offline(app.online).or(design::pending(pending(app, &format!("/v1/directs/{}/prompt", direct.id))));
             let runner_name = runners.iter().find(|r| Some(r.id) == selected)
                 .map_or(crate::tr!("Kein verfügbarer Runner"), |r| r.name.as_str());
@@ -452,8 +454,15 @@ fn initial_choices(controls: Option<[egui::Ui; 3]>, app: &mut App, index: usize,
                 design::disabled_tooltip(runner, blocked);
             }); }
             let model_width = model_ui.available_width();
-            crate::model_settings::choice_with_width(&mut model_ui, ("direct-model", direct.id),
-                &app.models.ready_catalog(), &mut options.model, "Default", blocked, model_width);
+            let catalog = app.models.ready_catalog();
+            if crate::model_settings::choice_with_width(&mut model_ui, ("direct-model", direct.id),
+                &catalog, &mut options.model, "Default", blocked, model_width) {
+                crate::model_settings::normalize_reasoning(&catalog,options.model.as_ref()
+                    .or_else(||crate::model_settings::effective_implementer(app,direct.project_id)),&mut options.reasoning);
+            }
+            crate::model_settings::reasoning_choice(&mut reasoning_ui,("direct-reasoning",direct.id),&catalog,
+                options.model.as_ref().or_else(||crate::model_settings::effective_implementer(app,direct.project_id)),
+                &mut options.reasoning,blocked);
             let mcps_size = mcps_ui.available_size();
             mcps_ui.add_enabled_ui(blocked.is_none(), |ui| {
                 let mcps = egui::containers::menu::MenuButton::from_button(egui::Button::new("MCPs").min_size(mcps_size).truncate())
@@ -466,7 +475,8 @@ fn initial_choices(controls: Option<[egui::Ui; 3]>, app: &mut App, index: usize,
         }
          crate::mcp_settings::reconcile_selection(app, direct.project_id, &mut options.mcps);
          let selection = selected.filter(|id| factory_engineer || runners.iter().any(|r| r.id == *id))
-            .map(|runner_id| DirectSelection { runner_id, model: options.model.clone(), optional_mcps: options.mcps.clone() });
+            .map(|runner_id| DirectSelection { runner_id, model: options.model.clone(),
+                reasoning:options.reasoning.clone(),optional_mcps: options.mcps.clone() });
         app.tabs[index].direct_options = options;
         selection
 }
@@ -535,6 +545,7 @@ pub(crate) struct OptionsDialog {
     loaded: bool,
     mcp_editable: bool,
     model: Option<ModelSelection>,
+    reasoning: Reasoning,
     mcps: Option<Vec<String>>,
     error: Option<String>,
 }
@@ -544,7 +555,8 @@ impl OptionsDialog {
         let tab = &app.tabs[index];
         let mut dialog = Self { kind, project:tab.project, initial:initial.map(|d|d.id),
              root:initial.map_or(tab.root,|d|d.root_command_id.unwrap_or(tab.root)), read:None, write:None, mcp_check:None,
-            loaded:initial.is_some(),mcp_editable:true,model:tab.direct_options.model.clone(),mcps:tab.direct_options.mcps.clone(),error:None };
+            loaded:initial.is_some(),mcp_editable:true,model:tab.direct_options.model.clone(),
+            reasoning:tab.direct_options.reasoning.clone(),mcps:tab.direct_options.mcps.clone(),error:None };
         if initial.is_none() {
             if let Some(root) = tab.direct_id.and_then(|id|app.snapshot.as_ref()?.directs.iter().find(|d|d.id==id)?.root_command_id) {
                 dialog.root = root;
@@ -576,6 +588,7 @@ impl OptionsDialog {
                     self.loaded = true;
                     self.mcp_editable = options.mcp_editable;
                     self.model = Some(options.model);
+                    self.reasoning = options.reasoning;
                     self.mcps = Some(options.optional_mcps);
                 }
                 None => self.error = Some(result.as_ref().err().map(|error| error.message.clone())
@@ -594,7 +607,9 @@ impl OptionsDialog {
             if !self.loaded { return; }
             if self.initial.is_none() {ui.label(crate::tr!("Gilt ab dem nächsten OpenCode-Turn."));}
             match self.kind {
-                OptionKind::Model => design::settings_field(ui,crate::tr!("Modell"),|ui| {
+                OptionKind::Model => {
+                    let before = self.model.clone();
+                    design::settings_field(ui,crate::tr!("Modell"),|ui| {
                     if self.initial.is_some() {
                         crate::model_settings::choice(ui,"session-model",&app.models.ready_catalog(),&mut self.model,"Default",blocked);
                     } else if let Some(current) = self.model.clone() {
@@ -603,7 +618,16 @@ impl OptionsDialog {
                         crate::model_settings::choice(ui,"session-model",&catalog,&mut self.model,&label,blocked);
                         if self.model.is_none() { self.model = Some(current); }
                     }
-                }),
+                    });
+                    let catalog = app.models.ready_catalog();
+                    let selected = self.model.as_ref().or_else(||crate::model_settings::effective_implementer(app,self.project));
+                    if before != self.model {
+                        crate::model_settings::normalize_reasoning(&catalog,selected,&mut self.reasoning);
+                    }
+                    design::settings_field(ui,crate::tr!("Reasoning"),|ui| {
+                        crate::model_settings::reasoning_choice(ui,"session-reasoning",&catalog,selected,&mut self.reasoning,blocked);
+                    });
+                },
                 OptionKind::Mcps if self.mcp_editable => {
                     ui.add_enabled_ui(blocked.is_none(), |ui|crate::mcp_settings::task_choices(ui,app,self.project,&mut self.mcps));
                 }
@@ -623,14 +647,17 @@ impl OptionsDialog {
         if let Some(id) = self.initial {
             if let Some(tab) = app.tabs.iter_mut().find(|t|t.direct_id == Some(id)) {
                 match self.kind {
-                    OptionKind::Model => tab.direct_options.model = self.model.clone(),
+                    OptionKind::Model => {
+                        tab.direct_options.model = self.model.clone();
+                        tab.direct_options.reasoning = self.reasoning.clone();
+                    },
                     OptionKind::Mcps => tab.direct_options.mcps = self.mcps.clone(),
                 }
             }
             return true;
         }
         let change = match self.kind {
-            OptionKind::Model => self.model.clone().map(SessionOptionChange::Model),
+            OptionKind::Model => self.model.clone().map(|model|SessionOptionChange::Selection {model,reasoning:self.reasoning.clone()}),
             OptionKind::Mcps => self.mcps.clone().map(SessionOptionChange::OptionalMcps),
         };
         if let Some(change) = change {

@@ -74,6 +74,7 @@ impl App {
             task.draft.include_project_knowledge = edit.include_project_knowledge;
             task.draft.grill_me = edit.grill_me.then_some(true);
             task.draft.base = Some(TaskDraftBase {
+                reasoning: task.draft.reasoning.clone(),
                 content: task.draft.content_digest(), model_known: false, implementer: None,
             });
             let mut keep_local = false;

@@ -366,7 +366,7 @@ pub(crate) async fn connect(
             .await
             .is_ok_and(|r| r.status().is_success());
         if saved {
-            let access = ModelAccess {
+            let access = ModelAccess { details: Default::default(),
                 id: alias,
                 name,
                 models,

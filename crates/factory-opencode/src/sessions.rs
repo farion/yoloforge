@@ -164,13 +164,20 @@ impl OpenCodeClient {
     }
 
     pub async fn set_session_model(&self, id: &str, provider: &str, model: &str) -> Result<()> {
+        self.set_session_model_variant(id, provider, model, None).await
+    }
+
+    pub async fn set_session_model_variant(&self, id: &str, provider: &str, model: &str, variant: Option<&str>) -> Result<()> {
         safe_id(id)?;
+        let mut selected = serde_json::json!({"providerID":provider,"id":model});
+        if let Some(variant) = variant { selected["variant"] = variant.into(); }
         self.request(Method::POST, &format!("/api/session/{id}/model"),
-            Some(serde_json::json!({"model":{"providerID":provider,"id":model}}))).await?
+            Some(serde_json::json!({"model":selected}))).await?
             .context("OpenCode session missing while updating model")?;
         let updated = self.session(id).await?;
         ensure!(updated.is_some_and(|session| session["id"] == id && session["model"]["providerID"] == provider
-            && session["model"]["id"] == model), "OpenCode did not confirm the session model");
+            && session["model"]["id"] == model && session["model"]["variant"].as_str() == variant),
+            "OpenCode did not confirm the session model and reasoning");
         Ok(())
     }
 

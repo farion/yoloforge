@@ -16,6 +16,7 @@ CREATE TABLE history_model_access (
     CHECK(name_present IS TRUE OR name_value IS NULL),
     CHECK(name_present IS NOT TRUE OR name_value IS NOT NULL),
     models_present boolean,
-    transports_present boolean
+    transports_present boolean,
+    details_present boolean
 );
 

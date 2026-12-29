@@ -234,6 +234,7 @@ pub(crate) fn observe_completion(app: &mut App, id: u64, result: &Result<Value, 
 
 pub(super) fn merge_defaults(base: &FactoryModelSettings, draft: &FactoryModelSettings, mut current: FactoryModelSettings) -> FactoryModelSettings {
     if base.default_model != draft.default_model { current.default_model.clone_from(&draft.default_model); }
+    if base.reasoning != draft.reasoning { current.reasoning.clone_from(&draft.reasoning); }
     macro_rules! changed_roles {
         ($($role:ident),* $(,)?) => { $(
             if base.roles.$role != draft.roles.$role { current.roles.$role.clone_from(&draft.roles.$role); }

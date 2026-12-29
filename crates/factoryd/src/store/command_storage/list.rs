@@ -4,7 +4,7 @@ use super::*;
 
 const AGENT_COLUMNS: &str = "command_id,role,read_only,factory_handoff,discussion,manual_turn,
     defer_publication,merge_source,merge_recovery,reviewed_merger,review_of,review_source,
-    continuation_root,continuation_previous,provider_id,model_id";
+    continuation_root,continuation_previous,provider_id,model_id,reasoning_variant";
 const PROGRESS_COLUMNS: &str = "command_id,session_id,message_id,phase,
     substring(summary_utf8 FROM 1 FOR 644) AS preview";
 const RESULT_COLUMNS: &str = "command_id,agent_session_id,agent_message_id,agent_phase,
@@ -53,7 +53,8 @@ pub(super) fn for_ids(db: &Connection,requested: &[CommandId]) -> Result<Vec<Run
             previous_command_id:row.get::<_,String>("continuation_previous")?.parse().map_err(|_|pg::Error::Conversion)?,
         })).transpose()?,
         prompt:markers(row.get("merge_source")?,row.get("merge_recovery")?,row.get("reviewed_merger")?),
-        profile:ExecutionProfile {provider_id:row.get("provider_id")?,model_id:row.get("model_id")?,..Default::default()},
+        profile:ExecutionProfile {provider_id:row.get("provider_id")?,model_id:row.get("model_id")?,
+            reasoning_variant:row.get("reasoning_variant")?,..Default::default()},
         // Preserve the empty sentinel, but never expose the original text here.
         user_prompt:(row.get::<_,Option<bool>>("without_user_input")? == Some(true)).then(String::new),
         repo_skills:None,factory_skills:Vec::new(),local_mcps:Vec::new(),remote_mcps:Vec::new(),

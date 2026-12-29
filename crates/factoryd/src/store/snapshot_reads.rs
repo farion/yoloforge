@@ -58,6 +58,7 @@ impl Store {
             sessions::CLOSURE_COLUMNS))?.query_map([], sessions::closure_row)?
             .collect::<pg::Result<Vec<_>>>()?;
         let session_models = session_options::models(&tx, None)?;
+        let session_reasoning = session_options::reasonings(&tx, None)?;
         let compactions = compaction::query(&tx,"ORDER BY rowid NULLS FIRST",[])?;
         let runtime_terminations = termination_storage::query(&tx,"ORDER BY t.rowid NULLS FIRST",[])?;
         let session_titles = {
@@ -175,6 +176,7 @@ impl Store {
             intent_session_activity,
             session_closures,
             session_models,
+            session_reasoning,
             compactions,
             runtime_terminations,
             token_budgets,

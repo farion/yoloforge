@@ -5,7 +5,7 @@ Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false }
 Column { path:&["revision"],name:"revision",kind:Kind::Unsigned,source:None,scope:false },
 Column { path:&["permissions"],name:"permissions",kind:Kind::Array,source:None,scope:false },
 ]};
-pub(super) const HISTORY_CHAT_ADMIN_GRANT_PERMISSIONS: Table = Table { name:"history_chat_admin_grant_permissions", parent:Some(194), path:&["permissions"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_CHAT_ADMIN_GRANT_PERMISSIONS: Table = Table { name:"history_chat_admin_grant_permissions", parent:Some(200), path:&["permissions"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["capability"],name:"capability",kind:Kind::Text,source:None,scope:false },
 Column { path:&["resource"],name:"resource",kind:Kind::Text,source:None,scope:false },

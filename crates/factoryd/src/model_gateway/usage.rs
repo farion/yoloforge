@@ -116,6 +116,9 @@ impl Gateway {
                     // A change during the read remains pending for the next pass.
                     changes.borrow_and_update();
                     catalog_dirty=false;
+                    if let Err(error) = gateway.refresh_native_catalog(store.clone()).await {
+                        eprintln!("Native model catalog refresh failed: {error:#}");
+                    }
                     match gateway.refresh_usage_catalog(store.clone()).await {
                         Ok(rebound)=>{
                             catalog_due=tokio::time::Instant::now()+CATALOG_INTERVAL;

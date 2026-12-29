@@ -120,7 +120,8 @@ fn full_command() -> RunnerCommand {
                 "start_command": "start",
                 "test_command": "test",
                 "provider_id": "provider",
-                "model_id": "model"
+                "model_id": "model",
+                "reasoning_variant": "low"
             }
         },
         "agent_progress": {

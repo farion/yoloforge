@@ -95,6 +95,22 @@ pub struct SessionOptions {
     pub model: ModelSelection,
     pub optional_mcps: Vec<String>,
     pub mcp_editable: bool,
+    #[serde(default)]
+    pub reasoning: Reasoning,
+}
+
+/// Runner delivery of a saved selection; acknowledgement follows native receipt.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SessionSelectionPoll {
+    pub ownership_epoch: u64,
+    pub settled: Option<RequestId>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SessionSelectionUpdate {
+    pub request_id: RequestId,
+    pub model: ModelSelection,
+    pub reasoning_variant: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -108,6 +124,7 @@ pub struct SetSessionOptions {
 #[serde(rename_all = "snake_case")]
 pub enum SessionOptionChange {
     Model(ModelSelection),
+    Selection { model: ModelSelection, reasoning: Reasoning },
     OptionalMcps(Vec<String>),
 }
 
@@ -323,6 +340,8 @@ pub struct DirectSelection {
     pub model: Option<ModelSelection>,
     /// None uses the project's optional MCP defaults.
     pub optional_mcps: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Reasoning::is_inherited")]
+    pub reasoning: Reasoning,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

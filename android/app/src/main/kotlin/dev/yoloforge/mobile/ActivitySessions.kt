@@ -528,17 +528,21 @@ internal fun MainActivity.showSessionOptions(
                 active = 0
             }
         }
-        ChoicePickerDialog(this, "Modell ändern", models.stream().map<String> { it.label() }
-            .collect(Collectors.toList()), active, false, note, IntConsumer { chosen ->
-            if (!stillActive.getAsBoolean() || initial && !live!!.direct!!.isNull("selection")) return@IntConsumer
+        ModelOptionsDialog(this, "Modell ändern", options, models, active,
+            if (initial) live!!.initialReasoning else current?.optJSONObject("reasoning") ?: ReasoningOptions.inherit(),
+            note, accept@{ chosen, reasoning ->
+            if (!stillActive.getAsBoolean() || initial && !live!!.direct!!.isNull("selection")) return@accept
             try {
                 if (initial) {
                     live!!.initialModel = chosen
+                    live.initialReasoning = reasoning
                     live!!.initialOptionsView!!.selectModel(chosen)
+                    live.refreshInitialReasoning()
                 } else {
                     val body: JSONObject = newRequest().put(
                         "change",
-                        JSONObject().put("model", models.get(chosen)!!.value())
+                        JSONObject().put("selection", JSONObject().put("model", models.get(chosen)!!.value())
+                            .put("reasoning", reasoning))
                     )
                     write("PUT", requireNotNull(path), body)
                 }

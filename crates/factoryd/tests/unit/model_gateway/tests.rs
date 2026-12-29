@@ -291,13 +291,13 @@ async fn factory_auth_is_central_and_independent_accesses_stream_without_account
     store
         .set_factory_models(SetFactoryModels {
             request_id: RequestId::new(),
-            settings: FactoryModelSettings {
+            settings: FactoryModelSettings { reasoning: Default::default(),
                 revision: Revision(0),
                 default_model: None,
                 roles: RoleModels::default(),
                 accesses: ["factory-work", "factory-private"]
                     .into_iter()
-                    .map(|name| ModelAccess {
+                    .map(|name| ModelAccess { details: Default::default(),
                         id: name.into(),
                         name: name.into(),
                         models: vec!["test-model".into()],

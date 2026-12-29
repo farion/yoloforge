@@ -6,9 +6,9 @@ Column { path:&["revision"],name:"revision",kind:Kind::Unsigned,source:None,scop
 Column { path:&["required"],name:"required",kind:Kind::Array,source:None,scope:false },
 Column { path:&["optional"],name:"optional",kind:Kind::Array,source:None,scope:false },
 ]};
-pub(super) const HISTORY_PROJECT_LOCAL_MCPS_REQUIRED: Table = Table { name:"history_project_local_mcps_required", parent:Some(101), path:&["required"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_PROJECT_LOCAL_MCPS_REQUIRED: Table = Table { name:"history_project_local_mcps_required", parent:Some(105), path:&["required"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_PROJECT_LOCAL_MCPS_OPTIONAL: Table = Table { name:"history_project_local_mcps_optional", parent:Some(101), path:&["optional"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_PROJECT_LOCAL_MCPS_OPTIONAL: Table = Table { name:"history_project_local_mcps_optional", parent:Some(105), path:&["optional"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};

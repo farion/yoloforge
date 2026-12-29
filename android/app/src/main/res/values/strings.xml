@@ -1,4 +1,7 @@
 <resources>
+    <string name="project_models_load_failed">Die Models- und Reasoning-Einstellungen konnten nicht geladen werden.</string>
+    <string name="reasoning_inherit">Erben</string>
+    <string name="reasoning_model_default">Modellstandard</string>
     <string name="question_answer_reason">Begründung: %1$s</string>
     <string name="open_code_model_switched">Modell gewechselt · %1$s</string>
     <string name="glb_close">3D-Vorschau schließen</string>

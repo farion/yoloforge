@@ -12,17 +12,17 @@ Column { path:&["followup","images"],name:"followup_images",kind:Kind::Array,sou
 Column { path:&["followup","files"],name:"followup_files",kind:Kind::Array,source:None,scope:false },
 Column { path:&["followup","__yoloforge_deleted_inputs_v1"],name:"followup___yoloforge_deleted_inputs_v1",kind:Kind::Array,source:None,scope:false },
 ]};
-pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS: Table = Table { name:"history_discussion_evidence_turns", parent:Some(169), path:&["turns"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS: Table = Table { name:"history_discussion_evidence_turns", parent:Some(175), path:&["turns"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["user"],name:"user",kind:Kind::Text,source:None,scope:false },
 Column { path:&["assistant"],name:"assistant",kind:Kind::Text,source:None,scope:false },
 Column { path:&["followup_prompts"],name:"followup_prompts",kind:Kind::Array,source:None,scope:false },
 Column { path:&["answers"],name:"answers",kind:Kind::Array,source:None,scope:false },
 ]};
-pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_FOLLOWUP_PROMPTS: Table = Table { name:"history_discussion_evidence_turns_followup_prompts", parent:Some(170), path:&["followup_prompts"],depth:2, named:false, columns:&[
+pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_FOLLOWUP_PROMPTS: Table = Table { name:"history_discussion_evidence_turns_followup_prompts", parent:Some(176), path:&["followup_prompts"],depth:2, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS: Table = Table { name:"history_discussion_evidence_turns_answers", parent:Some(170), path:&["answers"],depth:2, named:false, columns:&[
+pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS: Table = Table { name:"history_discussion_evidence_turns_answers", parent:Some(176), path:&["answers"],depth:2, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["form"],name:"form",kind:Kind::Object,source:None,scope:false },
 Column { path:&["form","id"],name:"form_id",kind:Kind::Text,source:None,scope:false },
@@ -60,7 +60,7 @@ Column { path:&["form","stage"],name:"form_stage",kind:Kind::Text,source:None,sc
 Column { path:&["answer"],name:"answer",kind:Kind::Map,source:None,scope:false },
 Column { path:&["transport_format"],name:"transport_format",kind:Kind::Unsigned,source:None,scope:false },
 ]};
-pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FORM_FIELDS: Table = Table { name:"history_discussion_evidence_turns_answers_form_fields", parent:Some(172), path:&["form","fields"],depth:3, named:false, columns:&[
+pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FORM_FIELDS: Table = Table { name:"history_discussion_evidence_turns_answers_form_fields", parent:Some(178), path:&["form","fields"],depth:3, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["key"],name:"key",kind:Kind::Text,source:None,scope:false },
 Column { path:&["type"],name:"type",kind:Kind::Text,source:None,scope:false },
@@ -83,25 +83,25 @@ Column { path:&["minItems"],name:"minItems",kind:Kind::Unsigned,source:None,scop
 Column { path:&["maxItems"],name:"maxItems",kind:Kind::Unsigned,source:None,scope:false },
 Column { path:&["url"],name:"url",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FORM_FIELDS_WHEN: Table = Table { name:"history_discussion_evidence_turns_answers_form_fields_when", parent:Some(173), path:&["when"],depth:4, named:false, columns:&[
+pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FORM_FIELDS_WHEN: Table = Table { name:"history_discussion_evidence_turns_answers_form_fields_when", parent:Some(179), path:&["when"],depth:4, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["key"],name:"key",kind:Kind::Text,source:None,scope:false },
 Column { path:&["op"],name:"op",kind:Kind::Text,source:None,scope:false },
 Column { path:&["value"],name:"value",kind:Kind::Answer,source:None,scope:false },
 ]};
-pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FOR_E577C1CF84E2: Table = Table { name:"history_discussion_evidence_turns_answers_for_e577c1cf84e2", parent:Some(174), path:&["value"],depth:5, named:false, columns:&[
+pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FOR_E577C1CF84E2: Table = Table { name:"history_discussion_evidence_turns_answers_for_e577c1cf84e2", parent:Some(180), path:&["value"],depth:5, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FOR_0B3FA8D5BE5E: Table = Table { name:"history_discussion_evidence_turns_answers_for_0b3fa8d5be5e", parent:Some(173), path:&["default"],depth:4, named:false, columns:&[
+pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FOR_0B3FA8D5BE5E: Table = Table { name:"history_discussion_evidence_turns_answers_for_0b3fa8d5be5e", parent:Some(179), path:&["default"],depth:4, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FOR_BD8D2A92D13D: Table = Table { name:"history_discussion_evidence_turns_answers_for_bd8d2a92d13d", parent:Some(173), path:&["options"],depth:4, named:false, columns:&[
+pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FOR_BD8D2A92D13D: Table = Table { name:"history_discussion_evidence_turns_answers_for_bd8d2a92d13d", parent:Some(179), path:&["options"],depth:4, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["value"],name:"value",kind:Kind::Text,source:None,scope:false },
 Column { path:&["label"],name:"label",kind:Kind::Text,source:None,scope:false },
 Column { path:&["description"],name:"description",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FORM_QUESTIONS: Table = Table { name:"history_discussion_evidence_turns_answers_form_questions", parent:Some(172), path:&["form","questions"],depth:3, named:false, columns:&[
+pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FORM_QUESTIONS: Table = Table { name:"history_discussion_evidence_turns_answers_form_questions", parent:Some(178), path:&["form","questions"],depth:3, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["header"],name:"header",kind:Kind::Text,source:None,scope:false },
 Column { path:&["question"],name:"question",kind:Kind::Text,source:None,scope:false },
@@ -109,42 +109,42 @@ Column { path:&["multiple"],name:"multiple",kind:Kind::Boolean,source:None,scope
 Column { path:&["custom"],name:"custom",kind:Kind::Boolean,source:None,scope:false },
 Column { path:&["options"],name:"options",kind:Kind::Array,source:None,scope:false },
 ]};
-pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FOR_B1C67CACD74B: Table = Table { name:"history_discussion_evidence_turns_answers_for_b1c67cacd74b", parent:Some(178), path:&["options"],depth:4, named:false, columns:&[
+pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FOR_B1C67CACD74B: Table = Table { name:"history_discussion_evidence_turns_answers_for_b1c67cacd74b", parent:Some(184), path:&["options"],depth:4, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["label"],name:"label",kind:Kind::Text,source:None,scope:false },
 Column { path:&["description"],name:"description",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FORM_STATE_ANSWER: Table = Table { name:"history_discussion_evidence_turns_answers_form_state_answer", parent:Some(172), path:&["form","state","answer"],depth:3, named:true, columns:&[
+pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FORM_STATE_ANSWER: Table = Table { name:"history_discussion_evidence_turns_answers_form_state_answer", parent:Some(178), path:&["form","state","answer"],depth:3, named:true, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Answer,source:None,scope:false },
 ]};
-pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FOR_C54FE2E5DD09: Table = Table { name:"history_discussion_evidence_turns_answers_for_c54fe2e5dd09", parent:Some(180), path:&[],depth:4, named:false, columns:&[
+pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FOR_C54FE2E5DD09: Table = Table { name:"history_discussion_evidence_turns_answers_for_c54fe2e5dd09", parent:Some(186), path:&[],depth:4, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FORM_RESOURCES: Table = Table { name:"history_discussion_evidence_turns_answers_form_resources", parent:Some(172), path:&["form","resources"],depth:3, named:false, columns:&[
+pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FORM_RESOURCES: Table = Table { name:"history_discussion_evidence_turns_answers_form_resources", parent:Some(178), path:&["form","resources"],depth:3, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FORM_SAVE: Table = Table { name:"history_discussion_evidence_turns_answers_form_save", parent:Some(172), path:&["form","save"],depth:3, named:false, columns:&[
+pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_FORM_SAVE: Table = Table { name:"history_discussion_evidence_turns_answers_form_save", parent:Some(178), path:&["form","save"],depth:3, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_ANSWER: Table = Table { name:"history_discussion_evidence_turns_answers_answer", parent:Some(172), path:&["answer"],depth:3, named:true, columns:&[
+pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_ANSWER: Table = Table { name:"history_discussion_evidence_turns_answers_answer", parent:Some(178), path:&["answer"],depth:3, named:true, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Answer,source:None,scope:false },
 ]};
-pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_ANSWER_SELECTIONS: Table = Table { name:"history_discussion_evidence_turns_answers_answer_selections", parent:Some(184), path:&[],depth:4, named:false, columns:&[
+pub(super) const HISTORY_DISCUSSION_EVIDENCE_TURNS_ANSWERS_ANSWER_SELECTIONS: Table = Table { name:"history_discussion_evidence_turns_answers_answer_selections", parent:Some(190), path:&[],depth:4, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_DISCUSSION_EVIDENCE_FOLLOWUP_IMAGES: Table = Table { name:"history_discussion_evidence_followup_images", parent:Some(169), path:&["followup","images"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_DISCUSSION_EVIDENCE_FOLLOWUP_IMAGES: Table = Table { name:"history_discussion_evidence_followup_images", parent:Some(175), path:&["followup","images"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["name"],name:"name",kind:Kind::Text,source:None,scope:false },
 Column { path:&["mime"],name:"mime",kind:Kind::Text,source:None,scope:false },
 Column { path:&["data"],name:"data",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_DISCUSSION_EVIDENCE_FOLLOWUP_FILES: Table = Table { name:"history_discussion_evidence_followup_files", parent:Some(169), path:&["followup","files"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_DISCUSSION_EVIDENCE_FOLLOWUP_FILES: Table = Table { name:"history_discussion_evidence_followup_files", parent:Some(175), path:&["followup","files"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["name"],name:"name",kind:Kind::Text,source:None,scope:false },
 Column { path:&["mime"],name:"mime",kind:Kind::Text,source:None,scope:false },
 Column { path:&["data"],name:"data",kind:Kind::Text,source:None,scope:false },
 ]};
-pub(super) const HISTORY_DISCUSSION_EVIDENCE_FOLLOWUP___YOLOFO_8C47ED0AEDA7: Table = Table { name:"history_discussion_evidence_followup___yolofo_8c47ed0aeda7", parent:Some(169), path:&["followup","__yoloforge_deleted_inputs_v1"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_DISCUSSION_EVIDENCE_FOLLOWUP___YOLOFO_8C47ED0AEDA7: Table = Table { name:"history_discussion_evidence_followup___yolofo_8c47ed0aeda7", parent:Some(175), path:&["followup","__yoloforge_deleted_inputs_v1"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["name"],name:"name",kind:Kind::Text,source:None,scope:false },
 Column { path:&["mime"],name:"mime",kind:Kind::Text,source:None,scope:false },

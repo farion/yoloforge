@@ -113,7 +113,7 @@ fn direct_intent_is_visible_in_its_tab_and_linked_from_the_inbox() {
         release_agent: false,
         id: CommandId::new(), project_id: snapshot.projects[0].id, state: DirectState::Open,
         created_unix_ms: 1, stream_id: Some(command.stream_id),
-        selection: Some(DirectSelection { runner_id: command.runner_id, model: None, optional_mcps: None }),
+        selection: Some(DirectSelection { reasoning: Default::default(), runner_id: command.runner_id, model: None, optional_mcps: None }),
         root_command_id: Some(command.id), current_command_id: Some(command.id), preparation_failed: false,
     };
     let question = &mut snapshot.questions[0];

@@ -26,6 +26,7 @@ fn queueing_a_draft_updates_the_list_without_waiting_for_a_snapshot() {
         saved.draft.files.push(file.clone());
         saved.draft.local_mcps = Some(vec![]);
         saved.draft.base = Some(crate::persistence::TaskDraftBase {
+            reasoning: Default::default(),
             content: saved.draft.content_digest(), model_known: false, implementer: None,
         });
         if scenario != "server-only" { saved.draft.prompt = local_prompt.into(); }

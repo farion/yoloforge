@@ -728,7 +728,10 @@ fn continuation_profile_matches(
     selected: Option<&factory_protocol::models::ModelSelection>,
 ) -> bool {
     let mut previous = previous.clone();
-    if let Some(model) = selected { super::models::apply(&mut previous, model); }
+    if let Some(model) = selected {
+        super::models::apply(&mut previous, model);
+        previous.reasoning_variant = next.reasoning_variant.clone();
+    }
     previous == *next
 }
 

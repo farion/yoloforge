@@ -643,7 +643,7 @@ fn task_advanced_options_use_two_rows_without_widening_the_dialog() {
     factory.default_model.as_mut().unwrap().model_id = "gpt-6.2-sol".into();
     factory.accesses[0].models = vec!["gpt-6.2-sol".into()];
     app.models.projects.entry(project).or_default().value =
-        Some(factory_protocol::models::ProjectModelSettings {
+        Some(factory_protocol::models::ProjectModelSettings { reasoning: Default::default(),
             revision: Revision(1), roles: Default::default(),
         });
     let ctx = app.backend.context().clone();
