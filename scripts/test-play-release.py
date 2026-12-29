@@ -198,8 +198,10 @@ elif args[0] == "scripts/release-check.py":
 elif args[0] == "scripts/push-github-release.py":
     assert os.environ["FACTORY_INPUT_GITHUB_USERNAME"] == "fixture-user"
     assert os.environ["FACTORY_INPUT_GITHUB_TOKEN"] == "fixture-token"
-    if os.environ["FAIL"] == "push":
+    if os.environ["FAIL"] == "push" and "--prepare" not in args:
         sys.exit(45)
+    if os.environ["FAIL"] == "github-prepare" and "--prepare" in args:
+        sys.exit(46)
 elif args == ["scripts/android-release.py", "--check-signing"]:
     if os.environ["FAIL"] == "signing":
         sys.exit(44)
@@ -269,8 +271,24 @@ else:
                 self.assertIn("scripts/push-github-release.py --commit " + "a" * 40 +
                               " --tag v1.2.3 --tag-object " + "a" * 40, calls)
                 self.assertEqual("prepare\n" in calls, not resume)
+                synchronization = "scripts/push-github-release.py --prepare\n"
+                if resume:
+                    self.assertNotIn(synchronization, calls)
+                else:
+                    self.assertLess(calls.index(synchronization), calls.index("\nprepare\n"))
+                    self.assertLess(calls.index("\nprepare\n"),
+                                    calls.index("scripts/release-check.py"))
                 self.assertNotIn("--scope native", calls)
                 self.assertNotIn("local-runner", calls)
+
+    def test_github_reconciliation_failure_prevents_versioning_and_publication(self):
+        result, calls = self.run_fixture(
+            False, failure="github-prepare", push="true", github_only=True, pass_gate=True,
+            github={"FACTORY_INPUT_GITHUB_USERNAME": "fixture-user",
+                    "FACTORY_INPUT_GITHUB_TOKEN": "fixture-token"})
+        self.assertEqual(result.returncode, 46, result.stderr)
+        self.assertEqual(calls, "scripts/push-github-release.py --prepare\n")
+        self.assertNotIn(b"fixture-token", result.stdout + result.stderr)
 
     def test_github_credentials_are_required_only_for_enabled_option(self):
         for github, missing in (
@@ -303,7 +321,7 @@ else:
                     github={"FACTORY_INPUT_GITHUB_USERNAME": "fixture-user",
                             "FACTORY_INPUT_GITHUB_TOKEN": "fixture-token"})
                 self.assertEqual(result.returncode, 73, result.stderr)
-                self.assertNotIn("push-github-release.py", calls)
+                self.assertNotIn("push-github-release.py --commit", calls)
 
     def test_missing_release_identity_still_blocks_new_and_resumed_paths(self):
         for resume in (False, True):

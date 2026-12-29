@@ -658,6 +658,13 @@ class PreflightTests(unittest.TestCase):
                        "crates/factory-opencode/tests/interaction_tools_runtime.test.mjs"], commands)
         self.assertIn(["node", "--test", "crates/factory-opencode/runtime/event-publication.test.mjs"], commands)
 
+    def test_native_partition_runs_release_delivery_regressions_in_the_server_binary(self):
+        for target in [None, "native-target"]:
+            commands = [command for _, command in preflight.checks(["native"], target)]
+            target_args = ["--target", target] if target else []
+            self.assertIn(["cargo", "test", "--locked", *target_args, "-p", "factoryd",
+                           "--bin", "factoryd", "stateless_release_"], commands)
+
     def test_ci_cannot_add_a_second_native_test_plan_or_start_a_test_database(self):
         workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
         native = (workflows / "build.yml").read_text()

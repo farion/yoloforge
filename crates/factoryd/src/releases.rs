@@ -18,8 +18,9 @@ pub(super) struct Listening {
 impl Listening {
     fn fresh(&self) -> bool {
         !self.dispatched && self.pending.is_none()
-            && (self.sender.as_ref().is_some_and(|sender|!sender.is_closed())
-                || self.observed_at.elapsed() < Duration::from_secs(30))
+            // Metadata survives poll turnover, but execution readiness does not.
+            // Discovery before the next poll can outlast the admission lease.
+            && self.sender.as_ref().is_some_and(|sender|!sender.is_closed())
     }
 
     fn dispatch(&mut self, job: Job) {
@@ -296,7 +297,7 @@ pub(super) async fn listen(
     // Poll retries never refresh its original admission deadline.
     if let Some(slot) = listeners.get_mut(&runner) {
         if let Some(job) = slot.take_pending(registration) {
-            return Json(Some(job)).into_response();
+            return release_response(Some(job), crate::runner_queue::streaming(&headers,wait.wait_seconds));
         }
     }
     listeners.retain(|_, slot| slot.fresh() || slot.observed_at.elapsed() < Duration::from_secs(30));
@@ -330,8 +331,15 @@ pub(super) async fn listen(
     }
     // A release is handed only to a runner already waiting for it. Close
     // the receiver under the same lock as dispatch to exclude timeout races.
-    Json(receive_release(receiver,app.releases.lock(),observation_window,
-        async {let _=sync_changes.changed().await;}).await).into_response()
+    release_response(receive_release(receiver,app.releases.lock(),observation_window,
+        async {let _=sync_changes.changed().await;}).await, false)
+}
+
+fn release_response(job:Option<Job>,streaming:bool)->Response {
+    // Replayed admissions must use the same transport as the original poll.
+    // Streaming clients deliberately reject JSON success responses.
+    if streaming {crate::runner_queue::stream(async move {Ok(job)})}
+    else {Json(job).into_response()}
 }
 
 fn release_wait_seconds(requested:u8)->u64 {

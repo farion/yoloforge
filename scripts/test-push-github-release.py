@@ -20,6 +20,52 @@ TAG_OBJECT = "b" * 40
 
 
 class GitHubPushTests(unittest.TestCase):
+    def test_prepare_fetches_remote_versions_and_merges_main_before_any_build(self):
+        calls = []
+        temporary = []
+
+        def run(command, *, env, check):
+            self.assertTrue(check)
+            self.assertNotIn("FACTORY_INPUT_GITHUB_TOKEN", env)
+            self.assertNotIn("FACTORY_INPUT_GITHUB_USERNAME", env)
+            temporary.append(Path(env["YOLOFORGE_GITHUB_CREDENTIALS"]).parent)
+            calls.append(command[5:])
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.dict(os.environ, {
+                "FACTORY_INPUT_GITHUB_USERNAME": "user",
+                "FACTORY_INPUT_GITHUB_TOKEN": "secret"}, clear=True), patch.object(
+                release.subprocess, "run", side_effect=run):
+            release.prepare_release()
+        self.assertEqual(calls, [
+            ["fetch", "--no-tags", release.REPOSITORY, "refs/heads/main"],
+            ["fetch", "--no-tags", "--no-write-fetch-head", release.REPOSITORY,
+             "refs/tags/*:refs/tags/*"],
+            ["merge", "--no-edit", "--no-stat", "FETCH_HEAD"],
+        ])
+        self.assertTrue(all(not path.exists() for path in temporary))
+
+    def test_prepare_stops_on_fetch_tag_collision_or_merge_conflict(self):
+        for failing_call in (1, 2, 3):
+            calls = []
+            temporary = []
+
+            def run(command, *, env, check):
+                calls.append(command)
+                temporary.append(Path(env["YOLOFORGE_GITHUB_CREDENTIALS"]).parent)
+                if len(calls) == failing_call:
+                    raise subprocess.CalledProcessError(1, command)
+                return subprocess.CompletedProcess(command, 0)
+
+            with self.subTest(failing_call=failing_call), patch.dict(os.environ, {
+                    "FACTORY_INPUT_GITHUB_USERNAME": "user",
+                    "FACTORY_INPUT_GITHUB_TOKEN": "secret"}, clear=True), patch.object(
+                    release.subprocess, "run", side_effect=run):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    release.prepare_release()
+            self.assertEqual(len(calls), failing_call)
+            self.assertTrue(all(not path.exists() for path in temporary))
+
     def test_exact_atomic_push_with_ephemeral_credentials_and_mandatory_preflight(self):
         calls = []
         temporary = []

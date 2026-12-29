@@ -127,6 +127,10 @@ if [[ $local_runner == true ]]; then
 fi
 
 if [[ -z $tag ]]; then
+    if [[ $push_github == true ]]; then
+        TMPDIR="$scratch" FACTORY_INPUT_GITHUB_USERNAME="$github_username" FACTORY_INPUT_GITHUB_TOKEN="$github_token" \
+            python3 scripts/push-github-release.py --prepare
+    fi
     bash "$deploy" --prepare
     tag=$(git describe --tags --exact-match --match 'v[0-9]*' HEAD)
 fi
