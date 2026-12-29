@@ -567,7 +567,7 @@ impl Store {
                                 }
                                 eligible.push(runner);
                             }
-                            let Some(runner) = strongest_runner(eligible, &live, &counts) else {
+                            let Some(runner) = best_for(&tx, &t, eligible, &live, &counts)? else {
                                 t.status = if missing_source {
                                     TicketState::SourceUnavailable
                                 } else if live.is_empty() {

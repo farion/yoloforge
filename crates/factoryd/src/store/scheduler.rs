@@ -185,14 +185,23 @@ fn strongest_runner(
     live: &BTreeMap<RunnerId, (logic::Hardware, bool, u64)>,
     counts: &BTreeMap<RunnerId, logic::Load>,
 ) -> Option<RunnerId> {
-    logic::strongest(eligible.into_iter().map(|id| {
+    strongest_runner_with_mcps(eligible, live, counts, &BTreeMap::new())
+}
+fn strongest_runner_with_mcps(
+    eligible: Vec<RunnerId>,
+    live: &BTreeMap<RunnerId, (logic::Hardware, bool, u64)>,
+    counts: &BTreeMap<RunnerId, logic::Load>,
+    missing_mcps: &BTreeMap<RunnerId, usize>,
+) -> Option<RunnerId> {
+    let runners = eligible.into_iter().map(|id| {
         (
             id,
             live.get(&id).map_or_else(logic::Hardware::default, |v| v.0),
             counts.get(&id).copied().unwrap_or_default(),
             live.get(&id).map_or(0, |v| v.2),
         )
-    }))
+    });
+    logic::strongest_with_mcps(runners.collect(), missing_mcps)
 }
 fn bind_project_runner(project: &mut Project, runner: RunnerId) {
     let binding = project
@@ -265,6 +274,23 @@ fn failover_target(
     automatic_target(tx, Some(source), ticket, &live, &runner_load(tx)?)
 }
 
+/// Among the runners eligible for an Intent, a free one that has the MCPs it needs, else the least used one.
+fn best_for(
+    tx: &Transaction<'_>,
+    ticket: &Ticket,
+    eligible: Vec<RunnerId>,
+    live: &BTreeMap<RunnerId, (logic::Hardware, bool, u64)>,
+    counts: &BTreeMap<RunnerId, logic::Load>,
+) -> Result<Option<RunnerId>> {
+    let missing_mcps = super::mcp::missing_on(tx, ticket, &eligible)?;
+    Ok(strongest_runner_with_mcps(
+        eligible,
+        live,
+        counts,
+        &missing_mcps,
+    ))
+}
+
 fn automatic_target(
     tx: &Transaction<'_>,
     exclude: Option<RunnerId>,
@@ -282,7 +308,7 @@ fn automatic_target(
             eligible.push(id);
         }
     }
-    Ok(strongest_runner(eligible, live, counts))
+    best_for(tx, ticket, eligible, live, counts)
 }
 
 fn restart_on_runner(
