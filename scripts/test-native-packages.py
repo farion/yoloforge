@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run packaged native CLIs in isolation; never starts services or GUI windows."""
 import argparse
+import os
 from pathlib import Path
 import subprocess
 import struct
@@ -70,10 +71,14 @@ def check_archive(archive):
                     for tool in ("vips.exe", "vipsheader.exe"):
                         subprocess.run([str(tools / tool), "--version"], cwd=root,
                                        check=True, timeout=30)
+                    # Check the GUI alone, without the ZIP's optional external runtime.
+                    binary = binary.rename(root / binary.name)
                 if len(binaries) != 1:
                     raise ValueError("Desktop package must not contain companion executables")
+                env = os.environ.copy()
+                env.pop("YOLOFORGE_VIPS_HOME", None)
                 subprocess.run([str(binary), "--verify-local-runtime", str(root / "runtime")],
-                               cwd=root, check=True, timeout=90)
+                               cwd=root, env=env, check=True, timeout=90)
         print(f"PASS {archive.name}", flush=True)
 
 

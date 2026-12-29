@@ -14,7 +14,7 @@ import org.json.JSONObject
 
 /** Downloads originals independently of the visible preview and grants read-only sharing. */
 internal fun MainActivity.exportPreview(
-    name: String, mime: String, share: Boolean, write: (OutputStream) -> Unit,
+    name: String, mime: String, share: Boolean, external: Boolean = false, write: (OutputStream) -> Unit,
 ) {
     lifecycleScope.launch {
         var file: File? = null
@@ -30,7 +30,10 @@ internal fun MainActivity.exportPreview(
                     it.outputStream().use(write)
                 }
             }
-            if (share) {
+            if (external) {
+                val uri = FileProvider.getUriForFile(this@exportPreview, "$packageName.files", ready)
+                startActivity(previewViewIntent(uri, mime))
+            } else if (share) {
                 val uri = FileProvider.getUriForFile(this@exportPreview, "$packageName.files", ready)
                 startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(mime)
                     .putExtra(Intent.EXTRA_STREAM, uri).apply { clipData = ClipData.newRawUri(name, uri) }
@@ -43,12 +46,18 @@ internal fun MainActivity.exportPreview(
         } catch (cancelled: CancellationException) {
             file?.delete()
             throw cancelled
+        } catch (_: android.content.ActivityNotFoundException) {
+            file?.delete()
+            message(getString(R.string.preview_no_handler))
         } catch (failure: Exception) {
             file?.delete()
             message(failure.message ?: "Datei konnte nicht geladen werden.")
         }
     }
 }
+
+internal fun previewViewIntent(uri: android.net.Uri, mime: String): Intent =
+    Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 
 internal fun downloadWorkspaceFile(api: Api, source: String?, target: String, output: OutputStream,
     limit: Long = Long.MAX_VALUE) {

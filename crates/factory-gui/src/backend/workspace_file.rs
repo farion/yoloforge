@@ -3,6 +3,51 @@ use factory_protocol::{client::FactoryClient, file_preview::{Preview, Request, C
 use base64::Engine;
 use std::io::Write;
 
+pub(crate) fn filename(target: &str) -> &str {
+    target.split(['#', '?']).next().unwrap_or_default().rsplit(['/', '\\']).next().unwrap_or_default()
+}
+
+pub(crate) fn media_extension(target: &str) -> Option<&'static str> {
+    let (_, ext) = filename(target).rsplit_once('.')?;
+    ["glb", "png", "jpg", "jpeg", "gif", "webp"].into_iter().find(|safe| ext.eq_ignore_ascii_case(safe))
+}
+
+impl super::Backend {
+    pub(crate) fn open_external(&self, source: crate::image_viewer::Source) {
+        let sender = self.sender();
+        let files = self.external_files.clone();
+        self.runtime.spawn(async move {
+            let result: anyhow::Result<()> = async {
+                let name = match &source {
+                    crate::image_viewer::Source::Workspace { target, .. } => target,
+                    crate::image_viewer::Source::Attachment(image) => &image.name,
+                };
+                // Never pass a link, arbitrary extension or Runner path to the OS.
+                let ext = media_extension(name).ok_or_else(|| anyhow::anyhow!("{}", crate::tr!("Ungültiger Dateityp")))?;
+                let dir = tempfile::Builder::new().prefix("yoloforge-preview-").tempdir()?;
+                let path = dir.path().join(format!("preview.{ext}"));
+                match source {
+                    crate::image_viewer::Source::Workspace { client, command, target, .. } => {
+                        let client = client.ok_or_else(|| anyhow::anyhow!("{}", crate::tr!("Nicht verbunden")))?;
+                        let mut file = std::fs::File::create_new(&path)?;
+                        download(&client, command, &target, &mut file, u64::MAX).await?;
+                    }
+                    crate::image_viewer::Source::Attachment(image) => {
+                        std::fs::write(&path, base64::engine::general_purpose::STANDARD.decode(image.data)?)?;
+                    }
+                }
+                tokio::task::spawn_blocking(move || crate::views::workspace::open_file(&path)).await??;
+                // Launchers often exit before the selected application reads the file.
+                files.lock().unwrap().push(dir);
+                Ok(())
+            }.await;
+            if let Err(error) = result {
+                sender.send(super::Event::Saved(Err(crate::tr!("Externes Öffnen fehlgeschlagen: {}", error))));
+            }
+        });
+    }
+}
+
 /// One version-checked transport for previews and saving the original.
 pub(crate) async fn download(
     client: &FactoryClient, command: CommandId, target: &str,

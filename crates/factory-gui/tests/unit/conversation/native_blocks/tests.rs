@@ -199,11 +199,11 @@ fn proven_factory_interview_prefix_folds_with_empty_metadata_but_the_user_questi
     let user="okay dann ist das gesamtkonzept klar und kann umgesetzt werden?";
     let text=format!("{}\n\n{user}",embedded_prompt!("discussion/input.md"));
     for size in [egui::vec2(820.0,560.0),egui::vec2(1440.0,1000.0)] {
-        let shown=painted(|ui|{ prompt(ui,&mut CommonMarkCache::default(),&text,Some(&spec),true,&mut |_| {}); },size);
+        let shown=painted(|ui|{ prompt(ui,&mut CommonMarkCache::default(),&text,Some(&spec),true,&mut |_, _| {}); },size);
         assert!(shown.iter().any(|text|text.galley.job.text==user));
         assert!(shown.iter().any(|text|text.galley.job.text==crate::tr!("Factory Prompt")));
         assert!(!shown.iter().any(|text|text.galley.job.text.contains("For an interview")));
-        let ordinary=painted(|ui|{ prompt(ui,&mut CommonMarkCache::default(),&text,Some(&spec),false,&mut |_| {}); },size);
+        let ordinary=painted(|ui|{ prompt(ui,&mut CommonMarkCache::default(),&text,Some(&spec),false,&mut |_, _| {}); },size);
         assert!(ordinary.iter().any(|value|value.galley.job.text.contains("For an interview")),
             "A user quotation without native Factory provenance must not be collapsed");
     }

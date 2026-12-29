@@ -197,6 +197,7 @@ where
 mod archive_tests;
 
 pub struct Backend {
+    external_files: std::sync::Arc<std::sync::Mutex<Vec<tempfile::TempDir>>>,
     sender_id: RequestId,
     runtime: std::sync::Arc<RuntimeGuard>,
     shared: std::rc::Rc<std::cell::RefCell<DesktopConnection>>,

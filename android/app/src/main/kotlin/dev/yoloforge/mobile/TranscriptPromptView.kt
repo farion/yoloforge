@@ -70,7 +70,7 @@ internal class TranscriptPromptView(
     override fun Content() {
         YoloTheme {
             TranscriptPromptScreen(prompt, open, { open = expansion.toggle() },
-                fileDialog?.let { callback -> { callback.accept(it) } },
+                fileDialog?.linkCallback(),
                 { preview?.accept(it) }, { delivery?.accept(it) })
         }
     }

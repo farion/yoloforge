@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.longClick
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
@@ -24,6 +25,30 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class GlbPreviewComposeTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun longPressChoosesExternalViewerWithoutOpeningPreview() {
+        val calls = mutableListOf<Pair<String, MediaAction>>()
+        val links = MediaLinks { target, action -> calls.add(target to action) }
+        lateinit var label: String
+        compose.setContent {
+            label = LocalContext.current.getString(R.string.preview_external)
+            YoloTheme { TranscriptRichText(TranscriptRichTextProjection.markdown("[Model](assets/model.glb)"), links) }
+        }
+        compose.onNodeWithText("Model").performTouchInput { longClick() }
+        compose.onNodeWithText(label).performClick()
+        compose.runOnIdle { assertEquals(listOf("assets/model.glb" to MediaAction.External), calls) }
+        compose.onNodeWithText("Model").performTouchInput { click() }
+        compose.runOnIdle { assertEquals(MediaAction.Preview, calls.last().second) }
+    }
+
+    @Test fun externalViewerReceivesReadOnlyContentUri() {
+        val uri = android.net.Uri.parse("content://example.files/preview/model.glb")
+        val intent = previewViewIntent(uri, "model/gltf-binary")
+        assertEquals(android.content.Intent.ACTION_VIEW, intent.action)
+        assertEquals(uri, intent.data)
+        assertEquals("model/gltf-binary", intent.type)
+        assertEquals(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION, intent.flags)
+    }
 
     private fun context(): Context {
         lateinit var context: Context

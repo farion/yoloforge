@@ -89,6 +89,9 @@ pub(crate) fn show_file_preview(ctx: &egui::Context, app: &mut App) {
             if actions {
                 ui.add(egui::Separator::default().spacing(separator_space));
                 design::dialog_footer(ui, |ui| {
+                    if model.is_some() && ui.button(crate::tr!("Extern öffnen")).clicked() {
+                        app.backend.open_external(app.backend.workspace_image_source(dialog.command, dialog.target.clone()));
+                    }
                     let save = if model.is_some() {
                         ui.link(crate::tr!("Originaldatei herunterladen …"))
                     } else {

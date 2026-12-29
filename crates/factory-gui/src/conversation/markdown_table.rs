@@ -98,11 +98,12 @@ impl<'a> Cell<'a> {
         Self { job, links }
     }
 
-    fn show(mut self, ui: &mut Ui, width: f32, align: Align, local: &mut impl FnMut(&str)) {
+    fn show(mut self, ui: &mut Ui, width: f32, align: Align, local: &mut impl FnMut(&str, super::FileAction)) {
         self.job.wrap.max_width = width;
         self.job.halign = align;
         let galley = ui.fonts_mut(|fonts| fonts.layout_job(self.job));
         let response = ui.add(Label::new(galley.clone()).selectable(true));
+        let mut menu = Vec::new();
         if let Some(pointer) = response.hover_pos().filter(|_| !self.links.is_empty()) {
             let x = align
                 .align_size_within_range(0.0, response.rect.x_range())
@@ -111,14 +112,18 @@ impl<'a> Cell<'a> {
             let index = galley.cursor_from_pos(pointer - origin).index;
             if let Some((_, url)) = self.links.iter().find(|(range, _)| range.contains(&index)) {
                 if response.clicked() {
-                    if factory_protocol::file_preview::is_local(url) { local(url); }
+                    if factory_protocol::file_preview::is_local(url) { local(url, super::FileAction::Preview); }
                     else { ui.ctx().open_url(egui::OpenUrl::new_tab(*url)); }
                 }
-                response
+                if response.secondary_clicked() && factory_protocol::file_preview::is_local(url) {
+                    menu.push((*url).to_owned());
+                }
+                response.clone()
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .on_hover_text(*url);
             }
         }
+        if !self.links.is_empty() { super::file_menu::show(&response, menu, local); }
     }
 }
 
@@ -152,7 +157,7 @@ impl Table<'_> {
         }
     }
 
-    pub(super) fn show(&self, ui: &mut Ui, local: &mut impl FnMut(&str)) {
+    pub(super) fn show(&self, ui: &mut Ui, local: &mut impl FnMut(&str, super::FileAction)) {
         let inset = Margin::symmetric(10, 4);
         let code_bg = ui.visuals().code_bg_color;
         let body_bg = ui.visuals().extreme_bg_color;

@@ -20,7 +20,7 @@ import kotlinx.coroutines.*
 
 internal class GlbPreviewDialog(
     context: Context, name: String, private val active: BooleanSupplier,
-    save: () -> Unit, share: () -> Unit,
+    save: () -> Unit, share: () -> Unit, external: (() -> Unit)? = null,
 ) : ComponentDialog(context) {
     private val reads = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var bytes by mutableStateOf<ByteArray?>(null)
@@ -42,9 +42,10 @@ internal class GlbPreviewDialog(
                                 Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 TextButton(onClick = ::dismiss) { Text(stringResource(R.string.glb_close)) }
                             }
-                            Row {
+                            FlowRow {
                                 TextButton(onClick = save) { Text(stringResource(R.string.preview_save)) }
                                 TextButton(onClick = share) { Text(stringResource(R.string.preview_share)) }
+                                if (external != null) TextButton(onClick = external) { Text(stringResource(R.string.preview_external)) }
                                 TextButton(onClick = { surface?.reset() }) { Text(stringResource(R.string.glb_reset)) }
                             }
                             Text(stringResource(R.string.glb_gestures))

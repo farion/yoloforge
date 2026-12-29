@@ -242,7 +242,7 @@ impl Backend {
         let sender = self.sender();
         self.runtime.spawn(async move {
             let result = async {
-                let name = std::path::Path::new(&target).file_name().unwrap_or_default().to_string_lossy().into_owned();
+                let name = super::workspace_file::filename(&target).to_owned();
                 let path = tokio::task::spawn_blocking(move || rfd::FileDialog::new().set_file_name(name).save_file()).await?;
                 let Some(path) = path else { return Ok::<_, anyhow::Error>(crate::tr!("Export abgebrochen").to_string()); };
                 let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(std::path::Path::new(".")))?;

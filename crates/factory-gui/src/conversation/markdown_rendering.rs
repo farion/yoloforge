@@ -19,10 +19,10 @@ pub(super) fn has_markdown_formatting(text: &str, reject_html: bool) -> bool {
 }
 
 pub(super) fn prompt_text(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str) {
-    prompt_text_with_links(ui, cache, text, &mut |_| {});
+    prompt_text_with_links(ui, cache, text, &mut |_, _| {});
 }
 
-pub(super) fn prompt_text_with_links(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, local: &mut impl FnMut(&str)) {
+pub(super) fn prompt_text_with_links(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, local: &mut impl FnMut(&str, FileAction)) {
     if markdown_prepare::is_prompt(ui.ctx(), text) {
         // The enclosing prompt already copies its exact source, not a rendered fragment.
         render_markdown_links(ui, cache, text, false, local);
@@ -36,10 +36,10 @@ pub(crate) fn markdown(ui: &mut egui::Ui, app: &mut App, text: &str) {
 }
 
 pub(super) fn render_markdown(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, copy: bool) {
-    render_markdown_links(ui, cache, text, copy, &mut |_| {});
+    render_markdown_links(ui, cache, text, copy, &mut |_, _| {});
 }
 
-pub(super) fn render_markdown_links(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, copy: bool, local: &mut impl FnMut(&str)) {
+pub(super) fn render_markdown_links(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, copy: bool, local: &mut impl FnMut(&str, FileAction)) {
     let literals = markdown_prepare::literals(ui.ctx(), text);
     if !literals.is_empty() {
         let mut start = 0;
@@ -62,7 +62,7 @@ pub(super) fn render_markdown_links(ui: &mut egui::Ui, cache: &mut CommonMarkCac
         // clicks are handled separately by the workspace preview flow.
         let prepared = markdown_prepare::get(ui.ctx(), text);
         let safe = &prepared.safe;
-        let viewer = |ui: &mut egui::Ui, cache: &mut CommonMarkCache, prose: &markdown_prepare::Prose, local: &mut dyn FnMut(&str)| {
+        let viewer = |ui: &mut egui::Ui, cache: &mut CommonMarkCache, prose: &markdown_prepare::Prose, mut local: &mut dyn FnMut(&str, FileAction)| {
             let text = &safe[prose.range.clone()];
             if !text.trim().is_empty() {
                 // Preserve padded logs as wrapped plain text, but let CommonMark
@@ -82,10 +82,11 @@ pub(super) fn render_markdown_links(ui: &mut egui::Ui, cache: &mut CommonMarkCac
                             .explicit_image_uri_scheme(true)
                             .show(ui, cache, text);
                         for link in &prose.links {
-                            if cache.remove_link_hook(link) == Some(true) && !link.starts_with("yoloforge:") { local(link); }
+                            if cache.remove_link_hook(link) == Some(true) && !link.starts_with("yoloforge:") { local(link, FileAction::Preview); }
                         }
                     }
                 });
+                if !prose.links.is_empty() { file_menu::prose(&block.response, text, &mut local); }
                 if copy { copy_block(ui, &block.response, || text.trim_end().to_owned()); }
             }
         };

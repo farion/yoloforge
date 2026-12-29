@@ -31,6 +31,8 @@
     <string name="open_code_subagent_answer">Answer</string>
     <string name="preview_save">Save …</string>
     <string name="preview_share">Share …</string>
+    <string name="preview_external">Open externally</string>
+    <string name="preview_no_handler">No compatible app installed.</string>
     <string name="intent_jump_section">Jump to section</string>
     <string name="conversation_jump_end">Jump to end</string>
     <string name="intent_history_order">Order</string>

@@ -34,32 +34,40 @@ internal fun MainActivity.toolLinks(source: String): BiConsumer<ToolKey, OpenCod
 }
 
 internal fun MainActivity.fileLinks(source: String?): Consumer<String> {
-    return Consumer { target ->
+    return MediaLinks { target, action ->
         val started = generation
         val name = target.substringBefore('#').substringBefore('?').substringAfterLast('/').substringAfterLast('\\')
-        val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(
+        val mime = if (name.endsWith(".glb", ignoreCase = true)) "model/gltf-binary"
+        else android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(
             name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)) ?: "application/octet-stream"
-        val export: (Boolean) -> Unit = { share ->
+        fun exportFile(share: Boolean, external: Boolean = false) {
             try {
                 val client = api()
-                exportPreview(name, mime, share) { output ->
+                exportPreview(name, mime, share, external) { output ->
                     downloadWorkspaceFile(client, source, target, output)
                 }
             } catch (_: Exception) { toast(getString(R.string.open_code_file_failed)) }
         }
+        val export: (Boolean) -> Unit = { exportFile(it) }
+        val external = { exportFile(false, true) }
+        when (action) {
+            MediaAction.Save -> return@MediaLinks exportFile(false)
+            MediaAction.External -> return@MediaLinks external()
+            MediaAction.Preview -> Unit
+        }
         if (WorkspaceImagePolicy.supports(mime)) {
-            previewWorkspaceImage(source, target, name, export)
-            return@Consumer
+            previewWorkspaceImage(source, target, name, export, external)
+            return@MediaLinks
         }
         val dialog = FilePreviewDialog(
             this, target, BooleanSupplier { !isFinishing() && !isDestroyed() && generation == started },
             Runnable { toast(getString(R.string.open_code_file_failed)) },
             { export(false) }, { export(true) }, { _ ->
-                previewWorkspaceImage(source, target, name, export)
+                previewWorkspaceImage(source, target, name, export, external)
             }, model = {
                 val opened = GlbPreviewDialog(this, name,
                     BooleanSupplier { !isFinishing && !isDestroyed && generation == started },
-                    { export(false) }, { export(true) })
+                    { export(false) }, { export(true) }, external)
                 opened.show()
                 opened.load(Callable {
                     val output = java.io.ByteArrayOutputStream()
@@ -73,7 +81,7 @@ internal fun MainActivity.fileLinks(source: String?): Consumer<String> {
             client = api()
         } catch (unavailable: Exception) {
             dialog.failed()
-            return@Consumer
+            return@MediaLinks
         }
         dialog.load(
             Callable {

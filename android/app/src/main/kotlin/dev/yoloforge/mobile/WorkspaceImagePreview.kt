@@ -13,12 +13,12 @@ internal object WorkspaceImagePolicy {
 
 /** Reuse the versioned original-file transport, never the Runner's resized thumbnail. */
 internal fun MainActivity.previewWorkspaceImage(
-    source: String?, target: String, name: String, export: (Boolean) -> Unit,
+    source: String?, target: String, name: String, export: (Boolean) -> Unit, external: () -> Unit,
 ) {
     val client = try { api() } catch (_: Exception) { toast(getString(R.string.open_code_file_failed)); return }
     val started = generation
     val cache = cacheDir
-    val opened = ImagePreviewDialog(this, name, null, { export(false) }, { export(true) })
+    val opened = ImagePreviewDialog(this, name, null, { export(false) }, { export(true) }, external)
     archiveImageDialog?.dismiss()
     archiveImageDialog = opened
     var loading: Job? = null
