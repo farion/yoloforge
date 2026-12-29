@@ -1,4 +1,69 @@
 #[test]
+fn glb_file_preview_live_download_reaches_the_renderer() {
+    use base64::Engine;
+    use std::io::{BufRead, Read, Write};
+    use factory_protocol::file_preview::{Preview, Request};
+    let mut app = crate::tests::fixture();
+    let ctx = app.backend.context().clone();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    app.backend.preview_server_for_test(&format!("http://{}", listener.local_addr().unwrap()));
+    let worker = std::thread::spawn(move || {
+        let model = crate::glb_preview::tests::triangle();
+        let bytes = model.len() as u64;
+        let mut offsets = vec![];
+        for connection in listener.incoming().take(3) {
+            let mut socket = connection.unwrap();
+            let mut reader = std::io::BufReader::new(&mut socket);
+            let mut length = 0;
+            for line in reader.by_ref().lines() {
+                let line = line.unwrap();
+                if line.is_empty() { break; }
+                if let Some(value) = line.to_lowercase().strip_prefix("content-length: ") {
+                    length = value.parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let request: Request = serde_json::from_slice(&body).unwrap();
+            assert_eq!(request.target, "assets/example.glb");
+            offsets.push(request.offset);
+            let reply = match request.offset {
+                None => Preview::File { name: "example.glb".into(), bytes },
+                Some(offset) => {
+                    let chunk = if offset == 0 { &model[..128] } else {
+                        assert_eq!(request.version.as_deref(), Some("v1"));
+                        &model[offset as usize..]
+                    };
+                    Preview::Download { data: base64::engine::general_purpose::STANDARD.encode(chunk),
+                        bytes, version: "v1".into() }
+                }
+            };
+            let body = serde_json::to_string(&reply).unwrap();
+            write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            if request.offset == Some(128) { break; }
+        }
+        offsets
+    });
+    super::open_file_preview(&ctx, &mut app, CommandId::new(), "assets/example.glb".into());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900., 700.))),
+            ..Default::default()
+        }, |ctx| super::show_file_preview(ctx, &mut app));
+        let mut text = vec![];
+        for shape in output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+        // A headless window has no GL context: this message is reachable only after decoding.
+        if text.iter().any(|s| s.contains(crate::tr!("Die 3D-Vorschau benötigt einen verfügbaren Grafiktreiber."))) {
+            assert!(text.iter().any(|s| s == crate::tr!("Originaldatei herunterladen …")));
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{text:?}");
+    }
+    assert_eq!(worker.join().unwrap(), [Some(0), Some(128)]);
+}
+
+#[test]
 fn glb_file_preview_markdown_click_opens_a_dialog_and_keeps_download_after_decode_failure() {
     let mut app = crate::tests::fixture();
     let ctx = app.backend.context().clone();
@@ -24,11 +89,9 @@ fn glb_file_preview_markdown_click_opens_a_dialog_and_keeps_download_after_decod
     super::open_file_preview(&ctx, &mut app, CommandId::new(), target.clone());
     let dialog = ctx.data(|d| d.get_temp::<super::FilePreviewDialog>(egui::Id::new("opencode-file-preview"))).unwrap();
     assert_eq!(dialog.target, target);
-    *dialog.result.lock().unwrap() = Some(Ok(factory_protocol::file_preview::Preview::File {
-        name: "model.GLB".into(), bytes: 42,
-    }));
-    let handle = crate::glb_preview::Handle::default();
-    handle.loaded(crate::glb_preview::decode(b"broken GLB".to_vec()));
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let handle = crate::glb_preview::Handle::loading(receive);
+    assert!(send.send(crate::glb_preview::decode(b"broken GLB".to_vec())).is_ok());
     ctx.data_mut(|d| d.insert_temp(crate::glb_preview::id(), handle));
     for _ in 0..3 {
         let output = ctx.run(egui::RawInput::default(), |ctx| super::show_file_preview(ctx, &mut app));
@@ -36,19 +99,21 @@ fn glb_file_preview_markdown_click_opens_a_dialog_and_keeps_download_after_decod
         for shape in output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
         if text.is_empty() { continue; }
         assert!(text.iter().any(|s| s.contains(crate::tr!("Das 3D-Modell konnte nicht geladen werden."))), "{text:?}");
-        assert!(text.iter().any(|s| s == crate::tr!("Speichern …")), "{text:?}");
+        assert!(text.iter().any(|s| s == crate::tr!("Originaldatei herunterladen …")), "{text:?}");
     }
 }
 
 #[test]
-fn glb_file_preview_unavailable_files_do_not_start_a_model_download() {
+fn glb_file_preview_replacing_the_dialog_cancels_the_download() {
     let mut app = crate::tests::fixture();
     let ctx = app.backend.context().clone();
     super::open_file_preview(&ctx, &mut app, CommandId::new(), "private.glb".into());
-    let dialog = ctx.data(|d| d.get_temp::<super::FilePreviewDialog>(egui::Id::new("opencode-file-preview"))).unwrap();
-    *dialog.result.lock().unwrap() = Some(Ok(factory_protocol::file_preview::Preview::FileUnavailable));
+    let (send, receive) = tokio::sync::oneshot::channel();
+    ctx.data_mut(|d| d.insert_temp(crate::glb_preview::id(), crate::glb_preview::Handle::loading(receive)));
     for _ in 0..3 {
         let _ = ctx.run(egui::RawInput::default(), |ctx| super::show_file_preview(ctx, &mut app));
     }
-    assert!(ctx.data(|d| d.get_temp::<crate::glb_preview::Handle>(crate::glb_preview::id())).is_none());
+    assert!(!send.is_closed());
+    super::open_file_preview(&ctx, &mut app, CommandId::new(), "readme.txt".into());
+    assert!(send.is_closed());
 }

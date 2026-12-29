@@ -87,7 +87,7 @@ impl ImagePreview {
             let close = design::dialog_header(ui, &self.name);
             let mut close_button_clicked = false;
             ui.horizontal_wrapped(|ui| {
-                if ui.button(crate::tr!("Originalbild speichern …")).clicked() {
+                if ui.link(crate::tr!("Originaldatei herunterladen …")).clicked() {
                     match &self.source {
                         crate::image_viewer::Source::Attachment(image) =>
                             app.backend.save_input_file(image.name.clone(), image.data.clone()),
@@ -100,12 +100,20 @@ impl ImagePreview {
                 ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-image-preview-close"), close_button.rect));
                 close_button_clicked = close_button.clicked();
             });
+            if let Some(error) = self.viewer.prepare(ui, &self.source) {
+                ui.separator();
+                egui::ScrollArea::vertical().max_height((size.y - (ui.cursor().top() - top)).max(1.0))
+                    .show(ui, |ui| {
+                        ui.add(egui::Label::new(egui::RichText::new(error).color(crate::app::RED)).wrap());
+                    });
+                return close.clicked() || close_button_clicked;
+            }
             ui.small(crate::tr!("Ziehen/Scrollen: verschieben · Strg/Cmd+Mausrad: Zoom"));
             ui.separator();
             // Measure actual controls, including wrapped rows. Only the image
             // consumes the remainder; actions never grow beyond the viewport.
             let height = (size.y - (ui.cursor().top() - top)).max(1.0);
-            self.viewer.show(ui, &self.source, egui::vec2(size.x, height));
+            self.viewer.show(ui, egui::vec2(size.x, height));
             close.clicked() || close_button_clicked
         });
         #[cfg(test)]
@@ -281,4 +289,3 @@ use management::structured_editor;
 use management::management_editor;
 pub(crate) use management::read_content;
 use management::current_revision;
-

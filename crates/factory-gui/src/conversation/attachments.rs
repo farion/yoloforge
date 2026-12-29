@@ -8,7 +8,12 @@ pub(super) fn open_file_preview(ctx: &egui::Context, app: &mut App, command: Com
         return;
     }
     let result = FilePreviewResult::default();
-    app.backend.file_preview(ctx.clone(), command, target.clone(), result.clone());
+    if crate::glb_preview::is_glb(&target) {
+        let handle = app.backend.glb_preview(ctx.clone(), command, target.clone());
+        ctx.data_mut(|d| d.insert_temp(crate::glb_preview::id(), handle));
+    } else {
+        app.backend.file_preview(ctx.clone(), command, target.clone(), result.clone());
+    }
     let dialog = FilePreviewDialog { target, command, request: RequestId::new(), generation: app.backend.generation, result };
     ctx.data_mut(|d| d.insert_temp(egui::Id::new("opencode-file-preview"), dialog));
 }
@@ -22,10 +27,8 @@ pub(crate) fn show_file_preview(ctx: &egui::Context, app: &mut App) {
         ctx.data_mut(|d| d.remove::<FilePreviewDialog>(id));
         return;
     }
-    let model = crate::glb_preview::is_glb(&dialog.target)
-        && matches!(dialog.result.lock().unwrap().as_ref(), Some(Ok(Preview::Text { .. } | Preview::Image { .. } |
-            Preview::File { .. } | Preview::NotText | Preview::TooLarge)));
-    if !model {
+    let model = ctx.data(|d| d.get_temp::<crate::glb_preview::Handle>(crate::glb_preview::id()));
+    if model.is_none() {
         let image = match dialog.result.lock().unwrap().as_ref() {
             Some(Ok(Preview::Image { name, .. })) => Some(name.clone()),
             _ => None,
@@ -39,8 +42,8 @@ pub(crate) fn show_file_preview(ctx: &egui::Context, app: &mut App) {
             return;
         }
     }
-    let compact = !model && matches!(dialog.result.lock().unwrap().as_ref(), Some(Ok(Preview::File { .. } | Preview::NotText | Preview::TooLarge)));
-    let actions = matches!(dialog.result.lock().unwrap().as_ref(), Some(Ok(Preview::Text { .. } | Preview::Image { .. } | Preview::File { .. } | Preview::TooLarge | Preview::NotText)));
+    let compact = model.is_none() && matches!(dialog.result.lock().unwrap().as_ref(), Some(Ok(Preview::File { .. } | Preview::NotText | Preview::TooLarge)));
+    let actions = model.is_some() || matches!(dialog.result.lock().unwrap().as_ref(), Some(Ok(Preview::Text { .. } | Preview::Image { .. } | Preview::File { .. } | Preview::TooLarge | Preview::NotText)));
     let mut size = design::wide_dialog_content_size(ctx.content_rect().size());
     if compact { size.x = size.x.min(440.0); }
     let modal = egui::Modal::new(id)
@@ -59,19 +62,11 @@ pub(crate) fn show_file_preview(ctx: &egui::Context, app: &mut App) {
                     read_text(ui, &dialog.target, true);
                     let gap = line_height(ui);
                     ui.add_space(gap);
-                    let result = dialog.result.lock().unwrap();
-                    if model {
-                        let handle = ctx.data_mut(|d| {
-                            d.get_temp::<crate::glb_preview::Handle>(crate::glb_preview::id()).unwrap_or_else(|| {
-                                let handle = crate::glb_preview::Handle::default();
-                                app.backend.glb_preview(ctx.clone(), dialog.command, dialog.target.clone(), handle.clone());
-                                d.insert_temp(crate::glb_preview::id(), handle.clone());
-                                handle
-                            })
-                        });
+                    if let Some(handle) = &model {
                         handle.show(ui, egui::vec2(size.x, (body_height - 145.0).max(80.0)));
                         return;
                     }
+                    let result = dialog.result.lock().unwrap();
                     let error = match result.as_ref() {
                         None => { crate::skeleton::show(ui, crate::skeleton::Kind::History); return; }
                         Some(Ok(Preview::Text { content })) if !content.is_empty() => { read_text(ui, content, true); return; }
@@ -94,7 +89,11 @@ pub(crate) fn show_file_preview(ctx: &egui::Context, app: &mut App) {
             if actions {
                 ui.add(egui::Separator::default().spacing(separator_space));
                 design::dialog_footer(ui, |ui| {
-                    let save = ui.button(crate::tr!("Speichern …"));
+                    let save = if model.is_some() {
+                        ui.link(crate::tr!("Originaldatei herunterladen …"))
+                    } else {
+                        ui.button(crate::tr!("Speichern …"))
+                    };
                     #[cfg(test)]
                     ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-file-preview-save"), save.rect));
                     if save.clicked() {

@@ -3,6 +3,30 @@ use egui::{vec2, Pos2, Rect};
 use std::sync::atomic::AtomicBool;
 
 #[test]
+fn image_viewer_failed_preview_keeps_original_download_and_replaces_loading() {
+    let mut app = crate::tests::fixture();
+    let ctx = app.backend.context().clone();
+    let mut preview = crate::dialogs::ImagePreview::workspace(
+        "photo.png".into(), factory_core::CommandId::new(), "assets/photo.png".into(), &app,
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(640.0, 480.0))),
+            ..Default::default()
+        }, |ctx| { assert!(!preview.show(ctx, &mut app)); });
+        let mut text = vec![];
+        for shape in output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+        if text.iter().any(|s| s == crate::tr!("Nicht verbunden")) {
+            assert!(text.iter().any(|s| s == crate::tr!("Originaldatei herunterladen …")));
+            assert!(!text.iter().any(|s| s == crate::tr!("Bild lädt …")));
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{text:?}");
+    }
+}
+
+#[test]
 fn image_viewer_workspace_image_links_skip_the_reduced_preview() {
     for path in ["assets/photo.PNG", "file:///tmp/large.jpg#detail", r"C:\images\large.webp", "scan.gif?view=1"] {
         assert!(super::workspace_image_name(path).is_some(), "{path}");
@@ -108,13 +132,10 @@ fn image_viewer_controls_wheel_and_drag_change_the_actual_view() {
         worker: Some(super::worker::Worker::idle_fixture()),
         ..Default::default()
     };
-    let image = super::Source::Attachment(factory_core::PromptImage {
-        name: "test.png".into(), mime: "image/png".into(), data: "AA==".into(),
-    });
     let screen = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
     let draw = |viewer: &mut super::ImageViewer, events| {
         let _ = ctx.run(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| viewer.show(ui, &image, vec2(760.0, 450.0)));
+            egui::CentralPanel::default().show(ctx, |ui| viewer.show(ui, vec2(760.0, 450.0)));
         });
     };
     draw(&mut viewer, vec![]);

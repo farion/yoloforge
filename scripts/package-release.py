@@ -88,7 +88,7 @@ def main():
             # dynamic distribution with install-image-runtime.py before packaging.
             if args.os == "windows":
                 runtime = args.binaries / "vips"
-                if not (runtime / "bin/vips.exe").is_file():
+                if not all((runtime / "bin" / tool).is_file() for tool in ("vips.exe", "vipsheader.exe")):
                     parser.error("Missing libvips runtime; run scripts/install-image-runtime.py <binaries>/vips")
                 shutil.copytree(runtime, binary_dir / "vips")
             shutil.copy2(ROOT / "docs/image-viewer.md", package / "IMAGE-VIEWER.md")
