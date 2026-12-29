@@ -188,11 +188,30 @@ test("requested execution stays direct while release forms and unrequested side 
   assert.match(directSystem, /When the user explicitly requests release execution or deployment, perform that requested work directly/u)
   assert.match(directSystem, /applies to YoloForge and to other projects or services alike/u)
   assert.match(directSystem, /Do not substitute a release form or an Intent for explicitly requested execution/u)
-  assert.match(directSystem, /Only when the user asks for the Factory release form rather than direct execution/u)
-  assert.match(directSystem, /\[Release anlegen\]\(yoloforge:\/\/direct\/release\)/u)
+  assert.match(directSystem, /When the user asks for the Factory release form, your completed answer says that changes still need rollout/u)
+  assert.match(directSystem, /\[Release vorbereiten\]\(yoloforge:\/\/direct\/release\)/u)
   assert.match(directSystem, /Use a different directory, branch or worktree when the user explicitly requests it/u)
   assert.match(directSystem, /unless the user explicitly requests that specific destructive operation/u)
   assert.match(buildGuidance, /carry those out only if the user explicitly requests them as well/u)
+})
+
+test("release repairs offer the existing retry workflow on every Chat Runner without starting it", async () => {
+  for (const noIntents of [false, true]) {
+    const f = await fixture({ metadata: { factory_direct: true } }, async () => {}, source, noIntents)
+    const event = { sessionID, system: [], tools: { bash: {}, patch: {} } }
+    await f.hook(event)
+    const instructions = event.system.map(block => block.text).join("\n\n")
+    assert.match(instructions, /or this Chat has fixed a release failure, offer the existing editable release form/u)
+    assert.match(instructions, /explicitly offer to retry the affected release through the existing Factory release workflow/u)
+    assert.match(instructions, /even when the repair only changed scripts or configuration and no application rollout is pending/u)
+    assert.match(instructions, /A repair request alone does not authorize retrying the release/u)
+    assert.match(instructions, /do not start a retry automatically or replace this offer with a follow-up Intent/u)
+    assert.match(instructions, /State that the release has not been retried unless it actually has/u)
+    assert.match(instructions, /do not offer another retry if an explicitly authorized retry already succeeded/u)
+    assert.match(instructions, /\[Release vorbereiten\]\(yoloforge:\/\/direct\/release\)/u)
+    assert.match(instructions, /These links only open editable forms/u)
+    assert.deepEqual(Object.keys(event.tools), ["bash", "patch"])
+  }
 })
 
 test("requested Git and PR merges stay in Chats on every Runner with required checks", async () => {
