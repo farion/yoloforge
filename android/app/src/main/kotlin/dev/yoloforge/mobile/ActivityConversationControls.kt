@@ -13,7 +13,7 @@ import kotlin.math.max
 internal fun ActivityConversation.updateDirect(flow: IntentFlow) {
     with(this@updateDirect.owner) {
         with(this@updateDirect) {
-            val title = flow.directTitle(direct!!)
+            val title = flow.directCaption(direct!!)
             screenHeading.show(title)
             val open = IntentFlow.directOpen(direct)
             val preparationFailed = open && direct!!.optBoolean("preparation_failed")

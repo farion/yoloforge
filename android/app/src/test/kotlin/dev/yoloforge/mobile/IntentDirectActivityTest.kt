@@ -190,10 +190,21 @@ class IntentDirectActivityTest {
         assertEquals("Chat", flow.directTitle(direct))
         titles.put("ses_factory_firstturn", "Suche verbessern")
         assertEquals("Suche verbessern", flow.directTitle(direct))
+        assertEquals("Suche verbessern", flow.directCaption(direct))
+        direct.put("reference", "YOLO-abcdef")
+        assertEquals("Suche verbessern: YOLO-abcdef", flow.directCaption(direct))
+        titles.put("ses_factory_firstturn", "Bla blupp")
+        assertEquals("Bla blupp: YOLO-abcdef", flow.directCaption(direct))
+        titles.put("ses_factory_firstturn", "Suche verbessern")
         direct.put("state", "archived")
         assertEquals("Suche verbessern", flow.directTitle(direct))
+        assertEquals("Suche verbessern: YOLO-abcdef", flow.directCaption(direct))
+        direct.put("reference", " ")
+        assertEquals("Suche verbessern", flow.directCaption(direct))
+        direct.put("reference", "YOLO-abcdef")
         direct.put("release_agent", true)
         assertEquals("Projekt-Engineer", flow.directTitle(direct))
+        assertEquals("Projekt-Engineer", flow.directCaption(direct))
     }
 
     @Test
