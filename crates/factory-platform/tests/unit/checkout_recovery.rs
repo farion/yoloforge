@@ -59,10 +59,11 @@ fn graph_rebuild_preserves_dirty_index_branch_and_files() {
 fn shared_git_commands_support_long_runner_checkout_paths() {
     let dir=tempfile::tempdir().unwrap();
     let mut root=dir.path().to_path_buf();
-    for _ in 0..15 {root.push("runner-long-checkout-path");}
+    // Git for Windows cannot start in a root beyond MAX_PATH, but its object files may exceed it.
+    let limit=if cfg!(windows) {210} else {300};
+    while root.as_os_str().len()<=limit {root.push("runner-long-checkout-path");}
     std::fs::create_dir_all(&root).unwrap();
     let path=root.to_str().unwrap();
-    assert!(path.len()>300);
     checkout::prepare(path,"main").unwrap();
     checkout::git(&root,&["-c","user.name=Test","-c","user.email=test@example.invalid",
         "commit","--allow-empty","-m","base"]).unwrap();
