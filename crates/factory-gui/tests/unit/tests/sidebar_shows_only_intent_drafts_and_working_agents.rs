@@ -226,7 +226,7 @@ fn agent_navigation_has_no_role_shortcuts_and_keeps_agents_page_accessible() {
     let mut app = fixture();
     let project = app.settings.project.unwrap();
     let root = CommandId::new();
-    let direct = Direct { queue_wait: None, decision_pending: false, id: CommandId::new(), reference: None,
+    let direct = Direct { deferred_release_command_id: None, queue_wait: None, decision_pending: false, id: CommandId::new(), reference: None,
         project_id: project, release_agent: true, state: DirectState::Open, created_unix_ms: 1,
         stream_id: None, selection: None, root_command_id: Some(root),
         current_command_id: Some(root), preparation_failed: false };
@@ -260,7 +260,7 @@ fn retired_engineer_is_absent_from_agent_cards_even_with_cached_sessions() {
     let mut app=fixture();
     let project=app.settings.project.unwrap();
     let root=CommandId::new();
-    let direct=Direct { queue_wait: None, decision_pending: false,id:CommandId::new(),reference:None,project_id:project,
+    let direct=Direct { deferred_release_command_id: None, queue_wait: None, decision_pending: false,id:CommandId::new(),reference:None,project_id:project,
         release_agent:true,state:DirectState::Open,created_unix_ms:1,stream_id:None,
         selection:None,root_command_id:Some(root),current_command_id:Some(root),preparation_failed:false};
     std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).directs.push(direct.clone());
@@ -290,7 +290,7 @@ fn engineer_survives_partial_snapshots_and_ignores_delayed_pre_clear_roots() {
     use crate::backend::Event;
     let mut app=fixture();
     let project=app.settings.project.unwrap();
-    let direct=Direct { queue_wait: None, decision_pending: false,id:CommandId::new(),reference:None,project_id:project,
+    let direct=Direct { deferred_release_command_id: None, queue_wait: None, decision_pending: false,id:CommandId::new(),reference:None,project_id:project,
         release_agent:true,state:DirectState::Open,created_unix_ms:1,stream_id:None,
         selection:None,root_command_id:None,current_command_id:None,preparation_failed:false};
     let snapshot=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -367,7 +367,7 @@ fn engineer_cleanup_snapshot_switches_the_open_tab_to_an_empty_session() {
     let mut app = fixture();
     let project = app.settings.project.unwrap();
     let root = CommandId::new();
-    let mut direct = Direct { queue_wait: None, decision_pending: false, id: CommandId::new(), reference: None, project_id: project,
+    let mut direct = Direct { deferred_release_command_id: None, queue_wait: None, decision_pending: false, id: CommandId::new(), reference: None, project_id: project,
         release_agent: true, state: DirectState::Open, created_unix_ms: 10,
         stream_id: None, selection: None, root_command_id: Some(root),
         current_command_id: Some(root), preparation_failed: false };

@@ -37,7 +37,7 @@ fn direct_composer_accepts_interjections_before_receipts_and_preserves_the_next_
     let command = &mut s.commands[0];
     command.state = CommandState::Accepted;
     command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
-    let direct = Direct { queue_wait: None, decision_pending: false, id: CommandId::new(),
+    let direct = Direct { deferred_release_command_id: None, queue_wait: None, decision_pending: false, id: CommandId::new(),
         reference: None, project_id: s.projects[0].id, state: DirectState::Open,
         created_unix_ms: 1, release_agent: false, stream_id: Some(command.stream_id),
         selection: Some(DirectSelection { reasoning: Default::default(), runner_id: command.runner_id, model: None, optional_mcps: None }),
@@ -121,7 +121,7 @@ fn direct_composer_can_send_while_workspace_is_preparing() {
     prepare.kind = CommandKind::PrepareWorkspace;
     prepare.state = CommandState::Accepted;
     prepare.agent_spec = None;
-    let direct = Direct { queue_wait: None, decision_pending: false, id: CommandId::new(), reference: None, project_id: s.projects[0].id,
+    let direct = Direct { deferred_release_command_id: None, queue_wait: None, decision_pending: false, id: CommandId::new(), reference: None, project_id: s.projects[0].id,
         state: DirectState::Open, created_unix_ms: 1, release_agent: false, stream_id: Some(prepare.stream_id),
         selection: Some(DirectSelection { reasoning: Default::default(), runner_id: prepare.runner_id, model: None, optional_mcps: None }),
         root_command_id: None, current_command_id: Some(prepare.id), preparation_failed: false };
@@ -151,7 +151,7 @@ fn direct_dropdown_fits_single_runner() {
     app.online = true;
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     s.runners[0].capabilities.push(CAPABILITY.into());
-    let direct = Direct { queue_wait: None, decision_pending: false, reference: None,
+    let direct = Direct { deferred_release_command_id: None, queue_wait: None, decision_pending: false, reference: None,
         id: CommandId::new(), project_id: s.projects[0].id, release_agent: false,
         state: DirectState::Open, created_unix_ms: 1, stream_id: None, selection: None,
         root_command_id: None, current_command_id: None, preparation_failed: false };
@@ -258,7 +258,7 @@ fn new_direct_uses_its_indexed_view_and_sends_the_first_prompt() {
     project.runner_bindings.insert(runner, ProjectLocation {
         repository_path: "/repo/test".into(), service_registration: Default::default(),
     });
-    let direct = Direct { queue_wait: None, decision_pending: false,
+    let direct = Direct { deferred_release_command_id: None, queue_wait: None, decision_pending: false,
         reference: None, id: CommandId::new(), project_id: project.id, release_agent: false,
         state: DirectState::Open, created_unix_ms: 1, stream_id: None, selection: None,
         root_command_id: None, current_command_id: None, preparation_failed: false,
@@ -378,7 +378,7 @@ fn engineer_result_follows_its_own_prompt_and_precedes_the_next_prompt_during_ar
             phase:AgentPhase::Succeeded,summary:answer.into(),
         }});
         let command=command.clone();
-        let direct=Direct {queue_wait:None,decision_pending:false,
+        let direct=Direct {deferred_release_command_id:None,queue_wait:None,decision_pending:false,
             id:CommandId::new(),project_id:snapshot.projects[0].id,reference:None,release_agent:true,
             state:DirectState::Open,created_unix_ms:1,stream_id:Some(command.stream_id),
             selection:Some(DirectSelection { reasoning: Default::default(),runner_id:command.runner_id,model:None,optional_mcps:None}),
@@ -436,7 +436,7 @@ fn engineer_transcript_keeps_instructions_after_their_prompt_despite_conflicting
     snapshot.server_capabilities.push(factory_protocol::directs::CAPABILITY.into());
     let command = snapshot.commands[0].clone();
     let project = snapshot.projects[0].id;
-    let direct = Direct { queue_wait: None, decision_pending: false,
+    let direct = Direct { deferred_release_command_id: None, queue_wait: None, decision_pending: false,
         id: CommandId::new(), project_id: project, reference: None, release_agent: true,
         state: DirectState::Open, created_unix_ms: 1, stream_id: Some(command.stream_id),
         selection: Some(DirectSelection { reasoning: Default::default(), runner_id: command.runner_id, model: None, optional_mcps: None }),
@@ -482,7 +482,7 @@ fn engineer_history_tab_reuses_the_direct_composer_while_busy() {
     let root = command.session_root();
     let project = snapshot.projects[0].id;
     snapshot.session_titles.insert(agent_session_id(root), "Release Agent".into());
-    let direct = Direct { queue_wait: None, decision_pending: false,
+    let direct = Direct { deferred_release_command_id: None, queue_wait: None, decision_pending: false,
         id: CommandId::new(), project_id: project, reference: None, release_agent: true,
         state: DirectState::Open, created_unix_ms: 1, stream_id: Some(command.stream_id),
         selection: Some(DirectSelection { reasoning: Default::default(), runner_id: command.runner_id, model: None, optional_mcps: None }),
@@ -519,7 +519,7 @@ fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
     snapshot.questions.clear();
     snapshot.server_capabilities.push(CAPABILITY.into());
     let command = snapshot.commands[0].clone();
-    let mut direct = Direct { queue_wait: None, decision_pending: false,
+    let mut direct = Direct { deferred_release_command_id: None, queue_wait: None, decision_pending: false,
         reference: None,
         id: CommandId::new(), project_id: snapshot.projects[0].id, release_agent: true,
         state: DirectState::Open, created_unix_ms: 1, stream_id: Some(command.stream_id),

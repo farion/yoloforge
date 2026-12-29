@@ -132,6 +132,7 @@ fn stateless_queued_prompt_receipt_continuation_cells_match_migration() {
 fn stateless_engineer_open_receipt_and_events_replay_exactly() {
     use factory_protocol::directs::{Direct, DirectSelection, DirectState};
     let mut direct = Direct {
+        deferred_release_command_id: None,
         queue_wait: None, decision_pending: false, id: CommandId::new(), reference: None,
         project_id: ProjectId::new(), release_agent: true, state: DirectState::Open,
         created_unix_ms: 123, stream_id: None, selection: None,
@@ -215,6 +216,7 @@ fn stateless_direct_creation_and_attention_replay_exactly() {
     }
     assert!(!include_str!("../../../../../src/store/bootstrap/bridge.rs").contains("137_direct_decision_history.sql"));
     let direct = Direct {
+        deferred_release_command_id: None,
         queue_wait: None, decision_pending: false, id: CommandId::new(), reference: Some("YOLO-123456".into()),
         project_id: ProjectId::new(), release_agent: false, state: DirectState::Open,
         created_unix_ms: 123, stream_id: None, selection: None, root_command_id: None,

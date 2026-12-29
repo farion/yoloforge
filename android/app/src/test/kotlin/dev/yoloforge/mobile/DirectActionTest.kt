@@ -8,6 +8,17 @@ import org.junit.Test
 
 class DirectActionTest {
     @Test
+    fun releaseDeferralSurvivesReloadButDoesNotDismissTheNextTurn() {
+        assertFalse(DirectAction.releaseDeferred(null))
+        assertFalse(DirectAction.releaseDeferred(JSONObject()))
+        val direct = JSONObject().put("current_command_id", "turn")
+        assertFalse(DirectAction.releaseDeferred(direct))
+        direct.put("deferred_release_command_id", "turn")
+        assertTrue(DirectAction.releaseDeferred(JSONObject(direct.toString())))
+        direct.put("current_command_id", "next")
+        assertFalse(DirectAction.releaseDeferred(direct))
+    }
+    @Test
     fun followUpArchiveQuestionTargetsOnlyTheConfirmedSourceChat() {
         assertEquals(
             "chat",
@@ -152,4 +163,3 @@ class DirectActionTest {
 
     }
 }
-

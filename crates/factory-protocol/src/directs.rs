@@ -230,6 +230,9 @@ pub enum DirectState {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Direct {
+    /// Explicit user decision, scoped to one completed turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deferred_release_command_id: Option<CommandId>,
     /// Read-time queue/publication projection; never persisted on the Direct.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_wait: Option<DirectQueueWait>,
@@ -252,6 +255,11 @@ pub struct Direct {
 }
 
 impl Direct {
+    pub fn release_deferred(&self) -> bool {
+        self.current_command_id.is_some()
+            && self.deferred_release_command_id == self.current_command_id
+    }
+
     pub fn is_unused(&self) -> bool {
         !self.release_agent && self.state == DirectState::Open
             && self.selection.is_none() && self.stream_id.is_none()
@@ -278,6 +286,14 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/directs/support/direct
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SuggestedAction { FollowUp, Release }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DeferDirectRelease {
+    pub request_id: RequestId,
+    pub command_id: CommandId,
+}
+
+pub const DEFER_RELEASE_CAPABILITY: &str = "direct-defer-release-v1";
 
 /// The same actionable Markdown contract as the conversation renderer.
 pub fn suggestion(text: &str) -> Option<(SuggestedAction, &str)> {

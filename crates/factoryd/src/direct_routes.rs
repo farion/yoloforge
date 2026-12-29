@@ -69,6 +69,10 @@ pub(super) async fn archive(State(app): State<App>, Path(id): Path<CommandId>, b
     db_call(body.request_id, move || app.store.set_direct_archived(id, body)).await
 }
 
+pub(super) async fn defer_release(State(app): State<App>, Path(id): Path<CommandId>, Json(body): Json<DeferDirectRelease>) -> Response {
+    db_call(body.request_id, move || app.store.defer_direct_release(id, body)).await
+}
+
 pub(super) async fn preview(State(app): State<App>, Path(id): Path<CommandId>) -> Response {
     db_call(RequestId::new(), move || app.store.direct_finish_preview(id)).await
 }

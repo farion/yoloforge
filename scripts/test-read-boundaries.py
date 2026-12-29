@@ -621,7 +621,7 @@ class ReadBoundaries(unittest.TestCase):
     def test_current_schema_has_current_background_projections_without_old_upgrade_steps(self):
         store = source("crates/factoryd/src/store.rs")
         version = int(re.search(r"pub const SCHEMA_VERSION: u32 = (\d+);", store)[1])
-        self.assertEqual(version, 194)
+        self.assertEqual(version, 195)
         fresh = source("crates/factoryd/src/store/bootstrap/current.rs")
         for declaration in ("statistics", "token_projection", "background", "capacity", "integration_reads", "model_reasoning"):
             self.assertIn(f"/current/{declaration}.sql", fresh)
@@ -638,7 +638,7 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("/postgres/189_session_navigation.sql", reconciliation)
         migration = source("crates/factoryd/postgres/189_session_navigation.sql")
         core = source("crates/factoryd/postgres/current/core.sql")
-        self.assertIn("INSERT INTO factory_schema VALUES(194)", core)
+        self.assertIn("INSERT INTO factory_schema VALUES(195)", core)
         for column in ("native_status", "started_ms", "ended_ms", "observed_ms"):
             self.assertIn(f"ADD COLUMN IF NOT EXISTS {column}", migration)
             self.assertIn(column, core.split("CREATE TABLE archive_subagents(", 1)[1]
@@ -661,8 +661,18 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("/current/purge_events.sql", reconciliation)
         self.assertLess(reconciliation.index("/current/model_reasoning.sql"),
                         reconciliation.index("migrate_event_replay_contracts"))
-        self.assertIn("pub(super) const CURRENT_SCHEMA: u32 = 194;",
+        self.assertIn("pub(super) const CURRENT_SCHEMA: u32 = 195;",
                       source("crates/factoryd/src/store/bootstrap.rs"))
+
+    def test_schema_195_keeps_release_deferral_scoped_to_a_command(self):
+        bridge = source("crates/factoryd/src/store/bootstrap/bridge.rs")
+        step = bridge.split("if version == 194 {", 1)[1].split("version = 195", 1)[0]
+        self.assertIn("/current/deferred_releases.sql", step)
+        self.assertIn("migrate_event_replay_contracts(tx)", step)
+        self.assertIn("/current/deferred_releases.sql",
+                      source("crates/factoryd/src/store/bootstrap/current.rs"))
+        ddl = source("crates/factoryd/postgres/current/deferred_releases.sql")
+        self.assertIn("REFERENCES commands(id)", ddl)
 
     def test_integration_timelines_are_observed_in_existing_background_not_view_requests(self):
         context = function("crates/factoryd/src/store/desktop_reads.rs", "intent_context_read")

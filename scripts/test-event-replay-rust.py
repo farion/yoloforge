@@ -39,10 +39,11 @@ class HistoricalSchemaLayoutTests(unittest.TestCase):
     def test_domain_split_preserves_every_current_historical_column_and_table_index(self):
         lines = original_lines()
         # Model details/reasoning add twelve relations and shift domain ranges.
+        # Release deferral adds one optional command reference to Direct.
         # Pin the complete current contract, including all older columns, rather
         # than slicing at obsolete pre-addition table indexes.
         self.assertEqual(
-            "f1ccde0c1df7dd183fa36e54b8d38e973acfb4055e174417aa867777bceada0c",
+            "b3f3728231252cc6ea8904ff5612ed62756b228b343d56344c2749ad54af39d5",
             hashlib.sha256(("\n".join(lines) + "\n").encode()).hexdigest(),
         )
         self.assertEqual(235, sum(line.startswith("Table {") for line in lines))
