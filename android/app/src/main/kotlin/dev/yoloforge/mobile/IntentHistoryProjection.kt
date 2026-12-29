@@ -159,6 +159,9 @@ internal object IntentHistoryProjection {
     fun ownedMessages(commands: Map<String, JSONObject>, messages: List<ConversationHistory.Message>): List<ConversationHistory.Message> {
         val boundaries = commands.keys.associateBy { "msg_factory_" + it.replace("-", "") }
         val owners = mutableMapOf<String, String>()
+        // Native positions group the whole root session. Resolve ownership
+        // before ordering executions so rework follows the intervening review.
+        // sortedWith is stable: native order inside each run stays untouched.
         return messages.map { message ->
             val command = commands[message.source()] ?: return@map message
             val root = IntentFlow.root(command)
@@ -166,7 +169,7 @@ internal object IntentHistoryProjection {
             owners[root] = owner
             ConversationHistory.Message(owner, message.value(), message.sequence(), message.position(),
                 message.capturedMs(), message.positionRevision())
-        }
+        }.sortedWith(compareBy({ commands[it.source()]?.optLong("created_unix_ms") ?: 0L }, { it.source() }))
     }
 
     fun mergeCommands(prior: Map<String, JSONObject>, incoming: List<JSONObject>): Map<String, JSONObject> {

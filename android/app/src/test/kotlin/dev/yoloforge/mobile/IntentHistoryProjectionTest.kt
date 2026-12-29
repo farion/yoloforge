@@ -6,6 +6,36 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class IntentHistoryProjectionTest {
+    @Test fun yolo780ContinuationFollowsReviewAndKeepsNativeOrderAndFullContent() {
+        val first = command("first").put("created_unix_ms", 100)
+        val review = command("review").put("created_unix_ms", 200)
+        val next = command("next").put("created_unix_ms", 300)
+            .put("agent_spec", JSONObject().put("continuation",
+                JSONObject().put("root_command_id", "first").put("previous_command_id", "first")))
+        val commands = listOf(first, review, next).associateBy { it.getString("id") }
+        val native = listOf(
+            message("next", "msg_factory_first", 900),
+            message("next", "risk-answer", 800),
+            message("next", "msg_factory_next", 700),
+            message("next", "architecture-approved", 600),
+            message("next", "implementation-tools", 500),
+            message("review", "msg_factory_review", 400),
+            message("review", "review-rework", 300))
+        val contents = native.associate { it.value().getString("id") to it.value().toString() }
+        val owned = IntentHistoryProjection.ownedMessages(commands, native)
+        assertEquals(listOf("first", "first", "review", "review", "next", "next", "next"),
+            owned.map { it.source() })
+        assertEquals(listOf("msg_factory_first", "risk-answer", "msg_factory_review", "review-rework",
+            "msg_factory_next", "architecture-approved", "implementation-tools"),
+            owned.map { it.value().getString("id") })
+        assertEquals(contents, owned.associate { it.value().getString("id") to it.value().toString() })
+        val rows = IntentHistoryProjection.merge(owned, IntentHistoryProjection.sections(listOf(first, review, next)))
+        val labels = rows.map { it.native?.value()?.getString("id") ?: it.fact!!.key }
+        assertTrue(labels.indexOf("review-rework") < labels.indexOf("intent-section/next"))
+        assertTrue(labels.indexOf("intent-section/next") < labels.indexOf("architecture-approved"))
+        assertEquals(10, labels.size)
+    }
+
     @Test fun factGapsRespectCompletionWithoutReorderingNativePositionsOrUnfinishedResponses() {
         val cases = listOf(
             """{"type":"assistant","time":{"created":100,"completed":300}}""" to true,

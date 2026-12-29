@@ -144,6 +144,13 @@ async fn confirmed_answer(api: &OpenCodeClient, q: &Question) -> bool {
     if q.external.kind == QuestionKind::Form {
         return confirmed_form_answer(api, q).await;
     }
+    if !q.is_factory_handoff() { return false; }
+    let Some(message_id) = q.external.payload["source"]["messageID"].as_str() else { return false; };
+    let Ok(Some(message)) = api.message(&q.session_id, message_id).await else { return false; };
+    confirmed_handoff_message(q, &message)
+}
+
+fn confirmed_handoff_message(q: &Question, message: &serde_json::Value) -> bool {
     let payload = &q.external.payload;
     if q.external.kind != QuestionKind::Permission
         || payload["action"] != FACTORY_HANDOFF_ACTION
@@ -160,11 +167,37 @@ async fn confirmed_answer(api: &OpenCodeClient, q: &Question) -> bool {
         return false;
     };
     if payload["resources"] != serde_json::json!([tool_id]) { return false; }
-    let Ok(Some(message)) = api.message(&q.session_id, message_id).await else { return false; };
     message["id"] == message_id && message["type"] == "assistant"
         && message["content"].as_array().is_some_and(|parts| parts.iter().any(|part|
             part["type"] == "tool" && part["id"] == tool_id && part["name"] == FACTORY_HANDOFF_ACTION
                 && part["state"]["status"] == "completed" && part["state"]["input"] == serde_json::json!({})))
+}
+
+/// A completed answer is not a handoff. Reuse the native tool and its durable
+/// permission receipt, scoped after the latest user prompt and form response.
+pub(crate) async fn completed_handoff(
+    api: &OpenCodeClient, record: &Record, prompt_created: Option<f64>,
+) -> Result<bool> {
+    let Some(prompt_created) = prompt_created else { return Ok(false); };
+    let form_boundary = last_form_reply_boundary(record);
+    for receipt in record.replies.values() {
+        let q = &receipt.question;
+        if q.command_id != record.command.id || q.session_id != record.command.session_id()
+            || q.external.kind != QuestionKind::Permission
+            || q.external.payload["action"] != FACTORY_HANDOFF_ACTION
+            || receipt.state == Some(QuestionState::Rejected)
+            || form_boundary.is_some_and(|boundary|
+                receipt.reply_started_at_ms.or(receipt.answered_at_ms).is_none_or(|at| at < boundary))
+        { continue; }
+        let Some(id) = q.external.payload["source"]["messageID"].as_str() else { continue; };
+        let Some(message) = api.message(&q.session_id, id).await? else { continue; };
+        if message.pointer("/time/created").and_then(serde_json::Value::as_f64)
+            .is_some_and(|created| created >= prompt_created
+                && form_boundary.is_none_or(|boundary| created >= boundary as f64))
+            && confirmed_handoff_message(q, &message)
+        { return Ok(true); }
+    }
+    Ok(false)
 }
 
 async fn confirmed_form_answer(api: &OpenCodeClient, q: &Question) -> bool {

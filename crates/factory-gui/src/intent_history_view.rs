@@ -310,15 +310,20 @@ fn merge_rows(mut native:Vec<conversation::TranscriptRow>,mut facts:Vec<Row>)->V
     }
     result
 }
-fn assign_owners(commands:&BTreeMap<CommandId,RunnerCommand>,entries:&mut [(CommandId,Arc<ArchivedMessage>)]) {
+fn order_runs(commands:&BTreeMap<CommandId,RunnerCommand>,entries:&mut [(CommandId,Arc<ArchivedMessage>)]) {
     let boundaries=commands.values().map(|c|(agent_message_id(c.id),c.id)).collect::<BTreeMap<_,_>>();
     let mut owners=BTreeMap::new();
-    for (source,message) in entries {
+    for (source,message) in entries.iter_mut() {
         let Some(command)=commands.get(source) else{continue};
         let owner=owners.entry(command.session_root()).or_insert(*source);
         if let Some(boundary)=message.message["id"].as_str().and_then(|id|boundaries.get(id)) {*owner=*boundary;}
         *source=*owner;
     }
+    // Archive positions group entire sessions by root. A continuation can run
+    // after another role, so first resolve native prompt boundaries, then place
+    // each execution in Factory order. Stable sorting preserves native order
+    // within a run, including revisions and messages with unreliable clocks.
+    entries.sort_by_key(|(id,_)| (commands.get(id).map_or(0,|c|c.created_unix_ms),*id));
 }
 
 pub(crate) fn navigation(app:&mut App,_ui:&mut egui::Ui,index:usize,menu:&egui::Response) {
@@ -482,7 +487,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     let prepared=state.transcript_cache.prepare(Some(&snapshot),archives.clone(),&tab.message_positions,
         &tab.question_details,(tab.root,None,Some(id),false),||{
             let mut entries=conversation::ordered_messages(archives.into_iter(),false,Some(&tab.message_positions));
-            assign_owners(&state.commands,&mut entries);
+            order_runs(&state.commands,&mut entries);
             conversation::fold_turn_outcomes(&mut entries);
             conversation::transcript_rows_for_sources(entries,Some(&snapshot),tab.root,None,
                 &tab.question_details,Some(&sources))

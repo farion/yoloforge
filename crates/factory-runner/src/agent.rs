@@ -308,3 +308,6 @@ use prompt_permissions::continuation_permission_upgrade;
 #[path = "agent/execution.rs"]
 mod execution;
 use execution::advance;
+
+#[path = "agent/completion.rs"]
+mod completion;

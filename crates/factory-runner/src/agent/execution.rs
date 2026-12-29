@@ -16,7 +16,6 @@ pub(super) async fn advance(
         .agent_spec
         .as_ref()
         .context("Agent specification missing")?;
-    let manual_session = factory_protocol::directs::is_manual_role(&spec.role);
     let interactive_admission = reconciles_prompt_admission(&command);
     let mcp_names = crate::local_mcp::runtime_names(spec, args.id,
         args.managed_opencode.is_some(), args.containment.is_some());
@@ -816,33 +815,15 @@ pub(super) async fn advance(
             if client.active(&session_id).await? {
                 return Ok(progress(&command, AgentPhase::Running, "OpenCode execution active"));
             }
-            if !factory_protocol::directs::is_chat(&command)
-                && (manual_session || spec.manual_turn || spec.discussion) {
-                let session = client.session(&session_id).await?.context("OpenCode session missing")?;
-                let signal = factory_opencode::turn_signal::TurnSignal::parse(&session["metadata"]["factory_turn_signal"]);
-                let mut valid = None;
-                if let Some(signal) = signal {
-                    if let Some(source) = client.message(&session_id, &signal.message_id).await? {
-                        if prompt_created.is_some_and(|prompt| signal.belongs_to_turn(&source, prompt, last)) {
-                            valid = Some(signal);
-                        }
-                    }
-                }
-                match valid {
-                    // Attention metadata describes what the user should do
-                    // next, not whether OpenCode is still executing this
-                    // turn. Both valid signals end an inactive, completed
-                    // response. Native forms/permissions are handled above
-                    // and continue to keep their actual waiter alive.
-                    Some(_) => {}
-                    None => {
-                        let reply_id = last["id"].as_str().context("Assistant message ID missing")?;
-                        let repair_id = format!("msg_factory_signal_{}", reply_id.trim_start_matches("msg_"));
-                        client.prompt(&session_id, &repair_id,
-                            "Factory turn metadata is missing or invalid. Correct it now using factory_turn_signal (idle or needs_input with a short reason). needs_input includes necessary answers, decisions, approvals and offered actions such as Intent/Release creation. Do not execute offered actions, repeat, shorten or replace your previous answer; it remains visible. This is a protocol repair in the same conversation, not a new user task.").await?;
-                        return Ok(progress(&command, AgentPhase::Running, "Turn-Metadaten werden automatisch nachgeliefert"));
-                    }
-                }
+            if let Some(progress) = super::completion::continue_without_handoff(
+                client, journal, record, prompt_created, last, &session,
+            ).await? {
+                return Ok(progress);
+            }
+            if let Some(progress) = super::completion::continue_without_turn_signal(
+                client, &command, prompt_created, last,
+            ).await? {
+                return Ok(progress);
             }
             // Byte-bound the wire result without splitting UTF-8 characters.
             let mut end = summary.len().min(24000);

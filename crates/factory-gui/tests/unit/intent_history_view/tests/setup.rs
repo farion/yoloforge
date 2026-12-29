@@ -681,6 +681,7 @@ fn repeated_native_archives_keep_the_original_turn_owner_and_full_text() {
     let original=app.snapshot.as_ref().unwrap().commands[0].clone();
     let mut next=original.clone();
     next.id=CommandId::new();
+    next.created_unix_ms=original.created_unix_ms+1;
     next.agent_spec.as_mut().unwrap().continuation=Some(SessionContinuation {root_command_id:root,previous_command_id:root});
     let commands=BTreeMap::from([(root,original),(next.id,next.clone())]);
     let mut entries=vec![(next.id,message(&agent_message_id(root),1,"Original input")),
@@ -688,7 +689,7 @@ fn repeated_native_archives_keep_the_original_turn_owner_and_full_text() {
         (next.id,message(&agent_message_id(next.id),3,"Rework input")),
         (next.id,message("second-answer",4,"Keep the complete next answer"))];
     let bodies=entries.iter().map(|(_,m)|m.message.clone()).collect::<Vec<_>>();
-    assign_owners(&commands,&mut entries);
+    order_runs(&commands,&mut entries);
     assert_eq!(entries.iter().map(|(c,_)|*c).collect::<Vec<_>>(),vec![root,root,next.id,next.id]);
     assert_eq!(entries.iter().map(|(_,m)|m.message.clone()).collect::<Vec<_>>(),bodies);
 }

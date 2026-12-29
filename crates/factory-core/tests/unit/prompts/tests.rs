@@ -24,6 +24,23 @@ fn implementer_includes_only_configured_profile_fields() {
 }
 
 #[test]
+fn implementer_keeps_followup_questions_inside_the_outstanding_decision() {
+    let prompt = super::implementer_prompt("Bildzoom umsetzen", &crate::ExecutionProfile::default(), "");
+    for rule in [
+        "Custom-Antwort keine automatische",
+        "Entscheidung tatsächlich vorliegt",
+        "erneut über das question-Tool",
+        "Nach der Entscheidung arbeite automatisch weiter",
+        "weder den Turn beenden noch an Review übergeben",
+    ] {
+        assert!(prompt.contains(rule), "{rule}");
+    }
+    let automatic = super::implementer_handoff(false);
+    assert!(automatic.contains("Ein beendeter Antwort-Turn allein ist keine Review-Freigabe"));
+    assert!(automatic.contains("Entscheidung erneut über das"));
+}
+
+#[test]
 fn implementer_handoff_separates_automatic_and_manual_policies() {
     let automatic = super::implementer_handoff(false);
     let manual = super::implementer_handoff(true);
