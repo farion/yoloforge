@@ -32,6 +32,10 @@ impl<T> Default for Load<T> {
 impl<T: DeserializeOwned> Load<T> {
     pub(crate) fn is_pending(&self)->bool {self.request.is_some()}
     pub fn fetch(&mut self, app: &mut App, path: &str) {
+        if matches!(path, "/v1/model-settings" | "/v1/model-settings/setup") {
+            app.backend.refresh_global_models();
+            return;
+        }
         self.request = Some(ephemeral(app, "GET", path.into(), Value::Null));
         self.error = None;
     }
@@ -65,6 +69,8 @@ struct Setup {
 
 #[derive(Default)]
 pub struct Models {
+    global_scope: Option<(u64, factory_core::BootId)>,
+    connected: bool,
     setup: Load<Setup>,
     pub factory: Load<FactoryModelSettings>,
     pub projects: BTreeMap<ProjectId, Load<ProjectModelSettings>>,
@@ -72,18 +78,16 @@ pub struct Models {
     prompted: bool,
     setup_wizard: bool,
     setup_access_connected: bool,
-    next_refresh: Option<Instant>,
-    next_status: Option<Instant>,
     pane: FactoryPane,
 }
 
 impl Models {
     pub(crate) fn setup_pending(&self) -> bool {
-        self.setup.value.is_none() && self.setup.request.is_some()
+        self.connected && self.setup.value.is_none() && self.setup.error.is_none()
     }
 
     pub(crate) fn configuration_pending(&self) -> bool {
-        self.setup_pending() || (self.managed() && self.factory.value.is_none() && self.factory.request.is_some())
+        self.setup_pending() || (self.connected && self.managed() && self.factory.value.is_none() && self.factory.error.is_none())
     }
 
     pub fn managed(&self) -> bool {
@@ -100,19 +104,11 @@ impl Models {
     }
 
     fn tick(&mut self, app: &mut App) {
-        self.setup.load(app, "/v1/model-settings/setup");
+        self.connected = app.online;
         if self.managed() {
-            self.factory.load(app, "/v1/model-settings");
-            if app.online
-                && self.factory.request.is_none()
-                && self.next_refresh.is_some_and(|at| at <= Instant::now())
-            {
-                self.factory.fetch(app, "/v1/model-settings");
-                self.next_refresh = None;
-            }
             let mut pane = std::mem::take(&mut self.pane);
             pane.advance_claude_save(app);
-            pane.settle_defaults(app, &mut self.factory, &mut self.next_refresh);
+            pane.settle_defaults(app, &mut self.factory);
             if let Some((id, result)) = pane.remove_request.as_ref().and_then(|(id, request)| {
                 app.responses.remove(request).map(|result| (id.clone(), result))
             }) {
@@ -145,28 +141,6 @@ impl Models {
                     },
                     Err(error) => app.notice_error(error.message),
                 }
-            }
-            if let Some(settings) = &self.factory.value {
-                let checking=pane.status.values().any(|status|
-                    status.value.as_ref().is_some_and(|status|status.state=="checking"));
-                if checking {
-                    let soon=Instant::now()+Duration::from_secs(1);
-                    self.next_status=Some(self.next_status.map_or(soon,|at|at.min(soon)));
-                }
-                let refresh = app.online && self.next_status.is_none_or(|at| at <= Instant::now());
-                if refresh {
-                    self.next_status = Some(Instant::now() + Duration::from_secs(if checking {1} else {factory_protocol::provider_usage::REFRESH_SECONDS}));
-                }
-                for access in &settings.accesses {
-                    let status = pane.status.entry(access.id.clone()).or_default();
-                    let path = format!("/v1/model-settings/accesses/{}/status", access.id);
-                    status.load(app, &path);
-                    if refresh && status.request.is_none() {
-                        status.fetch(app, &path);
-                    }
-                }
-                pane.status
-                    .retain(|id, _| settings.accesses.iter().any(|a| &a.id == id));
             }
             self.pane = pane;
         }
@@ -218,9 +192,59 @@ pub(crate) fn changed(app:&mut App,kind:&str,id:&str) {
     if kind=="models.project_changed" {
         if let Ok(project)=id.parse::<ProjectId>() {app.models.projects.remove(&project);}
     } else if kind.is_empty() || kind.starts_with("models.") {
-        if app.models.factory.value.is_some() {app.models.next_refresh=Some(Instant::now());}
         app.models.projects.clear();
-        app.models.next_status=None;
+    }
+}
+
+pub(crate) fn receive_global(app: &mut App, boot: factory_core::BootId, data: crate::backend::GlobalModels) {
+    let scope = (app.backend.generation, boot);
+    if app.models.global_scope.is_some_and(|previous| previous != scope) {
+        app.models.setup = Default::default();
+        app.models.factory = Default::default();
+        app.models.projects.clear();
+        app.models.pane.status.clear();
+    }
+    app.models.global_scope = Some(scope);
+    fn apply<T: DeserializeOwned>(load: &mut Load<T>, value: Result<Value, crate::backend::Failure>) {
+        load.request = None;
+        match value {
+            Ok(value) => match serde_json::from_value(value) {
+                Ok(value) => { load.value = Some(value); load.error = None; }
+                Err(_) => load.error = Some(crate::tr!("Unerwartete Antwort der Factory.").into()),
+            },
+            Err(error) => load.error = Some(error.message),
+        }
+    }
+    let unmanaged = data.setup.as_ref().is_ok_and(|value| value["managed"] == false);
+    apply(&mut app.models.setup, data.setup);
+    if unmanaged {
+        app.models.factory = Default::default();
+        app.models.pane.status.clear();
+    }
+    if let Some(settings) = data.settings {
+        match settings {
+            Ok(settings) => {
+                // A read already in flight at save time cannot undo its receipt.
+                if app.models.factory.value.as_ref().is_some_and(|current| current.revision.0 > settings.revision.0) {
+                    return;
+                }
+                app.models.pane.status.retain(|id, _| settings.accesses.iter().any(|access| &access.id == id));
+                app.models.factory.value = Some(settings);
+                app.models.factory.error = None;
+                app.models.factory.request = None;
+            }
+            Err(error) => app.models.factory.error = Some(error.message),
+        }
+    }
+    for (id, status) in data.statuses {
+        apply(app.models.pane.status.entry(id).or_default(), status);
+    }
+    for (key, error) in data.errors {
+        match key.as_str() {
+            "setup" => app.models.setup.error = Some(error),
+            "settings" => app.models.factory.error = Some(error),
+            _ => app.models.pane.status.entry(key).or_default().error = Some(error),
+        }
     }
 }
 

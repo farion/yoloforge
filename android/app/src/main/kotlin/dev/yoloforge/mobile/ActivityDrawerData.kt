@@ -6,25 +6,11 @@ import android.widget.LinearLayout
 import org.json.JSONObject
 import java.util.function.Consumer
 
-internal fun MainActivity.refreshProviderUsage() {
-    if (!online || providerUsageLoading ||
-        !ProviderUsage.refreshDue(providerUsagePolled, SystemClock.elapsedRealtime())) return
-    providerUsageLoading = true
-    if (providerUsageRows.length() == 0) renderProviderUsage()
-    val request = ++providerUsageRequest
-    val watch = connectionWatch
-    background(MainActivity.Work {
-        val observed = ProviderUsage.read(ProviderUsage.Reader { path -> api().requestJson("GET", path, null) })
-        ui(Runnable ui@{
-            if (request != providerUsageRequest) return@ui
-            providerUsageLoading = false
-            if (watch != connectionWatch) return@ui
-            providerUsagePolled = SystemClock.elapsedRealtime()
-            providerUsageError = observed.error()
-            providerUsageRows = observed.rowsOr(providerUsageRows)
-            renderProviderUsage()
-        })
-    })
+internal fun MainActivity.observeProviderUsage(observed: ProviderUsage.Read) {
+    providerUsagePolled = SystemClock.elapsedRealtime()
+    providerUsageError = observed.error()
+    providerUsageRows = observed.rowsOr(providerUsageRows)
+    renderProviderUsage()
 }
 
 internal fun MainActivity.renderProviderUsage() {
@@ -111,7 +97,7 @@ internal fun MainActivity.renderReleaseMenu(data: JSONObject?) {
 
 internal fun MainActivity.renderConnectionHeader() {
     val header = connectionHeader ?: return
-    val presence = connectionHeaderSnapshot ?: snapshot
+    val presence = infrastructureObservations.latest ?: snapshot
     val items = ConnectionHeader.items(snapshot, presence, projectSyncStatus(projectId), projectId,
         online, connectionStatus(), connectionColor(), System.currentTimeMillis())
     header.render(items, Consumer { key ->

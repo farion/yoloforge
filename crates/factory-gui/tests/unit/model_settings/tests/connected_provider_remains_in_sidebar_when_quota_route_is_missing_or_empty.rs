@@ -11,8 +11,8 @@ fn connected_provider_remains_in_sidebar_when_quota_route_is_missing_or_empty() 
         app.models.pane.status.entry(id.clone()).or_default().value=
             Some(Status {state:"ready".into()});
         let ctx=app.backend.context().clone();
-        crate::ai_providers::poll(&mut app,&ctx);
-        crate::ai_providers::receive(&mut app,0,if failed {
+        let boot=app.snapshot.as_ref().unwrap().boot_id;
+        crate::ai_providers::receive(&mut app,boot,if failed {
             Err(crate::backend::Failure {message:"HTTP 404: quota route missing".into(),uncertain:false})
         } else {Ok(Vec::new())});
         let output=ctx.run(egui::RawInput::default(),|ctx| {

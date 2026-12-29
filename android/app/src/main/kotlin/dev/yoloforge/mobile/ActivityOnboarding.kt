@@ -13,10 +13,8 @@ internal fun MainActivity.resetSignInState() {
     }
     conversationModel.clear()
     providerUsageRows = JSONArray()
-    providerUsageLoading = false
     providerUsageError = null
     providerUsagePolled = 0
-    providerUsageRequest++
     stopSnapshotEvents()
     synchronized(this) {
         activeApi = null

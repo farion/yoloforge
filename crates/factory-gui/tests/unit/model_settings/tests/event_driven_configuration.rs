@@ -1,47 +1,47 @@
 #[test]
-fn idle_model_configuration_has_no_refresh_clock_and_real_events_refresh_once() {
+fn windows_never_poll_global_model_configuration_even_after_change_notifications() {
     let mut app=crate::tests::fixture();
     app.online=true;
     seed(&mut app,true);
-    app.models.next_status=Some(Instant::now()+Duration::from_secs(300));
-    for _ in 0..100 {tick(&mut app);}
-    assert!(app.models.factory.request.is_none(),"An idle GUI must not poll model configuration");
-    assert!(app.models.next_refresh.is_none());
-    changed(&mut app,"command.updated","unrelated");
-    tick(&mut app);
-    assert!(app.models.factory.request.is_none());
-    changed(&mut app,"models.factory_changed","factory");
-    tick(&mut app);
-    let request=app.models.factory.request.expect("A real model change must refresh its configuration");
-    assert!(app.models.next_refresh.is_none());
-    let settings=app.models.factory.value.as_ref().unwrap();
-    app.responses.insert(request,Ok(serde_json::to_value(settings).unwrap()));
-    tick(&mut app);
-    assert!(app.models.factory.request.is_none());
-    for _ in 0..100 {tick(&mut app);}
-    assert!(app.models.factory.request.is_none());
+    for kind in ["command.updated","models.factory_changed","models.access_bound",""] {
+        changed(&mut app,kind,"factory");
+        for _ in 0..100 {tick(&mut app);}
+        assert!(app.models.factory.request.is_none(),"Only the connection owns global reads");
+        assert!(app.models.setup.request.is_none());
+        assert!(app.models.pane.status.values().all(|status|status.request.is_none()));
+    }
 }
 
 #[test]
-fn model_change_during_a_read_is_not_lost_and_reconnect_reconciles_cached_settings() {
+fn global_loading_blocks_online_configuration_but_not_offline_preparation() {
     let mut app=crate::tests::fixture();
+    app.models=Models::default();
+    app.online=false;
+    tick(&mut app);
+    assert!(!app.models.setup_pending());
     app.online=true;
+    tick(&mut app);
+    assert!(app.models.setup_pending());
+    assert!(app.models.setup.request.is_none(),"Waiting for the shared worker must not start a window read");
+}
+
+#[test]
+fn shared_model_observations_replace_settings_but_never_undo_a_newer_save() {
+    let mut app=crate::tests::fixture();
     seed(&mut app,true);
-    changed(&mut app,"models.factory_changed","factory");
-    tick(&mut app);
-    let first=app.models.factory.request.unwrap();
-    changed(&mut app,"models.access_bound","new-access");
-    tick(&mut app);
-    assert_eq!(app.models.factory.request,Some(first),"Do not duplicate an in-flight read");
-    let saved=serde_json::to_value(app.models.factory.value.as_ref().unwrap()).unwrap();
-    app.responses.insert(first,Ok(saved.clone()));
-    tick(&mut app);
-    let second=app.models.factory.request.expect("Read inputs changed while the first response was in flight");
-    assert_ne!(first,second);
-    app.responses.insert(second,Ok(saved));
-    tick(&mut app);
-    assert!(app.models.factory.request.is_none());
-    changed(&mut app,"","");
-    tick(&mut app);
-    assert!(app.models.factory.request.is_some(),"Reconnect must recover missed model events");
+    let boot=app.snapshot.as_ref().unwrap().boot_id;
+    let mut settings=app.models.factory.value.clone().unwrap();
+    let data=|settings|crate::backend::GlobalModels {
+        setup:Ok(json!({"managed":true})),settings:Some(Ok(settings)),
+        statuses:BTreeMap::from([("factory-test".into(),Ok(json!({"state":"ready"})))]),
+        errors:Default::default(),
+    };
+    settings.revision=factory_core::Revision(3);
+    receive_global(&mut app,boot,data(settings.clone()));
+    settings.revision=factory_core::Revision(2);
+    receive_global(&mut app,boot,data(settings.clone()));
+    assert_eq!(app.models.factory.value.as_ref().unwrap().revision,factory_core::Revision(3));
+    receive_global(&mut app,factory_core::BootId::new(),data(settings));
+    assert_eq!(app.models.factory.value.as_ref().unwrap().revision,factory_core::Revision(2));
+    assert_eq!(app.models.access_state("factory-test"),Some("ready"));
 }

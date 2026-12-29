@@ -9,11 +9,7 @@ import org.json.JSONObject
 
 /** Only provider-reported quotas. Never estimate from local token counters. */
 internal object ProviderUsage {
-    const val REFRESH_INTERVAL_MS = 300_000L
     const val ORANGE = 0xfff49136.toInt()
-
-    @JvmStatic fun refreshDue(last: Long, now: Long): Boolean =
-        last == 0L || now - last >= REFRESH_INTERVAL_MS
 
     @JvmStatic fun barColor(remaining: Double?, timeRemaining: Double?): Int {
         if (remaining == null) return FactoryStyle.MUTED

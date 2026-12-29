@@ -43,7 +43,6 @@ internal fun MainActivity.openFlyout() {
     if (online && snapshot != null) try {
         val client = api()
         infrastructureObservations.open(client.base, snapshot)
-        loadInfrastructureClients(client)
     } catch (ignored: Exception) { }
     if (snapshot == null) {
         drawerFooter(rows)
@@ -145,7 +144,6 @@ internal fun MainActivity.openFlyout() {
     }
     rows.addView(providerUsageMenuRows, LinearLayout.LayoutParams(-1, -2))
     renderProviderUsage()
-    refreshProviderUsage()
     sectionLabel(rows, "APP", separated = true)
     navigationRow(rows, R.drawable.ic_gear, "App-Einstellungen", false, 0, Runnable { appSettings() })
     drawerFooter(rows)

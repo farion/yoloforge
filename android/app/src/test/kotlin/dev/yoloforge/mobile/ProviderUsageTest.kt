@@ -28,12 +28,12 @@ class ProviderUsageTest {
     }
 
     @Test
-    fun quotaReadsWaitFiveMinutesBetweenRequestsLikeDesktop() {
-        assertEquals(300_000L, ProviderUsage.REFRESH_INTERVAL_MS)
-        assertTrue(ProviderUsage.refreshDue(0, 1000))
-        assertFalse(ProviderUsage.refreshDue(1000, 31_000))
-        assertFalse(ProviderUsage.refreshDue(1000, 300_999))
-        assertTrue(ProviderUsage.refreshDue(1000, 301_000))
+    fun quotaObservationsReadTheFactoryCacheNotAnExternalProvider() {
+        val paths = mutableListOf<String>()
+        val read = ProviderUsage.read { path -> paths.add(path); JSONArray() }
+        assertEquals(listOf("/v1/models/usage"), paths)
+        assertNull(read.error)
+        assertEquals(0, read.rows!!.length())
     }
 
     @Test

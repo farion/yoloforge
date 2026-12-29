@@ -111,9 +111,6 @@ impl App {
                             }
                         }
                     }
-                    let became_online = !self.online;
-                    let restored = became_online && self.updated.is_some();
-                    let reconnected = restored || (became_online && self.error.is_some());
                     let direct_preparation_failed = self.snapshot.as_ref().is_some_and(|old|
                         s.directs.iter().any(|direct| direct.preparation_failed
                             && old.directs.iter().any(|previous|
@@ -271,6 +268,13 @@ impl App {
                     if direct_preparation_failed {
                         self.notice_error(crate::tr!("Chat konnte nicht gestartet werden. Details stehen im Log."));
                     }
+                    self.factory_connected();
+                }
+
+    pub(super) fn factory_connected(&mut self) {
+                    let became_online = !self.online;
+                    let restored = became_online && self.updated.is_some();
+                    let reconnected = restored || (became_online && self.error.is_some());
                     self.updated = Some(Instant::now());
                     self.online = true;
                     // Reconcile on every actual connection, not only when the
@@ -300,5 +304,5 @@ impl App {
                     }
                     self.sync_offline_tasks(reconnected);
                     self.reconcile_deliveries(Instant::now(), reconnected);
-                }
+    }
 }

@@ -37,7 +37,7 @@ impl FactoryPane {
         self.show_providers(ui, app, &saved, admin, blocked);
     }
 
-    pub(super) fn settle_defaults(&mut self, app: &mut App, factory: &mut Load<FactoryModelSettings>, next_refresh: &mut Option<Instant>) {
+    pub(super) fn settle_defaults(&mut self, app: &mut App, factory: &mut Load<FactoryModelSettings>) {
         if let Some((id, base, draft)) = self.defaults_reload.take() {
             match app.responses.remove(&id) {
                 None => self.defaults_reload = Some((id, base, draft)),
@@ -74,7 +74,6 @@ impl FactoryPane {
                         self.defaults_base = None;
                         factory.value = Some(saved);
                         factory.request = None;
-                        *next_refresh = None;
                     }
                     Err(_) => app.project_notice(crate::app::ToastKind::Warning, None, crate::tr!("Speichern nicht eindeutig bestätigt.")),
                 },
