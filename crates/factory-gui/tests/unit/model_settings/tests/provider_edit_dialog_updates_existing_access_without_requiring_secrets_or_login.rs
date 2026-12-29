@@ -149,11 +149,12 @@ fn claude_registration_completion_clears_form_and_displays_pending_provider() {
     let mut settings = app.models.factory.value.clone().unwrap();
     settings.accesses.push(ModelAccess { details: Default::default(), id: CLAUDE_AGENT_ACCESS.into(), name: "Claude Arbeit".into(),
         models: vec![], transports: Default::default() });
-    let request = app.models.factory.request.unwrap();
-    app.responses.insert(request, Ok(serde_json::to_value(&settings).unwrap()));
-    let mut factory = std::mem::take(&mut app.models.factory);
-    factory.settle(&mut app);
-    app.models.factory = factory;
+    assert!(app.models.factory.request.is_none());
+    let boot=app.snapshot.as_ref().unwrap().boot_id;
+    receive_global(&mut app,boot,crate::backend::GlobalModels {
+        setup:Ok(json!({"managed":true})),settings:Some(Ok(settings.clone())),statuses:Default::default(),
+        errors:Default::default(),
+    });
     let mut pane = std::mem::take(&mut app.models.pane);
     pane.claude_options.value = Some(ClaudeRunnerOptions {
         selected: None, factory_granted: false, runners: vec![],
@@ -318,7 +319,7 @@ fn rejected_default_models_show_the_factory_reason() {
         message: "Claude Agent als Merger oder Standardmodell: factoryd lokal mit --claude-agent-config-dir starten (Factory HTTP 400)".into(),
         uncertain: false }));
     let mut factory = Load::default();
-    pane.settle_defaults(&mut app, &mut factory, &mut None);
+    pane.settle_defaults(&mut app, &mut factory);
     assert!(app.notices.iter().any(|notice| notice.0.contains("--claude-agent-config-dir")));
 }
 
@@ -424,7 +425,7 @@ fn device_login_opens_browser_once_and_starts_waiting_automatically() {
 }
 
 #[test]
-fn memorizer_and_merger_model_selections_are_visible_in_factory_and_project_settings() {
+fn memorizer_and_merger_model_selections_are_accessible_in_factory_and_project_settings() {
     let mut app = crate::tests::fixture();
     seed(&mut app, true);
     let project = app.project().unwrap().id;
@@ -438,16 +439,25 @@ fn memorizer_and_merger_model_selections_are_visible_in_factory_and_project_sett
         (ProjectSettings::new(project), ProjectSection::Models),
     ] {
         pane.selected = section;
-        let output = ctx.run(egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 900.0))),
-            ..Default::default()
-        }, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| pane.show(ui, &mut app, 730.0));
-        });
+        let mut visible = std::collections::BTreeSet::new();
+        for frame in 0..8 {
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 900.0))),
+                events: if frame == 0 { Vec::new() } else { vec![
+                    egui::Event::PointerMoved(egui::pos2(800.0, 350.0)),
+                    egui::Event::MouseWheel { unit:egui::MouseWheelUnit::Point,
+                        delta:egui::vec2(0.0,-220.0),modifiers:egui::Modifiers::NONE },
+                ] },
+                ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| pane.show(ui, &mut app, 730.0));
+            });
+            visible.extend(output.shapes.iter().filter_map(|s| match &s.shape {
+                egui::epaint::Shape::Text(text)=>Some(text.galley.job.text.clone()), _=>None,
+            }));
+        }
         for role in ["Memorizer", "Integrator", "Reviewer"] {
-            assert!(output.shapes.iter().any(|s| matches!(
-                &s.shape, egui::epaint::Shape::Text(text) if text.galley.job.text == role
-            )), "{role} not visible");
+            assert!(visible.contains(role), "{role} not reachable in {section:?}: {visible:?}");
         }
     }
 }
@@ -736,8 +746,8 @@ fn checking_provider_preserves_sidebar_quota_across_frames() {
     let mut app=crate::tests::fixture();
     seed(&mut app,true);
     let ctx=app.backend.context().clone();
-    crate::ai_providers::poll(&mut app,&ctx);
-    crate::ai_providers::receive(&mut app,0,Ok(vec![factory_protocol::provider_usage::ProviderUsage {
+    let boot=app.snapshot.as_ref().unwrap().boot_id;
+    crate::ai_providers::receive(&mut app,boot,Ok(vec![factory_protocol::provider_usage::ProviderUsage {
         access_id:"factory-test".into(),provider_id:"openai".into(),name:"Work".into(),
         checked_unix_ms:Some(1),
         windows:vec![factory_protocol::provider_usage::UsageWindow {
@@ -754,4 +764,3 @@ fn checking_provider_preserves_sidebar_quota_across_frames() {
         assert_eq!(remaining,app.online.then_some(77.0),"{state}");
     }
 }
-

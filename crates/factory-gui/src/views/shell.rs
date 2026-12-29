@@ -6,7 +6,6 @@ impl App {
         self.session_attachment_target = None;
         self.question_attachment_target = None;
         crate::project_sync_view::poll_status(self, ctx);
-        crate::ai_providers::poll(self, ctx);
         crate::tab_activity::poll(self, ctx);
         if !self.online {
             self.enter_offline_mode();

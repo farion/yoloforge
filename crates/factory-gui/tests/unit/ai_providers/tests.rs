@@ -64,12 +64,11 @@ fn failed_provider_request_keeps_last_rows_and_quota_until_successful_replacemen
         name:"Work".into(),checked_unix_ms:Some(100),windows:vec![
             factory_protocol::provider_usage::UsageWindow {scope:None,duration_seconds:60,
                 remaining_percent:42.0,resets_unix_ms:None}],..Default::default()};
-    receive(&mut app,0,Ok(vec![sample]));
+    let boot=app.snapshot.as_ref().unwrap().boot_id;
+    receive(&mut app,boot,Ok(vec![sample]));
     for _ in 0..2 {
-        app.ai_providers.loading=true;
-        receive(&mut app,0,Err(crate::backend::Failure {message:"HTTP 503".into(),uncertain:false}));
-        assert!(!app.ai_providers.loading);
-        assert!(app.ai_providers.polled.is_some(),"Retain the normal retry interval");
+        receive(&mut app,boot,Err(crate::backend::Failure {message:"HTTP 503".into(),uncertain:false}));
+        assert!(app.ai_providers.polled.is_some(),"Retain the last shared observation");
         assert_eq!(app.ai_providers.error.as_deref(),Some("HTTP 503"));
         let rows=menu_rows(&app);
         assert_eq!(rows.len(),1);
@@ -93,17 +92,20 @@ fn failed_provider_request_keeps_last_rows_and_quota_until_successful_replacemen
             }
         }
     }
-    receive(&mut app,0,Ok(Vec::new()));
+    receive(&mut app,boot,Ok(Vec::new()));
     assert!(menu_rows(&app).is_empty(),"A successful removal remains authoritative");
     assert!(app.ai_providers.error.is_none());
 }
 
 #[test]
-fn provider_quota_reads_wait_five_minutes_between_requests() {
-    assert_eq!(poll_remaining(None),Duration::ZERO);
-    assert!(poll_remaining(Some(Instant::now()-Duration::from_secs(299)))>Duration::ZERO);
-    assert_eq!(poll_remaining(Some(Instant::now()-Duration::from_secs(300))),Duration::ZERO);
-    assert!(poll_remaining(Some(Instant::now()-Duration::from_secs(30)))>Duration::from_secs(260));
+fn new_factory_boot_replaces_provider_observations_without_a_window_timer() {
+    let mut app=crate::tests::fixture();
+    let first=app.snapshot.as_ref().unwrap().boot_id;
+    receive(&mut app,first,Ok(vec![ProviderUsage {access_id:"old".into(),..Default::default()}]));
+    receive(&mut app,factory_core::BootId::new(),Err(crate::backend::Failure {
+        message:"HTTP 503".into(),uncertain:false}));
+    assert!(app.ai_providers.rows.is_empty());
+    assert_eq!(app.ai_providers.error.as_deref(),Some("HTTP 503"));
 }
 #[test]
 fn sidebar_rail_provider_uses_lowest_known_remaining_quota_and_opens_cached_details() {
@@ -151,9 +153,7 @@ fn sidebar_rail_provider_uses_lowest_known_remaining_quota_and_opens_cached_deta
 #[test]
 fn sidebar_rail_details_and_width_changes_never_invalidate_the_shared_poll() {
     let mut app = crate::tests::fixture();
-    app.ai_providers.loading = false;
     app.ai_providers.polled = Some(Instant::now());
-    app.ai_providers.request = 71;
     app.ai_providers.rows = vec![ProviderUsage { access_id: "account".into(),
         provider_id: "openai".into(), name: "Work".into(), ..Default::default() }];
     let ctx = egui::Context::default();
@@ -162,8 +162,6 @@ fn sidebar_rail_details_and_width_changes_never_invalidate_the_shared_poll() {
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| menu(ui, &app));
         });
-        assert_eq!(app.ai_providers.request, 71);
-        assert!(!app.ai_providers.loading);
         assert!(app.ai_providers.polled.is_some());
         assert_eq!(app.ai_providers.rows.len(), 1);
     }
@@ -175,8 +173,7 @@ fn refreshing_an_empty_catalog_does_not_alternate_loading_and_empty_labels() {
     app.ai_providers.polled=Some(Instant::now());
     let ctx=egui::Context::default();
     let mut labels=Vec::new();
-    for loading in [false,true,false,true] {
-        app.ai_providers.loading=loading;
+    for _ in 0..4 {
         let output=ctx.run(egui::RawInput::default(),|ctx| {
             egui::CentralPanel::default().show(ctx,|ui|menu(ui,&app));
         });

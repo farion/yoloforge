@@ -30,7 +30,6 @@ internal fun MainActivity.closeFlyout() {
     frame!!.removeView(flyout)
     flyout = null
     connectionHeader = null
-    connectionHeaderSnapshot = null
     releasesMenuRow = null
     agentsMenuRow = null
     intentsMenuRow = null

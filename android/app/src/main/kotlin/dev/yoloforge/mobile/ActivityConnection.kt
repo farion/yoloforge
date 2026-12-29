@@ -17,8 +17,6 @@ internal fun MainActivity.probeConnection() {
         return
     }
     val cached = snapshot
-    val topologyOpen =
-        infrastructureView != null || runnerWorkView != null || logView != null || flyout != null
     val observedRunner = runnerDetailsId
     val output = releaseOutput
     val releasePath =
@@ -33,6 +31,7 @@ internal fun MainActivity.probeConnection() {
         var base = ""
         var checkedClient: Api? = null
         var clients: MutableList<JSONObject>? = null
+        var usage: ProviderUsage.Read? = null
         var failure: String? = null
         try {
             val client = api()
@@ -42,13 +41,14 @@ internal fun MainActivity.probeConnection() {
             reachable = status == 200
             internet = reachable && internet(client.base)
             if (!reachable) failure = "HTTP " + status
-            if (reachable && topologyOpen) try {
+            if (reachable) try {
                 val presence = client.request("GET", "/v1/desktop/presence", null)
                 notices = Infrastructure.observePresence(cached, presence, observedRunner)
                 clients = records(presence.optJSONArray("clients"))
             } catch (e: Exception) {
                 Log.d("YoloForge", "Infrastructure clients unavailable", e)
             }
+            if (reachable) usage = ProviderUsage.read { path -> client.requestJson("GET", path, null) }
             if (reachable && releasePath != null) try {
                 release = client.request("GET", releasePath, null)
             } catch (e: Exception) {
@@ -64,24 +64,23 @@ internal fun MainActivity.probeConnection() {
         val observedRelease = release
         val endpoint = base
         val observedClients = clients
+        val observedUsage = usage
         val reason = failure
         val observedClient = checkedClient
         ui(Runnable ui@{
             if (watch != connectionWatch) return@ui
             val reconciling = result && reconcileDelivery(endpoint, !online)
-            if (started == generation && topologyOpen) infrastructureObservations.update(
+            if (notificationSnapshot != null) infrastructureObservations.update(
                 endpoint,
                 notificationSnapshot,
                 observedClients
             )
-            if (started == generation && connectionHeader != null && notificationSnapshot != null) connectionHeaderSnapshot =
-                notificationSnapshot
             val changed = result != online
             internetRoute = viaInternet
             setOnline(result, !result && reason?.startsWith("HTTP ") != true, reason)
             if (result) {
                 refreshProjectSync()
-                refreshProviderUsage()
+                if (observedUsage != null) observeProviderUsage(observedUsage)
             }
             if (changed) {
                 if (liveConversation != null) liveConversation!!.connectionChanged()

@@ -380,6 +380,7 @@ impl App {
                     self.connection_lost(e);
                 }
                 Event::Presence(presence) => {
+                    self.factory_connected();
                     crate::local_runners::reconcile(&mut self.local_runners,&self.server,&presence.runners);
                     crate::tab_activity::presence_changed(self,&presence.runners);
                     if let Some(snapshot) = &mut self.snapshot {
@@ -397,6 +398,17 @@ impl App {
                     self.clients = presence.clients;
                     self.instance_error = None;
                     self.client_error = None;
+                }
+                Event::PresenceFailure(error) => {
+                    self.header_presence = None;
+                    self.connection_lost(error);
+                }
+                Event::DesktopViewFailed(error) => {
+                    self.backend.desktop_loaded();
+                    if self.error.as_deref() != Some(&error) {
+                        self.notice_error(error.clone());
+                    }
+                    self.error = Some(error);
                 }
                 Event::Instances(result) => match result {
                     Ok(v) => {
@@ -490,6 +502,7 @@ impl App {
                 },
                 Event::ReleaseChanged(event) => crate::releases::changed(self, &event),
                 Event::ModelSettingsChanged(kind,id) => crate::model_settings::changed(self,&kind,&id),
+                Event::GlobalModels(boot, data) => crate::model_settings::receive_global(self,boot,*data),
                 Event::ProviderUsage(request, rows) => crate::ai_providers::receive(self,request,rows),
                 Event::TabStatus(request, statuses) => {
                     crate::tab_activity::receive(self, request, statuses);

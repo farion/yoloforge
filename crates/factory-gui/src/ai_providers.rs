@@ -4,11 +4,6 @@ use std::time::{Duration, Instant};
 
 const ORANGE: egui::Color32 = egui::Color32::from_rgb(244, 145, 54);
 
-fn poll_remaining(last:Option<Instant>)->Duration {
-    let interval=Duration::from_secs(factory_protocol::provider_usage::REFRESH_SECONDS);
-    last.map_or(Duration::ZERO,|last|interval.saturating_sub(last.elapsed()))
-}
-
 fn bar_color(remaining: Option<f64>, time_remaining: Option<f64>) -> egui::Color32 {
     let Some(percent)=remaining else {return MUTED;};
     if let Some(time)=time_remaining {
@@ -23,34 +18,16 @@ fn bar_color(remaining: Option<f64>, time_remaining: Option<f64>) -> egui::Color
 #[derive(Default)]
 pub(crate) struct State {
     scope: Option<(u64,factory_core::BootId)>,
-    request: u64,
-    loading: bool,
     polled: Option<Instant>,
     rows: Vec<ProviderUsage>,
     error: Option<String>,
 }
 
-pub(crate) fn poll(app: &mut App, ctx: &egui::Context) {
-    let scope=app.snapshot.as_ref().map(|snapshot|(app.backend.generation,snapshot.boot_id));
-    let state=&mut app.ai_providers;
-    if state.scope!=scope {
-        *state=State {scope,request:state.request,..Default::default()};
-    }
-    if !app.online || !app.backend.is_connected() || scope.is_none() || state.loading {return;}
-    let remaining=poll_remaining(state.polled);
-    if remaining.is_zero() {
-        state.request=state.request.wrapping_add(1);
-        state.loading=true;
-        app.backend.provider_usage(state.request);
-    } else {ctx.request_repaint_after(remaining);}
-}
-
-pub(crate) fn receive(app: &mut App, request: u64,
+pub(crate) fn receive(app: &mut App, boot: factory_core::BootId,
     result: Result<Vec<ProviderUsage>,crate::backend::Failure>) {
-    let scope=app.snapshot.as_ref().map(|snapshot|(app.backend.generation,snapshot.boot_id));
+    let scope=Some((app.backend.generation,boot));
     let state=&mut app.ai_providers;
-    if state.request!=request || state.scope!=scope {return;}
-    state.loading=false;
+    if state.scope!=scope { *state=State {scope,..Default::default()}; }
     state.polled=Some(Instant::now());
     match result {
         Ok(rows)=>{state.rows=rows;state.error=None;}
@@ -102,11 +79,7 @@ pub(crate) fn query_error(app:&App) -> Option<&str> {
 /// An explicit configuration change invalidates only its old display data.
 /// The existing shared poller supplies the next result, not a dialog-specific query.
 pub(crate) fn invalidate(app:&mut App,alias:&str) {
-    let state=&mut app.ai_providers;
-    state.rows.retain(|row|row.access_id!=alias);
-    state.polled=None;
-    state.request=state.request.wrapping_add(1);
-    state.loading=false;
+    app.backend.invalidate_provider_usage(alias);
 }
 
 pub(crate) fn issue_text(issue:UsageIssue,provider:&str) -> &'static str {

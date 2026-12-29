@@ -258,16 +258,18 @@ impl Backend {
                         online = true;
                         live_presence = snapshot.server_capabilities.iter()
                             .any(|capability| capability == DESKTOP_PRESENCE_CAPABILITY);
-                        common.observe(snapshot, &client, &local_sync_wakeup);
+                         if !common.observe(snapshot, &client, &local_sync_wakeup) { continue; }
                         sender.send(Event::SnapshotPeer(peer));
-                         sender.send(Event::DesktopView(query.clone(),view,window.views()));
+                          common.send_view(&sender,query.clone(),view,window.views());
                     }
                     Err(error) if snapshots.report_failure(&error) => {
                         online = false;
                         let message = snapshot_error(&error);
-                        if matches!(&error, ClientError::Http { status, .. } if matches!(status.as_u16(), 401 | 403)) {
-                            sender.send(Event::SnapshotAuthRejected(message));
-                        } else {
+                         if matches!(&error, ClientError::Http { status, .. } if matches!(status.as_u16(), 401 | 403)) {
+                             sender.send(Event::SnapshotAuthRejected(message));
+                         } else if common.has_presence() {
+                             sender.send(Event::DesktopViewFailed(message));
+                         } else {
                             sender.send(Event::Snapshot(Err(message)));
                         }
                     }

@@ -13,8 +13,8 @@ fn cloud_dialog_displays_cached_background_errors_without_an_extra_status_reques
     crate::i18n::set_language(crate::i18n::Language::German);
     let mut app=crate::tests::fixture();
     let ctx=app.backend.context().clone();
-    crate::ai_providers::poll(&mut app,&ctx);
-    crate::ai_providers::receive(&mut app,0,Ok(vec![ProviderUsage {access_id:"alias".into(),
+    let boot=app.snapshot.as_ref().unwrap().boot_id;
+    crate::ai_providers::receive(&mut app,boot,Ok(vec![ProviderUsage {access_id:"alias".into(),
         provider_id:"google".into(),issue:Some(UsageIssue::CloudPermissionDenied),checked_unix_ms:Some(now()),
         ..Default::default()}]));
     let mut dialog=None;

@@ -71,15 +71,6 @@ impl Backend {
         });
     }
 
-    pub(crate) fn provider_usage(&self, request: u64) {
-        let Some(client)=self.client.clone() else {return;};
-        let sender=self.sender();
-        self.runtime.spawn(async move {
-            let rows=read_provider_usage(&client).await;
-            sender.send(Event::ProviderUsage(request,rows));
-        });
-    }
-
     pub(crate) fn statistics(&self, target: crate::statistics::Target,request:RequestId) {
         let Some(client)=self.client.clone() else {return;};
         let sender=self.sender();

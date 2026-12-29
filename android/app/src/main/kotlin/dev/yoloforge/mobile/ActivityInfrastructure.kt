@@ -2,7 +2,6 @@ package dev.yoloforge.mobile
 
 import androidx.core.view.isGone
 
-import android.util.Log
 import android.view.View
 import android.widget.LinearLayout
 import dev.yoloforge.mobile.AndroidNavigationState.snapshot
@@ -32,7 +31,6 @@ internal fun MainActivity.infrastructure() {
     page!!.addView(infrastructureView, LinearLayout.LayoutParams(-1, -2))
     renderInfrastructure()
     pageNavigation(Runnable { this.infrastructure() })
-    if (online && client != null) loadInfrastructureClients(client)
 }
 
 internal fun MainActivity.renderInfrastructure() {
@@ -67,31 +65,6 @@ internal fun MainActivity.renderRunnerWork() {
     collectionContent(runnerWorkView!!, work.lines()) { RunnerWorkScreen(lines) }
 }
 
-internal fun MainActivity.loadInfrastructureClients(client: Api) {
-    val started = generation
-    val cached = snapshot
-    val observedRunner = runnerDetailsId
-    background(MainActivity.Work execute@{
-        try {
-            val presence = client.request("GET", "/v1/desktop/presence", null)
-            val state = Infrastructure.observePresence(cached, presence, observedRunner)
-            val clients = records(presence.getJSONArray("clients"))
-            ui(Runnable ui@{
-                if (generation != started) return@ui
-                infrastructureObservations.update(client.base, state, clients)
-                renderInfrastructure()
-                if (connectionHeader != null && state != null) {
-                    connectionHeaderSnapshot = state
-                    renderConnectionHeader()
-                }
-            })
-        } catch (e: Exception) {
-            Log.w("YoloForge", "Infrastructure client observations unavailable", e)
-            ui(Runnable ui@{ if (generation == started && online) toast("Client-Informationen konnten nicht aktualisiert werden.") })
-        }
-    })
-}
-
 internal fun MainActivity.openInfrastructureNode(
     node: Infrastructure.Node,
     back: Runnable? = Runnable { this.infrastructure() }
@@ -123,7 +96,6 @@ internal fun MainActivity.openInfrastructureNode(
         try {
             val client = api()
             infrastructureObservations.open(client.base, snapshot)
-            if (online) loadInfrastructureClients(client)
         } catch (ignored: Exception) {
         }
         renderRunnerWork()

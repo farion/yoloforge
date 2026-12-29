@@ -46,11 +46,15 @@ where
 
 #[path = "shared_metadata.rs"]
 mod shared_metadata;
+#[path = "backend/global_reads.rs"]
+mod global_reads;
+pub(crate) use global_reads::GlobalModels;
 
 pub enum Event {
     Statistics(crate::statistics::Target, RequestId, Result<factory_core::statistics::Statistics,String>),
     StatisticsChanged(String),
     ModelSettingsChanged(String,String),
+    GlobalModels(BootId, Box<GlobalModels>),
     SessionDataChanged(Option<factory_protocol::FactoryEvent>),
     ReleaseChanged(factory_protocol::FactoryEvent),
     SessionQuestions(CommandId, Vec<QuestionId>, Result<Vec<Question>,String>),
@@ -61,6 +65,8 @@ pub enum Event {
     SnapshotAuthRejected(String),
     SnapshotPeer(Option<std::net::IpAddr>),
     Presence(DesktopPresence),
+    PresenceFailure(String),
+    DesktopViewFailed(String),
     Instances(Result<Vec<OpenCodeInstance>, String>),
     Clients(Result<Vec<ClientPresence>, String>),
     Notifications(Result<NotificationPage, String>, bool),
@@ -94,7 +100,7 @@ pub enum Event {
     TaskHistory(RequestId, Option<u64>, Result<TaskHistoryPage, String>),
     IntegrationPage(ProjectId, u64, Result<project_sync::IntegrationPage, Failure>),
     ProjectSyncStatus(ProjectId, u64, Option<project_sync::StatusView>),
-    ProviderUsage(u64, Result<Vec<factory_protocol::provider_usage::ProviderUsage>,Failure>),
+    ProviderUsage(BootId, Result<Vec<factory_protocol::provider_usage::ProviderUsage>,Failure>),
     TabStatus(u64, Vec<(desktop_reads::TabStatusTarget, desktop_reads::TabStatus)>),
     LocalTarget(ProjectId, project_sync::TargetReport),
     LocalSyncFailure(ProjectId,String),
@@ -230,22 +236,30 @@ struct CommonReads {
     subscribers: std::sync::Arc<std::sync::Mutex<Vec<std::sync::Weak<ReadSubscriber>>>>,
     cached: std::sync::Arc<std::sync::Mutex<CommonReadCache>>,
     presence_changed: std::sync::Arc<tokio::sync::Notify>,
+    models_changed: std::sync::Arc<tokio::sync::Notify>,
+    usage_changed: std::sync::Arc<tokio::sync::Notify>,
     project_details: tokio::sync::Mutex<std::collections::BTreeMap<ProjectId, Project>>,
 }
 #[derive(Default)]
 struct CommonReadTasks {
     boot: Option<BootId>,
+    retired_boots: std::collections::BTreeSet<BootId>,
     feed: Option<AbortTask>,
     presence: Option<AbortTask>,
     metadata: Option<AbortTask>,
-    metadata_at: Option<std::time::Instant>,
+    models: Option<AbortTask>,
+    usage: Option<AbortTask>,
 }
 #[derive(Default)]
 struct CommonReadCache {
     presence: Option<DesktopPresence>,
+    presence_error: Option<String>,
     access: Option<Result<AccessView, String>>,
     instances: Option<Result<Vec<OpenCodeInstance>, String>>,
     clients: Option<Result<Vec<ClientPresence>, String>>,
+    models: Option<(BootId, GlobalModels)>,
+    usage: Option<(BootId, Result<Vec<provider_usage::ProviderUsage>, Failure>)>,
+    usage_rows: Option<Vec<provider_usage::ProviderUsage>>,
 }
 struct ReadSubscriber {
     sender: Sender,
@@ -272,16 +286,22 @@ impl CommonReads {
         let cached = self.cached.lock().unwrap();
         self.subscribers.lock().unwrap().push(std::sync::Arc::downgrade(&reader));
         if let Some(value) = &cached.presence { reader.sender.send(Event::Presence(value.clone())); }
+        if let Some(error) = &cached.presence_error { reader.sender.send(Event::PresenceFailure(error.clone())); }
         if let Some(value) = &cached.access { reader.sender.send(Event::Access(value.clone())); }
         if let Some(value) = &cached.instances { reader.sender.send(Event::Instances(value.clone())); }
         if let Some(value) = &cached.clients { reader.sender.send(Event::Clients(value.clone())); }
+        if let Some((boot, value)) = &cached.models { reader.sender.send(Event::GlobalModels(*boot, Box::new(value.clone()))); }
+        cached.send_usage(&reader.sender);
         reader
     }
 
-    fn observe(&self, snapshot: &Snapshot, client: &FactoryClient, sync: &std::sync::Arc<tokio::sync::Notify>) {
+    fn observe(self: &std::sync::Arc<Self>, snapshot: &Snapshot, client: &FactoryClient, sync: &std::sync::Arc<tokio::sync::Notify>) -> bool {
         let mut tasks = self.tasks.lock().unwrap();
+        if tasks.retired_boots.contains(&snapshot.boot_id) { return false; }
         if tasks.boot != Some(snapshot.boot_id) {
-            *tasks = CommonReadTasks { boot: Some(snapshot.boot_id), ..Default::default() };
+            let mut retired_boots = std::mem::take(&mut tasks.retired_boots);
+            if let Some(boot) = tasks.boot { retired_boots.insert(boot); }
+            *tasks = CommonReadTasks { boot: Some(snapshot.boot_id), retired_boots, ..Default::default() };
             *self.cached.lock().unwrap() = CommonReadCache::default();
         }
         if tasks.feed.as_ref().is_none_or(|task| task.0.is_finished()) {
@@ -289,11 +309,19 @@ impl CommonReads {
             let subscribers = self.subscribers.clone();
             let sync = sync.clone();
             let presence_changed = self.presence_changed.clone();
+            let models_changed = self.models_changed.clone();
+            let usage_changed = self.usage_changed.clone();
             let mut after = snapshot.event_cursor;
             tasks.feed = Some(AbortTask(tokio::spawn(async move {
+                let mut reconnect = false;
                 loop {
                     if let Ok(mut stream) = client.desktop_event_stream(after).await {
                         sync.notify_one();
+                        if reconnect {
+                            models_changed.notify_one();
+                            usage_changed.notify_one();
+                        }
+                        reconnect = true;
                         each_reader(&subscribers, |reader| {
                             reader.sender.send(Event::StatisticsChanged(String::new()));
                             reader.sender.send(Event::ModelSettingsChanged(String::new(),String::new()));
@@ -303,7 +331,13 @@ impl CommonReads {
                         while let Ok(Some(event)) = stream.next().await {
                             after = event.sequence;
                             wake_local_sync(&sync, &event);
-                            if event.kind == "command.updated" { presence_changed.notify_one(); }
+                            if event.kind == "command.updated" || event.kind.starts_with("runner.") {
+                                presence_changed.notify_one();
+                            }
+                            if event.kind.starts_with("models.") {
+                                models_changed.notify_one();
+                                usage_changed.notify_one();
+                            }
                             each_reader(&subscribers, |reader| {
                                 if matches!(event.kind.as_str(), "release.started"|"release.finished") {
                                     reader.sender.send(Event::ReleaseChanged(event.clone()));
@@ -330,6 +364,7 @@ impl CommonReads {
             })));
         }
         let live = snapshot.server_capabilities.iter().any(|c| c == DESKTOP_PRESENCE_CAPABILITY);
+        self.start_globals(&mut tasks, snapshot.boot_id, client);
         if live && tasks.presence.as_ref().is_none_or(|task| task.0.is_finished()) {
             let client = client.clone();
             let cached = self.cached.clone();
@@ -345,13 +380,18 @@ impl CommonReads {
                                     || runner.project_sync.is_some_and(|sync| sync.projects > 0)
                                     || state.runner_activity.as_ref().and_then(|a| a.get(&runner.id))
                                         .is_some_and(|counts| counts.running > 0 || counts.queued > 0)));
-                            let mut cache = cached.lock().unwrap();
-                            cache.presence = Some(state.clone());
+                             let mut cache = cached.lock().unwrap();
+                             cache.presence = Some(state.clone());
+                             cache.presence_error = None;
                             each_reader(&subscribers, |reader| reader.sender.send(Event::Presence(state.clone())));
                             if working { 2 } else { 10 }
                         }
-                        Err(_) => {
+                        Err(error) => {
+                            let mut cache = cached.lock().unwrap();
+                            let message = snapshot_error(&error);
+                            cache.presence_error = Some(message.clone());
                             each_reader(&subscribers, |reader| {
+                                reader.sender.send(Event::PresenceFailure(message.clone()));
                                 reader.dirty.send_modify(|v| *v = v.wrapping_add(1));
                             });
                             10
@@ -366,14 +406,12 @@ impl CommonReads {
         } else if !live {
             tasks.presence = None;
         }
-        if tasks.metadata.as_ref().is_none_or(|task| task.0.is_finished())
-            && tasks.metadata_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(60))
-        {
-            tasks.metadata_at = Some(std::time::Instant::now());
+        if tasks.metadata.as_ref().is_none_or(|task| task.0.is_finished()) {
             let client = client.clone();
             let cached = self.cached.clone();
             let subscribers = self.subscribers.clone();
             tasks.metadata = Some(AbortTask(tokio::spawn(async move {
+                loop {
                 let access = client.management_request("GET", "/v1/me", &Value::Null).await
                     .map_err(|e| e.to_string()).and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()));
                 {
@@ -394,8 +432,11 @@ impl CommonReads {
                     cache.clients = Some(clients.clone());
                     each_reader(&subscribers, |reader| reader.sender.send(Event::Clients(clients.clone())));
                 }
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                }
             })));
         }
+        true
     }
 }
 #[cfg(test)]

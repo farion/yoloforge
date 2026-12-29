@@ -292,19 +292,13 @@ class MainActivity : ComponentActivity() {
 
     internal var connectionHeader: ConnectionHeaderView? = null
 
-    internal var connectionHeaderSnapshot: JSONObject? = null
-
     internal var providerUsageMenuRows: LinearLayout? = null
 
     internal var providerUsageRows = JSONArray()
 
-    internal var providerUsageLoading = false
-
     internal var providerUsageError: String? = null
 
     internal var providerUsagePolled: Long = 0
-
-    internal var providerUsageRequest: Long = 0
 
     internal var connectionView: ConnectionDetailsView? = null
 

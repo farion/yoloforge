@@ -42,8 +42,8 @@ internal object Infrastructure {
     ): JSONObject? {
         if (presence == null && (runnerId == null || snapshot == null || snapshot.optJSONArray("runners") == null)) return null
         val merged = Infrastructure.withPresence(
-            snapshot!!,
-            (if (presence == null) snapshot else presence)
+            snapshot ?: JSONObject(),
+            requireNotNull(presence ?: snapshot)
         )
         return merged
     }
@@ -510,12 +510,14 @@ internal object Infrastructure {
         internal var endpoint = ""
         internal var navigationSnapshot: JSONObject? = null
         internal var latest: JSONObject? = null
+        private var presence: JSONObject? = null
         internal var clients: List<JSONObject>? = mutableListOf<JSONObject>()
 
         fun clear() {
             endpoint = ""
             navigationSnapshot = null
             latest = null
+            presence = null
             clients = mutableListOf<JSONObject>()
         }
 
@@ -524,13 +526,17 @@ internal object Infrastructure {
             this.endpoint = endpoint
             if (navigationSnapshot !== snapshot) {
                 navigationSnapshot = snapshot
-                latest = snapshot
+                latest = presence?.let { withPresence(snapshot ?: JSONObject(), it) } ?: snapshot
             }
         }
 
         fun update(endpoint: String?, snapshot: JSONObject?, clients: List<JSONObject>?) {
+            if (this.endpoint.isEmpty() && !endpoint.isNullOrEmpty()) this.endpoint = endpoint
             if (this.endpoint != endpoint) return
-            if (snapshot != null) latest = snapshot
+            if (snapshot != null) {
+                presence = snapshot
+                latest = snapshot
+            }
             if (clients != null) this.clients = clients
         }
 

@@ -320,18 +320,13 @@ impl App {
         self.server_peer = None;
         self.restore_local_runners_at = Some(Instant::now());
         self.snapshot = None;
-        self.header_presence = None;
+        self.reset_global_reads();
         self.factory_flow.cancel_activity_requests();
         self.confirmed_session_prompts.clear();
         self.updated = None;
         self.online = false;
         self.begin_connection_attempt();
-        self.access = None;
         self.error = None;
-        self.instances.clear();
-        self.instance_error = None;
-        self.clients.clear();
-        self.client_error = None;
         self.previews.clear();
         self.preview_dimensions.clear();
         self.task_payloads.clear();
@@ -381,7 +376,6 @@ impl App {
         self.detail = None;
         self.responses.clear();
         self.releases = Default::default();
-        self.models = Default::default();
         self.skill_settings.clear();
         self.factory_skills = Default::default();
         self.mcp_settings = Default::default();
@@ -390,6 +384,17 @@ impl App {
         self.notifications_initialized = false;
         self.latest_notification = 0;
         Ok(())
+    }
+
+    pub(crate) fn reset_global_reads(&mut self) {
+        self.header_presence = None;
+        self.access = None;
+        self.models = Default::default();
+        self.ai_providers = Default::default();
+        self.instances.clear();
+        self.instance_error = None;
+        self.clients.clear();
+        self.client_error = None;
     }
 
     pub(super) fn remember_confirmed_connection(

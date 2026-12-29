@@ -221,6 +221,7 @@ impl DesktopData {
         app.server = self.server.clone();
         if app.backend.sync_connection() {
             app.snapshot = None;
+            app.reset_global_reads();
             app.online = false;
             app.connecting = app.backend.is_connected();
         }
