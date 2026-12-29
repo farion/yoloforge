@@ -57,6 +57,29 @@ fn runner_card_separates_availability_sync_problems_and_measures_all_content() {
 }
 
 #[test]
+fn cleanup_action_is_visible_once_on_card_and_paths_stay_in_details() {
+    let mut app=live_fixture();
+    let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.runners[0].issues=["/first","/second"].map(|path|RunnerIssue {
+        operation:"Intent-Bereinigung".into(),
+        message:format!("Ignorierte Dateien verschieben: .factory-data/\n{path}"),retrying:Some(true),
+    }).to_vec();
+    let node=workers(&app,None,false,now_ms()).columns[0].1.remove(0);
+    let ctx=app.backend.context().clone();
+    let _=ctx.run(Default::default(),|ctx| {
+        egui::CentralPanel::default().show(ctx,|ui| {
+            let layout=card_layout(ui,&node,200.0);
+            let actions=layout.rows.iter().filter(|row|row.key=="cleanup")
+                .map(|row|row.galley.text()).collect::<Vec<_>>();
+            assert_eq!(actions,["Intent-Bereinigung: Ignorierte Dateien verschieben: .factory-data/"]);
+        });
+    });
+    for path in ["/first","/second"] {
+        assert!(node.problems.iter().any(|(message,_)|message.ends_with(path)));
+    }
+}
+
+#[test]
 fn diagnostics_remain_visible_when_the_runner_disconnects_but_do_not_define_either_status() {
     let mut app=live_fixture();
     let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());

@@ -425,7 +425,7 @@ fn configured_filter_only_blocks_paths_it_transforms() {
         let f=fixture();
         let path=&f.worktree.path;
         fs::write(path.join(".gitattributes"),"*.bin filter=demo\n").unwrap();
-        let draft=path.join("draft\nwith spaces.bin");
+        let draft=path.join(if cfg!(windows) {"draft with spaces.bin"} else {"draft\nwith spaces.bin"});
         fs::write(&draft,"original").unwrap();
         if staged {git(path,&["add","--all"]).unwrap();}
         git(path,&["config","filter.demo.clean","false"]).unwrap();
