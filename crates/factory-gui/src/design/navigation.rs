@@ -6,6 +6,14 @@ pub(crate) fn row_dropdown(
     ui: &mut egui::Ui, id: impl std::hash::Hash, selected: &str, width: f32,
     rows: usize, contents: impl FnOnce(&mut egui::Ui),
 ) -> egui::Response {
+    row_dropdown_with_popup_width(ui, id, selected, width, width, rows, contents)
+}
+
+/// Keep the control compact while allowing its options to use more space.
+pub(crate) fn row_dropdown_with_popup_width(
+    ui: &mut egui::Ui, id: impl std::hash::Hash, selected: &str, width: f32,
+    popup_width: f32, rows: usize, contents: impl FnOnce(&mut egui::Ui),
+) -> egui::Response {
     let response = ui.push_id(id, |ui| {
         ui.add_sized(egui::vec2(width, ui.spacing().interact_size.y),
             egui::Button::new(selected).right_text(egui_phosphor::regular::CARET_DOWN).truncate())
@@ -18,7 +26,7 @@ pub(crate) fn row_dropdown(
     });
     let height = rows as f32 * LIST_ROW_HEIGHT
         + rows.saturating_sub(1) as f32 * ui.spacing().item_spacing.y;
-    row_popup(ui, &response, width, height, contents);
+    row_popup(ui, &response, popup_width, height, contents);
     response
 }
 

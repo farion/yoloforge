@@ -88,31 +88,35 @@ pub(crate) fn choice_with_width(
     let selected = value
         .as_ref()
         .map_or_else(|| inherited.into(), |model| label(catalog, model));
-    let rows = 1 + catalog.iter().map(|access| access.models.len()).sum::<usize>();
+    let options: Vec<_> = catalog.iter().flat_map(|access| access.models.iter().map(|model| {
+        let selection = ModelSelection { access_id: access.id.clone(), model_id: model.clone() };
+        let title = label(catalog, &selection);
+        (selection, title)
+    })).collect();
+    let text_width = std::iter::once(inherited).chain(options.iter().map(|(_, title)| title.as_str()))
+        .map(|title| ui.painter().layout_no_wrap(title.into(), egui::FontId::proportional(16.0),
+            egui::Color32::WHITE).size().x)
+        .fold(0.0_f32, f32::max);
+    // Match navigation rows' text padding and reserve the popup frame and scrollbar.
+    let popup_width = width.max(text_width + 28.0 + egui::Frame::popup(ui.style()).total_margin().sum().x
+        + ui.spacing().scroll.allocated_width());
+    let rows = 1 + options.len();
     let response = ui.add_enabled_ui(blocked.is_none(), |ui|
-        design::row_dropdown(ui, id, &selected, width, rows, |ui| {
+        design::row_dropdown_with_popup_width(ui, id, &selected, width, popup_width, rows, |ui| {
             if design::navigation_row(ui, inherited, value.is_none(), None).clicked() {
                 changed |= value.take().is_some();
                 ui.close();
             }
-            for access in catalog {
-                for model in &access.models {
-                    let next = ModelSelection {
-                        access_id: access.id.clone(),
-                        model_id: model.clone(),
-                    };
-                    let title = label(catalog, &next);
-                    if design::navigation_row(ui, &title, value.as_ref() == Some(&next), None)
-                        .on_hover_text(title)
-                        .clicked()
-                    {
-                        changed |= value.as_ref() != Some(&next);
-                        *value = Some(next);
-                        ui.close();
-                    }
+            for (next, title) in options {
+                if design::navigation_row(ui, &title, value.as_ref() == Some(&next), None).clicked() {
+                    changed |= value.as_ref() != Some(&next);
+                    *value = Some(next);
+                    ui.close();
                 }
             }
         })).inner;
+    #[cfg(test)]
+    ui.data_mut(|d| d.insert_temp(egui::Id::new("test-model-choice"), (response.id, response.rect)));
     design::action_tooltip(ui, response, blocked);
     changed
 }
