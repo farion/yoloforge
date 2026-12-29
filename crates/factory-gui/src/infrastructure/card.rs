@@ -61,7 +61,7 @@ fn card_layout(ui:&egui::Ui,node:&Node,width:f32)->CardLayout {
         push("problems",summary,12.0,color,false);
         let mut shown=std::collections::BTreeSet::new();
         for (problem,color) in &node.problems {
-            if problem.starts_with("Intent-Bereinigung: ") {
+            if problem.starts_with("Intent-Bereinigung: ") || problem.starts_with("Weitere Runner-Meldungen: ") {
                 let action=problem.lines().next().unwrap_or_default();
                 if shown.insert(action) {push("cleanup",action.to_owned(),12.0,*color,true);}
             }

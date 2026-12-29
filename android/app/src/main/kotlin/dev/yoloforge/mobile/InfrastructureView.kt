@@ -172,7 +172,7 @@ private fun RunnerInfrastructureFacts(card: RunnerCard) {
     Text(card.sync,Modifier.padding(top=6.dp),color=Color(card.syncColor),fontSize=13.sp,lineHeight=17.sp)
     Text(card.problemSummary,Modifier.padding(top=8.dp),
         color=Color(card.problemColor),fontSize=13.sp,lineHeight=17.sp)
-    card.problems.filter { it.message.startsWith("Intent-Bereinigung: ") }
+    card.problems.filter { it.message.startsWith("Intent-Bereinigung: ") || it.message.startsWith("Weitere Runner-Meldungen: ") }
         .distinctBy { it.message.substringBefore('\n') }.forEach { problem ->
             Text(problem.message.substringBefore('\n'),Modifier.padding(top=8.dp),
                 color=Color(problem.color),fontSize=13.sp,lineHeight=17.sp)

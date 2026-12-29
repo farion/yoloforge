@@ -246,6 +246,20 @@ fn delivery_completed_by_another_path_clears_its_error() {
     assert!(health.issues().is_empty());
 }
 #[test]
+fn heartbeat_reports_overflow_instead_of_claiming_exactly_64_failures() {
+    let health=Health::default();
+    for i in 0..70 {
+        health.record(&format!("Operation {i}"),&Err::<(),_>(anyhow::anyhow!("HTTP 500")));
+    }
+    let issues=health.issues();
+    assert_eq!(issues.len(),64);
+    assert!(issues[63].message.starts_with("7 weitere"));
+    assert!(!issues[63].automatically_retried());
+    for i in 0..6 {health.record(&format!("Operation {i}"),&Ok(()));}
+    assert!(health.issues().iter().all(|i|i.operation.starts_with("Operation ")));
+}
+
+#[test]
 fn cleanup_reports_group_before_heartbeat_limit_and_clear_independently() {
     let health=Health::default();
     let error=anyhow::anyhow!("Ignorierte Dateien verschieben: .factory-data/");

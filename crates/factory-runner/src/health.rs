@@ -113,7 +113,16 @@ impl Health {
             }
             output.push(RunnerIssue {operation:"Intent-Bereinigung".into(),message:bounded(message,4096),retrying:Some(true)});
         }
-        output.truncate(64);
+        if output.len()>64 {
+            let remaining=output.len()-63;
+            let retrying=output[63..].iter().all(RunnerIssue::automatically_retried);
+            output.truncate(63);
+            output.push(RunnerIssue {
+                operation:"Weitere Runner-Meldungen".into(),
+                message:format!("{remaining} weitere Meldungen im Runner-Protokoll prüfen. Die Factory überträgt höchstens 64 Einträge je Runner."),
+                retrying:Some(retrying),
+            });
+        }
         output
     }
 
@@ -137,7 +146,8 @@ impl Health {
             let message=bounded(format!("{error:#}"),if workspace.is_some() {2000} else {4096});
             let value=Failure {message,retrying,workspace};
             if issues.get(operation)!=Some(&value) {
-                eprintln!("{operation}: {}{}",value.message,
+                eprintln!("{operation}: {}{}{}",value.message,
+                    value.workspace.as_ref().map(|path|format!(" ({path})")).unwrap_or_default(),
                     if retrying {"; automatic retry follows, other commands continue"} else {""});
                 issues.insert(operation.to_owned(),value);
                 changed=true;
