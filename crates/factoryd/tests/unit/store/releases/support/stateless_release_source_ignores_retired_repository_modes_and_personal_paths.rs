@@ -22,3 +22,17 @@ fn stateless_release_source_ignores_retired_repository_modes_and_personal_paths(
     project.setup = None;
     assert_eq!(release_checkout(&project), observed);
 }
+
+#[test]
+fn stateless_release_start_is_independent_of_intent_publication_recovery() {
+    let source=include_str!("../../../../../src/store/releases.rs");
+    let admission=source.split("pub(crate) fn start_release(").nth(1).unwrap()
+        .split("pub(crate) fn claim_release_github(").next().unwrap();
+    assert!(!admission.contains("require_no_publication_recovery"));
+    assert!(!admission.contains("publication_recovery_holds"));
+    assert!(admission.contains("p.paused || busy(tx, id)?"));
+    assert!(admission.contains("pinned_commit("));
+    let busy=source.split("fn busy(").nth(1).unwrap().split("fn pinned_commit(").next().unwrap();
+    assert!(busy.contains("locked(db, id)"));
+    assert!(!busy.contains("publication_recovery"));
+}

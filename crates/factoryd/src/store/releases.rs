@@ -173,7 +173,8 @@ impl Store {
         let mut dispatch = None;
         let release = self.mutate(body.request_id, &format!("release.start/{id}"), body, |tx| {
             let p = project(tx, id)?;
-            super::tasks::require_no_publication_recovery(tx, id)?;
+            // The release pins a confirmed commit in a private checkout.
+            // Intent publication recovery does not own that checkout or its refs.
             if p.paused || busy(tx, id)? { return Err(StoreError::WorkConflict); }
             let verified_head=tx.query_row("SELECT head FROM project_sync WHERE project_id=$1",
                 [id.to_string()],|r|r.get::<_,Option<String>>(0)).optional()?.flatten();
