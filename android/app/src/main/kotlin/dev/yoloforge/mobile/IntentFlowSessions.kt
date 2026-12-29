@@ -47,6 +47,13 @@ internal fun IntentFlow.projectDirectTitle(direct: JSONObject): String {
     return if (title.isEmpty() || title == "Factory " + root) "Chat" else title
 }
 
+internal fun IntentFlow.directCaption(direct: JSONObject): String {
+    val title = directTitle(direct)
+    val reference = field(direct, "reference")
+    return if (direct.optBoolean("release_agent") || reference.isBlank()) title
+        else "$title: $reference"
+}
+
 internal fun IntentFlow.projectSessionStatus(c: JSONObject?): String {
     return sessionStatus(c, spec(c) != null && spec(c)!!.optBoolean("discussion"))
 }

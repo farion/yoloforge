@@ -100,7 +100,8 @@ pub(crate) fn leave_current_chat(app: &mut App) {
 pub(crate) fn title(s: &Snapshot, direct: &Direct) -> String {
     let title = card_title(s, direct);
     if direct.release_agent { return title.to_owned(); }
-    direct.reference.as_ref().map_or_else(|| title.to_owned(), |reference| format!("{reference} · {title}"))
+    direct.reference.as_ref().filter(|reference| !reference.trim().is_empty())
+        .map_or_else(|| title.to_owned(), |reference| format!("{title}: {reference}"))
 }
 
 pub(crate) fn card_title<'a>(s: &'a Snapshot, direct: &Direct) -> &'a str {

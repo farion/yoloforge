@@ -139,6 +139,23 @@ fn direct_intent_is_visible_in_its_tab_and_linked_from_the_inbox() {
     snapshot.session_titles.insert(agent_session_id(direct.root_command_id.unwrap()), title.into());
     assert_eq!(card_title(snapshot, &direct), title);
     assert_eq!(app.tabs[index].display_title(Some(snapshot)), title);
+    let reference = "YOLO-abcdef";
+    snapshot.directs.iter_mut().find(|d| d.id == direct.id).unwrap().reference = Some(reference.into());
+    assert_eq!(app.tabs[index].display_title(Some(snapshot)), format!("{title}: {reference}"));
+    let mut caption_direct = direct.clone();
+    caption_direct.reference = Some(reference.into());
+    let later_turn = CommandId::new();
+    caption_direct.current_command_id = Some(later_turn);
+    snapshot.session_titles.insert(agent_session_id(later_turn), "Anderer Titel".into());
+    assert_eq!(crate::directs::title(snapshot, &caption_direct), format!("{title}: {reference}"));
+    snapshot.session_titles.insert(agent_session_id(direct.root_command_id.unwrap()), "Bla blupp".into());
+    assert_eq!(app.tabs[index].display_title(Some(snapshot)), "Bla blupp: YOLO-abcdef");
+    snapshot.session_titles.insert(agent_session_id(direct.root_command_id.unwrap()), title.into());
+    caption_direct.reference = Some(" ".into());
+    assert_eq!(crate::directs::title(snapshot, &caption_direct), title);
+    caption_direct.reference = Some(reference.into());
+    caption_direct.release_agent = true;
+    assert_eq!(crate::directs::title(snapshot, &caption_direct), crate::tr!("Projekt-Engineer"));
     crate::tests::complete_session_archive_reads(&mut app);
     let ctx = app.backend.context().clone();
     let output = ctx.run(egui::RawInput {
@@ -150,6 +167,8 @@ fn direct_intent_is_visible_in_its_tab_and_linked_from_the_inbox() {
     for expected in [title, "Neuer Entwurf", "Wichtiger Inhalt", "Intent einreihen"] {
         assert!(text.iter().any(|line| line.contains(expected)), "{expected:?}: {text:?}");
     }
+    let caption = format!("{title}: {reference}");
+    assert!(text.iter().any(|line| line.contains(&caption)), "{caption:?}: {text:?}");
     assert!(!text.iter().any(|line| line.contains(crate::tr!("OpenCode · Manuelle Session"))));
     assert!(!text.iter().any(|line| line.contains("erweiterte Freigabe")));
     assert!(app.settings.pending.is_empty());
