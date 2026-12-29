@@ -601,6 +601,7 @@ internal object FactoryStyle {
 
     @JvmStatic
     fun labeledStatusIcon(status: String?, color: Int): Int {
+        if (color == PURPLE && status == "Bei dir") return R.drawable.ic_chat_circle_text
         if (IntentState.entries.any { it.pillStatus == "technical" && (it.de == status || it.en == status) })
             return R.drawable.ic_clock
         val acceptance = IntentState.WaitingAcceptance

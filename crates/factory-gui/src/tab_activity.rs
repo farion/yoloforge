@@ -146,7 +146,15 @@ pub(crate) fn direct_status(app: &App, index: usize) -> Option<SessionTabStatus>
         |TabSessionStatus::Stopping|TabSessionStatus::Paused|TabSessionStatus::WaitingRunner) {
         return Some(session_status(summary.session,app.online));
     }
-    Some(interactive_status(&direct.state))
+    use factory_protocol::interactive::InteractiveState;
+    Some(match &direct.state {
+        InteractiveState::NeedsInput => app.snapshot.as_deref().map_or_else(
+            || crate::directs::activity(crate::tr!("Bei dir"), PURPLE, false),
+            |snapshot| crate::directs::input_status(snapshot, direct.command_id, true)),
+        InteractiveState::Idle if direct.command_id.is_none() =>
+            crate::directs::activity(crate::tr!("Neuer Chat"), MUTED, false),
+        _ => interactive_status(&direct.state),
+    })
 }
 
 pub(crate) fn status(app: &App, index: usize) -> Option<SessionTabStatus> {

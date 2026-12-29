@@ -51,7 +51,7 @@ pub(super) async fn continue_without_turn_signal(
     let reply_id = last["id"].as_str().context("Assistant message ID missing")?;
     let repair_id = format!("msg_factory_signal_{}", reply_id.trim_start_matches("msg_"));
     client.prompt(&session_id, &repair_id,
-        "Factory turn metadata is missing or invalid. Correct it now using factory_turn_signal (idle or needs_input with a short reason). needs_input includes necessary answers, decisions, approvals and offered actions such as Intent/Release creation. Do not execute offered actions, repeat, shorten or replace your previous answer; it remains visible. This is a protocol repair in the same conversation, not a new user task.").await?;
+        "Factory turn metadata is missing or invalid. Correct it now using factory_turn_signal (completed or needs_input with a short reason). Default to needs_input for continuation, acceptance, next-step/archive decisions, answers, approvals or offered actions such as Intent/Release creation. completed means the entire request is genuinely finished with no user action remaining, not merely that the answer ended. Do not execute offered actions, repeat, shorten or replace your previous answer; it remains visible. This is a protocol repair in the same conversation, not a new user task.").await?;
     Ok(Some(progress(command, AgentPhase::Running, "Turn-Metadaten werden automatisch nachgeliefert")))
 }
 

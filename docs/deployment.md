@@ -523,8 +523,11 @@ Für einen direkten Rollout ohne GitHub gibt es `scripts/deploy-local-main.sh`.
 Es arbeitet nur auf einem ausgecheckten lokalen `main` ohne uncommittete
 Änderungen am Release-Quellstand. Die beiden Deployment-Scripte und diese
 Anleitung dürfen uncommittet sein und werden nicht mitcommittet. Es erhöht die
-Patch-Version oberhalb der Workspace-Version und vorhandener lokaler Release-Tags,
-committet `Cargo.toml` und `Cargo.lock` und legt einen annotierten Tag an. Es
+Patch-Version oberhalb der Workspace-Version und vorhandener lokaler Release-Tags
+sowie zuvor abgerufener GitHub-Release-Tags. Die GitHub-Vorbereitung hält diese
+separat unter `refs/remotes/github-release/tags/` aktuell; abweichende historische
+Tag-Objekte überschreiben keine lokalen Tags und blockieren keine neue Versionswahl.
+Das Skript committet `Cargo.toml` und `Cargo.lock` und legt einen annotierten Tag an. Es
 pusht nichts. Anschließend baut es Server und Runner exakt aus dem Tag, lädt
 beide Pakete nach `/opt/localbox/yoloforgeincoming` auf `rs9tm` und prüft dort die
 SHA-256-Summen, bevor es Ansible anstößt.

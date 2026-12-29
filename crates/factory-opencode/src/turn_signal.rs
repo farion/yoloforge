@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum TurnAttention { Idle, NeedsInput }
+pub enum TurnAttention { Idle, NeedsInput, Completed }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

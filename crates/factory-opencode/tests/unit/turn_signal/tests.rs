@@ -3,7 +3,7 @@ use serde_json::json;
 
 #[test]
 fn structured_signal_validation_and_turn_changes() {
-    for status in ["idle", "needs_input"] {
+    for status in ["idle", "needs_input", "completed"] {
         let signal = TurnSignal::parse(&json!({"status":status,"reason":"User decision","message_id":"a"})).unwrap();
         let source = json!({"id":"a","type":"assistant","time":{"created":20}});
         let reply = json!({"time":{"created":30}});

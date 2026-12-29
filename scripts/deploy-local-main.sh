@@ -59,7 +59,12 @@ stable = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:-[\w.-]+)?", version)
 if not stable:
     raise SystemExit(f"Cannot bump workspace version: {version}")
 versions = [tuple(map(int, stable.groups()))]
-for tag in subprocess.check_output(["git", "tag", "--list"], text=True).splitlines():
+prefixes = ("refs/tags/", "refs/remotes/github-release/tags/")
+references = subprocess.check_output(
+    ["git", "for-each-ref", "--format=%(refname)", *prefixes], text=True)
+for reference in references.splitlines():
+    tag = next((reference[len(prefix):] for prefix in prefixes
+                if reference.startswith(prefix)), "")
     match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", tag)
     if match:
         versions.append(tuple(map(int, match.groups())))

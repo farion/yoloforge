@@ -28,7 +28,7 @@ fn fixture() -> Fixture {
                     "state":{"status":"completed","input":{"path":"synthetic"},"output":"x".repeat(32*1024)}},
                     {"type":"text","text":offer},
                     {"type":"tool","id":format!("signal_{turn}"),"name":"factory_turn_signal",
-                        "state":{"status":"completed","input":{"status":if signal {"needs_input"} else {"idle"}}}}]});
+                         "state":{"status":"completed","input":{"status":if signal {"needs_input"} else {"completed"}}}}]});
             let native=NativeArchiveMessage::from_wire(&wire).unwrap().to_storage();
             bytes+=serde_json::to_vec(&native).unwrap().len();
             messages.push(native);

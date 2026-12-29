@@ -168,7 +168,11 @@ internal fun IntentFlow.projectDirectActivity(
     if (!online) return DirectActivity("Keine Verbindung zur Factory.", false)
     if ("archived" == field(direct, "state")) return DirectActivity("Archiviert", false)
     if (sending) return DirectActivity("Wird gesendet …", true)
-    if (direct.optBoolean("decision_pending")) return inputActivity(run)
+    if (direct.optBoolean("decision_pending")) {
+        if (questions(run).any { q -> !factoryHandoff(q) &&
+                field(q, "state") in listOf("pending", "rejected") }) return inputActivity(run)
+        return DirectActivity("Bei dir", false)
+    }
     val queueWait: JSONObject? = child(direct, "queue_wait")
     when (field(queueWait, "kind")) {
         "publication" -> return DirectActivity("Wartet auf Git-Übernahme", false)
@@ -195,7 +199,7 @@ internal fun IntentFlow.projectDirectActivity(
             ), false, true
         )
     }
-    if (field(direct, "current_command_id").isEmpty()) return DirectActivity("Bereit", false)
+    if (field(direct, "current_command_id").isEmpty()) return DirectActivity("Neuer Chat", false)
     val state: String = field(run, "state")
     val project = find("projects", field(direct, "project_id"))
     if ("pending" == state && project != null && project.optBoolean("paused")) return DirectActivity(
