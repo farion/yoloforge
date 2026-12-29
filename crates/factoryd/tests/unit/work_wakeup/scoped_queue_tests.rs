@@ -136,14 +136,15 @@ fn stateless_sync_and_validation_logs_do_not_invalidate_auth_or_maintenance_queu
 
 #[test]
 fn stateless_running_validation_output_is_not_a_sync_or_workflow_transition() {
-    let source=include_str!("../../../src/store/project_checks.rs");
+    let source=include_str!("../../../src/store/project_checks.rs").replace("\r\n","\n");
     let update=source.split("pub(crate) fn update_project_check(").nth(1).unwrap()
         .split("fn renew_project_check(").next().unwrap();
     assert!(update.contains("if state==\"running\" {connection.observation_transaction()?}"));
     assert!(update.contains("if state!=\"running\" {\n            super::intent_state::integration_transition"));
     assert!(update.contains("if state!=\"running\" {self.wake_scheduler();}"));
     let projection=include_str!("../../../src/store/project_sync_storage.rs");
-    assert!(projection.contains("r.presence_online IS TRUE AND r.seen_ms >= $4"));
+    assert!(projection.contains("WHERE r.seen_ms >= $4"));
+    assert!(!projection.contains("r.presence_online"),"A broken stream must not hide a live checkout");
     assert!(projection.contains("factory_core::RUNNER_LEASE_MS"));
 }
 

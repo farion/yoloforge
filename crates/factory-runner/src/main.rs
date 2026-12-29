@@ -692,7 +692,7 @@ async fn run(mut args: Args, departure: Departure, control:Option<&control::Cont
                             eprintln!("Factory command registration expired; renewing runner registration, journal retained: {error:#}");
                             clear_registration(&mut registration, &mut release_listener).await?;
                         }
-                        Some(ClientError::Transport) => {}
+                        Some(ClientError::Transport(_)) => {}
                         Some(ClientError::Http { status, .. }) if status.is_server_error() => {}
                         None if retryable_opencode_read(&error) =>
                             eprintln!("OpenCode read deferred; retrying the journaled session: {error:#}"),
@@ -737,8 +737,8 @@ async fn run(mut args: Args, departure: Departure, control:Option<&control::Cont
                 eprintln!("{error}; retrying without starting work");
                 delay = Duration::from_secs(3);
             }
-            Err(ClientError::Transport) => {
-                eprintln!("Factory transport failed before receiving a complete response; retrying without starting work");
+            Err(error @ ClientError::Transport(_)) => {
+                eprintln!("{error}; retrying without starting work");
                 delay = Duration::from_secs(3);
             }
         }

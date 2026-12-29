@@ -203,7 +203,7 @@ fn runner_confirmation_distinguishes_factory_retries_from_real_failures() {
         ClientError::Http { status: code.try_into().unwrap(), code: None, current_revision: None, detail: None }.into()
     }
 
-    for error in [ClientError::Transport.into(), ClientError::RequestTimeout.into(),
+    for error in [ClientError::Transport("connection reset".into()).into(), ClientError::RequestTimeout.into(),
         ClientError::DesktopSnapshotTimeout.into(), response(429), response(503)] {
         assert!(factory_temporarily_unavailable(&error));
         assert!(builtin_start_error(error).is_none());

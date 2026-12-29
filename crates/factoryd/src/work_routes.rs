@@ -392,7 +392,7 @@ pub(super) async fn runner_access<'a>(
     id: RunnerId,
     headers: &HeaderMap,
 ) -> Result<tokio::sync::RwLockReadGuard<'a, Registry>, Box<Response>> {
-    // Transport availability controls scheduling, not authentication. A closed
+    // Liveness and work readiness do not change authentication. A closed
     // presence stream does not revoke the current registration: acknowledgements,
     // result delivery and background consumers must survive its reconnection.
     current_runner_registration(&app.registry,id,headers).await

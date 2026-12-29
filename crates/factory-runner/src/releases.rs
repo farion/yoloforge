@@ -473,7 +473,7 @@ where
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             match report(update.clone()).await {
-                Err(error) if matches!(&error, ClientError::Transport | ClientError::RequestTimeout)
+                Err(error) if matches!(&error, ClientError::Transport(_) | ClientError::RequestTimeout)
                     || matches!(&error, ClientError::Http { status, .. } if status.is_server_error()) => {
                     tokio::time::sleep(delay).await;
                 }

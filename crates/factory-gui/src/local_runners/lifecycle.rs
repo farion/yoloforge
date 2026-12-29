@@ -123,7 +123,7 @@ pub(super) async fn start_and_confirm(_client: &FactoryClient, runner: &LocalRun
 
 pub(super) fn factory_temporarily_unavailable(error: &anyhow::Error) -> bool {
     match error.downcast_ref::<ClientError>() {
-        Some(ClientError::Transport | ClientError::RequestTimeout | ClientError::DesktopSnapshotTimeout) => true,
+        Some(ClientError::Transport(_) | ClientError::RequestTimeout | ClientError::DesktopSnapshotTimeout) => true,
         Some(ClientError::Http { status, .. }) => status.is_server_error() || status.as_u16() == 429,
         _ => false,
     }

@@ -27,7 +27,7 @@ async fn release_reporting_survives_fast_outages_without_changing_the_receipt() 
                 } else {
                     Err(match *calls % 3 {
                         0 => ClientError::RequestTimeout,
-                        1 => ClientError::Transport,
+                        1 => ClientError::Transport("connection reset".into()),
                         _ => ClientError::Http {
                             status: reqwest::StatusCode::SERVICE_UNAVAILABLE,
                             code: None, current_revision: None, detail: None,
@@ -70,7 +70,7 @@ async fn release_reporting_stops_immediately_when_an_outage_becomes_a_permanent_
     let report = |_: Update| {
         let mut calls = calls.lock().unwrap();
         *calls += 1;
-        std::future::ready(Err(if *calls < 5 { ClientError::Transport } else {
+        std::future::ready(Err(if *calls < 5 { ClientError::Transport("connection reset".into()) } else {
             ClientError::Http {
                 status: reqwest::StatusCode::CONFLICT,
                 code: Some(ErrorCode::WorkConflict), current_revision: None, detail: None,
@@ -92,7 +92,7 @@ async fn release_reporting_outage_does_not_cancel_or_restart_in_progress_prepara
         *reports.lock().unwrap() += 1;
         std::future::ready(if start.elapsed() >= Duration::from_millis(500)
             && start.elapsed() < Duration::from_secs(5) {
-            Err(ClientError::Transport)
+            Err(ClientError::Transport("connection reset".into()))
         } else {
             Ok(Directive::Continue)
         })

@@ -72,7 +72,7 @@ fn tag_conflicts_wait_for_changed_inputs_while_transport_failures_keep_their_ret
     let b=std::collections::BTreeMap::from([("refs/tags/v1".into(),"b".repeat(40))]);
     let error=factory_platform::git_tags::additions(&a,&b).unwrap_err();
     assert!(retry_on_change(&error));
-    assert!(!retry_on_change(&factory_protocol::client::ClientError::Transport.into()));
+    assert!(!retry_on_change(&factory_protocol::client::ClientError::Transport("connection reset".into()).into()));
 }
 
 #[test]

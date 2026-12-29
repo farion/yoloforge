@@ -104,7 +104,7 @@ const SYNC_ACTIVITY_LEASE: std::time::Duration = factory_core::UNREACHABLE_AFTER
 
 impl Entry {
     fn connection(&self) -> ConnectionState {
-        runner_connection(self.departed || self.presence.disconnected(), self.seen.elapsed())
+        runner_connection(self.departed, self.seen.elapsed())
     }
 
     fn view(&self, id: RunnerId, overview: Option<&store::project_sync::Overview>) -> RunnerView {

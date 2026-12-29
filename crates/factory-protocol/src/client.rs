@@ -50,7 +50,7 @@ pub struct FactoryClient {
 
 #[derive(Debug)]
 pub enum ClientError {
-    Transport,
+    Transport(String),
     RequestTimeout,
     DesktopSnapshotTimeout,
     DesktopReadTooLarge,
@@ -66,7 +66,7 @@ pub enum ClientError {
 impl fmt::Display for ClientError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Transport => write!(f, "Factory nicht erreichbar"),
+            Self::Transport(detail) => write!(f, "Factory transport failed: {detail}"),
             Self::RequestTimeout => write!(f, "Factory request timed out"),
             Self::DesktopSnapshotTimeout => write!(f, "Desktop snapshot timed out (15 s)"),
             Self::DesktopReadTooLarge => write!(f,"Scoped desktop response exceeds 200,000 bytes"),
@@ -90,7 +90,19 @@ impl std::error::Error for ClientError {}
 
 impl ClientError {
     fn request(error: reqwest::Error) -> Self {
-        if error.is_timeout() { Self::RequestTimeout } else { Self::Transport }
+        if error.is_timeout() { return Self::RequestTimeout; }
+        // Never retain URL credentials, query strings or request headers.
+        // Keep the entire underlying TLS/TCP/HTTP chain, not just reqwest's
+        // generic "error sending request" or "error decoding response body".
+        let error=error.without_url();
+        let mut detail=error.to_string();
+        let mut source=std::error::Error::source(&error);
+        while let Some(cause)=source {
+            detail.push_str(": ");
+            detail.push_str(&cause.to_string());
+            source=cause.source();
+        }
+        Self::Transport(crate::runner_diagnostics::redact(&detail))
     }
 
     /// A prepared deletion is an irreversible import fence, not temporary
@@ -223,7 +235,7 @@ impl FactoryClient {
                 if error.is_timeout() {
                     ClientError::DesktopSnapshotTimeout
                 } else if error.is_body() {
-                    ClientError::Transport
+                    ClientError::request(error)
                 } else {
                     ClientError::InvalidResponse
                 }

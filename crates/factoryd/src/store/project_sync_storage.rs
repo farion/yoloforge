@@ -161,7 +161,7 @@ fn activity(db: &Connection,states: &mut BTreeMap<ProjectId,wire::State>) -> Res
                 WHERE seen_ms >= $2 OR desktop_id=ANY($3::text[])
                 UNION ALL SELECT t.project_id,t.commit_oid,t.phase FROM project_runner_checkouts t
                     JOIN automatic_runner_contacts r ON r.runner_id=t.runner_id
-                    WHERE r.presence_online IS TRUE AND r.seen_ms >= $4) t
+                    WHERE r.seen_ms >= $4) t
             JOIN project_sync s ON s.project_id=t.project_id
             WHERE t.project_id=ANY($1::text[]) GROUP BY t.project_id")?;
         for row in statement.query_map(params![keys,now.saturating_sub(wire::LOCAL_TARGET_FRESHNESS_MS),

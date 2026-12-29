@@ -82,10 +82,7 @@ async fn decode<T: serde::de::DeserializeOwned>(
     response: Result<reqwest::Response, reqwest::Error>,
     retry_after: &mut Option<Duration>,
 ) -> anyhow::Result<T> {
-    let response = response.map_err(|error| {
-        let kind = if error.is_timeout() { ClientError::RequestTimeout } else { ClientError::Transport };
-        anyhow::Error::new(kind).context(error.to_string())
-    })?;
+    let response = response.map_err(ClientError::request)?;
     let status = response.status();
     *retry_after = response.headers().get(header::RETRY_AFTER)
         .and_then(|value| value.to_str().ok()).and_then(|value| value.parse::<u64>().ok())

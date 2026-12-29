@@ -614,7 +614,7 @@ async fn two_runners_converge_on_confirmed_cache_without_mutating_local_checkout
         loop {
             match client.sync_projects(a.id, a_reg).await {
                 Ok(projects) if projects[0].state.head.is_some() => break,
-                Ok(_) | Err(factory_protocol::client::ClientError::Transport) => {}
+                Ok(_) | Err(factory_protocol::client::ClientError::Transport(_)) => {}
                 Err(error) => panic!("Bootstrap sync failed: {error}"),
             }
             tokio::time::sleep(Duration::from_millis(100)).await;

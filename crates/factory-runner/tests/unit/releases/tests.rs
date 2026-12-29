@@ -11,7 +11,7 @@ async fn release_reporting_retries_transient_errors_with_one_receipt_and_payload
             let mut updates = updates.lock().unwrap();
             updates.push(update);
             std::future::ready(match updates.len() {
-                1 => Err(ClientError::Transport),
+                1 => Err(ClientError::Transport("connection reset".into())),
                 2 => Err(ClientError::Http {
                     status: reqwest::StatusCode::SERVICE_UNAVAILABLE,
                     code: None, current_revision: None,
@@ -44,7 +44,7 @@ async fn release_reporting_bounds_outages_and_does_not_retry_permanent_errors() 
         let calls = Mutex::new(0);
         let report = |_: Update| {
             *calls.lock().unwrap() += 1;
-            std::future::ready(Err(if transient { ClientError::Transport } else {
+            std::future::ready(Err(if transient { ClientError::Transport("connection reset".into()) } else {
                 ClientError::Http { status: reqwest::StatusCode::FORBIDDEN,
                     code: None, current_revision: None, detail: None }
             }))
@@ -303,7 +303,7 @@ async fn releases_run_committed_script_once_despite_transient_reporting_errors_i
         let mut attempts = attempts.lock().unwrap();
         attempts.push(update.clone());
         if attempts.len() % 2 == 1 {
-            std::future::ready(Err(factory_protocol::client::ClientError::Transport))
+            std::future::ready(Err(factory_protocol::client::ClientError::Transport("connection reset".into())))
         } else {
             updates.lock().unwrap().push(update);
             std::future::ready(Ok(Directive::Continue))

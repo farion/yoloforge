@@ -152,11 +152,7 @@ impl FactoryClient {
         let response = request
             .send()
             .await
-            .map_err(|error| RequestFailure::from(if error.is_timeout() {
-                ClientError::RequestTimeout
-            } else {
-                ClientError::Transport
-            }))?;
+            .map_err(|error| RequestFailure::from(ClientError::request(error)))?;
         let status = response.status();
         if !status.is_success() {
             let api = response.json::<ApiError>().await.ok();

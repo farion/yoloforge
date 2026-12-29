@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-async fn stateless_presence_reconnect_accepts_current_offline_registration_but_not_stale_or_departed_ones() {
+async fn stateless_presence_reconnect_keeps_fresh_runner_online_but_rejects_stale_or_departed_registrations() {
     let runner=RunnerId::new();
     let registration=RegistrationId::new();
     let mut transport=Transport::default();
@@ -23,8 +23,16 @@ async fn stateless_presence_reconnect_accepts_current_offline_registration_but_n
     let mut headers=HeaderMap::new();
     headers.insert(RUNNER_HEADER,registration.to_string().parse().unwrap());
     let guard=current_runner_registration(&registry,runner,&headers).await.unwrap_or_else(|_|panic!("Presence must reconnect while offline"));
-    assert_eq!(guard.entries[&runner].connection(),ConnectionState::Unreachable);
+    assert_eq!(guard.entries[&runner].connection(),ConnectionState::Online);
     drop(guard);
+    {
+        let mut registry=registry.write().await;
+        let entry=registry.entries.get_mut(&runner).unwrap();
+        entry.seen=Instant::now()-UNREACHABLE_AFTER;
+        assert_eq!(entry.connection(),ConnectionState::Unreachable,"Missing life signs still expire normally");
+        entry.seen=Instant::now();
+        assert_eq!(entry.connection(),ConnectionState::Online,"A fresh heartbeat restores liveness even without SSE");
+    }
     registry.write().await.entries.get_mut(&runner).unwrap().presence.connect(2);
     let guard=current_runner_registration(&registry,runner,&headers).await.unwrap_or_else(|_|panic!("Current connection"));
     assert_eq!(guard.entries[&runner].connection(),ConnectionState::Online);
@@ -86,17 +94,26 @@ fn stateless_replacement_is_visible_only_while_registration_is_retrying() {
 }
 
 #[test]
-fn stateless_presence_disconnect_is_immediately_offline_without_intermediate_state() {
+fn stateless_presence_disconnect_does_not_override_heartbeat_liveness() {
     let mut transport=Transport::default();
     assert!(!transport.disconnected()); // Older runners retain the lease fallback.
     transport.connect(1);
     assert!(!transport.disconnected());
     assert!(transport.disconnect(1));
     assert!(transport.disconnected());
-    assert_eq!(runner_connection(transport.disconnected(),std::time::Duration::ZERO),ConnectionState::Unreachable);
+    // Transport state is diagnostic only. An explicit departure or expired
+    // heartbeat lease, not an individual stream, determines availability.
+    for (departed,age,expected) in [
+        (false,std::time::Duration::ZERO,ConnectionState::Online),
+        (false,HEARTBEAT_INTERVAL,ConnectionState::Online),
+        (false,UNREACHABLE_AFTER,ConnectionState::Unreachable),
+        (true,std::time::Duration::ZERO,ConnectionState::Unreachable),
+    ] {
+        assert_eq!(runner_connection(departed,age),expected);
+    }
     transport.connect(2);
     assert!(!transport.disconnected());
-    assert_eq!(runner_connection(transport.disconnected(),std::time::Duration::ZERO),ConnectionState::Online);
+    assert_eq!(runner_connection(false,std::time::Duration::ZERO),ConnectionState::Online);
 }
 
 #[test]
@@ -124,9 +141,23 @@ fn stateless_runner_fallback_is_binary_and_spans_three_heartbeats() {
     assert_eq!(HEARTBEAT_INTERVAL.as_secs(),60);
     assert_eq!(RUNNER_LEASE_MS,180_000);
     let hardware=include_str!("../../src/store/scheduler.rs");
-    assert!(hardware.contains("presence_online IS FALSE THEN 0"));
-    assert!(hardware.contains("ready && connected,merger && connected"));
+    let observe=hardware.split("pub(crate) fn observe_runner_hardware").nth(1).unwrap();
+    assert!(observe.contains("DO UPDATE SET seen_ms=excluded.seen_ms"));
+    assert!(!observe.contains("presence_online"),"A fresh heartbeat must restore scheduler capacity without SSE");
+    let entry=include_str!("../../src/lib.rs").split("fn connection(&self)").nth(1).unwrap()
+        .split("fn view(").next().unwrap();
+    assert!(!entry.contains("presence.disconnected()"));
     let transitions=include_str!("../../src/store/scheduler/runner_recovery.rs");
     assert!(transitions.contains("automatic_runner_contacts.presence_generation<excluded.presence_generation"));
     assert!(transitions.contains("AND NOT excluded.presence_online"));
+    let transport=transitions.split("pub(crate) fn depart_runner").next().unwrap();
+    assert!(transport.contains("ELSE automatic_runner_contacts.seen_ms END"));
+    assert!(!transport.contains("DELETE FROM live_automatic_runners"));
+    assert!(!transport.contains("DELETE FROM factory_merger_workers"));
+    assert!(!transport.contains("\"runner.connection\""));
+    let depart=transitions.split("pub(crate) fn depart_runner").nth(1).unwrap()
+        .split("pub(crate) fn reconcile_project_runner").next().unwrap();
+    assert!(depart.contains("SET seen_ms=0"));
+    assert!(depart.contains("DELETE FROM live_automatic_runners"));
+    assert!(depart.contains("DELETE FROM factory_merger_workers"));
 }

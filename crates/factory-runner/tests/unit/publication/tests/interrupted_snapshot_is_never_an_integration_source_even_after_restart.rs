@@ -114,7 +114,7 @@ fn approved_submission_transport_retries_preserve_identity_across_runner_restart
         let journal=Journal::open(&path,"http://factory.invalid",runner).unwrap();
         let mut record=journal.record(id).unwrap().unwrap();
         let error:anyhow::Error=match attempt%5 {
-            0=>factory_protocol::client::ClientError::Transport.into(),
+            0=>factory_protocol::client::ClientError::Transport("connection reset".into()).into(),
             1=>factory_protocol::client::ClientError::RequestTimeout.into(),
             2=>factory_protocol::client::ClientError::InvalidResponse.into(),
             3=>factory_protocol::client::ClientError::Http {

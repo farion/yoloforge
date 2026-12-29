@@ -36,7 +36,7 @@ async fn authenticated_idle_sse_clears_only_queue_errors_without_receiving_work_
     let client=FactoryClient::new(&endpoint,"test-maintenance-queues-token-at-least-32").unwrap();
     let health=Health::default();
     for queue in [Queue::Runtime,Queue::Session,Queue::Direct,Queue::Draft,Queue::Publication,Queue::ReviewSnapshot,Queue::InputPurge] {
-        health.deferred(&format!("{} queue",queue.label()),Err(factory_protocol::client::ClientError::Transport.into())).unwrap();
+        health.deferred(&format!("{} queue",queue.label()),Err(factory_protocol::client::ClientError::Transport("connection reset".into()).into())).unwrap();
     }
     health.deferred(Queue::Session.label(),Err(anyhow::anyhow!("Native session deletion failed"))).unwrap();
     crate::lifecycle::scope(async {

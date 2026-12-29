@@ -3,29 +3,39 @@ impl Store {
     pub(crate) fn set_runner_presence(&self,runner:RunnerId,generation:u64,online:bool)->Result<()> {
         let mut connection=self.0.observation().map_err(|_|StoreError::Internal)?;
         let db=connection.observation_transaction()?;
-        let previous:Option<bool>=db.query_row("SELECT presence_online FROM automatic_runner_contacts
-            WHERE runner_id=$1 FOR UPDATE",[runner.to_string()],|r|r.get(0)).optional()?.flatten();
-        let changed=db.execute("INSERT INTO automatic_runner_contacts(runner_id,seen_ms,presence_generation,presence_online)
+        // A transport closing cannot erase another request's life sign.
+        // Generation fencing still prevents an old stream affecting its replacement.
+        db.execute("INSERT INTO automatic_runner_contacts(runner_id,seen_ms,presence_generation,presence_online)
             VALUES($1,$2,$3,$4) ON CONFLICT(runner_id) DO UPDATE
-            SET seen_ms=excluded.seen_ms,presence_generation=excluded.presence_generation,presence_online=excluded.presence_online
+            SET seen_ms=CASE WHEN excluded.presence_online THEN GREATEST(automatic_runner_contacts.seen_ms,excluded.seen_ms)
+                    ELSE automatic_runner_contacts.seen_ms END,
+                presence_generation=excluded.presence_generation,presence_online=excluded.presence_online
             WHERE automatic_runner_contacts.presence_generation<excluded.presence_generation
                 OR (automatic_runner_contacts.presence_generation=excluded.presence_generation
                     AND NOT excluded.presence_online)",
-            params![runner.to_string(),if online {crate::unix_ms()} else {0},generation,online])?>0;
-        if changed && !online {
-            db.execute("DELETE FROM live_automatic_runners WHERE runner_id=$1",[runner.to_string()])?;
-            db.execute("DELETE FROM factory_merger_workers WHERE runner_id=$1",[runner.to_string()])?;
-            db.wake_all_on_commit();
-            db.execute("INSERT INTO background_work(kind,project_id)
-                SELECT kind,p.id FROM active_projects p CROSS JOIN
-                (VALUES('orchestration'),('desktop')) work(kind)
-                ON CONFLICT(kind,project_id) DO UPDATE SET revision=excluded.revision,ready_ms=0",[])?;
-        }
-        if changed && previous!=Some(online) {
-            event(&db,"runner.connection",runner.to_string(),&online)?;
-        }
+            params![runner.to_string(),if online {crate::unix_ms()} else {0},generation,online])?;
         db.commit()?;
-        if changed && !online {self.wake_scheduler();}
+        Ok(())
+    }
+
+    pub(crate) fn depart_runner(&self,runner:RunnerId,generation:u64)->Result<()> {
+        let mut connection=self.0.observation().map_err(|_|StoreError::Internal)?;
+        let db=connection.observation_transaction()?;
+        if db.execute("UPDATE automatic_runner_contacts SET seen_ms=0,presence_generation=$2,presence_online=false
+            WHERE runner_id=$1 AND presence_generation<$2",params![runner.to_string(),generation])?==0 {
+            db.commit()?;
+            return Ok(());
+        }
+        db.execute("DELETE FROM live_automatic_runners WHERE runner_id=$1",[runner.to_string()])?;
+        db.execute("DELETE FROM factory_merger_workers WHERE runner_id=$1",[runner.to_string()])?;
+        db.wake_all_on_commit();
+        db.execute("INSERT INTO background_work(kind,project_id)
+            SELECT kind,p.id FROM active_projects p CROSS JOIN
+            (VALUES('orchestration'),('desktop')) work(kind)
+            ON CONFLICT(kind,project_id) DO UPDATE SET revision=excluded.revision,ready_ms=0",[])?;
+        event(&db,"runner.connection",runner.to_string(),&false)?;
+        db.commit()?;
+        self.wake_scheduler();
         Ok(())
     }
 

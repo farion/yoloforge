@@ -86,7 +86,6 @@ impl Lease {
         let presence=Some({
             let client=client.clone();
             let presence_state=presence_state.clone();
-            let status=status.clone();
             let registration=registration.registration_id;
             let health=health.clone();
             crate::lifecycle::spawn(async move {
@@ -104,9 +103,8 @@ impl Lease {
                         *online=false;
                         true
                     });
-                    // Presence loss must stop new work even while a heartbeat
-                    // request is still in flight.
-                    status.send_replace(None);
+                    // A broken stream does not invalidate a successful
+                    // heartbeat or the registration used by other requests.
                     health.record("Runner presence",&result);
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 }
@@ -117,7 +115,6 @@ impl Lease {
         let mut next=Instant::now();
         let task = crate::lifecycle::spawn(async move {
             let mut retrying = false;
-            let mut heartbeat_ready = false;
             let mut presence_seen = false;
             let mut pending_catalog=None;
             loop {
@@ -127,10 +124,8 @@ impl Lease {
                     _=resources_changed.changed()=>false,
                     _=presence_changed.changed()=>{
                         let online=*presence_changed.borrow_and_update();
-                        status.send_replace((heartbeat_ready && online)
-                            .then(|| registration.clone()));
-                        // Presence reconnection restores scheduler hardware/capacity
-                        // through the existing heartbeat, not after the idle cadence.
+                        // Report recovery promptly without making this transport
+                        // a prerequisite for heartbeat readiness.
                         if online {
                             if presence_seen {next=Instant::now();}
                             presence_seen=true;
@@ -160,7 +155,6 @@ impl Lease {
                     .await
                 {
                     Ok(current) => {
-                        heartbeat_ready = true;
                         pending_catalog=None;
                         registration = current;
                         if retrying {
@@ -170,13 +164,10 @@ impl Lease {
                             );
                             retrying = false;
                         }
-                        let online=*presence_changed.borrow_and_update();
-                        presence_seen|=online;
-                        status.send_replace(online.then(||registration.clone()));
+                        status.send_replace(Some(registration.clone()));
                         next = started + cadence.interval(&registration);
                     }
                     Err(error) if retryable(&error) => {
-                        heartbeat_ready = false;
                         if !retrying {
                             eprintln!("Runner {runner} heartbeat failed; retrying: {error}");
                             status.send_replace(None);
@@ -218,8 +209,7 @@ impl Lease {
     /// an in-progress command or its local journal updates.
     pub(crate) async fn ready(&mut self) -> Result<Registration, ClientError> {
         if self.task_joined { return Err(ClientError::InvalidResponse); }
-        // Presence also owns a status sender, so channel closure cannot signal
-        // that the heartbeat task has ended with a permanent error.
+        // Return a permanent heartbeat failure rather than waiting for readiness.
         let finished = tokio::select! {
             biased;
             result = &mut self.task => Some(result),
@@ -277,7 +267,7 @@ impl Drop for Lease {
 pub(crate) fn retryable(error: &ClientError) -> bool {
     if registration_lost(error) {return false;}
     match error {
-        ClientError::Transport | ClientError::RequestTimeout | ClientError::DesktopSnapshotTimeout => true,
+        ClientError::Transport(_) | ClientError::RequestTimeout | ClientError::DesktopSnapshotTimeout => true,
         ClientError::Http { status, .. } => status.is_server_error(),
         ClientError::InvalidResponse | ClientError::DesktopReadTooLarge
             | ClientError::UnsupportedIntentState => false,

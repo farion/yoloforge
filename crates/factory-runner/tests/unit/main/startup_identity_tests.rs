@@ -7,7 +7,7 @@ fn opencode_read_failures_are_retried_without_restarting_the_runner() {
     )).context("Reading an existing session outside agent::step");
     assert!(retryable_opencode_read(&error));
     assert!(!retryable_opencode_read(&anyhow::anyhow!("OpenCode write failed")));
-    assert!(!retryable_opencode_read(&anyhow::Error::new(ClientError::Transport)));
+    assert!(!retryable_opencode_read(&anyhow::Error::new(ClientError::Transport("connection reset".into()))));
 }
 
 #[test]

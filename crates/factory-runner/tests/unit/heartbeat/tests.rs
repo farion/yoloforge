@@ -29,7 +29,7 @@ const TEST_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[test]
 fn connection_retries_never_revoke_identity_or_retry_authorization_failures() {
-    assert!(retryable(&ClientError::Transport));
+    assert!(retryable(&ClientError::Transport("connection reset".into())));
     assert!(retryable(&ClientError::RequestTimeout));
     for (status,code,expected) in [
         (StatusCode::SERVICE_UNAVAILABLE,None,true),
@@ -50,10 +50,11 @@ async fn presence_reconnect_restores_the_same_registration_without_waiting_for_i
     server.next(&registration).await.send(Ok(registration.clone())).unwrap();
     timeout(TEST_TIMEOUT,lease.ready()).await.unwrap().unwrap();
     server.presence.send_replace(false);
-    timeout(TEST_TIMEOUT,lease.ready.wait_for(Option::is_none)).await.unwrap().unwrap();
+    assert!(lease.ready.borrow().is_some(),"A broken presence stream must not revoke a fresh heartbeat");
     // Report the concrete disconnect while retaining the identity.
     server.next(&registration).await.send(Ok(registration.clone())).unwrap();
-    assert!(timeout(TEST_INTERVAL,lease.ready()).await.is_err());
+    assert_eq!(timeout(TEST_TIMEOUT,lease.ready()).await.unwrap().unwrap().registration_id,
+        registration.registration_id);
     server.presence.send_replace(true);
     // The negotiated idle cadence is 60 seconds; recovery must not wait for it.
     let (_,reply)=timeout(Duration::from_secs(3),server.requests.recv()).await.unwrap().unwrap();
@@ -264,7 +265,7 @@ async fn retry_state_is_always_sent_without_feature_negotiation() {
 }
 
 #[tokio::test]
-async fn successful_heartbeats_do_not_replace_required_presence_sse() {
+async fn successful_heartbeats_keep_work_ready_without_presence_sse() {
     let mut server = Server::start().await;
     server.presence.send_replace(false);
     let registration = registration();
@@ -272,8 +273,8 @@ async fn successful_heartbeats_do_not_replace_required_presence_sse() {
     for _ in 0..3 {
         server.next(&registration).await.send(Ok(registration.clone())).unwrap();
     }
-    assert!(timeout(TEST_INTERVAL, lease.ready()).await.is_err(),
-        "Heartbeat HTTP success cannot advertise a lease without its SSE transport");
+    assert_eq!(timeout(TEST_TIMEOUT, lease.ready()).await.unwrap().unwrap().registration_id,
+        registration.registration_id,"A successful heartbeat is an independent life sign");
     server.presence.send_replace(true);
     let current = timeout(TEST_TIMEOUT, async {
         loop {
@@ -288,14 +289,56 @@ async fn successful_heartbeats_do_not_replace_required_presence_sse() {
     assert_eq!(current.registration_id, registration.registration_id);
     let in_flight = server.next(&registration).await;
     server.presence.send_replace(false);
-    timeout(TEST_TIMEOUT, lease.ready.wait_for(Option::is_none)).await.unwrap().unwrap();
+    assert!(lease.ready.borrow().is_some());
     in_flight.send(Ok(registration.clone())).unwrap();
     for _ in 0..3 {
         server.next(&registration).await.send(Ok(registration.clone())).unwrap();
     }
-    assert!(timeout(TEST_INTERVAL, lease.ready()).await.is_err(),
-        "A disconnected presence transport must pause work despite healthy heartbeats");
+    assert_eq!(timeout(TEST_TIMEOUT, lease.ready()).await.unwrap().unwrap().registration_id,
+        registration.registration_id,"A disconnected stream must not pause healthy heartbeats");
     lease.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn presence_failure_does_not_cancel_connected_work_with_healthy_heartbeats() {
+    let mut server=Server::start().await;
+    let registration=registration();
+    let health=super::super::health::Health::default();
+    let mut changed=health.changed();
+    let lease=Lease::spawn(server.client.clone(),RunnerId::new(),None,true,
+        registration.clone(),health.clone(),Cadence::Fixed(TEST_INTERVAL),TEST_INTERVAL);
+    let (started,mut attempts)=mpsc::unbounded_channel();
+    let (released,mut releases)=mpsc::unbounded_channel();
+    struct Attempt(mpsc::UnboundedSender<()>);
+    impl Drop for Attempt {
+        fn drop(&mut self) {let _=self.0.send(());}
+    }
+    let _sync=crate::connected_sync::spawn(lease.connection(),move || {
+        let (started,released)=(started.clone(),released.clone());
+        async move {
+            let _attempt=Attempt(released);
+            started.send(()).unwrap();
+            std::future::pending::<()>().await;
+        }
+    });
+    server.next(&registration).await.send(Ok(registration.clone())).unwrap();
+    timeout(TEST_TIMEOUT,attempts.recv()).await.unwrap().unwrap();
+    server.presence.send_replace(false);
+    timeout(TEST_TIMEOUT,async {
+        loop {
+            if health.issues().iter().any(|issue|issue.operation=="Runner presence") {break;}
+            changed.changed().await.unwrap();
+        }
+    }).await.unwrap();
+    for _ in 0..3 {
+        server.next(&registration).await.send(Ok(registration.clone())).unwrap();
+    }
+    assert!(timeout(TEST_INTERVAL,releases.recv()).await.is_err(),
+        "A stream failure must not cancel work while heartbeats succeed");
+    assert!(timeout(TEST_INTERVAL,attempts.recv()).await.is_err(),
+        "Transport recovery must not manufacture a duplicate attempt");
+    drop(lease);
+    timeout(TEST_TIMEOUT,releases.recv()).await.unwrap().unwrap();
 }
 
 #[tokio::test]
@@ -405,10 +448,6 @@ async fn missing_registration_is_returned_to_the_work_loop() {
         .await
         .send(Err(StatusCode::CONFLICT))
         .unwrap();
-    timeout(TEST_TIMEOUT, lease.ready.wait_for(Option::is_none))
-        .await
-        .unwrap()
-        .unwrap();
     let error = timeout(TEST_TIMEOUT, lease.ready())
         .await
         .unwrap()
@@ -421,8 +460,8 @@ async fn missing_registration_is_returned_to_the_work_loop() {
         }
     ));
     assert!(registration_lost(&error));
-    assert!(lease.ready.has_changed().is_ok(),
-        "The permanent heartbeat error must be returned while presence still owns a status sender");
+    assert!(lease.ready.has_changed().is_err(),
+        "Only the heartbeat owns readiness; the presence stream must not hold it open");
 
     // A new explicit registration starts a fresh lease.
     let replacement = self::registration();
@@ -439,11 +478,10 @@ async fn missing_heartbeat_route_is_not_reinterpreted_as_registration_expiry() {
     let registration = registration();
     let mut lease = server.lease(&registration);
     server.next(&registration).await.send(Err(StatusCode::NOT_FOUND)).unwrap();
-    timeout(TEST_TIMEOUT, lease.ready.wait_for(Option::is_none)).await.unwrap().unwrap();
     let error = timeout(TEST_TIMEOUT, lease.ready()).await.unwrap().unwrap_err();
     assert!(matches!(&error, ClientError::Http { status: StatusCode::NOT_FOUND, code: None, .. }));
     assert!(!registration_lost(&error));
-    assert!(lease.ready.has_changed().is_ok(),
-        "An active presence sender must not hide a permanent heartbeat route error");
+    assert!(lease.ready.has_changed().is_err(),
+        "The permanent heartbeat route error closes readiness independently of presence");
     lease.shutdown().await.unwrap();
 }

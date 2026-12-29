@@ -149,8 +149,8 @@ pub(super) async fn register(
         Ok(Err(err)) => return db_error(err, RequestId::new()),
         Err(_) => return db_error(StoreError::Internal, RequestId::new()),
     }
-    // Readiness observes the newly committed presence, not the previous
-    // registration's offline state. Neither persistence step holds Registry.
+    // Commit this registration's contact before advertising its capacity.
+    // Neither persistence step holds Registry.
     if observation.capabilities.iter().any(|c| c == TASK_IMAGES_CAPABILITY) {
         let store = app.store.clone();
         let local = observation.capabilities.iter().any(|c| c == LOCAL_PROJECT_CAPABILITY);
@@ -192,9 +192,10 @@ pub(super) async fn depart(
     {
         entry.departed = true;
         registry.revision.0 += 1;
+        let generation=registry.revision.0;
         let store=app.store.clone();
         app.runner_background.submit(id,move || {
-            store.observe_runner_hardware(id,false,false,false,false,false,None)
+            store.depart_runner(id,generation)
         });
     }
     StatusCode::NO_CONTENT.into_response()

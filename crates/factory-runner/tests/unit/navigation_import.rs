@@ -52,7 +52,7 @@ fn missing_native_resources_park_but_transient_failures_keep_the_retry() {
     assert!(family.needs_refresh(id,"main",&BTreeSet::from(["main".into()]),now));
     assert!(family.needs_refresh(CommandId::new(),"main",&BTreeSet::new(),now));
     family.next=Some(now);
-    family.failed(&factory_protocol::client::ClientError::Transport.into());
+    family.failed(&factory_protocol::client::ClientError::Transport("connection reset".into()).into());
     assert_eq!(family.next,Some(now));
 }
 

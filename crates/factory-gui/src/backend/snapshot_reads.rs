@@ -45,7 +45,7 @@ impl SnapshotStatus {
 
     pub(super) fn report_failure(&mut self, error: &ClientError) -> bool {
         let transient = match error {
-            ClientError::Transport | ClientError::RequestTimeout | ClientError::DesktopSnapshotTimeout => true,
+            ClientError::Transport(_) | ClientError::RequestTimeout | ClientError::DesktopSnapshotTimeout => true,
             ClientError::Http { status, code, .. } =>
                 status.is_server_error() || status.as_u16() == 429
                     || (status.as_u16() == 404 && code.is_none()),
@@ -94,8 +94,6 @@ pub(super) fn snapshot_error(error: &ClientError) -> String {
             crate::tr!("Desktop-API antwortet mit HTTP 404 (/v1/desktop/snapshot). Bei einer zuvor funktionierenden Verbindung das Proxy-Routing und den Factory-Healthcheck prüfen. Bei einer neuen Verbindung auch die Serveradresse und Factory-Version prüfen.").into(),
         ClientError::Http { status, .. } if matches!(status.as_u16(), 401 | 403) =>
             crate::tr!("Zugang zum Server abgelehnt. Unter „Verbindung …“ Serveradresse und Zugangstoken prüfen; ein Projekt muss dafür noch nicht eingerichtet sein.").into(),
-        ClientError::Transport =>
-            crate::tr!("Server nicht erreichbar. Unter „Verbindung …“ einen vorhandenen Server wählen oder eine lokale Factory starten. Die Verbindung wird automatisch erneut geprüft.").into(),
         _ => error.to_string(),
     }
 }

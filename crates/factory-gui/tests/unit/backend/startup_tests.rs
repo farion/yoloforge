@@ -42,12 +42,12 @@ async fn snapshots_wait_for_events_and_coalesce_bursts() {
 #[test]
 fn snapshot_failures_retry_once_only_after_success() {
     let mut status = SnapshotStatus::default();
-    assert!(status.report_failure(&ClientError::Transport));
+    assert!(status.report_failure(&ClientError::Transport("connection reset".into())));
     status.succeeded();
     assert!(!status.report_failure(&ClientError::DesktopSnapshotTimeout));
     status.succeeded();
-    assert!(!status.report_failure(&ClientError::Transport));
-    assert!(status.report_failure(&ClientError::Transport));
+    assert!(!status.report_failure(&ClientError::Transport("connection reset".into())));
+    assert!(status.report_failure(&ClientError::Transport("connection reset".into())));
     status.succeeded();
     assert!(status.report_failure(&ClientError::InvalidResponse));
 }

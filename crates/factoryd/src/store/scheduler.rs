@@ -542,12 +542,8 @@ impl Store {
         if super::runner_identities::is_removed(&db, id)? { return Ok(()); }
         let now = super::super::unix_ms();
         db.execute("INSERT INTO automatic_runner_contacts(runner_id,seen_ms) VALUES($1,$2)
-            ON CONFLICT(runner_id) DO UPDATE SET seen_ms=CASE
-                WHEN automatic_runner_contacts.presence_online IS FALSE THEN 0 ELSE excluded.seen_ms END",
-            params![id.to_string(), now])?;
-        let connected:bool=db.query_row("SELECT presence_online IS DISTINCT FROM FALSE
-            FROM automatic_runner_contacts WHERE runner_id=$1",[id.to_string()],|r|r.get(0))?;
-        let (ready,merger)=(ready && connected,merger && connected);
+            ON CONFLICT(runner_id) DO UPDATE SET seen_ms=excluded.seen_ms",
+             params![id.to_string(), now])?;
         super::sync_targets::observe_merger_worker(&db,id,merger)?;
         let cpus = resources.and_then(|sample| sample.logical_cpus).unwrap_or(0);
         let memory = resources.map_or(0, |sample| sample.host_memory_total_bytes.min(i64::MAX as u64));

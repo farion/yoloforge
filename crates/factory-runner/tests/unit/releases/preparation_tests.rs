@@ -32,7 +32,7 @@ async fn preparation_renews_admission_and_execution_leases_before_script_start()
 
 #[tokio::test(start_paused = true)]
 async fn preparation_does_not_start_after_stop_cancel_or_failed_acknowledgement() {
-    for directive in [Ok(Directive::Stop), Ok(Directive::Cancel), Err(ClientError::Transport)] {
+    for directive in [Ok(Directive::Stop), Ok(Directive::Cancel), Err(ClientError::Transport("connection reset".into()))] {
         let cancelled = matches!(&directive, Ok(Directive::Cancel));
         let failed = directive.is_err();
         let reports = Mutex::new(Vec::new());
@@ -55,7 +55,7 @@ async fn preparation_does_not_start_after_stop_cancel_or_failed_acknowledgement(
 
 #[tokio::test(start_paused = true)]
 async fn preparation_stops_on_later_cancellation_stop_or_connection_failure() {
-    for directive in [Ok(Directive::Stop), Ok(Directive::Cancel), Err(ClientError::Transport)] {
+    for directive in [Ok(Directive::Stop), Ok(Directive::Cancel), Err(ClientError::Transport("connection reset".into()))] {
         let cancelled = matches!(&directive, Ok(Directive::Cancel));
         let failed = directive.is_err();
         let next = Mutex::new(Some(directive));
