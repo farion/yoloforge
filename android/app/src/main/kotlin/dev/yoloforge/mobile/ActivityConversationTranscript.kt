@@ -407,7 +407,8 @@ internal fun ActivityConversation.renderMessages() {
                         },
                         engineer,
                         toolLinks(source),
-                        fileLinks(source)
+                        fileLinks(source),
+                        owner.snapshot?.optJSONArray("_model_accesses")
                     ).execution(find("commands", source))
                 }
                 val anchored: List<OpenCodeQuestion> =

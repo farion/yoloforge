@@ -136,7 +136,8 @@ pub(super) fn message_content(
                 && value[ARCHIVE_FILES_KEY].as_array().is_none_or(Vec::is_empty);
             if literal_fallback && retry.is_none() {
                 log_line(ui, log_inset, |ui| {
-                    if let Some(change) = (!versions).then(|| native_blocks::model_switch(value)).flatten() {
+                    if let Some(change) = (!versions).then(|| native_blocks::model_switch(value,
+                        app.models.factory.value.as_ref().map_or(&[], |settings| settings.accesses.as_slice()))).flatten() {
                         ui.colored_label(MUTED, crate::tr!("Modell gewechselt · {}", change));
                     } else if let Some(model) = (!versions).then(|| native_blocks::empty_assistant_model(value)).flatten() {
                         ui.colored_label(MUTED, crate::tr!("Modellantwort ohne Text · {}", model));

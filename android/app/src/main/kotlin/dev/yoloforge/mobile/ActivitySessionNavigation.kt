@@ -205,7 +205,8 @@ internal fun ActivityConversation.renderSubsession(): Boolean {
         messages.addView(older)
     }
     val renderer = OpenCodeTranscript(messages, null, expandedTranscriptBlocks,
-        Consumer { owner.previewArchiveImage(it) }, false, owner.toolLinks(navigation.root), owner.fileLinks(navigation.root))
+        Consumer { owner.previewArchiveImage(it) }, false, owner.toolLinks(navigation.root), owner.fileLinks(navigation.root),
+        owner.snapshot?.optJSONArray("_model_accesses"))
     for (entry in IntentFlow.records(page.optJSONArray("entries"))) {
         val message = entry.optJSONObject("message") ?: continue
         renderer.append(message, message.optString("id"))

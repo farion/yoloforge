@@ -32,6 +32,7 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
     private val projectedScripts: Boolean = false,
     private val toolDialog: BiConsumer<ToolKey, Activity>? = null,
     private val fileDialog: Consumer<String>? = null,
+    private val modelAccesses: JSONArray? = null,
 ) {
     private val context = rows.context
     private var messageKey = ""
@@ -257,7 +258,7 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
             appendUser(message, text, parts, prompt)
             return
         }
-        val modelSwitch = TranscriptNativeProjection.modelSwitch(message)
+        val modelSwitch = TranscriptNativeProjection.modelSwitch(message, modelAccesses)
         if (modelSwitch != null) {
             flushTools()
             addLogBlock(mono(context.getString(R.string.open_code_model_switched, modelSwitch), MUTED))

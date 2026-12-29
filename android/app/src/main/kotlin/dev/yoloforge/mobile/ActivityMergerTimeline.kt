@@ -14,6 +14,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import dev.yoloforge.mobile.Api.HttpFailure
+import dev.yoloforge.mobile.AndroidNavigationState.snapshot
 import dev.yoloforge.mobile.ConversationHistory.sources
 import dev.yoloforge.mobile.IntentDraftState.Companion.key
 import dev.yoloforge.mobile.IntentSessionContext.read
@@ -88,7 +89,8 @@ internal class ActivityMergerTimeline(
                     renderer?.finish(false)
                     source = message.source()
                     renderer = OpenCodeTranscript(timeline, specs[source], expanded,
-                        Consumer { owner.previewArchiveImage(it!!) }, false, toolLinks(source), fileLinks(source))
+                        Consumer { owner.previewArchiveImage(it!!) }, false, toolLinks(source), fileLinks(source),
+                        owner.snapshot?.optJSONArray("_model_accesses"))
                         .execution(find("commands", source))
                 }
                 val id = message.value().optString("id", source + "/" + message.sequence())
@@ -529,7 +531,7 @@ internal class ActivityMergerTimeline(
                             owner.previewArchiveImage(
                                 descriptor!!
                             )
-                        }, false, null, null
+                        }, false, null, null, owner.snapshot?.optJSONArray("_model_accesses")
                     )
                     val title = task.title()
                     if (complete && task.metadata == null) current = ""
@@ -621,7 +623,8 @@ internal class ActivityMergerTimeline(
                                                     owner.previewArchiveImage(
                                                         descriptor!!
                                                     )
-                                                }, false, toolLinks(source), fileLinks(source)
+                                                }, false, toolLinks(source), fileLinks(source),
+                                                owner.snapshot?.optJSONArray("_model_accesses")
                                             ).execution(command)
                                             for (row in job.value!!) {
                                                 val id = row.value()

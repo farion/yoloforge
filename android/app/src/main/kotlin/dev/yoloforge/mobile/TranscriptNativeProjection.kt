@@ -41,7 +41,7 @@ internal object TranscriptNativeProjection {
     }
 
     @JvmStatic
-    fun modelSwitch(message: JSONObject): String? {
+    fun modelSwitch(message: JSONObject, accesses: JSONArray? = null): String? {
         val time = message.optJSONObject("time")
         if (message.opt("type") != "model-switched" || message.opt("id") !is String ||
             !knownFields(message, Any::class.java, "id", "type", "model", "previous", "time", "metadata") ||
@@ -52,7 +52,8 @@ internal object TranscriptNativeProjection {
             val id = string(model, "id").ifEmpty { return null }
             val provider = string(model, "providerID").ifEmpty { return null }
             val variant = string(model, "variant")
-            return "$id / $provider" + if (variant.isEmpty()) "" else " · $variant"
+            val selection = JSONObject().put("model_id", id).put("providerID", provider)
+            return ModelLabels.label(selection, "providerID", accesses) + if (variant.isEmpty()) "" else " · $variant"
         }
         val current = label(message.optJSONObject("model")) ?: return null
         return if (message.has("previous")) {

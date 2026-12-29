@@ -30,16 +30,36 @@ fn native_model_switch_is_readable_without_changing_original_data() {
         "previous":{"id":"old","providerID":"provider","variant":"default"},
         "model":{"id":"new","providerID":"provider"}});
     let original = message.clone();
-    assert_eq!(native_blocks::model_switch(&message).as_deref(),
+    assert_eq!(native_blocks::model_switch(&message, &[]).as_deref(),
         Some("old / provider · default → new / provider"));
     assert_eq!(message, original);
     let mut extension = message.clone();
     extension["model"]["future"] = serde_json::json!("keep visible");
-    assert!(native_blocks::model_switch(&extension).is_none());
+    assert!(native_blocks::model_switch(&extension, &[]).is_none());
     extension = message.clone();
     extension["metadata"] = serde_json::json!({"notice":"keep visible"});
-    assert!(native_blocks::model_switch(&extension).is_none());
+    assert!(native_blocks::model_switch(&extension, &[]).is_none());
     extension = message;
     extension.as_object_mut().unwrap().remove("previous");
-    assert_eq!(native_blocks::model_switch(&extension).as_deref(), Some("new / provider"));
+    assert_eq!(native_blocks::model_switch(&extension, &[]).as_deref(), Some("new / provider"));
+}
+
+#[test]
+fn native_model_switch_uses_given_provider_names_for_both_models() {
+    let message = serde_json::json!({"id":"switch","type":"model-switched","time":{"created":42},
+        "previous":{"id":"old","providerID":"factory-openai-old","variant":"default"},
+        "model":{"id":"new","providerID":"factory-openai-new"}});
+    let original = message.clone();
+    let mut catalog: Vec<factory_protocol::models::ModelAccess> = serde_json::from_value(serde_json::json!([
+        {"id":"factory-openai-old","name":"My old provider","models":[]},
+        {"id":"factory-openai-new","name":"My new provider","models":[]}
+    ])).unwrap();
+    assert_eq!(native_blocks::model_switch(&message, &catalog).as_deref(),
+        Some("old / My old provider · default → new / My new provider"));
+    catalog[1].name = "Renamed provider".into();
+    assert_eq!(native_blocks::model_switch(&message, &catalog).as_deref(),
+        Some("old / My old provider · default → new / Renamed provider"));
+    assert_eq!(native_blocks::model_switch(&message, &[]).as_deref(),
+        Some("old · default → new"));
+    assert_eq!(message, original);
 }

@@ -1,6 +1,7 @@
 package dev.yoloforge.mobile
 
 import org.json.JSONObject
+import org.json.JSONArray
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -37,5 +38,23 @@ class SessionModelsTest {
         assertEquals(original, message.toString())
         message.getJSONObject("model").put("future", "keep visible")
         assertNull(TranscriptNativeProjection.modelSwitch(message))
+    }
+
+    @Test
+    fun nativeSwitchUsesGivenProviderNamesForBothModels() {
+        val message = JSONObject("""{"id":"switch","type":"model-switched","time":{"created":42},
+            "previous":{"id":"old","providerID":"factory-openai-old","variant":"default"},
+            "model":{"id":"new","providerID":"factory-openai-new"}}""")
+        val original = message.toString()
+        val accesses = JSONArray("""[
+            {"id":"factory-openai-old","name":"My old provider","models":[]},
+            {"id":"factory-openai-new","name":"My new provider","models":[]}]""")
+        assertEquals("old / My old provider · default → new / My new provider",
+            TranscriptNativeProjection.modelSwitch(message, accesses))
+        accesses.getJSONObject(1).put("name", "Renamed provider")
+        assertEquals("old / My old provider · default → new / Renamed provider",
+            TranscriptNativeProjection.modelSwitch(message, accesses))
+        assertEquals(original, message.toString())
+        assertEquals("old · default → new", TranscriptNativeProjection.modelSwitch(message))
     }
 }

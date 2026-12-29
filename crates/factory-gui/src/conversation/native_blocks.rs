@@ -5,21 +5,25 @@ fn known_fields(value: &Value,fields: &[&str]) -> bool {
     value.as_object().is_some_and(|object|object.keys().all(|key|fields.contains(&key.as_str())))
 }
 
-pub(super) fn model_switch(value: &Value) -> Option<String> {
+pub(super) fn model_switch(value: &Value, catalog: &[factory_protocol::models::ModelAccess]) -> Option<String> {
     if value["type"] != "model-switched"
         || !known_fields(value, &["id", "type", "model", "previous", "time", "metadata"])
         || !value["id"].is_string()
         || !known_fields(&value["time"], &["created"]) || !value["time"]["created"].is_number()
         || value.get("metadata").is_some_and(|v| !v.as_object().is_some_and(|m| m.is_empty()))
     { return None; }
-    fn label(model: &Value) -> Option<String> {
+    let label = |model: &Value| -> Option<String> {
         if !known_fields(model, &["id", "providerID", "variant"])
             || !model.as_object()?.values().all(Value::is_string) { return None; }
         let id = model["id"].as_str().filter(|v| !v.is_empty())?;
         let provider = model["providerID"].as_str().filter(|v| !v.is_empty())?;
+        let provider = crate::model_settings::provider_name(catalog, provider)
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| if provider.starts_with("factory-") { "" } else { provider });
         let variant = model["variant"].as_str().filter(|v| !v.is_empty());
-        Some(format!("{id} / {provider}{}", variant.map(|v| format!(" · {v}")).unwrap_or_default()))
-    }
+        let provider = if provider.is_empty() { String::new() } else { format!(" / {provider}") };
+        Some(format!("{id}{provider}{}", variant.map(|v| format!(" · {v}")).unwrap_or_default()))
+    };
     let current = label(&value["model"])?;
     match value.get("previous") {
         Some(previous) => Some(format!("{} → {current}", label(previous)?)),

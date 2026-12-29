@@ -69,7 +69,7 @@ internal fun MainActivity.loadOverviewText(
                         transcript,
                         IntentFlow.spec(flow.find("commands", execution)),
                         HashSet<String>(),
-                        Consumer { file -> })
+                        Consumer { file -> }, modelAccesses = snapshot?.optJSONArray("_model_accesses"))
                         .execution(flow.find("commands", execution))
                 }
                 renderer!!.append(

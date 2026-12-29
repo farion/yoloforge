@@ -311,7 +311,8 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
                     renderer?.finish(false)
                     source = row.question.command()
                     renderer = OpenCodeTranscript(messages, IntentFlow.spec(state.commands[source]), expandedTranscriptBlocks,
-                        Consumer { previewArchiveImage(it) }, false, toolLinks(source), fileLinks(source))
+                        Consumer { previewArchiveImage(it) }, false, toolLinks(source), fileLinks(source),
+                        snapshot?.optJSONArray("_model_accesses"))
                         .execution(state.commands[source])
                 }
                 renderQuestions(requireNotNull(renderer), listOf(row.question))
@@ -323,7 +324,8 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
                     renderer?.finish(false)
                     source = m.source()
                     renderer = OpenCodeTranscript(messages, IntentFlow.spec(state.commands[source]), expandedTranscriptBlocks,
-                        Consumer { previewArchiveImage(it) }, false, toolLinks(source), fileLinks(source))
+                        Consumer { previewArchiveImage(it) }, false, toolLinks(source), fileLinks(source),
+                        snapshot?.optJSONArray("_model_accesses"))
                         .execution(state.commands[source])
                 }
                 val activeRenderer = requireNotNull(renderer)
