@@ -3,6 +3,73 @@
 //! persistent remotes, credential helpers, branches or working files are changed.
 use super::*;
 use std::{path::Path, process::Stdio};
+use factory_platform::checkout_recovery as recovery;
+
+#[derive(Debug)]
+pub(super) struct GraphFailure;
+
+impl std::fmt::Display for GraphFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Git-Commit-Graph ist unvollständig")
+    }
+}
+
+// Only report known causes. Git stderr can contain URLs, credentials and remote text.
+fn transfer_failure(operation: &str, exit: i32, stderr: &[u8]) -> anyhow::Error {
+    let text = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    let has = |patterns: &[&str]| patterns.iter().any(|p| text.contains(p));
+    let http = ["returned error: ", "http "].into_iter()
+        .flat_map(|prefix| text.split(prefix).skip(1))
+        .filter_map(|s| s.split(|c: char| !c.is_ascii_digit()).next()?.parse::<u16>().ok())
+        .find(|code| (400..600).contains(code));
+    let graph = recovery::damaged_graph(&text);
+    let objects = recovery::damaged_objects(&text);
+    let cause = if graph {
+        GraphFailure.to_string()
+    } else if matches!(http, Some(401 | 403)) || text.contains("authentication failed") {
+        "Factory hat die Anmeldung oder den Projektzugriff abgelehnt".into()
+    } else if let Some(code) = http {
+        format!("Factory-Git-Endpunkt antwortet mit HTTP {code}")
+    } else if has(&["couldn't find remote ref", "not our ref"]) {
+        "Factory stellt die angeforderte Git-Referenz nicht bereit".into()
+    } else if has(&["no space left", "disk full"]) {
+        "Speicherplatz für Git-Objekte erschöpft".into()
+    } else if has(&["permission denied", "access is denied", "insufficient permission"]) {
+        "Git meldet einen verweigerten Zugriff".into()
+    } else if text.contains("cannot lock ref") {
+        "Git konnte die Referenz nicht sperren".into()
+    } else if text.contains("certificate") {
+        "TLS-Zertifikat der Factory konnte nicht geprüft werden".into()
+    } else if text.contains("could not resolve") {
+        "DNS-Auflösung der Factory fehlgeschlagen".into()
+    } else if has(&["timed out", "timeout"]) {
+        "Zeitüberschreitung beim Git-Transfer".into()
+    } else if has(&["failed to connect", "couldn't connect"]) {
+        "Verbindung zur Factory fehlgeschlagen".into()
+    } else if has(&["early eof", "unexpected disconnect", "connection reset", "transfer closed", "curl 18 ", "curl 56 "]) {
+        "Git-Verbindung während der Übertragung abgebrochen".into()
+    } else if text.contains("remote rejected") {
+        "Factory hat die Git-Referenz abgelehnt".into()
+    } else if objects {
+        "Git konnte die benötigten Objekte oder Referenzen nicht lesen".into()
+    } else if has(&["index-pack failed", "invalid index-pack output", "unpack failed"]) {
+        "Git konnte das empfangene Objektpaket nicht verarbeiten".into()
+    } else {
+        "Git hat die Übertragung abgebrochen".into()
+    };
+    let message = format!("Factory git {operation} failed (exit {exit}): {cause}");
+    if graph {
+        anyhow::Error::msg(GraphFailure).context(recovery::ObjectFailure(message))
+    } else if objects {
+        recovery::ObjectFailure(message).into()
+    } else {
+        anyhow::Error::msg(message)
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/client/native_git.rs"]
+mod tests;
 
 impl FactoryClient {
     pub fn git_remote_url(&self, project: ProjectId, runner: Option<(RunnerId,RegistrationId)>) -> String {
@@ -67,25 +134,9 @@ impl FactoryClient {
             use std::io::{Read,Seek,SeekFrom};
             let mut errors=errors;
             errors.seek(SeekFrom::Start(0))?;
-            let mut diagnostic=String::new();
-            errors.take(8192).read_to_string(&mut diagnostic)?;
-            let diagnostic=diagnostic.to_ascii_lowercase();
-            let cause=if diagnostic.contains("403") || diagnostic.contains("401") || diagnostic.contains("authentication failed") {
-                "Factory rejected the existing device credentials or project access"
-            } else if diagnostic.contains("could not resolve") || diagnostic.contains("failed to connect") {
-                "Factory HTTPS connection unavailable"
-            } else if diagnostic.contains("not found") || diagnostic.contains("404") || diagnostic.contains("410") {
-                "Factory and client must be updated together for native Git synchronization"
-            } else if diagnostic.contains("certificate") {
-                "Factory TLS certificate validation failed"
-            } else if diagnostic.contains("remote rejected") {
-                "Factory rejected the transport ref; main and tags require the integration workflow"
-            } else {"Git object transfer failed; repository contents and permissions must be checked"};
-            let message=format!("Factory git {operation} failed (exit {}): {cause}",status.code().unwrap_or(-1));
-            if factory_platform::checkout_recovery::damaged_objects(&diagnostic) {
-                return Err(factory_platform::checkout_recovery::ObjectFailure(message).into());
-            }
-            anyhow::bail!("{message}");
+            let mut diagnostic=Vec::new();
+            errors.take(8192).read_to_end(&mut diagnostic)?;
+            return Err(transfer_failure(operation,status.code().unwrap_or(-1),&diagnostic));
         }
         Ok(())
     }

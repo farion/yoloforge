@@ -68,7 +68,8 @@ impl FactoryClient {
             report, quiet, force, &on_report).await;
         if let Err(error) = &attempt {
             if factory_platform::checkout_recovery::object_failure(error) {
-                let graph_error=factory_platform::checkout_recovery::damaged_graph(&error.to_string());
+                let graph_error=error.is::<native_git::GraphFailure>()
+                    || factory_platform::checkout_recovery::damaged_graph(&error.to_string());
                 self.recover_checkout(project, &path, &head, owner, graph_error).await
                     .with_context(|| format!("Auslöser der Git-Reparatur: {error:#}"))?;
                 let retry = self.synchronize_locked_checkout(project, &path, importing, &head, &scope, owner,
