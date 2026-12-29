@@ -108,6 +108,43 @@ fn bridge_preserves_drafts_settings_and_delivery_history_without_replaying() {
 }
 
 #[test]
+fn v1_session_prompt_without_reasoning_restores_factory_and_survives_exit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let profile = RememberedFactory {
+        local: Some(false), server: "https://factory.example".into(),
+        credential_file: dir.path().join("remote.token"),
+    };
+    let connection = RememberedConnection::Connected(profile.clone());
+    write_remembered_factory(dir.path(), &connection).unwrap();
+    let mut settings = format::load_settings_in(dir.path()).unwrap();
+    settings.session_prompts.push(SessionPromptDraft {
+        id: RequestId::new(),
+        draft: serde_json::from_value(json!({
+            "server": profile.server, "project": ProjectId::new(), "revision": 7,
+            "prompt": "Keep this draft", "images": [], "files": [],
+            "base": {"content":"original","model_known":false}
+        })).unwrap(),
+    });
+    format::save_settings_in(dir.path(), &settings).unwrap();
+    let expected: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let mut old = expected.clone();
+    let draft = &mut old["data"]["session_prompts"][0]["draft"];
+    draft.as_object_mut().unwrap().remove("reasoning");
+    draft["base"].as_object_mut().unwrap().remove("reasoning");
+    fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+
+    let restored = format::load_settings_in(dir.path()).unwrap();
+    assert_eq!(restored.startup_server(String::new()), profile.server);
+    assert_eq!(restored.credential_for(&profile.server), Some(&profile.credential_file));
+    assert_eq!(restored.session_prompts[0].draft.reasoning, Reasoning::Inherit);
+    write_remembered_factory(dir.path(), &connection).unwrap();
+    format::save_settings_in(dir.path(), &restored).unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap(), expected);
+    assert_eq!(format::load_settings_in(dir.path()).unwrap().server, profile.server);
+}
+
+#[test]
 fn current_local_settings_are_fenced_before_load_and_overwrite() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("desktop.json");

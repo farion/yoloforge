@@ -45,9 +45,38 @@ fn settings_data(settings: &Settings) -> Result<Value> {
     Ok(value)
 }
 
+// Early v1 drafts predate independent reasoning selection. Only upgrade typed
+// draft locations so request bodies and archived JSON remain intact.
+fn upgrade_v1_drafts(data: &mut Value) -> Result<()> {
+    let inherited = serde_json::to_value(Reasoning::default())?;
+    let upgrade = |draft: &mut Value| {
+        if let Some(fields) = draft.as_object_mut() {
+            fields.entry("reasoning").or_insert_with(|| inherited.clone());
+            if let Some(base) = fields.get_mut("base").and_then(Value::as_object_mut) {
+                base.entry("reasoning").or_insert_with(|| inherited.clone());
+            }
+        }
+    };
+    for key in ["task_drafts", "session_prompts", "direct_intent_drafts", "offline_tasks"] {
+        let Some(items) = data.get_mut(key).and_then(Value::as_array_mut) else { continue };
+        for item in items {
+            if key == "task_drafts" {
+                upgrade(item);
+            } else {
+                if let Some(draft) = item.get_mut("draft") { upgrade(draft); }
+                if key == "offline_tasks" {
+                    if let Some(edit) = item.get_mut("edit") { upgrade(edit); }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn decode_settings(value: &Value) -> Result<Settings> {
-    let data = payload(value, DESKTOP)?;
-    let settings: Settings = serde_json::from_value(data.clone())
+    let mut data = payload(value, DESKTOP)?.clone();
+    upgrade_v1_drafts(&mut data)?;
+    let settings = Settings::deserialize(&data)
         .map_err(|error| anyhow::anyhow!("desktop.data: {error}; file unchanged"))?;
     // Defaults are available to callers constructing Settings, not to current disk documents.
     let defaults = settings_data(&Settings::default())?;
@@ -55,8 +84,8 @@ fn decode_settings(value: &Value) -> Result<Settings> {
         ensure!(data.get(key).is_some(), "desktop.data.{key}: missing field; file unchanged");
     }
     let normalized = settings_data(&settings)?;
-    check_preserved(data, &normalized, "desktop.data")?;
-    check_preserved(&normalized, data, "desktop.data")?;
+    check_preserved(&data, &normalized, "desktop.data")?;
+    check_preserved(&normalized, &data, "desktop.data")?;
     Ok(settings)
 }
 
