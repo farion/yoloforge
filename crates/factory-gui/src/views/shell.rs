@@ -175,10 +175,9 @@ impl App {
                                      let label = if page == Page::Tasks { crate::tr!("+ Intent") } else { crate::tr!("+ Chat") };
                                       let icon = if page == Page::Sessions { egui_phosphor::regular::CHAT_CIRCLE } else { egui_phosphor::regular::PLUS };
                                      let add = design::navigation_action_button(ui, icon, label, blocked, true);
-                                     add.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, add.enabled(), label));
                                      #[cfg(test)]
                                      ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-rail-add", page)), (add.rect, add.enabled())));
-                                     if add.on_hover_text(label).clicked() {
+                                     if add.clicked() {
                                          if page == Page::Tasks { self.new_task(); }
                                          else if let Some(project) = self.settings.project { crate::directs::create(self, project); }
                                      }

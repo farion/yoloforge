@@ -59,6 +59,34 @@ fn list_creation_icons_are_in_the_header_and_intents_still_open_offline() {
 }
 
 #[test]
+fn sidebar_creation_buttons_have_exactly_one_tooltip() {
+    for collapsed in [false, true] {
+        for (page, label) in [
+            (Page::Tasks, crate::tr!("+ Intent")),
+            (Page::Sessions, crate::tr!("+ Chat")),
+        ] {
+            let mut app = fixture();
+            app.settings.sidebar_collapsed = collapsed;
+            Arc::make_mut(app.snapshot.as_mut().unwrap())
+                .server_capabilities.push(factory_protocol::directs::CAPABILITY.into());
+            let size = egui::vec2(1360.0, 1100.0);
+            for _ in 0..3 { frame(&mut app, size, vec![]); }
+            let ctx = app.backend.context().clone();
+            let target = if collapsed {
+                ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(
+                    egui::Id::new(("test-rail-add", page)))).unwrap().0
+            } else {
+                rect(&app, ("test-navigation-action", label))
+            };
+            let text = hover_frame_text(&ctx, target.center(),
+                |events| frame(&mut app, size, events));
+            assert_eq!(text.iter().filter(|text| text.as_str() == label).count(), 1,
+                "Exactly one tooltip for {page:?}, collapsed={collapsed}: {text:?}");
+        }
+    }
+}
+
+#[test]
 fn sidebar_creation_icons_and_project_menu_surface_match_their_actions() {
     fn fills(shape: &egui::Shape, rect: egui::Rect, colors: &mut Vec<egui::Color32>) {
         match shape {
