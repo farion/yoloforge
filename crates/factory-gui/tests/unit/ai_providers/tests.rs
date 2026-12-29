@@ -1,6 +1,60 @@
 use super::*;
 
 #[test]
+fn expanded_and_collapsed_quota_bars_paint_remaining_quota_and_time_marker() {
+    use factory_protocol::provider_usage::UsageWindow;
+    for remaining in [0.0, 25.0, 80.0, 100.0] {
+        for time in [None, Some(0.0), Some(0.6), Some(1.0)] {
+            for collapsed in [false, true] {
+                let now = 1_000_000;
+                let value = ProviderUsage { access_id: "account".into(), provider_id: "openai".into(),
+                    name: "Work".into(), windows: vec![UsageWindow { scope: None,
+                        duration_seconds: 100, remaining_percent: remaining,
+                        resets_unix_ms: time.map(|fraction| now + (fraction * 100_000.0) as u64),
+                    }], ..Default::default() };
+                // A zero-time window is already expired; neither view should paint it.
+                let expected_remaining = if time == Some(0.0) { None } else { Some(remaining) };
+                let expected_time = if time == Some(0.0) { None } else { time };
+                let ctx = egui::Context::default();
+                let output = ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        if collapsed { compact_row(ui, &value, true, now, None, 0); }
+                        else { row(ui, &value, true, now, None); }
+                    });
+                });
+                let bar = if collapsed {
+                    ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect, Option<f64>, String)>(
+                        egui::Id::new(("test-rail-provider", "account")))).unwrap().1
+                } else {
+                    ctx.data(|d| d.get_temp::<(egui::Rect, Option<f64>, egui::Color32)>(
+                        egui::Id::new(("test-provider-bar", "account")))).unwrap().0
+                };
+                if let Some(percent) = expected_remaining {
+                    let fill = egui::Rect::from_min_size(bar.min,
+                        egui::vec2(bar.width() * percent as f32 / 100.0, bar.height()));
+                    assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                        egui::Shape::Rect(rect) if rect.rect == fill
+                            && rect.fill == bar_color(expected_remaining, expected_time))));
+                }
+                let markers = output.shapes.iter().filter_map(|shape| match &shape.shape {
+                    egui::Shape::LineSegment { points, stroke }
+                        if stroke.width == 1.5 && points[0].y == bar.center().y - 5.0
+                            && points[1].y == bar.center().y + 5.0 => Some(points),
+                    _ => None,
+                }).collect::<Vec<_>>();
+                assert_eq!(markers.len(), usize::from(expected_time.is_some()));
+                if let Some(fraction) = expected_time {
+                    let x = bar.left() + bar.width() * fraction as f32;
+                    assert_eq!(*markers[0], [
+                        egui::pos2(x, bar.center().y - 5.0), egui::pos2(x, bar.center().y + 5.0),
+                    ]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn failed_provider_request_keeps_last_rows_and_quota_until_successful_replacement() {
     let mut app=crate::tests::fixture();
     app.models=Default::default();
@@ -30,7 +84,7 @@ fn failed_provider_request_keeps_last_rows_and_quota_until_successful_replacemen
             if collapsed {
                 let rail=ctx.data(|d|d.get_temp::<(egui::Rect,egui::Rect,Option<f64>,String)>(
                     egui::Id::new(("test-rail-provider","account")))).unwrap();
-                assert_eq!(rail.2,Some(58.0));
+                assert_eq!(rail.2,Some(42.0));
                 assert!(rail.3.contains("HTTP 503"));
             } else {
                 let bar=ctx.data(|d|d.get_temp::<(egui::Rect,Option<f64>,egui::Color32)>(
@@ -52,7 +106,7 @@ fn provider_quota_reads_wait_five_minutes_between_requests() {
     assert!(poll_remaining(Some(Instant::now()-Duration::from_secs(30)))>Duration::from_secs(260));
 }
 #[test]
-fn sidebar_rail_provider_uses_highest_known_usage_and_opens_cached_details() {
+fn sidebar_rail_provider_uses_lowest_known_remaining_quota_and_opens_cached_details() {
     use factory_protocol::provider_usage::UsageWindow;
     let ctx = egui::Context::default();
     let mut value = ProviderUsage { access_id: "account".into(), provider_id: "openai".into(),
@@ -70,8 +124,8 @@ fn sidebar_rail_provider_uses_highest_known_usage_and_opens_cached_details() {
     let data = || ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect, Option<f64>, String)>(
         egui::Id::new(("test-rail-provider", "account")))).unwrap();
     let _ = draw(&value, vec![]);
-    let (target, bar, usage, tooltip) = data();
-    assert_eq!(usage, Some(88.0));
+    let (target, bar, remaining, tooltip) = data();
+    assert_eq!(remaining, Some(12.0));
     assert!(target.contains_rect(bar));
     assert!(tooltip.contains("model"));
     assert!(tooltip.contains("12 %"));

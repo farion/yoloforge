@@ -209,11 +209,19 @@ fn row(ui: &mut egui::Ui, value: &ProviderUsage, online: bool, now: u64, error: 
     }
     ui.painter().galley(egui::pos2(rect.right()-right.size().x,rect.top()+4.0),right,MUTED);
     let bar=egui::Rect::from_min_size(egui::pos2(rect.left(),rect.top()+bar_top),egui::vec2(rect.width(),4.0));
-    let color=bar_color(remaining,time_remaining);
-    ui.painter().rect_filled(bar,2,if remaining.is_some() {design::SEPARATOR_COLOR} else {MUTED.gamma_multiply(0.45)});
+    paint_quota_bar(ui,bar,remaining,time_remaining,2);
+    let details=tooltip(value,online,now).section(crate::tr!("Fehler"), error.unwrap_or_default());
+    response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Label,true,details.plain_text()));
+    details.show(response);
+    #[cfg(test)]
+    ui.ctx().data_mut(|data|data.insert_temp(egui::Id::new(("test-provider-bar",&value.access_id)),(bar,remaining,bar_color(remaining,time_remaining))));
+}
+
+fn paint_quota_bar(ui: &egui::Ui, bar: egui::Rect, remaining: Option<f64>, time_remaining: Option<f64>, radius: u8) {
+    ui.painter().rect_filled(bar,radius,if remaining.is_some() {design::SEPARATOR_COLOR} else {MUTED.gamma_multiply(0.45)});
     if let Some(percent)=remaining {
         let fill=egui::Rect::from_min_size(bar.min,egui::vec2(bar.width()*percent as f32/100.0,bar.height()));
-        ui.painter().rect_filled(fill,2,color);
+        ui.painter().rect_filled(fill,radius,bar_color(remaining,time_remaining));
     }
     if let Some(time_remaining)=time_remaining {
         let x=bar.left()+bar.width()*time_remaining as f32;
@@ -221,11 +229,6 @@ fn row(ui: &mut egui::Ui, value: &ProviderUsage, online: bool, now: u64, error: 
             egui::pos2(x,bar.center().y-5.0),egui::pos2(x,bar.center().y+5.0),
         ],egui::Stroke::new(1.5_f32,ui.visuals().text_color()));
     }
-    let details=tooltip(value,online,now).section(crate::tr!("Fehler"), error.unwrap_or_default());
-    response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Label,true,details.plain_text()));
-    details.show(response);
-    #[cfg(test)]
-    ui.ctx().data_mut(|data|data.insert_temp(egui::Id::new(("test-provider-bar",&value.access_id)),(bar,remaining,color)));
 }
 
 pub(crate) fn menu(ui: &mut egui::Ui, app: &App) {
@@ -266,7 +269,9 @@ fn compact_row(ui: &mut egui::Ui, value: &ProviderUsage, online: bool, now: u64,
                 && window.resets_unix_ms.is_none_or(|reset| reset > now))
             .min_by(|a, b| a.remaining_percent.total_cmp(&b.remaining_percent)));
     let remaining = binding.map(|window| window.remaining_percent.clamp(0.0, 100.0));
-    let usage = remaining.map(|percent| (100.0 - percent).clamp(0.0, 100.0));
+    let time_remaining = binding.and_then(|window| window.resets_unix_ms
+        .filter(|_| window.duration_seconds > 0).map(|reset|
+            (reset.saturating_sub(now) as f64 / (window.duration_seconds as f64 * 1000.0)).clamp(0.0, 1.0)));
     let provider_name = provider(value).unwrap_or(&value.provider_id);
     let abbreviation = match provider_name {
         name if name.contains("Claude") || name.contains("Anthropic") => "CL".to_owned(),
@@ -284,21 +289,15 @@ fn compact_row(ui: &mut egui::Ui, value: &ProviderUsage, online: bool, now: u64,
     ui.painter().text(rect.center() - egui::vec2(0.0, 5.0), egui::Align2::CENTER_CENTER,
         label, egui::FontId::proportional(12.0), ui.visuals().text_color());
     let bar = egui::Rect::from_min_size(rect.left_bottom() + egui::vec2(5.0, -9.0), egui::vec2(34.0, 3.0));
-    ui.painter().rect_filled(bar, 1, design::SEPARATOR_COLOR);
-    if let Some(percent) = usage {
-        ui.painter().rect_filled(egui::Rect::from_min_size(bar.min,
-            egui::vec2(bar.width() * percent as f32 / 100.0, bar.height())), 1,
-            bar_color(remaining, binding.and_then(|window| window.resets_unix_ms
-                .filter(|_| window.duration_seconds > 0).map(|reset|
-                    (reset.saturating_sub(now) as f64 / (window.duration_seconds as f64 * 1000.0)).clamp(0.0, 1.0)))));
-    } else {
+    paint_quota_bar(ui,bar,remaining,time_remaining,1);
+    if remaining.is_none() {
         // Missing data is an explicitly marked unknown, not a zero-filled meter.
         ui.painter().text(bar.center(), egui::Align2::CENTER_CENTER, "—",
             egui::FontId::proportional(10.0), MUTED);
     }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &description));
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let response = if usage.is_none() {
+    let response = if remaining.is_none() {
         response.on_hover_text(crate::tr!("Auslastung nicht verfügbar"))
     } else { response };
     let response = details.show(response);
@@ -311,7 +310,7 @@ fn compact_row(ui: &mut egui::Ui, value: &ProviderUsage, online: bool, now: u64,
         ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-rail-provider-panel", &value.access_id)), ui.min_rect()));
     });
     #[cfg(test)]
-    ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-rail-provider", &value.access_id)), (rect, bar, usage, description)));
+    ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-rail-provider", &value.access_id)), (rect, bar, remaining, description)));
 }
 
 #[cfg(test)]
