@@ -9,6 +9,7 @@ use factory_core::*;
 use factory_protocol::*;
 use serde_json::json;
 use std::collections::BTreeMap;
+mod workspace;
 
 const HEADER_PADDING: i8 = 10;
 const HEADER_ROW_GAP: f32 = 2.0;

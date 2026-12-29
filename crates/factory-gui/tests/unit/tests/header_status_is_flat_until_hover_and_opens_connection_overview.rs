@@ -599,6 +599,7 @@ fn selected_execution_details_survive_compact_session_refreshes() {
     let snapshot=app.snapshot.as_ref().unwrap();
     app.backend.emit_for_test(crate::backend::Event::SessionContext(full.session_root(),None,
         Ok(factory_protocol::desktop_reads::SessionContext {
+            workspaces: Default::default(),
             streams:snapshot.streams.clone(),commands:snapshot.commands.clone(),
             questions:Vec::new(),next_before:None,
         })));

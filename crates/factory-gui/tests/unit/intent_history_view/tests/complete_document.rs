@@ -56,6 +56,7 @@ fn complete_document_publishes_all_runs_and_subagents_without_scroll_reads() {
     let mut older=command.clone();older.id=CommandId::new();older.created_unix_ms=0;
     let payload=app.tabs[0].intent_history.payload.value.clone().unwrap();
     let context=factory_protocol::desktop_reads::IntentContext {
+        workspaces: [(root,"/worker".into()),(older.id,"/older-worker".into())].into_iter().collect(),
         review_outcomes:Default::default(),integration:None,integration_pending:false,
         problem:None,runner_offline:false,intent:factory_protocol::desktop_reads::IntentRow::from_ticket(&payload),
         streams:vec![],commands:vec![older.clone(),command],questions:vec![],next_before:None,
@@ -84,6 +85,8 @@ fn complete_document_publishes_all_runs_and_subagents_without_scroll_reads() {
     assert!(!document.is_complete(),"missing older executions must not be published");
     document.archives.insert(older.id,removed);
     receive_document(&mut app,intent,document);
+    assert_eq!(app.session_workspaces.get(&root).map(String::as_str),Some("/worker"));
+    assert_eq!(app.session_workspaces.get(&older.id).map(String::as_str),Some("/older-worker"));
     let started=Instant::now();
     for _ in 0..16 {draw(&mut app,vec![]);if app.tabs[0].intent_history.presented {break;}}
     assert!(app.tabs[0].intent_history.presented);

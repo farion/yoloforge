@@ -139,6 +139,7 @@ impl App {
             session_context_loading: BTreeSet::new(),
             session_context_errors: BTreeMap::new(),
             session_context_loaded: BTreeSet::new(),
+            session_workspaces: BTreeMap::new(),
             opening_archived_intent: None,
             task_loading: BTreeMap::new(),
             task_errors: BTreeMap::new(),
@@ -353,6 +354,7 @@ impl App {
         self.session_context_loading.clear();
         self.session_context_errors.clear();
         self.session_context_loaded.clear();
+        self.session_workspaces.clear();
         self.opening_archived_intent = None;
         self.confirmed_intent_deletions.clear();
         self.task_loading.clear();

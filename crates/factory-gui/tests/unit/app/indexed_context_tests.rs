@@ -222,6 +222,7 @@ fn phase_refresh_updates_the_execution_used_by_the_activity_display() {
     };
     assert!(working(&mut app));
     let refresh = |command| Event::IntentPhaseRefresh(intent.id, Ok(Box::new(desktop_reads::IntentContext {
+        workspaces: Default::default(),
         integration_pending: false,
         intent: desktop_reads::IntentRow::from_ticket(&intent), commands: vec![command],
         streams: vec![], questions: vec![], next_before: None, problem: None, runner_offline: false,
@@ -296,6 +297,7 @@ fn phase_refresh_restores_implementer_tab_and_cache_keeps_each_role() {
     app.tabs[0].remember_phases([merger.clone()]);
     std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands = vec![merger.clone()];
     app.backend.emit_for_test(Event::IntentPhaseRefresh(intent.id, Ok(Box::new(desktop_reads::IntentContext {
+        workspaces: Default::default(),
         integration_pending: false,
         intent: desktop_reads::IntentRow::from_ticket(intent),
         commands: vec![source.clone(), merger.clone()], streams: original.streams,
@@ -379,6 +381,7 @@ fn pending_discussion_continuation_opens_existing_history_without_runner_progres
     app.snapshot=Some(std::sync::Arc::new(list));
     app.view_intent(id);
     app.backend.emit_for_test(Event::IntentContext(id,Ok(desktop_reads::IntentContext {
+        workspaces: Default::default(),
         integration_pending: false,
         review_outcomes: Default::default(),
         integration:None,
@@ -386,6 +389,7 @@ fn pending_discussion_continuation_opens_existing_history_without_runner_progres
         streams:context.streams.clone(),questions:vec![],next_before:None, problem:None, runner_offline:false,
     })));
     app.backend.emit_for_test(Event::SessionContext(root,None,Ok(desktop_reads::SessionContext {
+        workspaces: Default::default(),
         commands:context.commands,streams:context.streams,questions:vec![],next_before:None,
     })));
     app.receive();
@@ -448,6 +452,7 @@ fn indexed_intent_opens_before_targeted_context_and_survives_small_state_updates
     assert!(!app.indexed_contexts.contains(&id),"A list row is not loaded context");
     assert_eq!(app.active_tab,1);
     app.backend.emit_for_test(Event::IntentContext(id,Ok(desktop_reads::IntentContext {
+        workspaces: Default::default(),
         integration_pending: false,
         review_outcomes: Default::default(),
         integration:None,
@@ -535,6 +540,7 @@ fn completed_reviewer_from_compact_poll_remains_selectable_in_opencode() {
     app.snapshot = Some(std::sync::Arc::new(compact.clone()));
     app.view_intent_run(intent.id, Some(implementation.id));
     app.backend.emit_for_test(Event::IntentContext(intent.id, Ok(desktop_reads::IntentContext {
+        workspaces: Default::default(),
         integration_pending: false,
         review_outcomes: Default::default(),
         integration:None,

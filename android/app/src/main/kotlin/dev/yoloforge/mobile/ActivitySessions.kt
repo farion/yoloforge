@@ -296,6 +296,9 @@ internal fun sessionControls(
 }
 
 internal fun MainActivity.bindSessionMenu(header: LinearLayout, live: ActivityConversation) {
+    // Mobile has no local Worker checkout; never open a similarly named sandbox directory.
+    iconButton(header, R.drawable.ic_folder_simple, getString(R.string.worker_directory_open), null).blocked =
+        getString(R.string.worker_directory_unavailable)
     val scope = live.directId ?: IntentFlow.field(live.ticket, "id")
     if (scope.isNotEmpty() && live.ticket == null) statisticsButton(header, if (live.directId == null) "intent" else "chat", scope)
     val actions = iconButton(header, R.drawable.ic_dots_three, "OpenCode-Aktionen", null)

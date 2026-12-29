@@ -127,6 +127,7 @@ impl App {
                     self.session_context_loading.remove(&root);
                     match result {
                         Ok(context) => {
+                            self.session_workspaces.extend(context.workspaces);
                             self.session_context_errors.remove(&root);
                             if let Some(tab)=self.tabs.iter_mut().find(|tab|tab.root==root) {
                                 tab.remember_phases(context.commands.iter()

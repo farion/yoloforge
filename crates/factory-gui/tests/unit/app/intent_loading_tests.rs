@@ -14,6 +14,7 @@ fn indexed() -> (App,TicketId,CommandId) {
 fn context(app:&App,id:TicketId)->desktop_reads::IntentContext {
     let snapshot=app.snapshot.as_deref().unwrap();
     desktop_reads::IntentContext {
+        workspaces: Default::default(),
         integration_pending: false,
         intent:desktop_reads::IntentRow::from_ticket(snapshot.tickets.iter().find(|t|t.id==id).unwrap()),
         commands:snapshot.commands.clone(),streams:snapshot.streams.clone(),

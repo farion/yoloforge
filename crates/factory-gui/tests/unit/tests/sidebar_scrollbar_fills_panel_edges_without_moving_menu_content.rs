@@ -322,6 +322,7 @@ fn offline_intent_restart_is_only_in_the_session_header_menu() {
     let mut row = IntentRow::from_ticket(&snapshot.tickets[0]);
     let revision = row.revision;
     let context = IntentContext {
+        workspaces: Default::default(),
         integration_pending: false,
         intent: row.clone(), runner_offline: true,
         commands: snapshot.commands.clone(), streams: snapshot.streams.clone(), questions: snapshot.questions.clone(),

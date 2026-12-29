@@ -1,4 +1,9 @@
 {
+  "Arbeitsverzeichnis wird lokal geprüft.": ["Arbeitsverzeichnis wird lokal geprüft.", "Checking the local working directory."],
+  "Arbeitsverzeichnis ist lokal nicht verfügbar.": ["Arbeitsverzeichnis ist lokal nicht verfügbar.", "Working directory is not available locally."],
+  "Arbeitsverzeichnis öffnen · Strg+Klick: Terminal": ["Arbeitsverzeichnis öffnen · Strg+Klick: Terminal", "Open working directory · Ctrl+click: terminal"],
+  "Arbeitsverzeichnis existiert lokal nicht.": ["Arbeitsverzeichnis existiert lokal nicht.", "Working directory does not exist locally."],
+  "Arbeitsverzeichnis konnte nicht geöffnet werden": ["Arbeitsverzeichnis konnte nicht geöffnet werden", "Could not open working directory"],
   "Für dieses Modell fehlen noch die OpenCode-Katalogdaten. Der Provider-Katalog wird im Hintergrund aktualisiert.": ["Für dieses Modell fehlen noch die OpenCode-Katalogdaten. Der Provider-Katalog wird im Hintergrund aktualisiert.", "OpenCode catalog data for this model is not available yet. The provider catalog is refreshed in the background."],
   "Erben": ["Erben", "Inherit"],
   "Modellstandard": ["Modellstandard", "Model default"],

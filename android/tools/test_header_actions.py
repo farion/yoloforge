@@ -7,6 +7,16 @@ SOURCES = Path(__file__).resolve().parents[1] / "app/src/main/kotlin/dev/yolofor
 
 
 class HeaderActionsTest(unittest.TestCase):
+    def test_worker_directory_is_a_disabled_header_action_without_a_local_checkout(self):
+        source = (SOURCES / "ActivitySessions.kt").read_text(encoding="utf-8")
+        header = source.split("internal fun MainActivity.bindSessionMenu(", 1)[1].split(
+            "val scope =", 1
+        )[0]
+        self.assertIn("R.drawable.ic_folder_simple", header)
+        self.assertIn("getString(R.string.worker_directory_open), null).blocked", header)
+        self.assertIn("getString(R.string.worker_directory_unavailable)", header)
+        self.assertNotIn("startActivity", header)
+
     def test_chat_list_header_uses_chat_icon_while_intents_keep_plus(self):
         source = (SOURCES / "ActivityHeader.kt").read_text(encoding="utf-8")
         self.assertIn(

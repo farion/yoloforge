@@ -8,6 +8,7 @@ mod initial_load;
 mod sections;
 
 pub(crate) fn receive_document(app:&mut App,id:TicketId,document:factory_protocol::desktop_reads::IntentDocument) {
+    app.session_workspaces.extend(document.context.workspaces.iter().map(|(id,path)|(*id,path.clone())));
     for tab in app.tabs.iter_mut().filter(|tab|tab.intent==Some(id)) {
         let state=&mut tab.intent_history;
         state.payload.value=Some(document.payload.clone());

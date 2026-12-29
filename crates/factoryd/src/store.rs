@@ -58,6 +58,7 @@ pub struct Store(pub(crate) Arc<pg::Pool>, Arc<tokio::sync::Notify>, Arc<std::pa
 
 #[derive(Default)]
 pub struct DurableSnapshot {
+    pub execution_workspaces: std::collections::BTreeMap<CommandId, String>,
     pub runner_names: std::collections::BTreeMap<RunnerId, String>,
     pub intent_archive: Option<std::collections::BTreeMap<ProjectId, IntentArchiveSummary>>,
     pub intent_archive_context: Vec<Ticket>,

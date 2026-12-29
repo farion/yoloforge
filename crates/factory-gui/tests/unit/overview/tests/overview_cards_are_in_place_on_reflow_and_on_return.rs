@@ -67,6 +67,7 @@ fn acceptance_card_opens_the_indexed_session_without_accepting() {
     assert_eq!(app.tabs.len(),1,"The compact card opens locally before its context arrives");
 
     app.backend.emit_for_test(crate::backend::Event::IntentContext(id, Ok(IntentContext {
+        workspaces: Default::default(),
         integration_pending: false,
         intent, commands, streams, questions: vec![], next_before: None,
         problem: None, runner_offline: false, review_outcomes: Default::default(),
