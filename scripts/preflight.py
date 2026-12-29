@@ -223,6 +223,10 @@ def integration_contracts(source, env):
         if name == ".build-cache" or name.startswith(".build-cache/"):
             raise ValueError(f"{name}: generated build cache must not be tracked; "
                              "remove it from the Git index and keep it ignored")
+        if re.match(r"^\.factory/(?:(?:[^/]+-)?(?:sdk|jdk)|[^/]+-java-temp|image-runtime|image-tools)(?:/|$)",
+                    name, re.IGNORECASE):
+            raise ValueError(f"{name}: local toolchains and temporary files must not be tracked; "
+                             "install tools outside the checkout and remove them from the Git index")
         path = source / name
         if not name or not path.is_file():
             continue

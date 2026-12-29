@@ -71,7 +71,17 @@ export const wrapSnapshot = native => ({ ...native,
   });
 const readOrControl = new Set(["read","grep","glob","list","search","webfetch","websearch",
   "question","task","subagent","spawn_agent","todoread","todowrite","skill"]);
-const mutates = name => !readOrControl.has(name.split(".").at(-1));
+// Factory RPCs and session metadata do not edit the checkout. Match exact
+// names so an unrelated namespaced tool still gets measured.
+const factoryControl = new Set([
+  "factory_handoff","factory_turn_signal","factory_project_knowledge",
+  "factory_list_values","factory_read_value","factory_publish_github_release",
+  "factory_list_runners","factory_runner_logs","factory_project","factory_list_intents",
+  "factory_list_sessions","factory_read_intent","factory_intent_history","factory_read_session",
+  "factory_session_log","factory_project_log","factory_server_logs","factory_validation_runs",
+  "factory_release_detail","factory_releases","factory_admin_context","factory_admin_manage","factory_models",
+]);
+const mutates = name => !factoryControl.has(name) && !readOrControl.has(name.split(".").at(-1));
 export const wrapRipgrep = native => {projectSearch=native;return native;};
 export const wrapEnvironment = native => {
   if (native.hostsServer) localEnvironment=native;
