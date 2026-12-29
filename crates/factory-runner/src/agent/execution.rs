@@ -637,11 +637,10 @@ pub(super) async fn advance(
         && !client.active(&session_id).await?
     {
         let messages = client.session_items(&session_id, "message?type=assistant&order=desc&limit=1").await?;
-        let summary = if messages.as_array().and_then(|items| items.first()).filter(|message|
+        let last = messages.as_array().and_then(|items| items.first()).filter(|message|
             message.pointer("/time/created").and_then(serde_json::Value::as_f64).zip(prompt_created)
-                .is_some_and(|(reply, prompt)| reply >= prompt)).is_some_and(transient_provider_failure) {
-            PROVIDER_INTERRUPTED_SUMMARY
-        } else { "OpenCode execution failed; inspect session history" };
+                .is_some_and(|(reply, prompt)| reply >= prompt));
+        let summary = prompt_permissions::failure_summary(client, &command, last, prompt_created).await?;
         record_idle_observation(journal, record, false)?;
         return Ok(progress(&command, AgentPhase::Failed, summary));
     }
@@ -787,15 +786,8 @@ pub(super) async fn advance(
         if client.active(&session_id).await? {
             return Ok(progress(&command, AgentPhase::Running, "OpenCode execution active"));
         }
-        if last.is_some_and(transient_provider_failure) {
-            return Ok(progress(&command, AgentPhase::Failed,
-                PROVIDER_INTERRUPTED_SUMMARY));
-        }
-        return Ok(progress(
-            &command,
-            AgentPhase::Failed,
-            "OpenCode execution failed; inspect session history",
-        ));
+        let summary = prompt_permissions::failure_summary(client, &command, last, prompt_created).await?;
+        return Ok(progress(&command, AgentPhase::Failed, summary));
     }
     if let Some(last) = last.filter(|_| current_reply) {
         if session["outcome"] == "succeeded"

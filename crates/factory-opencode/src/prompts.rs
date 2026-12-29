@@ -213,6 +213,7 @@ impl OpenCodeClient {
             matches!(
                 kind,
                 "inbox" | "form" | "permission" | "message?limit=1" | "message?type=assistant&order=desc&limit=1"
+                    | "message?order=desc&limit=8"
             ),
             "Invalid session resource"
         );

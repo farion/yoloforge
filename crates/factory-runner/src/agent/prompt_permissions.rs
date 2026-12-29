@@ -73,6 +73,44 @@ pub(super) fn failed_inbox_resolution(queued: bool, delivered: bool) -> FailedIn
     else { FailedInboxResolution::Cancelled }
 }
 
+// Called only after native recovery and active execution have relinquished the turn.
+pub(super) async fn failure_summary(
+    client: &OpenCodeClient, command: &RunnerCommand, last: Option<&serde_json::Value>,
+    prompt_created: Option<f64>,
+) -> Result<String> {
+    if last.is_some_and(transient_provider_failure) {
+        return Ok(PROVIDER_INTERRUPTED_SUMMARY.into());
+    }
+    if is_implementer(command) && !command.requires_target_git()
+        && command.agent_spec.as_ref().is_some_and(|s| !s.read_only && !s.discussion)
+    {
+        if let Some(prompt) = prompt_created {
+            let tail = client.session_items(&command.session_id(), "message?order=desc&limit=8").await?;
+            if restart_ended_turn(&tail, prompt) {
+                return Ok(format!("{SESSION_STOPPED_PREFIX}\nOpenCode-Server neu gestartet; bestehende Session im selben Arbeitsbereich fortsetzen."));
+            }
+        }
+    }
+    Ok("OpenCode execution failed; inspect session history".into())
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/agent/restart_recovery.rs"]
+mod restart_recovery;
+
+fn restart_ended_turn(tail: &serde_json::Value, prompt: f64) -> bool {
+    // A restart notice is synthetic, not an assistant reply. Never look past
+    // another turn, resumed assistant work or an older idle boundary.
+    let mut items = tail.as_array().into_iter().flatten();
+    let Some(idle) = items.next().filter(|m| m["type"] == "idle") else { return false };
+    if idle["error"]["type"] != "unknown" { return false; }
+    let Some(notice) = items.find(|m| m["type"] != "system") else { return false };
+    notice["type"] == "synthetic"
+        && notice["time"]["created"].as_f64().is_some_and(|time| time >= prompt)
+        && notice["text"].as_str().is_some_and(|text|
+            text.starts_with("The server restarted while you were working."))
+}
+
 pub(super) fn transient_provider_failure(message: &serde_json::Value) -> bool {
     let error = &message["error"];
     let text = error["message"].as_str().or_else(|| error.as_str()).unwrap_or_default();

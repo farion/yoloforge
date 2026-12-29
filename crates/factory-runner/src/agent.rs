@@ -293,6 +293,7 @@ use prompt_permissions::send_current_prompt;
 use prompt_permissions::same_review_intent;
 use prompt_permissions::failed_prompt_outcome;
 use prompt_permissions::failed_inbox_resolution;
+#[cfg(test)]
 use prompt_permissions::transient_provider_failure;
 use prompt_permissions::settle_inactive;
 use prompt_permissions::same_continuation_workspace;
