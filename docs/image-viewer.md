@@ -33,8 +33,21 @@ transport independently of preview budgets.
   also embed both tools and their DLLs in the GUI executable. If the external
   distribution is absent, the image worker extracts them into the private
   per-user `image-runtime` cache. No network access is needed at runtime.
-  For a local Windows build, set `YOLOFORGE_VIPS_HOME` to the staged directory
-  before running Cargo to embed the same runtime.
+  Every Windows build, including local debug builds, requires this runtime as
+  build input and embeds it. Missing tools or the main DLL fail the build rather
+  than producing an application with a broken viewer. For a local build, stage
+  it outside the checkout and set `YOLOFORGE_VIPS_HOME` before running Cargo:
+
+  ```powershell
+  $vips = Join-Path $env:LOCALAPPDATA 'yoloforge-build\vips-8.19.0'
+  # Install once; reuse this directory for subsequent builds.
+  python scripts/install-image-runtime.py $vips
+  $env:YOLOFORGE_VIPS_HOME = $vips
+  cargo build --locked -p factory-gui
+  ```
+
+  An already running debug executable must be rebuilt and restarted to receive
+  the embedded runtime; updating source files alone does not update that process.
 - Linux: install the distribution's `libvips-tools` package.
 - macOS: install `vips` using Homebrew. The existing GUI login-PATH mechanism
   also applies to the image runtime.

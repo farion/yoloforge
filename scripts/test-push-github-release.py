@@ -24,12 +24,18 @@ class GitHubPushTests(unittest.TestCase):
         calls = []
         temporary = []
 
-        def run(command, *, env, check):
+        def run(command, *, env, check, **kwargs):
             self.assertTrue(check)
             self.assertNotIn("FACTORY_INPUT_GITHUB_TOKEN", env)
             self.assertNotIn("FACTORY_INPUT_GITHUB_USERNAME", env)
             temporary.append(Path(env["YOLOFORGE_GITHUB_CREDENTIALS"]).parent)
             calls.append(command[5:])
+            if command[5] == "for-each-ref":
+                self.assertEqual(kwargs, {"capture_output": True, "text": True})
+                return subprocess.CompletedProcess(command, 0, stdout="")
+            if command[5] == "fetch" and "--stdin" in command:
+                self.assertEqual(kwargs, {
+                    "text": True, "input": "refs/tags/*:refs/tags/*\n"})
             return subprocess.CompletedProcess(command, 0)
 
         with patch.dict(os.environ, {
@@ -39,23 +45,61 @@ class GitHubPushTests(unittest.TestCase):
             release.prepare_release()
         self.assertEqual(calls, [
             ["fetch", "--no-tags", release.REPOSITORY, "refs/heads/main"],
-            ["fetch", "--no-tags", "--no-write-fetch-head", release.REPOSITORY,
-             "refs/tags/*:refs/tags/*"],
+            ["for-each-ref", "--format=%(refname)", "refs/tags/"],
+            ["fetch", "--no-tags", "--no-write-fetch-head", "--stdin", release.REPOSITORY],
             ["merge", "--no-edit", "--no-stat", "FETCH_HEAD"],
         ])
         self.assertTrue(all(not path.exists() for path in temporary))
 
-    def test_prepare_stops_on_fetch_tag_collision_or_merge_conflict(self):
-        for failing_call in (1, 2, 3):
+    def test_prepare_excludes_all_existing_tags_without_overwriting_or_ignoring_errors(self):
+        # Historical collisions from the failed release, plus an identical
+        # tag and a local-only tag: all local refs must remain untouched.
+        local_tags = [
+            "refs/tags/v0.2.108", "refs/tags/v0.2.109",
+            "refs/tags/v0.2.122", "refs/tags/v0.2.129",
+            "refs/tags/v0.2.170", "refs/tags/local-only",
+        ]
+        calls = []
+
+        def run(command, *, env, check, **kwargs):
+            self.assertTrue(check)
+            args = command[5:]
+            calls.append(args)
+            if args[0] == "for-each-ref":
+                return subprocess.CompletedProcess(
+                    command, 0, stdout="\n".join(local_tags) + "\n")
+            if args[0] == "fetch" and "--stdin" in args:
+                self.assertEqual(args, [
+                    "fetch", "--no-tags", "--no-write-fetch-head", "--stdin",
+                    release.REPOSITORY])
+                self.assertEqual(kwargs, {"text": True, "input": "\n".join([
+                    "refs/tags/*:refs/tags/*",
+                    *("^" + tag for tag in local_tags),
+                ]) + "\n"})
+                # The wildcard still includes remote-only versions, while
+                # exclusions do not depend on tag type or object identity.
+                self.assertNotIn("^refs/tags/v0.2.171", kwargs["input"])
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.dict(os.environ, {
+                "FACTORY_INPUT_GITHUB_USERNAME": "user",
+                "FACTORY_INPUT_GITHUB_TOKEN": "secret"}, clear=True), patch.object(
+                release.subprocess, "run", side_effect=run):
+            release.prepare_release()
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(calls[-1], ["merge", "--no-edit", "--no-stat", "FETCH_HEAD"])
+
+    def test_prepare_stops_on_fetch_ref_listing_or_merge_errors(self):
+        for failing_call in (1, 2, 3, 4):
             calls = []
             temporary = []
 
-            def run(command, *, env, check):
+            def run(command, *, env, check, **kwargs):
                 calls.append(command)
                 temporary.append(Path(env["YOLOFORGE_GITHUB_CREDENTIALS"]).parent)
                 if len(calls) == failing_call:
                     raise subprocess.CalledProcessError(1, command)
-                return subprocess.CompletedProcess(command, 0)
+                return subprocess.CompletedProcess(command, 0, stdout="")
 
             with self.subTest(failing_call=failing_call), patch.dict(os.environ, {
                     "FACTORY_INPUT_GITHUB_USERNAME": "user",
