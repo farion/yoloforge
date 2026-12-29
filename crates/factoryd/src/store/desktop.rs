@@ -169,6 +169,11 @@ pub(super) fn require_intent_attention(tx: &Transaction<'_>, ticket: &Ticket, re
     report_intent_problem(tx, ticket, reason, None)
 }
 
+fn intent_problem_lookup_values(ticket: TicketId, command: CommandId, solution: Option<String>,
+    reason: &str) -> Vec<pg::Value> {
+    params![INTENT_ATTENTION_EVENT,ticket.to_string(),command.to_string(),solution,reason.as_bytes()]
+}
+
 pub(super) fn report_intent_problem(
     tx: &Transaction<'_>, ticket: &Ticket, reason: &str, solution: Option<IntentSolution>,
 ) -> Result<()> {
@@ -186,7 +191,7 @@ pub(super) fn report_intent_problem(
          "SELECT COALESCE((SELECT (solution IS NOT DISTINCT FROM $4 OR $4::text IS NULL) AND reason=$5
              FROM events WHERE kind=$1 AND aggregate_id=$2 AND command_id=$3
              ORDER BY sequence DESC NULLS LAST LIMIT 1),false)",
-        params![INTENT_ATTENTION_EVENT, ticket.id.to_string(), command_id.to_string(), solution_str,reason],
+        intent_problem_lookup_values(ticket.id,command_id,solution_str,reason),
         |row| row.get(0),
     )?;
     if existing { return Ok(()); }
@@ -651,6 +656,10 @@ impl Store {
 #[cfg(test)]
 #[path = "../../tests/unit/store/desktop/event_history_tests.rs"]
 mod event_history_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/store/desktop/intent_problem_tests.rs"]
+mod intent_problem_tests;
 
 #[path = "desktop/conversation.rs"]
 mod conversation;
