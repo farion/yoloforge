@@ -272,37 +272,37 @@ impl App {
                 }
 
     pub(super) fn factory_connected(&mut self) {
-                    let became_online = !self.online;
-                    let restored = became_online && self.updated.is_some();
-                    let reconnected = restored || (became_online && self.error.is_some());
-                    self.updated = Some(Instant::now());
-                    self.online = true;
-                    // Reconcile on every actual connection, not only when the
-                    // user configures it. A Factory outage can outlive a runner.
-                    if became_online {
-                        self.restore_local_runners_at = Some(Instant::now());
-                    }
-                    self.connecting = false;
-                    if let Some(progress) = self.local_startup.as_mut().filter(|progress|
-                        progress.current == crate::local_startup::Step::Connection
-                            && progress.error.is_none() && progress.connected_at.is_none()) {
-                        progress.connected();
-                    }
-                    self.error = None;
-                    if restored {
-                        self.record_gui_log(Severity::Info, crate::tr!("Wieder mit der Factory verbunden.").into());
-                    } else if became_online {
-                        self.record_gui_log(Severity::Info, "Factory connection established.".into());
-                    }
-                    let save_connection = |connection: &crate::persistence::RememberedFactory| {
-                        if cfg!(test) { Ok(()) } else { crate::persistence::save_remembered_factory(connection) }
-                    };
-                    match self.remember_confirmed_connection(crate::persistence::save_connection_token, save_connection) {
-                        Ok(true) if !cfg!(test) => self.backend.persist(self.settings.clone()),
-                        Ok(_) => {},
-                        Err(_) => self.project_notice(ToastKind::Warning, None, crate::tr!("Verbunden, aber die Verbindung konnte nicht für den nächsten Start gespeichert werden.")),
-                    }
-                    self.sync_offline_tasks(reconnected);
-                    self.reconcile_deliveries(Instant::now(), reconnected);
+        let became_online = !self.online;
+        let restored = became_online && self.updated.is_some();
+        let reconnected = restored || (became_online && self.error.is_some());
+        self.updated = Some(Instant::now());
+        self.online = true;
+        // Reconcile on every actual connection, not only when the
+        // user configures it. A Factory outage can outlive a runner.
+        if became_online {
+            self.restore_local_runners_at = Some(Instant::now());
+        }
+        self.connecting = false;
+        if let Some(progress) = self.local_startup.as_mut().filter(|progress|
+            progress.current == crate::local_startup::Step::Connection
+                && progress.error.is_none() && progress.connected_at.is_none()) {
+            progress.connected();
+        }
+        self.error = None;
+        if restored {
+            self.record_gui_log(Severity::Info, crate::tr!("Wieder mit der Factory verbunden.").into());
+        } else if became_online {
+            self.record_gui_log(Severity::Info, "Factory connection established.".into());
+        }
+        let save_connection = |connection: &crate::persistence::RememberedFactory| {
+            if cfg!(test) { Ok(()) } else { crate::persistence::save_remembered_factory(connection) }
+        };
+        match self.remember_confirmed_connection(crate::persistence::save_connection_token, save_connection) {
+            Ok(true) if !cfg!(test) => self.backend.persist(self.settings.clone()),
+            Ok(_) => {},
+            Err(_) => self.project_notice(ToastKind::Warning, None, crate::tr!("Verbunden, aber die Verbindung konnte nicht für den nächsten Start gespeichert werden.")),
+        }
+        self.sync_offline_tasks(reconnected);
+        self.reconcile_deliveries(Instant::now(), reconnected);
     }
 }
