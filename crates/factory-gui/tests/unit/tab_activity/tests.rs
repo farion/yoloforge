@@ -184,7 +184,7 @@ fn indexed_direct_status_tracks_server_responses_not_stale_snapshot_commands() {
     for (session, label, working, color) in [
         (TabSessionStatus::Working, crate::tr!("Antwort entsteht …"), true, BLUE),
         (TabSessionStatus::Queued, crate::tr!("Antwort wird vorbereitet …"), true, BLUE),
-        (TabSessionStatus::NeedsAnswer, crate::tr!("Deine Antwort erforderlich"), false, PURPLE),
+        (TabSessionStatus::NeedsAnswer, crate::tr!("Bei dir"), false, PURPLE),
         (TabSessionStatus::Idle, crate::tr!("Bereit"), false, GREEN),
         (TabSessionStatus::Done, crate::tr!("Bereit"), false, GREEN),
     ] {
@@ -204,6 +204,9 @@ fn indexed_direct_status_tracks_server_responses_not_stale_snapshot_commands() {
             let status = icon(&app, 0);
             assert_eq!(status.3.as_deref(), Some(label));
             assert_eq!((status.2, status.1), (working, color));
+            if color == PURPLE {
+                assert_eq!(status.0, egui_phosphor::regular::CHAT_CIRCLE_TEXT);
+            }
             let snapshot=app.snapshot.as_deref().unwrap();
             let composer=app.direct_current_activity(snapshot,&snapshot.directs[0],Some(0));
             assert_eq!((composer.working,composer.color),(working,color));
@@ -249,6 +252,37 @@ fn indexed_direct_status_tracks_server_responses_not_stale_snapshot_commands() {
         assert_eq!(status.3.as_deref(),Some(crate::tr!("Antwort entsteht …")));
         assert_eq!((status.2,status.1),(true,BLUE));
     }
+    let mut question = crate::tests::fixture().snapshot.as_ref().unwrap().questions[0].clone();
+    question.command_id = direct.current_command_id.unwrap();
+    question.state = factory_core::QuestionState::Pending;
+    for (kind, label) in [
+        (factory_core::QuestionKind::Form, crate::tr!("Deine Antwort erforderlich")),
+        (factory_core::QuestionKind::Permission, crate::tr!("Freigabe erforderlich")),
+    ] {
+        question.external.kind = kind;
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).questions = vec![question.clone()];
+        receive(&mut app, request, vec![(key, TabStatus {
+            intent_state_changed_unix_ms: 0, direct: Some(factory_protocol::desktop_reads::DirectTabActivity {
+                command_id: direct.current_command_id, state: factory_protocol::interactive::InteractiveState::NeedsInput,
+            }), intent_status: None, awaiting_title: false, session: TabSessionStatus::NeedsAnswer,
+        })]);
+        assert_eq!(icon(&app, 0).3.as_deref(), Some(label));
+    }
+    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).questions.clear();
+    receive(&mut app, request, vec![(key, TabStatus {
+        intent_state_changed_unix_ms: 0, direct: Some(factory_protocol::desktop_reads::DirectTabActivity {
+            command_id: None, state: factory_protocol::interactive::InteractiveState::Idle,
+        }), intent_status: None, awaiting_title: false, session: TabSessionStatus::Idle,
+    })]);
+    assert_eq!(icon(&app, 0).1, MUTED);
+    assert_eq!(icon(&app, 0).3.as_deref(), Some(crate::tr!("Neuer Chat")));
+    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).directs.clear();
+    receive(&mut app, request, vec![(key, TabStatus {
+        intent_state_changed_unix_ms: 0, direct: None, intent_status: None,
+        awaiting_title: false, session: TabSessionStatus::Done,
+    })]);
+    assert_eq!(icon(&app, 0).1, PURPLE, "A native stop alone cannot complete a chat");
+    assert_eq!(icon(&app, 0).0, egui_phosphor::regular::CHAT_CIRCLE_TEXT);
     prompt_accepted(&mut app,direct.id);
     assert!(direct_status(&app,0).is_none());
     receive(&mut app,request,vec![(key,TabStatus {intent_state_changed_unix_ms:0,direct:None,intent_status:None,
@@ -309,7 +343,8 @@ fn direct_decision_updates_menu_list_and_tab_without_opening_or_reloading() {
         let menu = crate::directs::navigation_indicator(&indexed, direct.project_id, true, Some(&counts));
         assert_eq!(menu.is_some(), pending);
         if pending {
-            assert!(matches!(menu, Some(crate::design::RowIndicator::Status(_, crate::app::PURPLE, _))));
+            assert!(matches!(menu, Some(crate::design::RowIndicator::Status(
+                egui_phosphor::regular::CHAT_CIRCLE_TEXT, crate::app::PURPLE, _))));
         }
     };
 
@@ -339,7 +374,8 @@ fn direct_decision_updates_menu_list_and_tab_without_opening_or_reloading() {
             assert_eq!(icon(&app, 0).1 == crate::app::PURPLE, pending);
             check_menu(s, pending);
             if pending {
-                assert_eq!(row.label.as_deref(), Some(crate::tr!("Deine Antwort erforderlich")));
+                assert_eq!(row.label.as_deref(), Some(crate::tr!("Bei dir")));
+                assert_eq!(row.glyph, egui_phosphor::regular::CHAT_CIRCLE_TEXT);
                 assert!(!row.working);
             }
         }

@@ -6,25 +6,37 @@ Versionen, automatische Installation und Schutzregeln: [Tokenverbrauch](token-ef
 ## Strukturierter Chat-Handlungsbedarf
 
 Das verwaltete Plugin registriert `factory_turn_signal`. Der Agent liefert vor
-seiner abschließenden Antwort `{status: "idle" | "needs_input", reason: "…"}`.
-`needs_input` umfasst Antworten, Entscheidungen, Freigaben und angebotene
-Aktionen (auch Intent-/Release-Erstellung ohne Fragetool). Die Metadaten werden
+seiner abschließenden Antwort `{status: "completed" | "needs_input", reason: "…"}`.
+`needs_input` ist der Normalfall: Fortsetzung, Ergebnisprüfung/Abnahme,
+Entscheidung über nächste Schritte oder Archivierung, Antworten, Freigaben und
+angebotene Aktionen (auch Intent-/Release-Erstellung ohne Fragetool).
+Nur `completed` erklärt das gesamte Anliegen ausdrücklich für erledigt, ohne
+ausstehende Nutzeraktion. Ein Antwortende oder erfolgreicher Lauf genügt nicht.
+Das weiterhin lesbare Legacy-Signal `idle` erklärt keinen Chat für abgeschlossen.
+Die bloße Möglichkeit, einen neuen Prompt zu senden, verhindert einen echten
+Abschluss nicht. Die Metadaten werden
 mit der Quellnachricht in der nativen Session gespeichert, nicht an den
 Antworttext angehängt. Originalantworten und Toolverlauf bleiben erhalten.
 
-Für Chats, manuell übernommene Turns und Diskussionen validiert der Runner das
+Für manuell übernommene Turns und Diskussionen validiert der Runner das
 Schema und die zeitliche Zugehörigkeit zur aktuellen Eingabe. Fehlende,
 ungültige oder veraltete Signale lösen eine idempotente Protokollkorrektur in
 derselben Session aus. Es gibt weder Textheuristik noch separaten Klassifizierer.
 Während der Korrektur bleibt der Turn aktiv. Native Fehler werden weiterhin
 als konkrete Ausführungsfehler behandelt.
 
-Der validierte Zustand wird über die bestehenden relationalen
-`command_progress`-Phasen projiziert: `waiting_input` für Handlungsbedarf und
-`succeeded` für abgeschlossene Idle-Turns. Eine zweite Statusdatenbank entfällt.
-Servernavigation, Desktop und Android verwenden diese Entscheidung; ein natives
-Stop-Ereignis allein löst keinen lila Handlungshinweis aus. Offene strukturierte
-Fragen/Freigaben haben Vorrang. Idle-Chats erscheinen grau und ohne Menühinweis.
+Chat-Ausführung und Handlungsbedarf bleiben unabhängig. Die vorhandene
+Hintergrundprojektion liest nur relationale Text-/Signalstatus-Fakten und hält
+explizite, entscheidungsfreie Abschlüsse im instanzlokalen Cache fest.
+Ansichtsrequests lesen diesen Cache, keine Historie und keine externen Systeme.
+Beendete Chat-Läufe ohne expliziten Abschluss bleiben lila, auch während der
+Archivzustellung; Chats warten dafür nicht auf eine zusätzliche LLM-Korrekturrunde.
+Offene Entscheidungen und Aktionsangebote bleiben bis zur nächsten echten
+Nutzereingabe erhalten, auch nach einem späteren `completed`.
+Desktop und Android zeigen „Bei dir“ mit ruhendem lila Chatsymbol; echte native
+Fragen/Freigaben behalten ihre spezifische Beschriftung. Nur ein expliziter
+Abschluss ohne offene Entscheidung erlaubt Grün. Neue leere Chats sind neutral.
+Im aktuellen Checkout ist kein iOS-/Compose-Multiplatform-Client enthalten.
 
 ## Nativer Modellverkehr
 

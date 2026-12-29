@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Offline tests: no Git commands, network, services or release execution."""
 import importlib.util
+import io
+from contextlib import redirect_stdout
 import json
 import os
 from pathlib import Path
 import shlex
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -30,12 +33,7 @@ class GitHubPushTests(unittest.TestCase):
             self.assertNotIn("FACTORY_INPUT_GITHUB_USERNAME", env)
             temporary.append(Path(env["YOLOFORGE_GITHUB_CREDENTIALS"]).parent)
             calls.append(command[5:])
-            if command[5] == "for-each-ref":
-                self.assertEqual(kwargs, {"capture_output": True, "text": True})
-                return subprocess.CompletedProcess(command, 0, stdout="")
-            if command[5] == "fetch" and "--stdin" in command:
-                self.assertEqual(kwargs, {
-                    "text": True, "input": "refs/tags/*:refs/tags/*\n"})
+            self.assertEqual(kwargs, {})
             return subprocess.CompletedProcess(command, 0)
 
         with patch.dict(os.environ, {
@@ -45,52 +43,15 @@ class GitHubPushTests(unittest.TestCase):
             release.prepare_release()
         self.assertEqual(calls, [
             ["fetch", "--no-tags", release.REPOSITORY, "refs/heads/main"],
-            ["for-each-ref", "--format=%(refname)", "refs/tags/"],
-            ["fetch", "--no-tags", "--no-write-fetch-head", "--stdin", release.REPOSITORY],
+            ["fetch", "--atomic", "--prune", "--no-tags", "--no-write-fetch-head",
+             release.REPOSITORY,
+             "+refs/tags/*:refs/remotes/github-release/tags/*"],
             ["merge", "--no-edit", "--no-stat", "FETCH_HEAD"],
         ])
         self.assertTrue(all(not path.exists() for path in temporary))
 
-    def test_prepare_excludes_all_existing_tags_without_overwriting_or_ignoring_errors(self):
-        # Historical collisions from the failed release, plus an identical
-        # tag and a local-only tag: all local refs must remain untouched.
-        local_tags = [
-            "refs/tags/v0.2.108", "refs/tags/v0.2.109",
-            "refs/tags/v0.2.122", "refs/tags/v0.2.129",
-            "refs/tags/v0.2.170", "refs/tags/local-only",
-        ]
-        calls = []
-
-        def run(command, *, env, check, **kwargs):
-            self.assertTrue(check)
-            args = command[5:]
-            calls.append(args)
-            if args[0] == "for-each-ref":
-                return subprocess.CompletedProcess(
-                    command, 0, stdout="\n".join(local_tags) + "\n")
-            if args[0] == "fetch" and "--stdin" in args:
-                self.assertEqual(args, [
-                    "fetch", "--no-tags", "--no-write-fetch-head", "--stdin",
-                    release.REPOSITORY])
-                self.assertEqual(kwargs, {"text": True, "input": "\n".join([
-                    "refs/tags/*:refs/tags/*",
-                    *("^" + tag for tag in local_tags),
-                ]) + "\n"})
-                # The wildcard still includes remote-only versions, while
-                # exclusions do not depend on tag type or object identity.
-                self.assertNotIn("^refs/tags/v0.2.171", kwargs["input"])
-            return subprocess.CompletedProcess(command, 0)
-
-        with patch.dict(os.environ, {
-                "FACTORY_INPUT_GITHUB_USERNAME": "user",
-                "FACTORY_INPUT_GITHUB_TOKEN": "secret"}, clear=True), patch.object(
-                release.subprocess, "run", side_effect=run):
-            release.prepare_release()
-        self.assertEqual(len(calls), 4)
-        self.assertEqual(calls[-1], ["merge", "--no-edit", "--no-stat", "FETCH_HEAD"])
-
-    def test_prepare_stops_on_fetch_ref_listing_or_merge_errors(self):
-        for failing_call in (1, 2, 3, 4):
+    def test_prepare_stops_on_fetch_failure_or_merge_conflict(self):
+        for failing_call in (1, 2, 3):
             calls = []
             temporary = []
 
@@ -109,6 +70,130 @@ class GitHubPushTests(unittest.TestCase):
                     release.prepare_release()
             self.assertEqual(len(calls), failing_call)
             self.assertTrue(all(not path.exists() for path in temporary))
+
+    def test_prepare_keeps_conflicting_historical_tags_out_of_local_tag_namespace(self):
+        local_tags = {f"refs/tags/v0.2.{version}": COMMIT
+                      for version in (108, 109, 122, 129)}
+        remote_tags = dict.fromkeys(local_tags, TAG_OBJECT)
+        remote_tags["refs/tags/v0.2.170"] = TAG_OBJECT
+        references = dict(local_tags)
+        fetch_head = None
+        merged = []
+
+        def run(command, *, env, check):
+            nonlocal fetch_head
+            args = command[5:]
+            if args[0] == "merge":
+                self.assertEqual(args[-1], "FETCH_HEAD")
+                merged.append(fetch_head)
+            elif args[-1] == "refs/heads/main":
+                self.assertIn("--no-tags", args)
+                fetch_head = "c" * 40
+            else:
+                self.assertIn("--no-tags", args)
+                self.assertIn("--no-write-fetch-head", args)
+                self.assertIn("--atomic", args)
+                self.assertIn("--prune", args)
+                source, destination = args[-1].lstrip("+").split(":")
+                self.assertEqual(source, "refs/tags/*")
+                self.assertEqual(destination, "refs/remotes/github-release/tags/*")
+                for name, oid in remote_tags.items():
+                    target = destination[:-1] + name.removeprefix(source[:-1])
+                    self.assertFalse(target.startswith("refs/tags/"))
+                    references[target] = oid
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.dict(os.environ, {
+                "FACTORY_INPUT_GITHUB_USERNAME": "user",
+                "FACTORY_INPUT_GITHUB_TOKEN": "secret"}, clear=True), patch.object(
+                release.subprocess, "run", side_effect=run):
+            release.prepare_release()
+        self.assertEqual({name: oid for name, oid in references.items()
+                          if name.startswith("refs/tags/")}, local_tags)
+        self.assertEqual(references["refs/remotes/github-release/tags/v0.2.170"],
+                         TAG_OBJECT)
+        self.assertEqual(merged, ["c" * 40])
+
+    def test_prepare_cli_uses_isolated_remote_snapshot_before_merging(self):
+        # Exercise the entry point and real process arguments, but replace Git
+        # with an inert executable. No repository, network or tag is touched.
+        with tempfile.TemporaryDirectory(prefix="github-prepare-test-") as raw:
+            root = Path(raw)
+            executable = root / "git"
+            executable.write_text(
+                f"#!{sys.executable}\n"
+                "import json, os, sys\n"
+                "from pathlib import Path\n"
+                "args = sys.argv[5:]\n"
+                "with Path(os.environ['CALL_LOG']).open('a') as log:\n"
+                "    log.write(json.dumps(args) + '\\n')\n"
+                "if args[0] == 'fetch':\n"
+                "    assert '--no-tags' in args\n"
+                "    if args[-1] != 'refs/heads/main':\n"
+                "        if args[-1] == 'refs/tags/*:refs/tags/*':\n"
+                "            sys.exit('would clobber existing tag')\n"
+                "        assert args[-1] == "
+                "'+refs/tags/*:refs/remotes/github-release/tags/*'\n"
+                "        assert {'--atomic', '--prune', '--no-write-fetch-head'} <= set(args)\n"
+                "        sys.exit(int(os.environ['FETCH_EXIT']))\n"
+                "else:\n"
+                "    assert args == ['merge', '--no-edit', '--no-stat', 'FETCH_HEAD']\n"
+            )
+            executable.chmod(0o700)
+            log = root / "calls.jsonl"
+            environment = {
+                "PATH": str(root),
+                "TMPDIR": str(root),
+                "CALL_LOG": str(log),
+                "FACTORY_INPUT_GITHUB_USERNAME": "fixture-user",
+                "FACTORY_INPUT_GITHUB_TOKEN": "fixture-token",
+            }
+            for exit_code in (0, 17):
+                with self.subTest(fetch_exit=exit_code):
+                    log.write_text("")
+                    result = subprocess.run(
+                        [sys.executable, "-B", str(ROOT / "scripts/push-github-release.py"),
+                         "--prepare"],
+                        cwd=root, env={**environment, "FETCH_EXIT": str(exit_code)},
+                        capture_output=True, text=True, timeout=10,
+                    )
+                    calls = [json.loads(line) for line in log.read_text().splitlines()]
+                    self.assertEqual(result.returncode, 0 if exit_code == 0 else 1,
+                                     result.stderr)
+                    self.assertEqual([call[0] for call in calls],
+                                     ["fetch", "fetch", "merge"] if exit_code == 0
+                                     else ["fetch", "fetch"])
+                    self.assertNotIn("fixture-token", result.stdout + result.stderr)
+                    self.assertFalse(list(root.glob("yoloforge-github-*")))
+                    if exit_code:
+                        self.assertIn("Exit 17", result.stderr)
+
+    def test_version_selection_reserves_local_and_github_versions_without_importing_tags(self):
+        # Execute the actual selector, not a second implementation of its rules.
+        script = (ROOT / "scripts/deploy-local-main.sh").read_text()
+        selector = script.split("tag=$(python3 - <<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+        for workspace, references, expected in (
+                ("0.2.100", ["refs/tags/v0.2.129",
+                             "refs/remotes/github-release/tags/v0.2.170"], "v0.2.171"),
+                ("0.2.100", ["refs/tags/v0.2.180",
+                             "refs/remotes/github-release/tags/v0.2.170"], "v0.2.181"),
+                ("0.3.0", ["refs/remotes/github-release/tags/v0.2.170"], "v0.3.1"),
+                ("0.2.100", ["refs/tags/v0.2.129",
+                             "refs/remotes/github-release/tags/v0.2.129",
+                             "refs/remotes/github-release/tags/v9.0.0-rc1",
+                             "refs/remotes/other/tags/v9.0.0"], "v0.2.130"),
+                ("0.2.100", [], "v0.2.101")):
+            with self.subTest(workspace=workspace, references=references), patch.object(
+                    Path, "read_text",
+                    return_value=f'[workspace.package]\nversion = "{workspace}"\n'), patch.object(
+                    subprocess, "check_output", return_value="\n".join(references)) as query:
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    exec(compile(selector, "deploy-local-main.sh:version-selector", "exec"), {})
+                self.assertEqual(output.getvalue().strip(), expected)
+                query.assert_called_once_with(
+                    ["git", "for-each-ref", "--format=%(refname)",
+                     "refs/tags/", "refs/remotes/github-release/tags/"], text=True)
 
     def test_exact_atomic_push_with_ephemeral_credentials_and_mandatory_preflight(self):
         calls = []

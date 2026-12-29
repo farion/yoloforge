@@ -436,11 +436,14 @@ class IntentDirectActivityTest {
         val run = JSONObject().put("id", "turn").put("state", "succeeded")
         val flow = IntentFlow(JSONObject())
         assertEquals(
-            "Deine Antwort erforderlich",
+            "Bei dir",
             flow.directActivity(direct, run, true, false, true).label()
         )
         direct.put("decision_pending", false)
         assertEquals("Bereit", flow.directActivity(direct, run, true, false, true).label())
+        val empty = flow.directActivity(JSONObject().put("state", "open"), null, true, false, false)
+        assertEquals("Neuer Chat", empty.label())
+        assertEquals(FactoryStyle.MUTED, empty.color())
     }
 
     @Test
@@ -456,7 +459,10 @@ class IntentDirectActivityTest {
             direct.put("decision_pending", pending)
             for (ended in booleanArrayOf(false, true)) {
                 val row = flow.directActivity(direct, run, true, false, ended)
-                assertEquals(if (pending) "Deine Antwort erforderlich" else "Bereit", row.label())
+                assertEquals(if (pending) "Bei dir" else "Bereit", row.label())
+                assertEquals(if (pending) PURPLE else GREEN, row.color())
+                assertEquals(if (pending) R.drawable.ic_chat_circle_text else R.drawable.ic_check_circle,
+                    FactoryStyle.labeledStatusIcon(row.label(), row.color()))
                 assertFalse(row.working())
             }
             assertEquals(
@@ -472,6 +478,7 @@ class IntentDirectActivityTest {
             )
             snapshot.remove("server_capabilities")
         }
+        assertEquals(R.drawable.ic_chat_circle_text, IntentFlow.DirectsAttention.NEEDS_INPUT.icon)
     }
 
     @Test
@@ -522,7 +529,7 @@ class IntentDirectActivityTest {
         val attention = IntentFlow(snapshot).directsAttention("demo", true, navigation)
         assertEquals(IntentFlow.DirectsAttention.NEEDS_INPUT, attention)
         assertEquals(FactoryStyle.PURPLE.toLong(), attention.color.toLong())
-        assertEquals(R.drawable.ic_question.toLong(), attention.icon.toLong())
+        assertEquals(R.drawable.ic_chat_circle_text.toLong(), attention.icon.toLong())
         assertNotEquals(0, attention.icon.toLong())
         assertEquals(
             IntentFlow.DirectsAttention.NEEDS_INPUT,
