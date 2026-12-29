@@ -64,6 +64,7 @@ fn intent_context_is_metadata_only_even_when_original_prompt_and_files_are_large
     }))
     .unwrap();
     let context = IntentContext {
+        workspaces: Default::default(),
         integration_pending: false,
         review_outcomes: Default::default(),
         integration: None,
@@ -81,6 +82,7 @@ fn intent_context_is_metadata_only_even_when_original_prompt_and_files_are_large
     legacy.as_object_mut().unwrap().remove("integration_pending");
     let legacy:IntentContext=serde_json::from_value(legacy).unwrap();
     assert!(!legacy.integration_pending,"Older servers do not advertise a pending projection");
+    assert!(legacy.workspaces.is_empty(),"Older servers can omit workspace paths");
     assert!(
         value.get("ticket").is_none(),
         "Do not disguise display metadata as a complete ticket"
@@ -107,6 +109,17 @@ fn intent_context_is_metadata_only_even_when_original_prompt_and_files_are_large
         !ticket.files[0].data.is_empty(),
         "Creating metadata must not change originals"
     );
+}
+
+#[test]
+fn session_context_workspace_projection_is_optional_and_roundtrips_unicode_paths() {
+    let legacy=serde_json::json!({"streams":[],"commands":[],"questions":[],"next_before":null});
+    let mut context:SessionContext=serde_json::from_value(legacy).unwrap();
+    assert!(context.workspaces.is_empty());
+    let command=CommandId::new();
+    context.workspaces.insert(command,"/worker/Projekt ü/space & 'quoted'".into());
+    let decoded:SessionContext=serde_json::from_slice(&serde_json::to_vec(&context).unwrap()).unwrap();
+    assert_eq!(decoded.workspaces,context.workspaces);
 }
 
 #[test]

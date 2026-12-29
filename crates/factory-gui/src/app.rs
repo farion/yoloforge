@@ -220,6 +220,7 @@ pub struct App {
     pub(crate) session_context_loading: BTreeSet<CommandId>,
     pub(crate) session_context_errors: BTreeMap<CommandId, String>,
     pub(crate) session_context_loaded: BTreeSet<CommandId>,
+    pub(crate) session_workspaces: BTreeMap<CommandId,String>,
     pub(crate) opening_archived_intent: Option<(u64, TicketId, ProjectId, u64)>,
     pub task_loading: BTreeMap<TicketId, u64>,
     pub task_errors: BTreeMap<TicketId, (Revision, String)>,

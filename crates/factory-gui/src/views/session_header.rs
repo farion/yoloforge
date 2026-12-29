@@ -127,11 +127,14 @@ impl App {
             .or_else(||tab.direct_id.map(|id|crate::statistics::Target {kind:"chat",id:id.to_string()}));
         let is_intent = tab.intent.is_some();
         let mut open_statistics = false;
+        let workspace=workspace::path(self,index).map(str::to_owned);
+        let mut workspace_error=None;
         let controls = page_header_row(ui, |ui| {
                 let back = design::flat_icon_button(ui, egui_phosphor::regular::ARROW_LEFT, crate::tr!("Zurück"), None);
                 #[cfg(test)]
                 ui.data_mut(|d| d.insert_temp(egui::Id::new("test-session-back"), back.rect));
                 go_back = back.clicked();
+                workspace_error=workspace::button(ui,workspace.as_deref());
                 if statistics_target.is_some() && !is_intent && direct.is_none() {
                     let statistics=design::flat_icon_button(ui,egui_phosphor::regular::CHART_BAR,
                         crate::tr!("Statistik"),(!self.online).then_some(crate::tr!("Offline")));
@@ -210,6 +213,9 @@ impl App {
                     Some((more, accept, false, false))
                 }
             });
+        if let Some(error)=workspace_error {
+            self.project_notice(crate::app::ToastKind::Error,Some(self.tabs[index].project),error);
+        }
         if go_back {
             self.active_tab = 0;
             ui.ctx().request_repaint();

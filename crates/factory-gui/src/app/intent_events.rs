@@ -31,6 +31,7 @@ impl App {
                     self.intent_context_pending.remove(&id);
                     match result {
                         Ok(context) => {
+                            self.session_workspaces.extend(context.workspaces);
                             if context.integration_pending {self.intent_integration_pending.insert(id);}
                             else if context.integration.is_some() {self.intent_integration_pending.remove(&id);}
                             self.intent_context_errors.remove(&id);
@@ -107,6 +108,7 @@ impl App {
                     if self.tabs.iter().any(|tab|tab.intent==Some(id)) {
                         match result {
                             Ok(context) => {
+                                self.session_workspaces.extend(context.workspaces);
                                 if context.integration_pending {self.intent_integration_pending.insert(id);}
                                 else {self.intent_integration_pending.remove(&id);}
                                 self.intent_review_outcomes.entry(id).or_default().extend(context.review_outcomes);

@@ -220,6 +220,9 @@ pub struct IntentPage {
 /// Execution metadata is paged separately from native messages and binaries.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct IntentContext {
+    /// Runner-observed paths, projected from existing execution records.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub workspaces: std::collections::BTreeMap<factory_core::CommandId, String>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub review_outcomes: std::collections::BTreeMap<factory_core::CommandId, ReviewOutcome>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -310,6 +313,8 @@ pub struct RestartOffline {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SessionContext {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub workspaces: std::collections::BTreeMap<factory_core::CommandId, String>,
     pub streams: Vec<factory_core::Workstream>,
     pub commands: Vec<factory_core::RunnerCommand>,
     pub questions: Vec<factory_core::Question>,

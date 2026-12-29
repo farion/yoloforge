@@ -155,6 +155,7 @@ impl Store {
         let runner_names = runner_identities::names(&tx)?;
         tx.commit()?;
         Ok(DurableSnapshot {
+            execution_workspaces: Default::default(),
             runner_names,
             intent_archive,
             intent_archive_context,

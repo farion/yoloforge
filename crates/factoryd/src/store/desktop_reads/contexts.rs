@@ -1,4 +1,17 @@
 use super::*;
+use std::collections::BTreeMap;
+
+pub(super) fn execution_workspaces(tx:&Transaction<'_>,commands:&[RunnerCommand])->Result<BTreeMap<CommandId,String>> {
+    let ids=commands.iter().map(|command|command.id.to_string()).collect::<Vec<_>>();
+    let mut statement=tx.prepare("SELECT c.id,COALESCE(NULLIF(b.workspace,''),NULLIF(e.workspace_path,'')) AS path
+        FROM commands c LEFT JOIN runtime_bindings b ON b.command_id=c.id
+        LEFT JOIN factory_merger_executions e ON e.command_id=c.id
+        WHERE c.id=ANY($1::text[]) AND COALESCE(NULLIF(b.workspace,''),NULLIF(e.workspace_path,'')) IS NOT NULL")?;
+    Ok(statement.query_map([ids],|row| {
+        let id=row.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?;
+        Ok((id,row.get(1)?))
+    })?.collect::<pg::Result<_>>()?)
+}
 
 impl Store {
     pub(in crate::store) fn integration_projection(db:&Transaction<'_>,project:ProjectId,sequence:u64,paused:bool)->Result<IntentIntegration> {
@@ -22,6 +35,7 @@ impl Store {
         let selected=rows.into_iter().rev().map(|(_,id)|id.parse().map_err(|_|StoreError::Internal))
             .collect::<Result<Vec<_>>>()?;
         let commands=super::super::command_storage::list_for_ids(&tx,&selected)?;
+        let workspaces=execution_workspaces(&tx,&commands)?;
         let ids=commands.iter().map(|c|c.id.to_string()).collect::<Vec<_>>();
         let streams=super::super::relational::streams_for_ids(&tx,
             &commands.iter().map(|c|c.stream_id).collect::<Vec<_>>())?;
@@ -33,7 +47,7 @@ impl Store {
         )?;
         super::super::structured_storage::attach_question_receipt_times(&tx, &mut questions)?;
         tx.commit()?;
-        Ok(SessionContext {commands,streams,questions,next_before})
+        Ok(SessionContext {workspaces,commands,streams,questions,next_before})
     }
 
     pub fn intent_context(&self, ticket: TicketId, before: Option<u64>) -> Result<IntentContext> {
@@ -136,8 +150,9 @@ impl Store {
         super::super::structured_storage::attach_question_receipt_times(&tx, &mut questions)?;
         let problem = super::super::desktop::intent_problems_for(&tx,Some(ticket.id))?.into_iter().next();
         let runner_offline = super::super::scheduler::offline_restart_available(&tx,&ticket)?;
+        let workspaces=execution_workspaces(&tx,&commands)?;
         tx.commit()?;
-        Ok(IntentContext { intent:ticket,streams,commands,questions,next_before,problem,runner_offline,integration,integration_pending,review_outcomes })
+        Ok(IntentContext { workspaces,intent:ticket,streams,commands,questions,next_before,problem,runner_offline,integration,integration_pending,review_outcomes })
     }
 
     pub fn intent_list(&self, project: ProjectId, query: IntentQuery) -> Result<IntentPage> {

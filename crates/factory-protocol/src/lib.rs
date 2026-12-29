@@ -440,6 +440,9 @@ pub const INTENT_ATTENTION_EVENT: &str = "intent.attention_required";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
+    /// Runner-observed directories for the commands in this view.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub execution_workspaces: std::collections::BTreeMap<CommandId, String>,
     /// Durable display identities, independent of the current heartbeat registry.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub runner_names: std::collections::BTreeMap<RunnerId, String>,
