@@ -412,26 +412,26 @@ impl CommonReads {
             let subscribers = self.subscribers.clone();
             tasks.metadata = Some(AbortTask(tokio::spawn(async move {
                 loop {
-                let access = client.management_request("GET", "/v1/me", &Value::Null).await
-                    .map_err(|e| e.to_string()).and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()));
-                {
-                    let mut cache = cached.lock().unwrap();
-                    cache.access = Some(access.clone());
-                    each_reader(&subscribers, |reader| reader.sender.send(Event::Access(access.clone())));
-                }
-                if !live {
-                    let instances = client.instances().await.map_err(|e| e.to_string());
+                    let access = client.management_request("GET", "/v1/me", &Value::Null).await
+                        .map_err(|e| e.to_string()).and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()));
                     {
                         let mut cache = cached.lock().unwrap();
-                        cache.instances = Some(instances.clone());
-                        each_reader(&subscribers, |reader| reader.sender.send(Event::Instances(instances.clone())));
+                        cache.access = Some(access.clone());
+                        each_reader(&subscribers, |reader| reader.sender.send(Event::Access(access.clone())));
                     }
-                    let clients = client.management_request("GET", "/v1/desktop/clients", &Value::Null).await
-                        .map_err(|e| e.to_string()).and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()));
-                    let mut cache = cached.lock().unwrap();
-                    cache.clients = Some(clients.clone());
-                    each_reader(&subscribers, |reader| reader.sender.send(Event::Clients(clients.clone())));
-                }
+                    if !live {
+                        let instances = client.instances().await.map_err(|e| e.to_string());
+                        {
+                            let mut cache = cached.lock().unwrap();
+                            cache.instances = Some(instances.clone());
+                            each_reader(&subscribers, |reader| reader.sender.send(Event::Instances(instances.clone())));
+                        }
+                        let clients = client.management_request("GET", "/v1/desktop/clients", &Value::Null).await
+                            .map_err(|e| e.to_string()).and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()));
+                        let mut cache = cached.lock().unwrap();
+                        cache.clients = Some(clients.clone());
+                        each_reader(&subscribers, |reader| reader.sender.send(Event::Clients(clients.clone())));
+                    }
                     tokio::time::sleep(Duration::from_secs(60)).await;
                 }
             })));

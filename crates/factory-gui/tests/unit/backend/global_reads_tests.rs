@@ -126,21 +126,26 @@ fn global_workers_are_single_per_connection_and_survive_the_originating_window()
         common.start_globals(&mut tasks, boot, &client);
         assert_eq!(ids, (tasks.models.as_ref().unwrap().0.id(), tasks.usage.as_ref().unwrap().0.id()));
     }
-    let mut ready = (false, false);
-    while !ready.0 || !ready.1 {
-        match first.rx.recv_timeout(Duration::from_secs(5)).unwrap().event {
-            Event::GlobalModels(_, _) => ready.0 = true,
-            Event::ProviderUsage(_, _) => ready.1 = true,
-            _ => {}
+    for backend in [&first, &second] {
+        let mut ready = (false, false);
+        while !ready.0 || !ready.1 {
+            match backend.rx.recv_timeout(Duration::from_secs(5)).unwrap().event {
+                Event::GlobalModels(_, _) => ready.0 = true,
+                Event::ProviderUsage(_, Ok(_)) => ready.1 = true,
+                Event::ProviderUsage(_, Err(error)) => panic!("Initial quota read: {}", error.message),
+                _ => {}
+            }
         }
     }
     assert_eq!(counts.lock().unwrap().values().copied().sum::<usize>(), 4);
-    while second.rx.try_recv().is_ok() {}
     drop(a);
     drop(first);
     common.usage_changed.notify_one();
-    assert!(matches!(second.rx.recv_timeout(Duration::from_secs(5)).unwrap().event,
-        Event::ProviderUsage(_, Ok(_))));
+    match second.rx.recv_timeout(Duration::from_secs(5)).unwrap().event {
+        Event::ProviderUsage(_, Ok(_)) => {},
+        Event::ProviderUsage(_, Err(error)) => panic!("Quota read after closing the first window: {}", error.message),
+        event => panic!("Unexpected event: {:?}",std::mem::discriminant(&event)),
+    }
     assert_eq!(counts.lock().unwrap()["/v1/models/usage"], 2);
     assert_eq!(counts.lock().unwrap()["/v1/model-settings"], 1);
     drop(server);

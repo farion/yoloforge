@@ -425,7 +425,7 @@ fn device_login_opens_browser_once_and_starts_waiting_automatically() {
 }
 
 #[test]
-fn memorizer_and_merger_model_selections_are_accessible_in_factory_and_project_settings() {
+fn memorizer_and_merger_model_selections_are_visible_in_factory_and_project_settings() {
     let mut app = crate::tests::fixture();
     seed(&mut app, true);
     let project = app.project().unwrap().id;
@@ -439,25 +439,19 @@ fn memorizer_and_merger_model_selections_are_accessible_in_factory_and_project_s
         (ProjectSettings::new(project), ProjectSection::Models),
     ] {
         pane.selected = section;
-        let mut visible = std::collections::BTreeSet::new();
-        for frame in 0..8 {
-            let output = ctx.run(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 900.0))),
-                events: if frame == 0 { Vec::new() } else { vec![
-                    egui::Event::PointerMoved(egui::pos2(800.0, 350.0)),
-                    egui::Event::MouseWheel { unit:egui::MouseWheelUnit::Point,
-                        delta:egui::vec2(0.0,-220.0),modifiers:egui::Modifiers::NONE },
-                ] },
-                ..Default::default()
-            }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| pane.show(ui, &mut app, 730.0));
-            });
-            visible.extend(output.shapes.iter().filter_map(|s| match &s.shape {
-                egui::epaint::Shape::Text(text)=>Some(text.galley.job.text.clone()), _=>None,
-            }));
-        }
+        // Each role now has a Reasoning field as well as a model choice.
+        // This checks field membership; compact-window footer geometry is
+        // covered separately below.
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 2100.0))),
+            ..Default::default()
+        }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| pane.show(ui, &mut app, 1900.0));
+        });
         for role in ["Memorizer", "Integrator", "Reviewer"] {
-            assert!(visible.contains(role), "{role} not reachable in {section:?}: {visible:?}");
+            assert!(output.shapes.iter().any(|s| matches!(
+                &s.shape, egui::epaint::Shape::Text(text) if text.galley.job.text == role
+            )), "{role} not visible in {section:?}");
         }
     }
 }
