@@ -110,11 +110,14 @@ fn discover(journal: &Journal, root: &Path) -> Result<VecDeque<Worktree>> {
             let Some((stream,epoch,key))=identity(branch) else {continue};
             let gitdir=fs::read_to_string(metadata.join("gitdir"))?;
             let gitdir=Path::new(gitdir.trim());
-            let Some(path)=gitdir.parent() else {continue};
+            let Some(recorded)=gitdir.parent() else {continue};
+            // Git records C:/… on Windows, while the canonical root is \\?\C:\….
+            let Some(path)=recorded.file_name().map(|name|root.join(name)) else {continue};
             if gitdir.file_name()!=Some(std::ffi::OsStr::new(".git"))
-                || !managed_path(root,path,stream,epoch,&key) {continue;}
-            worktrees.insert(path.to_owned(),Worktree {candidate:Candidate {project,stream,epoch},
-                repository:repository.clone(),path:path.to_owned(),key});
+                || git_path(&path)?!=git_path(recorded)?
+                || !managed_path(root,&path,stream,epoch,&key) {continue;}
+            worktrees.insert(path.clone(),Worktree {candidate:Candidate {project,stream,epoch},
+                repository:repository.clone(),path,key});
         }
     }
     Ok(worktrees.into_values().collect())
