@@ -1,5 +1,11 @@
 use super::*;
 
+pub(crate) fn transcript_scroll_area() -> egui::ScrollArea {
+    // Keep wrapping to the viewport, but make any remaining overflow reachable.
+    // Disabling an axis does not prevent egui from storing an offset on it.
+    egui::ScrollArea::both().auto_shrink([false, false])
+}
+
 pub(super) fn log_line(ui: &mut egui::Ui, inset: i8, contents: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new().inner_margin(egui::Margin::symmetric(inset, 0)).show(ui, contents);
 }

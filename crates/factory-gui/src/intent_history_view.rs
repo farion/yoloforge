@@ -580,7 +580,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     scrollbar.floating_allocated_width=0.;
     scrollbar.floating_width=scrollbar.bar_width;
     scrollbar.dormant_handle_opacity=scrollbar.active_handle_opacity;
-    let scroll=egui::ScrollArea::vertical().id_salt(("intent-document",id)).stick_to_bottom(follow)
+    let scroll=conversation::transcript_scroll_area().id_salt(("intent-document",id)).stick_to_bottom(follow)
         .animated(false).scroll_source(egui::scroll_area::ScrollSource {drag:false,..Default::default()})
         .show_viewport(ui,|ui,viewport|{
             let visible=viewport.translate(ui.max_rect().min.to_vec2());

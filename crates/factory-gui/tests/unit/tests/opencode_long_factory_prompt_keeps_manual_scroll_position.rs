@@ -150,7 +150,7 @@ fn opencode_transcript_wraps_long_lines_inside_the_intent_tab() {
         let mut state = egui::scroll_area::State::load(&ctx, id).unwrap();
         state.offset.x = 100.0;
         state.store(&ctx, id);
-        let output = render(&mut app, vec![
+        let _ = render(&mut app, vec![
             egui::Event::PointerMoved(pane.center()),
             egui::Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
@@ -159,6 +159,9 @@ fn opencode_transcript_wraps_long_lines_inside_the_intent_tab() {
             },
         ]);
         assert_eq!(egui::scroll_area::State::load(&ctx, id).unwrap().offset.x, 0.0);
+        // The native scroll area clamps the deliberately injected invalid
+        // offset after measuring the content; inspect the settled frame.
+        let output = render(&mut app, vec![]);
         let (_, pane) = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
         let submit = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
         let background = output.shapes.iter().find_map(|shape| match &shape.shape {

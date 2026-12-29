@@ -385,14 +385,11 @@ impl App {
         let selecting = selection.is_some() && ui.input(|i| i.pointer.primary_down());
         let activity_layout_id = selection_id.with("activity-layout");
         let activity_layout = ui.data_mut(|d| d.remove_temp::<bool>(activity_layout_id)).unwrap_or_default();
-        let scroll = egui::ScrollArea::vertical()
+        let scroll = conversation::transcript_scroll_area()
             .id_salt(("session-archive", root, integrator))
             .scroll_source(egui::scroll_area::ScrollSource {
                 drag:false,mouse_wheel:!history_prepended,..Default::default()
             })
-            // egui applies the stored offset even on a disabled scroll axis.
-            .horizontal_scroll_offset(0.0)
-            .auto_shrink([false, false])
             .animated(!history_prepended && !jump_to_end && !selecting && !activity_layout)
             .stick_to_bottom(follow && !selecting);
         let display_rows = conversation::display_rows_with_execution(&rows, show_versions, self.snapshot.as_deref());
