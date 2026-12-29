@@ -42707,6 +42707,29 @@
       "protocol.RunnerView": {
         "type": "object",
         "properties": {
+          "instance_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.InstanceId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "starting": {
+            "type": "boolean"
+          },
+          "startup_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "issues": {
             "type": "array",
             "items": {

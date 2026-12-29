@@ -68,6 +68,24 @@ async fn stateless_presence_body_keeps_its_lease_until_closed_or_dropped() {
 }
 
 #[test]
+fn stateless_replacement_is_visible_only_while_registration_is_retrying() {
+    let mut transport=Transport::default();
+    transport.connect(1);
+    transport.disconnect(1);
+    assert!(!transport.starting());
+    transport.replacement_attempt();
+    assert!(transport.starting());
+    transport.replacement_attempt=Some(Instant::now()-std::time::Duration::from_secs(15));
+    assert!(!transport.starting());
+    assert!(transport.startup_error().is_some());
+    transport.replacement_attempt();
+    transport.connect(2);
+    assert!(!transport.starting());
+    transport.disconnect(2);
+    assert!(transport.startup_error().is_none());
+}
+
+#[test]
 fn stateless_presence_disconnect_is_immediately_offline_without_intermediate_state() {
     let mut transport=Transport::default();
     assert!(!transport.disconnected()); // Older runners retain the lease fallback.

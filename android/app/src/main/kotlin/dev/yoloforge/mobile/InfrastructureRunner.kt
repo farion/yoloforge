@@ -6,6 +6,7 @@ internal data class RunnerProblem(val message: String, val color: Int)
 internal data class RunnerCard(
     val address: String, val versions: String, val type: String,
     val sync: String, val syncColor: Int, val problems: List<RunnerProblem>, val resources: List<String>,
+    val starting: Boolean = false,
 ) {
     val problemSummary: String get() = when (problems.size) {
         0 -> "Probleme: keine"
@@ -25,10 +26,13 @@ internal fun Infrastructure.projectRunner(runner: JSONObject, activity: Infrastr
         val observed = runner.optLong("last_seen_unix_ms")
         val connection: String = IntentFlow.Companion.field(runner, "connection")
         val fresh = online && "online" == connection
+        val starting = online && runner.optBoolean("starting")
+        val startupError = IntentFlow.Companion.field(runner,"startup_error")
         val color =
-            if (fresh) FactoryStyle.GREEN else FactoryStyle.MUTED
+            if (startupError.isNotEmpty()) FactoryStyle.RED else if (starting) FactoryStyle.BLUE else if (fresh) FactoryStyle.GREEN else FactoryStyle.MUTED
         val status =
-            if (fresh) "Online" else "Offline"
+            if (startupError.isNotEmpty()) "Start fehlgeschlagen: $startupError"
+            else if (starting) "Runner wird gestartet …" else if (fresh) "Online" else "Offline"
         val opencode = runner.optJSONObject("opencode")
         val runtimeVersion: String = IntentFlow.Companion.field(opencode, "version")
         val releasing = runner.optBoolean("release_running")
@@ -42,7 +46,7 @@ internal fun Infrastructure.projectRunner(runner: JSONObject, activity: Infrastr
         val card=RunnerCard(address(runner,fresh),
             version(IntentFlow.Companion.field(runner,"version"),-1) + " · OpenCode " + runtimeVersion.ifEmpty { "—" },
             RunnerRole.label(runner),syncText,syncColor,runnerProblems(runner),
-            resourceFacts(emptyList(),runner.optJSONObject("resources"),fresh))
+            resourceFacts(emptyList(),runner.optJSONObject("resources"),fresh),starting)
         return Infrastructure.Node(
             Infrastructure.Kind.RUNNER,
             runner.optString("name", "Runner"),

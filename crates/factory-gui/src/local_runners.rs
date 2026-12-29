@@ -23,6 +23,9 @@ pub struct LocalRunner {
     /// Explicit restart intent survives a GUI crash without changing identity.
     #[serde(default)]
     pub restarting: Option<RequestId>,
+    /// Local control is ready, but Factory may still show the previous process.
+    #[serde(skip)]
+    pub startup: Option<Startup>,
     device: Option<DeviceId>,
     /// Older local-Factory installations used this journal and token.
     #[serde(default)]
@@ -126,6 +129,9 @@ fn read_catalog(dir: &Path) -> Result<Vec<LocalRunner>> {
 pub fn load() -> Result<Vec<LocalRunner>> {
     read_catalog(&config_dir()?)
 }
+
+mod startup;
+pub(crate) use startup::{Startup,reconcile};
 
 fn atomic_json(path: &Path, value: &impl Serialize) -> Result<()> {
     let dir = path.parent().context(crate::tr!("Verzeichnis fehlt"))?;
@@ -414,9 +420,14 @@ pub async fn perform_restart(server: &str, id: RunnerId) -> Report {
         restart(&runners[index]).await?;
         runners[index].restarting=None;
         atomic_json(&catalog,&runners)?;
-        Ok(Some(crate::tr!("Lokaler Runner neu gestartet und bestätigt.").into()))
+        Ok(None)
     }.await;
-    Report {runners:load().ok(),outcome:action_outcome(result,server,false,true)}
+    let mut runners=load().ok();
+    if let Some(runner)=runners.iter_mut().flatten().find(|r|r.id==id && r.visible(server)) {
+        runner.startup=Some(Startup::confirmed(runner,result.as_ref().err()));
+    }
+    Report {runners,
+        outcome:action_outcome(result,server,false,true)}
 }
 
 pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Report {
@@ -424,6 +435,7 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
     let restoring = matches!(&action, Action::Restore);
     let granting_claude = matches!(&action, Action::GrantClaude { .. });
     let starts_runner = restoring || matches!(&action, Action::Add | Action::Restart { .. });
+    let mut starts=std::collections::BTreeMap::new();
     let result = async {
         if let Action::RemoveRemote(id) = action {
             client.remove_runner(id).await?;
@@ -443,6 +455,7 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
                     removing: false,
                     removed: false,
                     restarting: None,
+                    startup: None,
                     device: None,
                     legacy: false,
                     builtin: false,
@@ -450,11 +463,15 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
                 // Reserve the identity durably before creating credentials or processes.
                 runners.push(runner.clone());
                 atomic_json(&catalog, &runners)?;
-                create(client, &mut runner).await?;
+                let created=create(client, &mut runner).await;
+                if let Err(error)=&created {starts.insert(id,Startup::Failed(format!("{error:#}")));}
+                created?;
                 *runners.last_mut().unwrap() = runner.clone();
                 atomic_json(&catalog, &runners)?;
-                start_and_confirm(client, &runner).await?;
-                Some(crate::tr!("Lokaler Runner gestartet.").into())
+                let started=start_and_confirm(client, &runner).await;
+                starts.insert(id,Startup::confirmed(&runner,started.as_ref().err()));
+                started?;
+                None
             }
             Action::Remove(id) => {
                 let index = runners
@@ -515,6 +532,11 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
                         }
                     }
                     .await;
+                    let runner=&runners[index];
+                    if !runner.removing && !runner.removed && !restored.as_ref().is_err_and(|e|
+                        e.is::<RestoreDeferred>() || e.is::<ConfirmationPending>()) {
+                        starts.insert(runner.id,Startup::confirmed(runner,restored.as_ref().err()));
+                    }
                     if let Err(error) = restored {
                         if error.is::<ConfirmationPending>() {
                             // Keep confirming a persisted local process replacement.
@@ -543,7 +565,10 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
     }
     .await;
     Report {
-        runners: load().ok(),
+        runners: load().ok().map(|mut runners| {
+            for runner in &mut runners {runner.startup=starts.remove(&runner.id);}
+            runners
+        }),
         outcome: if granting_claude {
             match result {
                 Ok(Some(message)) => Outcome::ClaudeConsentSaved(message),
@@ -628,6 +653,7 @@ pub async fn ensure_builtin(client: &FactoryClient, server: &str, root: &Path) -
             removing: false,
             removed: false,
             restarting: None,
+            startup: None,
             device: None,
             legacy: reuse_legacy,
             builtin: true,

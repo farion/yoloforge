@@ -357,7 +357,7 @@ fn native_runner_boot(args: &Args) -> Option<NativeRunnerBoot> {
 /// The current registration, so shutdown can release it for a replacement instance.
 type Departure = std::sync::Arc<std::sync::Mutex<Option<(FactoryClient, RunnerId, RegistrationId)>>>;
 
-async fn run(mut args: Args, departure: Departure) -> Result<()> {
+async fn run(mut args: Args, departure: Departure, control:Option<&control::Control>) -> Result<()> {
     for root in &mut args.archive_source_root {
         anyhow::ensure!(
             root.is_absolute() && root.is_dir(),
@@ -563,6 +563,14 @@ async fn run(mut args: Args, departure: Departure) -> Result<()> {
                 // Older servers cap registration at 16 capability strings.
                 legacy_registration_capabilities(&mut input.capabilities);
                 result = client.register_with_workspace(&input, None, workspace).await;
+            }
+            if let Some(control)=control {
+                let status=match &result {
+                    Err(ClientError::Http {code:Some(ErrorCode::RunnerConflict),..})=>None,
+                    Err(error)=>Some(Err(format!("Factory-Anmeldung: {error}"))),
+                    Ok(_)=>Some(Ok(())),
+                };
+                control.startup.send_replace(status);
             }
             result
         };
@@ -770,7 +778,7 @@ async fn serve(args: Args) -> Result<()> {
     let departure = Departure::default();
     let (control_done, control_result) = tokio::sync::oneshot::channel();
     let work = lifecycle::scope(async { tokio::select! {
-        result = Box::pin(run(args, departure.clone())) => result,
+        result = Box::pin(run(args, departure.clone(),control.as_ref())) => result,
         _ = tokio::signal::ctrl_c() => Ok(()),
         _ = terminate => Ok(()),
         Ok(()) = gui_shutdown => Ok(()),

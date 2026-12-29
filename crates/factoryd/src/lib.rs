@@ -116,6 +116,9 @@ impl Entry {
                     id == project && oid == head && seen.elapsed() < SYNC_ACTIVITY_LEASE))
         });
         RunnerView {
+            instance_id: Some(self.input.instance_id),
+            starting: self.presence.starting(),
+            startup_error: self.presence.startup_error(),
             issues: self.issues.clone(),
             release_running: false,
             resources: self.resources.as_ref().filter(|usage|

@@ -7,6 +7,7 @@ pub(crate) fn fixture(id: RunnerId, server: &str) -> LocalRunner {
         removing: false,
         removed: false,
         restarting: None,
+        startup: None,
         device: None,
         legacy: false,
         builtin: false,

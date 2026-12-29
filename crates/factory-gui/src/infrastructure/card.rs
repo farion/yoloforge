@@ -52,7 +52,10 @@ fn card_layout(ui:&egui::Ui,node:&Node,width:f32)->CardLayout {
         y+=height+8.0;
     };
     if let Some(address)=&node.address {push("address",address.clone(),12.0,MUTED,false);}
-    push("availability",node.status.clone(),14.0,node.color,false);
+    push("availability",node.status.clone(),14.0,node.color,node.color==RED);
+    if let Some((error,_))=node.problems.first().filter(|(text,_)|text.starts_with("Runner-Start: ")) {
+        push("startup-error",error.lines().take(2).collect::<Vec<_>>().join("\n"),12.0,RED,true);
+    }
     push("version",node.version.clone(),12.0,MUTED,true);
     if let Some(role)=&node.role {push("runner-type",role.clone(),12.0,MUTED,false);}
     if let Some((sync,color))=&node.sync {push("sync",sync.clone(),12.0,*color,true);}

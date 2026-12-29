@@ -141,7 +141,7 @@ fn owned_runner_restart_icon_opens_a_distinct_confirmation_without_process_actio
 }
 
 #[test]
-fn restart_replaces_only_the_target_card_until_the_local_runner_report() {
+fn restart_replaces_only_the_target_card_until_local_and_factory_confirmation() {
     let mut app = live_fixture();
     app.settings.page = crate::model::Page::Infrastructure;
     let id = app.snapshot.as_ref().unwrap().runners[0].id;
@@ -212,6 +212,8 @@ fn restart_replaces_only_the_target_card_until_the_local_runner_report() {
     assert!(runner_loading(&app, now_ms()).is_empty());
     assert!(draw(&mut app).2.is_none());
 
+    let expected=InstanceId::new();
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].instance_id=Some(InstanceId::new());
     for result in [Ok(None), Err("restart timed out".into())] {
         app.local_runners_busy = true;
         app.restarting_runner = Some(id);
@@ -225,6 +227,9 @@ fn restart_replaces_only_the_target_card_until_the_local_runner_report() {
 
         // An unsuccessful attempt can still have a durable restart intent.
         target.restarting = result.is_err().then(RequestId::new);
+        target.startup=result.is_ok().then(||crate::local_runners::Startup::Waiting {
+            instance:Some(expected),since:std::time::Instant::now(),previous_seen:None,error:None,
+        });
         app.backend.emit_for_test(crate::backend::Event::LocalRunners(crate::local_runners::Report {
             runners: Some(vec![target.clone(), other.clone()]),
             outcome: match result {
@@ -234,10 +239,42 @@ fn restart_replaces_only_the_target_card_until_the_local_runner_report() {
         }));
         app.receive();
         let (card, labels, spinner) = draw(&mut app);
-        assert_same_card(card);
         assert!(labels.iter().any(|label| label == "Test-Runner"));
         assert!(!labels.iter().any(|label| label == "Neustart läuft …"));
-        assert!(spinner.is_none());
+        if target.restarting.is_some() {
+            assert!(spinner.is_none());
+            assert!(labels.iter().any(|s|s.contains("restart timed out")),"{labels:?}");
+            assert!(labels.iter().any(|s|s=="Start fehlgeschlagen"));
+        } else {
+            assert_same_card(card);
+            assert!(spinner.is_some(),"An old Online row must not confirm the new process");
+            let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+            snapshot.runners[0].connection=ConnectionState::Unreachable;
+            snapshot.runners[0].starting=true;
+            crate::local_runners::reconcile(&mut app.local_runners,&app.server,&snapshot.runners);
+            assert_ne!(draw(&mut app).2.unwrap(),spinner.unwrap());
+            let Some(crate::local_runners::Startup::Waiting {since,..})=target.startup else {panic!()};
+            app.backend.emit_for_test(crate::backend::Event::RunnerStartupError(
+                id,since,"Factory-Anmeldung: HTTP 403".into()));
+            app.receive();
+            let (_,labels,spinner)=draw(&mut app);
+            assert!(spinner.is_none());
+            assert!(labels.iter().any(|label|label.contains("HTTP 403")),"{labels:?}");
+            let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+            snapshot.runners[0].instance_id=Some(expected);
+            snapshot.runners[0].starting=false;
+            snapshot.runners[0].connection=ConnectionState::Online;
+            crate::local_runners::reconcile(&mut app.local_runners,&app.server,&snapshot.runners);
+            let (_,labels,spinner)=draw(&mut app);
+            assert!(spinner.is_none());
+            assert!(!labels.iter().any(|label|label.contains("HTTP 403")));
+            app.backend.emit_for_test(crate::backend::Event::RunnerStartupError(
+                id,since,"Fehler des alten Startversuchs".into()));
+            app.receive();
+            assert!(!draw(&mut app).1.iter().any(|label|label.contains("alten Startversuchs")));
+            Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection=ConnectionState::Unreachable;
+            assert!(draw(&mut app).2.is_none(),"Ordinary offline is not a new startup");
+        }
     }
 }
 

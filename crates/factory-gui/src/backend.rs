@@ -81,6 +81,7 @@ pub enum Event {
     Local(Result<crate::persistence::LocalConnection, String>),
     LocalProgress(crate::local_startup::Step),
     LocalRunners(crate::local_runners::Report),
+    RunnerStartupError(RunnerId,std::time::Instant,String),
     Access(Result<AccessView, String>),
     TaskPayload(TicketId, Revision, u64, Result<Ticket, String>),
     IntentArchivePage(u64, Result<IntentArchivePage, String>),

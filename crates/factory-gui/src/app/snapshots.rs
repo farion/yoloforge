@@ -265,6 +265,9 @@ impl App {
                         }
                     }
                     self.snapshot = Some(std::sync::Arc::new(s));
+                    if let Some(snapshot)=&self.snapshot {
+                        crate::local_runners::reconcile(&mut self.local_runners,&self.server,&snapshot.runners);
+                    }
                     if direct_preparation_failed {
                         self.notice_error(crate::tr!("Chat konnte nicht gestartet werden. Details stehen im Log."));
                     }

@@ -233,7 +233,17 @@ impl Backend {
                     crate::local_runners::perform(&client,&server,action).await
                 }
             };
+            let pending:Vec<_>=report.runners.iter().flatten().filter_map(|runner|
+                runner.startup_endpoint().map(|(since,endpoint)|(runner.id,since,endpoint))).collect();
             sender.send(Event::LocalRunners(report));
+            for (id,since,endpoint) in pending {
+                let sender=sender.clone();
+                tokio::spawn(async move {
+                    if let Err(error)=endpoint.await_startup(UNREACHABLE_AFTER).await {
+                        sender.send(Event::RunnerStartupError(id,since,format!("{error:#}")));
+                    }
+                });
+            }
         });
     }
 }

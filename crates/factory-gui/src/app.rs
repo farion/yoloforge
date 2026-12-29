@@ -380,6 +380,7 @@ impl App {
                     self.connection_lost(e);
                 }
                 Event::Presence(presence) => {
+                    crate::local_runners::reconcile(&mut self.local_runners,&self.server,&presence.runners);
                     crate::tab_activity::presence_changed(self,&presence.runners);
                     if let Some(snapshot) = &mut self.snapshot {
                         let snapshot = std::sync::Arc::make_mut(snapshot);
@@ -591,6 +592,12 @@ impl App {
                     Err(e) => self.notice_error(e),
                 },
                 Event::LocalRunners(report) => self.receive_local_runners(report),
+                Event::RunnerStartupError(id,attempt,message)=>{
+                    if let Some(crate::local_runners::Startup::Waiting {since,error,..})=self.local_runners
+                        .iter_mut().find(|r|r.id==id).and_then(|r|r.startup.as_mut()) {
+                        if *since==attempt {*error=Some(message);}
+                    }
+                }
                 Event::LocalProgress(step) => {
                     if let Some(progress) = &mut self.local_startup { progress.advance(step); }
                 },

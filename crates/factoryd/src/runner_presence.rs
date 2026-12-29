@@ -7,10 +7,28 @@ use futures_util::StreamExt;
 pub(super) struct Transport {
     generation:u64,
     online:bool,
+    replacement_attempt:Option<Instant>,
 }
 impl Transport {
+    pub(super) fn replacement_attempt(&mut self) {
+        self.replacement_attempt=Some(Instant::now());
+    }
+    pub(super) fn starting(&self)->bool {
+        // Conflicting registrations retry every three seconds. A crashed
+        // replacement must not leave the previous runner loading forever.
+        self.disconnected() && self.replacement_attempt.is_some_and(|at|
+            at.elapsed()<std::time::Duration::from_secs(12))
+    }
     pub(super) fn disconnected(&self)->bool {self.generation!=0 && !self.online}
-    fn connect(&mut self,generation:u64) {self.generation=generation;self.online=true;}
+    pub(super) fn startup_error(&self)->Option<String> {
+        (self.disconnected() && self.replacement_attempt.is_some() && !self.starting()).then(||
+            "Die neue Runner-Instanz hat die Anmeldung nicht fortgesetzt. Prozess und Factory-Verbindung prüfen.".into())
+    }
+    fn connect(&mut self,generation:u64) {
+        self.generation=generation;
+        self.online=true;
+        self.replacement_attempt=None;
+    }
     fn disconnect(&mut self,generation:u64)->bool {
         if self.generation!=generation || !self.online {return false;}
         self.online=false;

@@ -1325,6 +1325,7 @@
   "Lokaler Runner wird neu gestartet …": ["Lokaler Runner wird neu gestartet …", "Restarting local runner …"],
   "Neustart läuft …": ["Neustart läuft …", "Restarting …"],
   "Runner wird gestartet …": ["Runner wird gestartet …", "Starting runner …"],
+  "Start fehlgeschlagen": ["Start fehlgeschlagen", "Startup failed"],
   "Erneut einreihen": ["Erneut einreihen", "Requeue"],
   "Neu einreihen": ["Neu einreihen", "Requeue"],
   "Implementierung eingereiht.": ["Implementierung eingereiht.", "Implementation queued."],

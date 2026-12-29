@@ -37,11 +37,13 @@ async fn prepare_registration<T>(
     preparation: impl std::future::Future<Output = Result<T, Response>>,
 ) -> Result<(RegistrationId, T), Response> {
     let id = {
-        let registry = registry.read().await;
-        match registry.entries.get(&body.id) {
+        let mut registry = registry.write().await;
+        match registry.entries.get_mut(&body.id) {
             Some(existing) if existing.input.instance_id == body.instance_id => existing.registration,
             Some(existing) if !existing.departed
                 && ConnectionState::from_age(existing.seen.elapsed()) != ConnectionState::Unreachable => {
+                existing.presence.replacement_attempt();
+                registry.revision.0+=1;
                 return Err(error(StatusCode::CONFLICT, ErrorCode::RunnerConflict,
                     "Runner ID already used by another live instance"));
             }

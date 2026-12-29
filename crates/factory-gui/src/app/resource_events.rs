@@ -122,9 +122,30 @@ impl App {
                     let Report { runners, outcome } = report;
                     crate::model_settings::claude_runner_result(self, &outcome);
                     self.local_runners_busy = false;
-                    self.restarting_runner = None;
+                    let restart=self.restarting_runner.take();
                     self.restoring_local_runners = false;
-                    if let Some(runners) = runners { self.local_runners = runners; }
+                    if let Some(mut runners) = runners {
+                        for runner in &mut runners {
+                            if runner.removing || runner.removed {continue;}
+                            if runner.startup.is_none() && restart!=Some(runner.id) {
+                                runner.startup=self.local_runners.iter().find(|old|
+                                    old.id==runner.id && old.server==runner.server).and_then(|old|old.startup.clone());
+                            }
+                            if let Some(crate::local_runners::Startup::Waiting {previous_seen,..})=&mut runner.startup {
+                                *previous_seen=self.snapshot.iter().flat_map(|s|&s.runners)
+                                    .find(|r|r.id==runner.id).map(|r|r.last_seen_unix_ms);
+                            }
+                        }
+                        self.local_runners=runners;
+                    }
+                    if let (Some(id),Outcome::Failed {diagnostic,..})=(restart,&outcome) {
+                        if let Some(runner)=self.local_runners.iter_mut().find(|r|r.id==id) {
+                            runner.startup=Some(crate::local_runners::Startup::Failed(diagnostic.clone()));
+                        }
+                    }
+                    if let Some(snapshot)=self.snapshot.as_ref().filter(|_|self.online) {
+                        crate::local_runners::reconcile(&mut self.local_runners,&self.server,&snapshot.runners);
+                    }
                     match outcome {
                         Outcome::ClaudeConsentSaved(message) => {
                             self.restore_local_runners_at = Some(Instant::now());

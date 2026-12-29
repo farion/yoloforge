@@ -642,7 +642,17 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     .filter(|runner| managed.iter().any(|local| local.id == runner.id))
                     .map(|runner| runner_key(runner.id)));
             }
-            for runner in runners {
+            for mut runner in runners {
+                let local_error=managed.iter().find(|r|runner_key(r.id)==runner.id)
+                    .and_then(|local|startup_error(app,local));
+                let remote_error=app.snapshot.iter().flat_map(|s|&s.runners)
+                    .find(|r|runner_key(r.id)==runner.id).and_then(|r|r.startup_error.clone());
+                if let Some(error)=local_error.or(remote_error) {
+                        runner.color=RED;
+                        runner.status=crate::tr!("Start fehlgeschlagen").into();
+                        runner.problems.insert(0,(format!("Runner-Start: {error}"),RED));
+                        runner.compatibility=None;
+                }
                 infra.edges.push(("server".into(), runner.id.clone(),
                     runner.compatibility.as_ref().map_or(runner.color, Compatibility::color)));
                 let column = if desktop_runners.contains(&runner.id) { 0 } else { 2 };
@@ -682,11 +692,19 @@ fn start_action_loading(app: &App) -> bool {
     app.local_runners_busy && app.restarting_runner.is_none() && !app.restoring_local_runners
 }
 
+fn startup_error(app:&App,runner:&crate::local_runners::LocalRunner)->Option<String> {
+    let remote=app.snapshot.iter().flat_map(|s|&s.runners).find(|r|r.id==runner.id);
+    runner.startup.as_ref()?.error(app.online,remote).or_else(||remote?.startup_error.clone())
+}
+
 fn runner_loading(app: &App, now: u64) -> Vec<(String, &'static str)> {
-    app.local_runners.iter().filter(|runner| runner.visible(&app.server) && !runner.removing)
+    let mut loading:Vec<_>=app.local_runners.iter().filter(|runner| runner.visible(&app.server) && !runner.removing)
         .filter_map(|runner| {
             let label = if app.restarting_runner == Some(runner.id) {
                 crate::tr!("Neustart läuft …")
+            } else if runner.startup.is_some() {
+                if startup_error(app,runner).is_some() {return None;}
+                crate::tr!("Runner wird gestartet …")
             } else if (app.restoring_local_runners || app.restore_local_runners_at.is_some())
                 && !app.snapshot.iter().flat_map(|snapshot| &snapshot.runners)
                     .any(|registered| registered.id == runner.id && app.online && runner_is_online(registered, now))
@@ -696,7 +714,15 @@ fn runner_loading(app: &App, now: u64) -> Vec<(String, &'static str)> {
                 return None;
             };
             Some((runner_key(runner.id), label))
-        }).collect()
+        }).collect();
+    for remote in app.snapshot.iter().flat_map(|s|&s.runners).filter(|r|app.online && r.starting) {
+        let key=runner_key(remote.id);
+        if !loading.iter().any(|(id,_)|id==&key) && !app.local_runners.iter().any(|r|
+            r.id==remote.id && r.visible(&app.server) && startup_error(app,r).is_some()) {
+            loading.push((key,crate::tr!("Runner wird gestartet …")));
+        }
+    }
+    loading
 }
 
 pub(crate) fn runner_management_incompatible(app: &App) -> bool {

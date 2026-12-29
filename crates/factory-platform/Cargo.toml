@@ -12,7 +12,7 @@ fs2 = "0.4"
 tempfile = "3"
 notify = "8.2"
 sysinfo = { version = "0.37", default-features = false, features = ["system"] }
-tokio.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

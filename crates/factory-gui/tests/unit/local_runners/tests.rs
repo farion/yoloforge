@@ -86,6 +86,7 @@ fn restart_keeps_identity_and_journal_and_requires_the_new_instance() {
     assert!(!restored[0].removed);
     let expected = InstanceId::new();
     let mut endpoint=factory_platform::runner_control::Endpoint {
+        startup_notification:true,
         port:1,secret:String::new(),pid:1,runner:id.to_string(),server:runner.server.clone(),
         journal:dir.path().join("runner.sqlite3"),instance_id:Some(InstanceId::new().to_string()),
     };

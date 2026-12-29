@@ -14,6 +14,23 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class InfrastructureTest {
     @Test
+    fun runnerStartupIsDistinctFromOfflineAndDisplaysTheFailure() {
+        val runner = JSONObject().put("id","r").put("connection","unreachable")
+        fun node() = Infrastructure.projectRunner(runner,null,true)
+        assertEquals(MUTED,node().color)
+        runner.put("starting",true)
+        assertTrue(node().card!!.starting)
+        assertEquals(FactoryStyle.BLUE,node().color)
+        runner.put("starting",false).put("startup_error","Verbindung abgebrochen")
+        assertFalse(node().card!!.starting)
+        assertEquals(RED,node().color)
+        assertTrue(node().status.contains("Verbindung abgebrochen"))
+        runner.remove("startup_error")
+        runner.put("connection","online")
+        assertEquals(GREEN,node().color)
+    }
+
+    @Test
     fun topologyCacheRetainsObservationsOfflineAndRejectsOtherEndpoints() {
         val observations = Infrastructure.Observations()
         val first = "https://first.example"

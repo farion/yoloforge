@@ -152,6 +152,13 @@ private fun InfrastructureCard(node: Infrastructure.Node, index: Int, open: () -
             Text(node.title, color = Color(FactoryStyle.TEXT), fontSize = 16.sp, lineHeight = 20.sp,
                 fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        if (node.card?.starting == true) {
+            androidx.compose.material3.CircularProgressIndicator(
+                Modifier.align(Alignment.CenterHorizontally).padding(vertical=12.dp).size(32.dp),
+                color=Color(FactoryStyle.BLUE))
+            Text(node.status,Modifier.align(Alignment.CenterHorizontally),color=Color(node.color))
+            return@Column
+        }
         val address=node.card?.address ?: node.facts.firstOrNull().orEmpty()
         if (address.isNotEmpty()) Text(address,Modifier.padding(top=6.dp),color=Color(FactoryStyle.MUTED),fontSize=13.sp,lineHeight=16.sp)
         Text(node.status, Modifier.padding(top = 6.dp), color = Color(node.color), fontSize = 14.sp, lineHeight = 17.sp)
