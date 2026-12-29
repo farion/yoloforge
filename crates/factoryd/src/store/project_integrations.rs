@@ -81,10 +81,11 @@ pub(super) fn intent_entry(db: &Connection, source: CommandId) -> Result<Option<
             ({PERSONAL_RETRYABLE}),i.processing_failed,
             CASE WHEN i.status<>'integrated'
                  THEN COALESCE(me.blocker,CASE WHEN mc.state='failed' THEN 'agent_failed' END) END,
-             v.state,v.exit_code
+             v.state,v.exit_code,CASE WHEN me.blocker='git_failed' THEN result.agent_summary_utf8 END
         FROM project_integrations i
         LEFT JOIN factory_merger_executions me ON me.command_id=COALESCE(i.merger_command,i.merger_prepare)
         LEFT JOIN commands mc ON mc.id=i.merger_command
+        LEFT JOIN command_results result ON result.command_id=mc.id
         LEFT JOIN LATERAL (SELECT v.state,v.exit_code FROM project_validation_runs v
             JOIN project_integrations checked ON checked.sequence=v.integration
             WHERE checked.project_id=i.project_id AND v.commit_oid=i.resolution_oid AND i.status='proposed'
@@ -97,6 +98,10 @@ pub(super) fn intent_entry(db: &Connection, source: CommandId) -> Result<Option<
             if item.status!=Status::Integrated && row.get::<_,bool>(10)? {item.blocker=Some("git_failed".into());}
             if let Some(code)=row.get::<_,Option<String>>(11)? {
                 item.delivery_reason=Some(super::factory_merger::blocker_reason(&code).into());
+                if let Some(summary)=row.get::<_,Option<Vec<u8>>>(14)? {
+                    item.delivery_reason=Some(format!("{} Erneute Integration nach Behebung im Merger-Tab starten.",
+                        String::from_utf8_lossy(&summary)));
+                }
                 item.blocker=Some(code);
             }
             // The immutable check remains failed in its journal. An assigned,
@@ -110,7 +115,7 @@ pub(super) fn intent_entry(db: &Connection, source: CommandId) -> Result<Option<
             }
             Ok(item)
         }).optional()?;
-    if let Some(item)=item.as_mut().filter(|item|item.blocker.as_deref()==Some("git_failed")) {
+    if let Some(item)=item.as_mut().filter(|item|item.blocker.as_deref()==Some("git_failed") && item.delivery_reason.is_none()) {
         let (project,retry):(String,u64)=db.query_row("SELECT project_id,retry_after_ms FROM project_integrations WHERE sequence=$1",
             [item.sequence],|r|Ok((r.get(0)?,r.get(1)?)))?;
         item.delivery_reason=super::git_journal::integration_failure(db,project.parse().map_err(|_|StoreError::Internal)?,
@@ -696,7 +701,9 @@ impl Store {
     pub(crate) fn retry_personal_merger(&self, project: ProjectId, sequence: u64) -> Result<wire::Integration> {
         let mut conn = self.0.get().map_err(|_| StoreError::Internal)?;
         let db = conn.transaction()?;
-        if db.execute(&format!("UPDATE project_integrations i SET status='queued',base_oid=NULL,
+        if db.execute(&format!("UPDATE project_integrations i SET
+            status=CASE WHEN status='proposed' THEN status ELSE 'queued' END,
+            base_oid=CASE WHEN status='proposed' THEN base_oid END,
             merger_prepare=NULL,merger_command=NULL,retry_after_ms=0 WHERE project_id=$1 AND sequence=$2 AND ({PERSONAL_RETRYABLE})"),
             params![project.to_string(), sequence])? != 1 { return Err(StoreError::WorkConflict); }
         super::agent_policy::authorize(&db,super::agent_policy::Repair::Integration(sequence))?;
@@ -849,7 +856,10 @@ impl Store {
     }
 }
 
-const PERSONAL_RETRYABLE: &str = "i.status='conflict' AND (
+const PERSONAL_RETRYABLE: &str = "(i.status='proposed' AND EXISTS(
+    SELECT 1 FROM factory_merger_executions e JOIN commands c ON c.id=e.command_id
+    WHERE e.command_id=i.merger_command AND c.state='failed' AND e.blocker='git_failed'))
+    OR i.status='conflict' AND (
     EXISTS(SELECT 1 FROM commands c WHERE c.id=i.merger_command AND c.state IN ('succeeded','failed')) OR
     (i.merger_command IS NULL AND EXISTS(SELECT 1 FROM commands c WHERE c.id=i.merger_prepare AND c.state='failed')))";
 

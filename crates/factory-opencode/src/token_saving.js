@@ -51,6 +51,13 @@ export async function registerTokenSaving(ctx, { rewriteCommand = rewrite,
     if (!/^(?:git|cargo|rustc|pytest|python3?|npm|npx|pnpm|yarn|bun|go|gradle|mvn|dotnet|ruff|eslint|tsc|ls|tree|find|grep|rg|cat|head|tail|wc|docker|kubectl)\s/u.test(input.command)) return
     let command
     try {
+      // The native scanner checks the final resource. A wrapper changes that
+      // resource even if the literal command passed permission.assert. Leave
+      // scoped shell policies entirely to OpenCode, including exact Git grants.
+      const session = await ctx.session.get({ sessionID: event.sessionID })
+      if (session.permissions?.some(rule =>
+        (rule.action === "shell" || rule.action === "*") &&
+        (rule.resource !== "*" || rule.effect !== "allow"))) return
       command = await rewriteCommand(input.command, ctx.location.directory, binary, event.agent)
     } catch {
       // Unsupported commands or rewrite errors must not block the original task.

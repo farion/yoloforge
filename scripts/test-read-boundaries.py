@@ -335,7 +335,9 @@ class ReadBoundaries(unittest.TestCase):
         self.assertNotIn("ProjectAutomation.intentTimeline(integration", android)
 
     def test_repaired_proposals_queue_validation_and_scheduler_recovers_missing_runs(self):
-        finished = function("crates/factoryd/src/store/factory_merger.rs", "factory_merger_finished")
+        merger = "crates/factoryd/src/store/factory_merger.rs"
+        self.assertIn("self.finish_merger(id,output,result_oid,false)", function(merger, "factory_merger_finished"))
+        finished = function(merger, "finish_merger")
         self.assertIn("project_checks::queue(&db,sequence,oid)?", finished)
         self.assertLess(finished.index("project_checks::queue("), finished.index("db.commit()?"))
         submit = function("crates/factoryd/src/store/project_integrations.rs", "submit_intent")

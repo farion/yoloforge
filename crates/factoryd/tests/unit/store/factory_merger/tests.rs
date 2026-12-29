@@ -1,6 +1,33 @@
 use super::*;
 
 #[test]
+fn stateless_repeated_merger_git_failure_requires_same_inputs_and_check() {
+    let base="a".repeat(40);
+    let source="b".repeat(40);
+    let command=|sequence:u64,source:&str,head:&str| {
+        let mut c: RunnerCommand=serde_json::from_value(serde_json::json!({
+            "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
+            "ownership_epoch":1,"kind":"run_agent","state":"failed","created_unix_ms":1,
+            "agent_spec":{"role":MERGER_ROLE,"profile":ExecutionProfile::default(),
+                "prompt":format!("{PERSONAL_MERGER_PREFIX}{sequence} {base} {source}\nRepair")}
+        })).unwrap();
+        c.result=Some(CommandOutput::Agent{agent:AgentProgress {
+            session_id:c.session_id(),message_id:agent_message_id(c.id),phase:AgentPhase::Failed,
+            summary:format!("Git konnte {source} nicht als Vorfahren von HEAD {head} bestätigen"),
+        }});
+        c
+    };
+    let current=command(2224,&source,"old");
+    assert!(same_failed_check(&current,&command(2224,&source,"old")));
+    assert!(!same_failed_check(&current,&command(2224,&source,"new")));
+    assert!(!same_failed_check(&current,&command(2225,&source,"old")));
+    assert!(!same_failed_check(&current,&command(2224,&"c".repeat(40),"old")));
+    let mut previous=command(2224,&source,"old");
+    previous.state=CommandState::Succeeded;
+    assert!(!same_failed_check(&current,&previous));
+}
+
+#[test]
 fn stateless_merger_restart_updates_intent_after_clearing_blocker_before_commit() {
     let source=include_str!("../../../../src/store/factory_merger.rs").split_once("\nimpl Store {").unwrap().1;
     let started=source.split_once("pub fn factory_merger_started(").unwrap().1

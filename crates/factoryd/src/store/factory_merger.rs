@@ -56,6 +56,27 @@ fn integration_observed(db: &Transaction<'_>, project: &str, command: CommandId)
     Ok(())
 }
 
+// A retry gets the preceding diagnosis. If the same pinned repair returns
+// the same failed Git check again, a timer is not a new repair instruction.
+fn repeated_git_failure(db: &Connection, current: &RunnerCommand) -> Result<bool> {
+    let Some((sequence,_,_))=personal_merger(current) else {return Ok(false)};
+    let previous=db.query_row("SELECT c.id FROM integration_merger_commands h
+        JOIN commands c ON c.id=h.command_id WHERE h.integration=$1 AND c.id<>$2
+        ORDER BY c.rowid DESC LIMIT 1",params![sequence,current.id.to_string()],
+        |r|r.get::<_,String>(0)).optional()?;
+    let Some(id)=previous else {return Ok(false)};
+    let prior=super::command_storage::load(db,id.parse().map_err(|_|StoreError::Internal)?)?;
+    Ok(same_failed_check(current,&prior))
+}
+
+fn same_failed_check(current: &RunnerCommand, prior: &RunnerCommand) -> bool {
+    current.state==CommandState::Failed && prior.state==CommandState::Failed
+        && personal_merger(current).is_some() && personal_merger(current)==personal_merger(prior)
+        && matches!((&current.result,&prior.result),
+            (Some(CommandOutput::Agent{agent:a}),Some(CommandOutput::Agent{agent:b}))
+                if a.phase==AgentPhase::Failed && b.phase==AgentPhase::Failed && a.summary==b.summary)
+}
+
 fn personal_result_needs_publication(status: &str, owner: Option<&str>, command: &str) -> Result<bool> {
     // Another submission may already have integrated this source while its
     // native Merger turn was running. Retire that turn, not the integration:
@@ -306,7 +327,8 @@ impl Store {
             WHERE command_id=$1 FOR UPDATE",[id.to_string()],
             |r|r.get::<_,String>(0))?;
         db.execute("UPDATE factory_merger_executions SET prompt_admitted=prompt_admitted OR $1,
-            archive_cursor=$2,blocker=$3,retry_after_ms=$4 WHERE command_id=$5",
+            archive_cursor=$2,blocker=CASE WHEN blocker='git_failed' THEN blocker ELSE $3 END,
+            retry_after_ms=$4 WHERE command_id=$5",
             params![admitted,cursor,blocker,retry_after_ms(blocker,crate::unix_ms()),id.to_string()])?;
         // Also repairs pre-update commands with an already-recorded blocker,
         // within the retry's write transaction, never in the UI read path.
@@ -345,6 +367,15 @@ impl Store {
 
     pub fn factory_merger_finished(&self, id: CommandId, output: CommandOutput,
         result_oid: Option<&str>) -> Result<()> {
+        self.finish_merger(id,output,result_oid,false)
+    }
+
+    pub fn factory_merger_git_failure(&self, id: CommandId, agent: AgentProgress) -> Result<()> {
+        self.finish_merger(id,CommandOutput::Agent {agent},None,true)
+    }
+
+    fn finish_merger(&self, id: CommandId, output: CommandOutput,
+        result_oid: Option<&str>, git_failure: bool) -> Result<()> {
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
         let db=connection.transaction()?;
         let mut command=super::command_storage::load(&db,id)?;
@@ -408,8 +439,9 @@ impl Store {
         super::work::save_stream(&db,&mut owner,if succeeded {StreamState::Completed} else {StreamState::Blocked})?;
         // Final archival traverses every message again, including revisions of
         // assistant steps that were first observed while still streaming.
-        db.execute("UPDATE factory_merger_executions SET blocker=NULL,retry_after_ms=0,archive_cursor=NULL WHERE command_id=$1",
-            [id.to_string()])?;
+        let blocker=if git_failure && repeated_git_failure(&db,&command)? {Some("git_failed")} else {None};
+        db.execute("UPDATE factory_merger_executions SET blocker=$2,retry_after_ms=0,archive_cursor=NULL WHERE command_id=$1",
+            params![id.to_string(),blocker])?;
         let project=owner.project_id.to_string();
         integration_observed(&db,&project,id)?;
         if super::factory_engineer::is_factory(&command) {

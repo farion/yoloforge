@@ -7,7 +7,7 @@ const source = await readFile(new URL("../src/token_saving.js", import.meta.url)
 const { registerTokenSaving, guidance } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`)
 
 async function fixture(rewriteCommand = async () => { throw new Error("RTK unavailable") }, {
-  permission = async () => {}, binary = "/private/rtk",
+  permission = async () => {}, binary = "/private/rtk", get = async () => ({}),
 } = {}) {
   let before, context, skill, shell
   await registerTokenSaving({
@@ -17,7 +17,7 @@ async function fixture(rewriteCommand = async () => { throw new Error("RTK unava
     permission: { assert: permission },
     skill: { transform: callback => callback({ add: value => { skill = value } }) },
     tool: { hook: (name, callback) => { assert.equal(name, "execute.before"); before = callback } },
-    session: { hook: (name, callback) => { assert.equal(name, "context"); context = callback } },
+    session: { get, hook: (name, callback) => { assert.equal(name, "context"); context = callback } },
   }, { rewriteCommand, caveman: async () => "# caveman\nAll technical substance stay.",
     skillPath: () => "/private/CAVEMAN.md" })
   return { before, context, skill, shell }
@@ -57,6 +57,28 @@ test("RTK rewrites shell only, with unchanged fallback on any failure", async ()
   const unavailable = await fixture()
   await unavailable.before(event)
   assert.equal(event.input.command, "custom command")
+})
+
+test("native Merger grants keep literal shell resources, including after a session policy change", async () => {
+  const permissions = [{ action: "skill", resource: "*", effect: "deny" }]
+  const { before } = await fixture(async command => `rtk ${command}`, {
+    get: async ({ sessionID }) => {
+      assert.equal(sessionID, "merger")
+      return { permissions }
+    },
+  })
+  const run = async command => {
+    const event = { sessionID: "merger", tool: "shell", input: { command } }
+    await before(event)
+    return event.input.command
+  }
+  assert.equal(await run("git status --short"), "rtk git status --short")
+  permissions.push({ action: "*", resource: "*", effect: "deny" })
+  for (const resource of ["git status --short", `git merge --no-edit ${"a".repeat(40)}`, "git commit --no-edit"]) {
+    permissions.push({ action: "shell", resource, effect: "allow" })
+    assert.equal(await run(resource), resource)
+  }
+  assert.equal(await run("git push"), "git push")
 })
 
 test("short guidance preserves model settings, user instructions and original history", async () => {

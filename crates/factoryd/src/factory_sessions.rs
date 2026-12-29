@@ -155,6 +155,9 @@ fn assistant_text(message: &serde_json::Value) -> Option<String> {
 fn git(store: &Store, execution: &Execution, path: &Path, args: &[&str]) -> Result<String> {
     let project=execution.command.workspace_spec.as_ref().context("Merger workspace missing")?.project_id;
     let (ok,text)=store.factory_merger_git(project,&execution.command,path,args).map_err(store_error)?;
+    if let ["merge-base","--is-ancestor",required,head]=args {
+        ensure!(ok,"Git konnte {required} nicht als Vorfahren von HEAD {head} bestätigen");
+    }
     ensure!(ok,"Factory Git command failed: {}",args.first().unwrap_or(&"git"));
     Ok(text)
 }
@@ -523,10 +526,10 @@ async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &E
         match result {
             Ok(oid)=>Some(oid),
             Err(error)=>{
-                store.factory_merger_finished(command.id,CommandOutput::Agent {agent:AgentProgress {
+                store.factory_merger_git_failure(command.id,AgentProgress {
                     session_id:session,message_id:message,phase:AgentPhase::Failed,
                     summary:format!("Git-Prüfung fehlgeschlagen: {error:#}. Arbeitsstand bleibt erhalten."),
-                }},None).map_err(store_error)?;
+                }).map_err(store_error)?;
                 return Ok(());
             }
         }
