@@ -343,10 +343,10 @@ pub(crate) fn sync_status_tile(ui: &mut egui::Ui, tile: SyncTile<'_>, body: impl
                 }
                 icon.on_hover_text(tile.status);
                 ui.vertical(|ui| {
-                    ui.add(egui::Label::new(RichText::new(tile.title).size(LIST_CARD_TITLE_SIZE).strong()).truncate().selectable(false))
+                    ui.add(egui::Label::new(RichText::new(tile.title).size(LIST_CARD_TITLE_SIZE).strong()).truncate().selectable(false).show_tooltip_when_elided(false))
                         .on_hover_text(tile.title);
                     if let Some(subtitle) = tile.subtitle {
-                        ui.add(egui::Label::new(RichText::new(subtitle).size(LIST_CARD_DETAIL_SIZE).color(crate::app::MUTED)).truncate().selectable(false))
+                        ui.add(egui::Label::new(RichText::new(subtitle).size(LIST_CARD_DETAIL_SIZE).color(crate::app::MUTED)).truncate().selectable(false).show_tooltip_when_elided(false))
                             .on_hover_text(subtitle);
                     }
                 });
@@ -355,7 +355,7 @@ pub(crate) fn sync_status_tile(ui: &mut egui::Ui, tile: SyncTile<'_>, body: impl
                 if let Some(commit) = tile.commit {
                     let short: String = commit.chars().take(8).collect();
                     let short = if short.len() < commit.len() { format!("{short}…") } else { short };
-                    right.add(egui::Label::new(RichText::new(short).size(LIST_CARD_DETAIL_SIZE).monospace()).truncate().selectable(false)).on_hover_text(commit);
+                    right.add(egui::Label::new(RichText::new(short).size(LIST_CARD_DETAIL_SIZE).monospace()).truncate().selectable(false).show_tooltip_when_elided(false)).on_hover_text(commit);
                 } else {
                     right.add(egui::Label::new(RichText::new(crate::tr!("Kein Commit gemeldet")).size(LIST_CARD_DETAIL_SIZE)).truncate().selectable(false));
                 }
