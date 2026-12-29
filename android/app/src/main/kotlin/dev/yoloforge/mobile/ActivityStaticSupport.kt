@@ -25,7 +25,6 @@ import dev.yoloforge.mobile.Updates.latest
 import java.io.File
 import java.io.IOException
 import java.util.UUID
-import kotlin.math.max
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -196,25 +195,6 @@ internal fun promptImageBytes(image: JSONObject): ByteArray {
     val bytes = Base64.decode(encoded, Base64.DEFAULT)
     if (bytes.size > limit) throw IOException("Image exceeds preview limit")
     return bytes
-}
-
-@Throws(IOException::class)
-internal fun decodePreviewBitmap(source: PreviewBitmapSource, maxSide: Int): Bitmap {
-    val options = Options()
-    options.inJustDecodeBounds = true
-    decodeBitmap(source, options)
-    if (options.outWidth <= 0 || options.outHeight <= 0 || maxSide <= 0) throw IOException(
-        "Invalid image dimensions"
-    )
-    options.inJustDecodeBounds = false
-    options.inSampleSize = 1
-    while (max(
-            options.outWidth,
-            options.outHeight
-        ) / options.inSampleSize > maxSide
-    ) options.inSampleSize *= 2
-    val bitmap = decodeBitmap(source, options) ?: throw IOException("Invalid image data")
-    return bitmap
 }
 
 internal fun decodeBitmap(source: PreviewBitmapSource, options: Options?): Bitmap? = when (source) {

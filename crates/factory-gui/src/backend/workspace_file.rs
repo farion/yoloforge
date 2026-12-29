@@ -4,7 +4,7 @@ use base64::Engine;
 use std::io::Write;
 
 /// One version-checked transport for previews and saving the original.
-pub(super) async fn download(
+pub(crate) async fn download(
     client: &FactoryClient, command: CommandId, target: &str,
     output: &mut impl Write, limit: u64,
 ) -> anyhow::Result<()> {
@@ -18,7 +18,7 @@ pub(super) async fn download(
         let Preview::Download { data, bytes, version: received } = reply else {
             anyhow::bail!("{}", crate::tr!("Die Datei ist im Worktree nicht verfügbar."));
         };
-        anyhow::ensure!(bytes <= limit, "{}", crate::tr!("Das Modell ist für die Vorschau zu groß (maximal 64 MiB)."));
+        anyhow::ensure!(bytes <= limit, "{}", crate::tr!("Die Datei überschreitet das Vorschau-Budget ({} MiB).", limit / (1024 * 1024)));
         anyhow::ensure!(version.as_ref().is_none_or(|v| v == &received)
             && expected_bytes.is_none_or(|n| n == bytes), "File changed during download");
         let chunk = base64::engine::general_purpose::STANDARD.decode(data)?;

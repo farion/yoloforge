@@ -29,6 +29,9 @@ class Packages(unittest.TestCase):
             root = Path(directory)
             binaries = root / "binaries"
             binaries.mkdir()
+            (binaries / "vips/bin").mkdir(parents=True)
+            (binaries / "vips/bin/vips.exe").write_bytes(b"dynamic libvips fixture")
+            (binaries / "vips/LICENSE").write_text("upstream license fixture")
             for name in ("factoryd", "factory-runner", "yoloforge-gui", "opencode"):
                 for suffix in ("", ".exe"):
                     path = binaries / (name + suffix)
@@ -77,6 +80,10 @@ class Packages(unittest.TestCase):
                         for filename in ("factoryd", "factory-runner", "opencode"):
                             self.assertNotIn(prefix + filename + suffix, names)
                         self.assertIn("OPENCODE-LICENSE", names)
+                        self.assertIn("IMAGE-VIEWER.md", names)
+                        if os == "windows":
+                            self.assertIn("vips/bin/vips.exe", names)
+                            self.assertIn("vips/LICENSE", names)
                         self.assertEqual("yoloforge.desktop" in names, os == "linux")
                         self.assertEqual("yoloforge.png" in names, os == "linux")
                         self.assertEqual("yoloforge.svg" in names, os == "linux")

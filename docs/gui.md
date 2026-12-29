@@ -11,6 +11,18 @@ verwaltet werden. macOS-Pakete enthalten `YoloForge.app`, Windows-Pakete die `.e
 Die Desktop-Pakete sind noch nicht herstellersigniert/notarisiert.
 Details: [Runner-Installation](runner-installation.md), [CI und Releases](ci.md).
 
+## Bildbetrachter
+
+Bildanhänge öffnen einen separaten Betrachter mit **Einpassen**, **100 %**,
+Zoom und Verschieben. 100 % entspricht einem Bildpixel pro physischem
+Displaypixel. Ziehen oder Scrollen verschiebt das Bild; Strg/Cmd+Mausrad zoomt.
+Speichern verwendet weiterhin die Originaldatei. Schließen verändert keine Entwürfe.
+
+Für den Desktop-Betrachter wird **libvips** benötigt: Windows-Pakete enthalten
+die Laufzeit, unter Linux `libvips-tools` installieren, unter macOS `brew install vips`.
+Build-, Ressourcen- und Lizenzdetails stehen in [image-viewer.md](image-viewer.md)
+(im Release-Paket: `IMAGE-VIEWER.md`).
+
 ## Projektlogo
 
 Projekte können optional ein eigenes Bild erhalten: beim Erstellen oder unter

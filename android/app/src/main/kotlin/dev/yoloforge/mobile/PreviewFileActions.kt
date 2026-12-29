@@ -63,7 +63,7 @@ internal fun downloadWorkspaceFile(api: Api, source: String?, target: String, ou
         require(version == null || version == received) { "Die Datei wurde während des Downloads geändert." }
         val chunk = android.util.Base64.decode(reply.getString("data"), android.util.Base64.DEFAULT)
         val total = reply.getLong("bytes")
-        require(total <= limit) { "Das Modell ist für die Vorschau zu groß (maximal 64 MiB)." }
+        require(total <= limit) { "Die Datei überschreitet das Vorschau-Budget (${limit / (1024 * 1024)} MiB)." }
         require(expectedBytes == null || expectedBytes == total) { "Die Datei wurde während des Downloads geändert." }
         require(chunk.size <= 512 * 1024 && offset + chunk.size <= total &&
             (chunk.isNotEmpty() || offset == total)) { "Ungültiger Dateiblock." }

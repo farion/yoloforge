@@ -1,7 +1,12 @@
 use super::*;
 
-pub(super) fn open_file_preview(ctx: &egui::Context, app: &App, command: CommandId, target: String) {
+pub(super) fn open_file_preview(ctx: &egui::Context, app: &mut App, command: CommandId, target: String) {
     ctx.data_mut(|d| d.remove::<crate::glb_preview::Handle>(crate::glb_preview::id()));
+    if let Some(name) = crate::image_viewer::workspace_image_name(&target) {
+        ctx.data_mut(|d| d.remove::<FilePreviewDialog>(egui::Id::new("opencode-file-preview")));
+        app.image_preview = Some(crate::dialogs::ImagePreview::workspace(name, command, target, app));
+        return;
+    }
     let result = FilePreviewResult::default();
     app.backend.file_preview(ctx.clone(), command, target.clone(), result.clone());
     let dialog = FilePreviewDialog { target, command, request: RequestId::new(), generation: app.backend.generation, result };
@@ -12,15 +17,28 @@ pub(crate) fn show_file_preview(ctx: &egui::Context, app: &mut App) {
     use factory_protocol::file_preview::Preview;
     let id = egui::Id::new("opencode-file-preview");
     let Some(dialog) = ctx.data(|d| d.get_temp::<FilePreviewDialog>(id)) else { return; };
-    let image_id = id.with(dialog.request).with("image");
     if dialog.generation != app.backend.generation {
         ctx.data_mut(|d| d.remove::<crate::glb_preview::Handle>(crate::glb_preview::id()));
-        ctx.data_mut(|d| { d.remove::<FilePreviewDialog>(id); d.remove::<Arc<PromptImage>>(image_id); });
+        ctx.data_mut(|d| d.remove::<FilePreviewDialog>(id));
         return;
     }
     let model = crate::glb_preview::is_glb(&dialog.target)
         && matches!(dialog.result.lock().unwrap().as_ref(), Some(Ok(Preview::Text { .. } | Preview::Image { .. } |
             Preview::File { .. } | Preview::NotText | Preview::TooLarge)));
+    if !model {
+        let image = match dialog.result.lock().unwrap().as_ref() {
+            Some(Ok(Preview::Image { name, .. })) => Some(name.clone()),
+            _ => None,
+        };
+        if let Some(name) = image {
+            // Workspace images use the same original-detail viewer as prompt
+            // and archive attachments, matching Android's file-preview flow.
+            ctx.data_mut(|d| d.remove::<FilePreviewDialog>(id));
+            app.image_preview = Some(crate::dialogs::ImagePreview::workspace(name, dialog.command, dialog.target.clone(), app));
+            ctx.request_repaint();
+            return;
+        }
+    }
     let compact = !model && matches!(dialog.result.lock().unwrap().as_ref(), Some(Ok(Preview::File { .. } | Preview::NotText | Preview::TooLarge)));
     let actions = matches!(dialog.result.lock().unwrap().as_ref(), Some(Ok(Preview::Text { .. } | Preview::Image { .. } | Preview::File { .. } | Preview::TooLarge | Preview::NotText)));
     let mut size = design::wide_dialog_content_size(ctx.content_rect().size());
@@ -58,16 +76,10 @@ pub(crate) fn show_file_preview(ctx: &egui::Context, app: &mut App) {
                         None => { crate::skeleton::show(ui, crate::skeleton::Kind::History); return; }
                         Some(Ok(Preview::Text { content })) if !content.is_empty() => { read_text(ui, content, true); return; }
                         Some(Ok(Preview::Text { .. })) => crate::tr!("Die Datei ist leer."),
-                        Some(Ok(Preview::Image { name, mime, data })) => {
-                            let image = ctx.data_mut(|d| {
-                                d.get_temp::<Arc<PromptImage>>(image_id).unwrap_or_else(|| {
-                                    let image = Arc::new(PromptImage { name: name.clone(), mime: mime.clone(), data: data.clone() });
-                                    d.insert_temp(image_id, image.clone());
-                                    image
-                                })
-                            });
-                            app.preview_image_surface(ui, format!("file-preview/{}", dialog.request), &image,
-                                egui::vec2(size.x, (size.y - 150.0).max(80.0)), true);
+                        Some(Ok(Preview::Image { .. })) => {
+                            // The background read completed during this frame.
+                            // Route it through the shared viewer on the next pass.
+                            ctx.request_repaint();
                             return;
                         }
                         Some(Ok(Preview::File { .. } | Preview::TooLarge | Preview::NotText)) => return,
@@ -96,7 +108,7 @@ pub(crate) fn show_file_preview(ctx: &egui::Context, app: &mut App) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-file-preview-bounds"), modal.response.rect));
     if modal.inner || modal.should_close() {
         ctx.data_mut(|d| d.remove::<crate::glb_preview::Handle>(crate::glb_preview::id()));
-        ctx.data_mut(|d| { d.remove::<FilePreviewDialog>(id); d.remove::<Arc<PromptImage>>(image_id); });
+        ctx.data_mut(|d| d.remove::<FilePreviewDialog>(id));
     }
 }
 

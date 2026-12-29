@@ -21,7 +21,7 @@ fn glb_file_preview_markdown_click_opens_a_dialog_and_keeps_download_after_decod
     let clicked = draw(crate::tests::click_events(pos));
     assert!(!clicked.platform_output.commands.iter().any(|c| matches!(c, egui::OutputCommand::OpenUrl(_))));
     let target = target.unwrap();
-    super::open_file_preview(&ctx, &app, CommandId::new(), target.clone());
+    super::open_file_preview(&ctx, &mut app, CommandId::new(), target.clone());
     let dialog = ctx.data(|d| d.get_temp::<super::FilePreviewDialog>(egui::Id::new("opencode-file-preview"))).unwrap();
     assert_eq!(dialog.target, target);
     *dialog.result.lock().unwrap() = Some(Ok(factory_protocol::file_preview::Preview::File {
@@ -44,7 +44,7 @@ fn glb_file_preview_markdown_click_opens_a_dialog_and_keeps_download_after_decod
 fn glb_file_preview_unavailable_files_do_not_start_a_model_download() {
     let mut app = crate::tests::fixture();
     let ctx = app.backend.context().clone();
-    super::open_file_preview(&ctx, &app, CommandId::new(), "private.glb".into());
+    super::open_file_preview(&ctx, &mut app, CommandId::new(), "private.glb".into());
     let dialog = ctx.data(|d| d.get_temp::<super::FilePreviewDialog>(egui::Id::new("opencode-file-preview"))).unwrap();
     *dialog.result.lock().unwrap() = Some(Ok(factory_protocol::file_preview::Preview::FileUnavailable));
     for _ in 0..3 {

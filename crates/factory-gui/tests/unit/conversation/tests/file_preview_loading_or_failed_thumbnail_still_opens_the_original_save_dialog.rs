@@ -45,6 +45,30 @@ fn file_preview_image_attachment_has_no_download_link_below_the_thumbnail() {
 }
 
 #[test]
+fn file_preview_workspace_image_uses_the_shared_original_detail_viewer() {
+    let mut app = crate::tests::fixture();
+    app.new_task();
+    let ctx = app.backend.context().clone();
+    let result = super::FilePreviewResult::default();
+    *result.lock().unwrap() = Some(Ok(factory_protocol::file_preview::Preview::Image {
+        name: "original.png".into(), mime: "image/png".into(), data: "AA==".into(),
+    }));
+    let id = egui::Id::new("opencode-file-preview");
+    ctx.data_mut(|data| data.insert_temp(id, super::FilePreviewDialog {
+        target: "assets/original.png".into(), command: CommandId::new(), request: RequestId::new(),
+        generation: app.backend.generation, result,
+    }));
+    let _ = ctx.run(egui::RawInput::default(), |ctx| super::show_file_preview(ctx, &mut app));
+    assert!(app.image_preview.is_some());
+    assert!(ctx.data(|data| data.get_temp::<super::FilePreviewDialog>(id)).is_none());
+    assert!(app.dialog.is_some(), "The underlying draft is not replaced by image navigation");
+    app.image_preview = None;
+    super::open_file_preview(&ctx, &mut app, CommandId::new(), "assets/huge.PNG".into());
+    assert!(app.image_preview.is_some(), "Known images must open without decoding a server thumbnail first");
+    assert!(ctx.data(|data| data.get_temp::<super::FilePreviewDialog>(id)).is_none());
+}
+
+#[test]
 fn file_preview_unsupported_file_dialog_stays_compact_and_offers_save_without_preview_error() {
     use factory_protocol::file_preview::Preview;
     for viewport in [egui::vec2(640.0, 480.0), egui::vec2(1400.0, 1000.0)] {

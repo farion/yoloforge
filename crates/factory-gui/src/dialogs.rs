@@ -63,35 +63,50 @@ pub enum Dialog {
 }
 
 pub(crate) struct ImagePreview {
-    image: PromptImage,
-    key: RequestId,
+    name: String,
+    source: crate::image_viewer::Source,
+    viewer: crate::image_viewer::ImageViewer,
 }
 
 impl ImagePreview {
     pub(crate) fn new(image: PromptImage) -> Self {
-        Self { image, key: RequestId::new() }
+        Self { name: image.name.clone(), source: crate::image_viewer::Source::Attachment(image), viewer: Default::default() }
     }
 
-    pub(crate) fn show(&self, ctx: &egui::Context, app: &mut App) -> bool {
+    pub(crate) fn workspace(name: String, command: CommandId, target: String, app: &App) -> Self {
+        Self { name, source: app.backend.workspace_image_source(command, target), viewer: Default::default() }
+    }
+
+    pub(crate) fn show(&mut self, ctx: &egui::Context, app: &mut App) -> bool {
         let frame = egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING);
         let size = design::dialog_content_size(ctx.content_rect().size());
         let modal = egui::Modal::new(egui::Id::new("factory-image-preview")).frame(frame);
         let response = modal.show(ctx, |ui| {
             ui.set_width(size.x);
             let top = ui.cursor().top();
-            let close = design::dialog_header(ui, &self.image.name);
+            let close = design::dialog_header(ui, &self.name);
+            let mut close_button_clicked = false;
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(crate::tr!("Originalbild speichern …")).clicked() {
+                    match &self.source {
+                        crate::image_viewer::Source::Attachment(image) =>
+                            app.backend.save_input_file(image.name.clone(), image.data.clone()),
+                        crate::image_viewer::Source::Workspace { command, target, .. } =>
+                            app.backend.save_workspace_file(*command, target.clone()),
+                    }
+                }
+                let close_button = ui.button(crate::tr!("Schließen"));
+                #[cfg(test)]
+                ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-image-preview-close"), close_button.rect));
+                close_button_clicked = close_button.clicked();
+            });
+            ui.small(crate::tr!("Ziehen/Scrollen: verschieben · Strg/Cmd+Mausrad: Zoom"));
             ui.separator();
-            let height = (size.y - (ui.cursor().top() - top) - 160.0).max(80.0);
-            app.preview_image_surface(ui, format!("full/{}", self.key), &self.image,
-                egui::vec2(size.x, height), true);
-            ui.small(crate::tr!("Vorschau an die maximale Texturgröße des Geräts angepasst. Originalbytes bleiben unverändert."));
-            if ui.button(crate::tr!("Originalbild speichern …")).clicked() {
-                app.backend.save_input_file(self.image.name.clone(), self.image.data.clone());
-            }
-            let close_button = ui.button(crate::tr!("Schließen"));
-            #[cfg(test)]
-            ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-image-preview-close"), close.rect));
-            close.clicked() || close_button.clicked()
+            // Measure actual controls, including wrapped rows. Only the image
+            // consumes the remainder; actions never grow beyond the viewport.
+            let height = (size.y - (ui.cursor().top() - top)).max(1.0);
+            self.viewer.show(ui, &self.source, egui::vec2(size.x, height));
+            close.clicked() || close_button_clicked
         });
         #[cfg(test)]
         ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-image-preview-bounds"), response.response.rect));

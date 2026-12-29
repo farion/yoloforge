@@ -159,7 +159,13 @@ class FeatureKotlinMigration(unittest.TestCase):
         self.assertIn("mutation.send(body)", values)
         self.assertNotIn("handler.post", values)
         preview = (ROOT / "kotlin" / PACKAGE / "ImagePreviewRepository.kt").read_text(encoding="utf-8")
-        self.assertIn("if (!delivered) bitmap?.recycle()", preview)
+        self.assertIn("if (!delivered) file?.delete()", preview)
+        self.assertIn("inJustDecodeBounds = true", preview)
+        self.assertIn("references.decrementAndGet() == 0", preview)
+        self.assertNotIn("decodePreviewBitmap(", preview)
+        workspace = (ROOT / "kotlin" / PACKAGE / "WorkspaceImagePreview.kt").read_text(encoding="utf-8")
+        self.assertIn("downloadWorkspaceFile(", workspace)
+        self.assertNotIn('getString("data")', workspace)
 
 
 if __name__ == "__main__":

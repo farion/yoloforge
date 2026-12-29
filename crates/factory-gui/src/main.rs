@@ -4,6 +4,7 @@ mod backend;
 mod connection_info;
 mod conversation;
 mod glb_preview;
+mod image_viewer;
 mod design;
 mod diagnostics;
 mod render_profile;

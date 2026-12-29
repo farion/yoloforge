@@ -2,6 +2,7 @@ package dev.yoloforge.mobile
 
 import android.graphics.Bitmap
 import android.content.Context
+import java.io.File
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material3.Text
 import androidx.compose.ui.platform.LocalContext
@@ -20,10 +21,22 @@ import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import org.junit.After
 
 class ImagePreviewComposeTest {
     @get:Rule val compose = createComposeRule()
+    private val originals = mutableListOf<PreviewImage>()
 
+    @After fun releaseOriginals() { originals.forEach { it.close() } }
+
+    private fun original(width: Int = 32, height: Int = 32): PreviewImage {
+        val file = File.createTempFile("viewer-test-", ".png",
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext.cacheDir)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        try { file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        finally { bitmap.recycle() }
+        return PreviewImage(file, width, height).also { originals.add(it) }
+    }
     @Test
     fun realDialogProvidesCompositionOwnersAndDismissesBeforeDeletingTheAttachment() {
         lateinit var context: Context
@@ -40,7 +53,7 @@ class ImagePreviewComposeTest {
             })
             dialog.setOnDismissListener { events.add("dismiss") }
             dialog.show()
-            dialog.showBitmap(Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888))
+            dialog.showImage(original(4, 4))
             assertEquals(-1, dialog.window!!.attributes.width)
             assertEquals(-1, dialog.window!!.attributes.height)
         }
@@ -60,7 +73,7 @@ class ImagePreviewComposeTest {
         var saved = 0
         var shared = 0
         var closed = 0
-        val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
+        val bitmap = original()
         compose.setContent {
             context = LocalContext.current
             YoloTheme { ImagePreviewScreen("Original", bitmap, { closed++ }, null, { saved++ }, { shared++ }) }
@@ -80,7 +93,7 @@ class ImagePreviewComposeTest {
 
     @Test
     fun archivePreviewLoadsWithoutCreatingADeleteActionOrInvokingClose() {
-        val bitmap = mutableStateOf<Bitmap?>(null)
+        val bitmap = mutableStateOf<PreviewImage?>(null)
         var closed = 0
         compose.setContent {
             YoloTheme { ImagePreviewScreen("Archive", bitmap.value, { closed++ }, null) }
@@ -89,7 +102,7 @@ class ImagePreviewComposeTest {
         compose.onNodeWithContentDescription("Bildvorschau: Archive").assertDoesNotExist()
         compose.onNodeWithContentDescription("Bild entfernen: Archive").assertDoesNotExist()
         compose.runOnIdle {
-            bitmap.value = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+            bitmap.value = original(4, 4)
         }
         compose.onNodeWithContentDescription("Bildvorschau: Archive").assertIsDisplayed()
         compose.runOnIdle { assertEquals(0, closed) }
@@ -99,14 +112,14 @@ class ImagePreviewComposeTest {
 
     @Test
     fun attachmentDeletionRemainsExplicitDuringLoadingAndAfterRecomposition() {
-        val bitmap = mutableStateOf<Bitmap?>(null)
+        val bitmap = mutableStateOf<PreviewImage?>(null)
         var removed = 0
         var closed = 0
         compose.setContent {
             YoloTheme { ImagePreviewScreen("Draft", bitmap.value, { closed++ }, { removed++ }) }
         }
         compose.onNodeWithContentDescription("Bild entfernen: Draft").assertIsDisplayed()
-        compose.runOnIdle { bitmap.value = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888) }
+        compose.runOnIdle { bitmap.value = original(4, 4) }
         compose.onNodeWithContentDescription("Bildvorschau: Draft").assertIsDisplayed()
         compose.runOnIdle { assertEquals(0, removed); assertEquals(0, closed) }
         compose.onNodeWithContentDescription("Bild entfernen: Draft").performClick()
