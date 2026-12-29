@@ -40,7 +40,7 @@ fn stateless_revision_is_captured_before_the_snapshot_not_after_it() {
     assert!(closures.contains("WHERE a.continuation_root=$1"));
     let hardware=include_str!("../../../../src/store/scheduler.rs")
         .split("fn observe_runner_hardware(").nth(1).unwrap().split("pub fn recover_local_projects(").next().unwrap();
-    assert!(hardware.contains("if previously_ready != ready.then_some("));
+    assert!(hardware.contains("Ok(previously_ready != ready.then_some("));
     assert!(hardware.contains("db.wake_all_on_commit()"));
     let catalog=include_str!("../../../../src/store/models.rs")
         .split("fn observe_claude_catalog(").nth(1).unwrap().split("pub(crate) fn").next().unwrap();

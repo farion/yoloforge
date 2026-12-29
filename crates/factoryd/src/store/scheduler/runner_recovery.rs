@@ -1,8 +1,10 @@
 // Registration/input-driven runner binding and retained workspace recovery.
 impl Store {
     pub(crate) fn set_runner_presence(&self,runner:RunnerId,generation:u64,online:bool)->Result<()> {
-        let mut connection=self.0.observation().map_err(|_|StoreError::Internal)?;
-        let db=connection.observation_transaction()?;
+        // Going online or offline queues work for every project, `runner.connection`
+        // does so in its trigger. Beside the workflow writers this would deadlock.
+        let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
+        let db=connection.transaction()?;
         let previous:Option<bool>=db.query_row("SELECT presence_online FROM automatic_runner_contacts
             WHERE runner_id=$1 FOR UPDATE",[runner.to_string()],|r|r.get(0)).optional()?.flatten();
         let changed=db.execute("INSERT INTO automatic_runner_contacts(runner_id,seen_ms,presence_generation,presence_online)

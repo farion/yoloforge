@@ -32,7 +32,7 @@ fn stateless_chat_registry_guard_is_released_before_async_work() {
 #[test]
 fn stateless_presence_and_check_leases_do_not_wait_for_workflow_writers() {
     let hardware=include_str!("../../src/store/scheduler.rs").split("pub(crate) fn observe_runner_hardware(").nth(1).unwrap()
-        .split("\n    }\n").next().unwrap();
+        .split("drop(db);").next().unwrap();
     let checks=include_str!("../../src/store/project_checks.rs");
     let renewal=checks.split("fn renew_project_check(").nth(1).unwrap()
         .split("pub(super) fn integrator_maintenance_tick_in(").next().unwrap();
@@ -78,6 +78,23 @@ fn stateless_presence_and_check_leases_do_not_wait_for_workflow_writers() {
     let pool=include_str!("../../src/database/pool.rs").split("pub(crate) fn observation(").nth(1).unwrap()
         .split("\n}").next().unwrap();
     assert!(!pool.contains("advisory"));
+}
+
+#[test]
+fn stateless_only_workflow_writers_queue_work_for_every_project() {
+    let hardware=include_str!("../../src/store/scheduler.rs").split("pub(crate) fn observe_runner_hardware(").nth(1).unwrap()
+        .split("\n    }\n").next().unwrap();
+    let (lease,change)=hardware.split_once("drop(db);").unwrap();
+    assert!(!lease.contains("INTO background_work"));
+    assert!(change.find("self.0.get()").unwrap()<change.find("INTO background_work").unwrap());
+    assert!(change.contains("connection.transaction()?"));
+    let presence=include_str!("../../src/store/scheduler/runner_recovery.rs").split("fn set_runner_presence(").nth(1).unwrap()
+        .split("pub(crate) fn reconcile_project_runner(").next().unwrap();
+    assert!(presence.contains("self.0.get()"));
+    assert!(presence.contains("connection.transaction()?"));
+    assert!(!presence.contains("observation"));
+    let bootstrap=include_str!("../../src/database/background_notifications.rs");
+    assert!(bootstrap.contains("{WORKFLOW_LOCK}; INSERT INTO background_work"));
 }
 
 #[test]

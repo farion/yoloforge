@@ -537,40 +537,54 @@ impl Store {
         &self, id: RunnerId, ready: bool, local_source: bool, checkpoint: bool, server_runner: bool,
         merger:bool, resources: Option<&factory_core::resources::ResourceUsage>,
     ) -> Result<()> {
+        let observe = |db: &Transaction<'_>| -> Result<bool> {
+            if super::runner_identities::is_removed(db, id)? { return Ok(false); }
+            let now = super::super::unix_ms();
+            db.execute("INSERT INTO automatic_runner_contacts(runner_id,seen_ms) VALUES($1,$2)
+                ON CONFLICT(runner_id) DO UPDATE SET seen_ms=CASE
+                    WHEN automatic_runner_contacts.presence_online IS FALSE THEN 0 ELSE excluded.seen_ms END",
+                params![id.to_string(), now])?;
+            let connected:bool=db.query_row("SELECT presence_online IS DISTINCT FROM FALSE
+                FROM automatic_runner_contacts WHERE runner_id=$1",[id.to_string()],|r|r.get(0))?;
+            let (ready,merger)=(ready && connected,merger && connected);
+            super::sync_targets::observe_merger_worker(db,id,merger)?;
+            let cpus = resources.and_then(|sample| sample.logical_cpus).unwrap_or(0);
+            let memory = resources.map_or(0, |sample| sample.host_memory_total_bytes.min(i64::MAX as u64));
+            // The heartbeat already stamps accepted telemetry with the server clock.
+            // Preserve that timestamp even when a later heartbeat reuses its sample.
+            let host_cpu = resources.and_then(|sample| sample.host_cpu_percent).map(f64::from);
+            let cpu_captured = resources.map(|sample| sample.captured_unix_ms);
+            let previously_ready: Option<(bool, bool, bool, u32, u64)> = db.query_row(
+                "SELECT local_source,checkpoint,server_runner,logical_cpus,memory_bytes FROM live_automatic_runners WHERE runner_id=$1 AND seen_ms >= $2",
+                params![id.to_string(), now.saturating_sub(RUNNER_LEASE_MS)], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            ).optional()?;
+            if ready {
+                db.execute("INSERT INTO live_automatic_runners(runner_id,seen_ms,local_source,checkpoint,server_runner,logical_cpus,memory_bytes,host_cpu_percent,cpu_captured_ms)
+                    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+                    ON CONFLICT(runner_id) DO UPDATE SET seen_ms=excluded.seen_ms,local_source=excluded.local_source,
+                        checkpoint=excluded.checkpoint,server_runner=excluded.server_runner,
+                        logical_cpus=excluded.logical_cpus,memory_bytes=excluded.memory_bytes,
+                        host_cpu_percent=excluded.host_cpu_percent,cpu_captured_ms=excluded.cpu_captured_ms",
+                    params![id.to_string(), now, local_source, checkpoint, server_runner, cpus, memory, host_cpu, cpu_captured])?;
+            } else {
+                db.execute("DELETE FROM live_automatic_runners WHERE runner_id=$1", [id.to_string()])?;
+            }
+            Ok(previously_ready != ready.then_some((local_source, checkpoint, server_runner, cpus, memory)))
+        };
         let mut connection = self.0.observation().map_err(|_| StoreError::Internal)?;
         let db = connection.observation_transaction()?;
-        if super::runner_identities::is_removed(&db, id)? { return Ok(()); }
-        let now = super::super::unix_ms();
-        db.execute("INSERT INTO automatic_runner_contacts(runner_id,seen_ms) VALUES($1,$2)
-            ON CONFLICT(runner_id) DO UPDATE SET seen_ms=CASE
-                WHEN automatic_runner_contacts.presence_online IS FALSE THEN 0 ELSE excluded.seen_ms END",
-            params![id.to_string(), now])?;
-        let connected:bool=db.query_row("SELECT presence_online IS DISTINCT FROM FALSE
-            FROM automatic_runner_contacts WHERE runner_id=$1",[id.to_string()],|r|r.get(0))?;
-        let (ready,merger)=(ready && connected,merger && connected);
-        super::sync_targets::observe_merger_worker(&db,id,merger)?;
-        let cpus = resources.and_then(|sample| sample.logical_cpus).unwrap_or(0);
-        let memory = resources.map_or(0, |sample| sample.host_memory_total_bytes.min(i64::MAX as u64));
-        // The heartbeat already stamps accepted telemetry with the server clock.
-        // Preserve that timestamp even when a later heartbeat reuses its sample.
-        let host_cpu = resources.and_then(|sample| sample.host_cpu_percent).map(f64::from);
-        let cpu_captured = resources.map(|sample| sample.captured_unix_ms);
-        let previously_ready: Option<(bool, bool, bool, u32, u64)> = db.query_row(
-            "SELECT local_source,checkpoint,server_runner,logical_cpus,memory_bytes FROM live_automatic_runners WHERE runner_id=$1 AND seen_ms >= $2",
-            params![id.to_string(), now.saturating_sub(RUNNER_LEASE_MS)], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
-        ).optional()?;
-        if ready {
-            db.execute("INSERT INTO live_automatic_runners(runner_id,seen_ms,local_source,checkpoint,server_runner,logical_cpus,memory_bytes,host_cpu_percent,cpu_captured_ms)
-                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
-                ON CONFLICT(runner_id) DO UPDATE SET seen_ms=excluded.seen_ms,local_source=excluded.local_source,
-                    checkpoint=excluded.checkpoint,server_runner=excluded.server_runner,
-                    logical_cpus=excluded.logical_cpus,memory_bytes=excluded.memory_bytes,
-                    host_cpu_percent=excluded.host_cpu_percent,cpu_captured_ms=excluded.cpu_captured_ms",
-                params![id.to_string(), now, local_source, checkpoint, server_runner, cpus, memory, host_cpu, cpu_captured])?;
-        } else {
-            db.execute("DELETE FROM live_automatic_runners WHERE runner_id=$1", [id.to_string()])?;
+        if !observe(&db)? {
+            db.commit()?;
+            return Ok(());
         }
-        if previously_ready != ready.then_some((local_source, checkpoint, server_runner, cpus, memory)) {
+        // A change queues work for every project. Beside the workflow writers this
+        // would deadlock with them, so it starts over as one of them.
+        drop(db);
+        drop(connection);
+        let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
+        let db = connection.transaction()?;
+        let changed = observe(&db)?;
+        if changed {
             db.wake_all_on_commit();
             // Availability/configuration is a software event. Routine telemetry
             // and repeated heartbeats do not wake workflow or aggregate scans.
@@ -580,9 +594,7 @@ impl Store {
                 ON CONFLICT(kind,project_id) DO UPDATE SET revision=excluded.revision,ready_ms=0",[])?;
         }
         db.commit()?;
-        if previously_ready != ready.then_some((local_source, checkpoint, server_runner, cpus, memory)) {
-            self.wake_scheduler();
-        }
+        if changed { self.wake_scheduler(); }
         Ok(())
     }
 

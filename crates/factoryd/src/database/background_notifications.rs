@@ -1,6 +1,6 @@
 //! LISTEN is a commit-delivered wakeup hint; durable work is reconciled on
 //! reconnect. The native connection driver is polled directly, without channels.
-use super::{driver, Result};
+use super::{driver, transaction::WORKFLOW_LOCK, Result};
 use std::{sync::Arc, time::Duration};
 use tokio_postgres::AsyncMessage;
 use tokio_util::task::AbortOnDropHandle;
@@ -38,10 +38,11 @@ async fn listen(url: &str, schema: &str, setup: &str,
     client.batch_execute(setup).await?;
     client.batch_execute("LISTEN factory_background; LISTEN factory_events").await?;
     if *bootstrap {
-        client.batch_execute("INSERT INTO background_work(kind,project_id)
+        // One implicit transaction: the lock keeps this from deadlocking with a workflow writer.
+        client.batch_execute(&format!("{WORKFLOW_LOCK}; INSERT INTO background_work(kind,project_id)
             SELECT kind,id FROM projects CROSS JOIN
             (VALUES('orchestration'),('statistics'),('decisions'),('tokens'),('purges'),('desktop'),('capacity')) work(kind)
-            ON CONFLICT(kind,project_id) DO UPDATE SET revision=excluded.revision,ready_ms=0").await?;
+            ON CONFLICT(kind,project_id) DO UPDATE SET revision=excluded.revision,ready_ms=0")).await?;
     }
     *bootstrap = false;
     wakeups.auth.connected();
