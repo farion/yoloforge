@@ -200,6 +200,31 @@ pub enum DraftQueueResolution {
 }
 
 impl TaskDraft {
+    /// Reuse the queue's baseline comparison when reopening an editor as well.
+    /// A reservation/metadata revision is not a content conflict.
+    pub(crate) fn rebase_onto(&self, fresh: &Self) -> Option<Self> {
+        let mut local = self.clone();
+        if !local.model_loaded { local.implementer = fresh.implementer.clone(); }
+        if local.local_mcps.is_none() { local.local_mcps = fresh.local_mcps.clone(); }
+        let content = local.content_digest();
+        let same = content == fresh.content_digest() && local.implementer == fresh.implementer;
+        let unchanged = self.base.as_ref().is_some_and(|base|
+            base.content == content && (!self.model_loaded
+                || base.model_known && base.implementer == self.implementer));
+        let server_unchanged = self.base.as_ref().is_some_and(|base|
+            base.content == fresh.content_digest() && (if base.model_known {
+                base.implementer == fresh.implementer
+            } else { !self.model_loaded }));
+        if same || unchanged { return Some(fresh.clone()); }
+        if !server_unchanged { return None; }
+        local.revision = fresh.revision;
+        local.base = fresh.base.clone();
+        local.edit_token = fresh.edit_token;
+        local.model_loaded = fresh.model_loaded;
+        local.queue_resolution = None;
+        Some(local)
+    }
+
     pub fn content_digest(&self) -> String {
         let mut hash = Sha256::new();
         serde_json::to_writer(&mut hash, &(

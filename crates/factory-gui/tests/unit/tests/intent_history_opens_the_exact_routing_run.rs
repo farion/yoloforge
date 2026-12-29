@@ -247,7 +247,7 @@ fn draft_editor_hides_history_and_reports_revision_conflicts_without_a_compariso
         let text = draw(&mut dialog, &mut app, vec![]);
         assert!(!text.iter().any(|t| t == compare || t == "Compare server state"));
         assert_eq!(app.notices.last().unwrap().0, crate::tr!(
-            "Der Intent wurde inzwischen geändert. Dein Entwurf bleibt erhalten. Übernimm deine Änderungen bei Bedarf in einen neuen Intent."
+            "Der Serverentwurf enthält andere Änderungen. Deine lokalen Änderungen bleiben erhalten; der Serverstand wird nicht überschrieben."
         ));
         assert!(app.settings.pending.is_empty(), "Do not overwrite a different revision");
         let Dialog::Task(task) = &dialog else { unreachable!() };

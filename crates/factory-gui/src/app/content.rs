@@ -92,10 +92,11 @@ impl App {
                 draft.edit_token = task.draft.edit_token;
                 self.settings_dirty = true;
                 if draft.queue_resolution != Some(DraftQueueResolution::LocalCopySaved) {
-                    if enqueue == Some(true) && draft.revision != ticket.revision {
+                    if draft.revision != ticket.revision {
                         // Compare with the full server payload (including its model) before
                         // writing anything over this local draft.
                         keep_local = true;
+                        task.restoring_draft = enqueue != Some(true);
                     } else {
                         task.draft = draft.clone();
                         if task.draft.local_mcps.is_none() {

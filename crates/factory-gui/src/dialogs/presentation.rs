@@ -58,6 +58,7 @@ impl Dialog {
                 model_loaded: false,
             },
             dirty: false,
+            restoring_draft: false,
             error: None,
             request: None,
             delete_confirmation: None,
@@ -138,6 +139,11 @@ impl Dialog {
             return false;
         }
         if let Self::Task(task) = self {
+            if task.restoring_draft && !task.restore_local_draft(app) {
+                design::window_loading_overlay(ctx, egui::Id::new(("task-restore", task.id)),
+                    crate::tr!("Der Intent wird zur Bearbeitung geladen."));
+                return false;
+            }
             if task.poll_mcp_submission(app) {
                 design::window_loading_overlay(ctx, egui::Id::new(("task-mcp-check", task.id)),
                     crate::tr!("MCPs werden geladen …"));

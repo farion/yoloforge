@@ -111,6 +111,7 @@ pub struct TaskDialog {
     image_keys: Vec<String>,
     focused: bool,
     pub draft: TaskDraft,
+    pub(crate) restoring_draft: bool,
     pub dirty: bool,
     pub error: Option<String>,
     pub request: Option<u64>,

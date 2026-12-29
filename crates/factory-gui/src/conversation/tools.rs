@@ -73,8 +73,8 @@ pub(super) fn render_tool_row_active(ui: &mut egui::Ui, part: &Value, source: Op
     let captured_output = tool_output(part);
     // Shell/file/patch output has its own presentation and must retain its source text.
     let generic_json = !shell && patches.is_empty() && !matches!(name, "read" | "read_file");
-    let json_output = generic_json.then(|| pretty_json_text(&captured_output)).flatten();
-    let output = json_output.as_deref().unwrap_or(&captured_output);
+    let output_sections = tool_output_sections(&captured_output, generic_json);
+    let output: String = output_sections.iter().map(|(text, _)| text.as_str()).collect();
     let error = part["state"].get("error").or_else(|| part.get("error")).filter(|value|!value.is_null());
     let truncated = (part["state"]["metadata"]["truncated"] == true)
         .then(|| crate::tr!("Die erfasste Toolausgabe ist gekürzt; nicht als vollständigen Stand behandeln."));
@@ -110,22 +110,24 @@ pub(super) fn render_tool_row_active(ui: &mut egui::Ui, part: &Value, source: Op
             ui.colored_label(AMBER, warning);
         }
         });
-        if let Some(visible) = budget.take(&output) {
+        if !output.is_empty() && !budget.cut {
             tool_detail_section(ui, "output", |ui| {
             let height = line_height(ui);
             ui.add_space(height);
             let source=matches!(name,"read"|"read_file").then(||input["filePath"].as_str()
                 .or(input["path"].as_str()).or(input["file_path"].as_str())).flatten();
-            let show_output = |ui: &mut egui::Ui| {
-                if visible.len() != output.len() || !native_blocks::source(ui, visible, source) {
-                    if json_output.is_some() {
+            let mut show_output = |ui: &mut egui::Ui| {
+                for (text, json) in &output_sections {
+                    let Some(visible) = budget.take(text) else { break; };
+                    if visible.len() == text.len() && native_blocks::source(ui, visible, source) { continue; }
+                    if *json {
                         read_code_with_limit(ui, visible, Some("json"), 256 * 1024);
                     } else {
                         read_activity_output(ui, visible, shell);
                     }
                 }
             };
-            if patches.is_empty() && native_blocks::file_read(name, visible) {
+            if patches.is_empty() && native_blocks::file_read(name, &captured_output) {
                 native_blocks::file_read_block(ui, show_output);
             } else {
                 show_output(ui);
@@ -264,4 +266,23 @@ pub(super) fn pretty_json_text(text: &str) -> Option<String> {
     // Ordinary scalar output (e.g. a count or a quoted message) stays native text.
     (value.is_object() || value.is_array())
         .then(|| serde_json::to_string_pretty(&value).ok()).flatten()
+}
+
+/// Parse a leading JSON value with serde, leaving any accompanying text intact.
+/// Specialized tools keep their own source presentation.
+pub(super) fn tool_output_sections(text: &str, generic_json: bool) -> Vec<(String, bool)> {
+    if generic_json {
+        let mut values = serde_json::Deserializer::from_str(text).into_iter::<Value>();
+        if let Some(Ok(value)) = values.next() {
+            if value.is_object() || value.is_array() {
+                if let Ok(pretty) = serde_json::to_string_pretty(&value) {
+                    let mut sections = vec![(pretty, true)];
+                    let suffix = &text[values.byte_offset()..];
+                    if !suffix.is_empty() { sections.push((suffix.to_owned(), false)); }
+                    return sections;
+                }
+            }
+        }
+    }
+    vec![(text.to_owned(), false)]
 }

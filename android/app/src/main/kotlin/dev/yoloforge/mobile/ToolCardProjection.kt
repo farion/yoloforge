@@ -98,11 +98,15 @@ internal object ToolCardProjection {
             val rendered = if (subagent) TranscriptSubagentResult.startOutput(output(output))
                 .takeUnless { it == TranscriptSubagentResult.startSession(part, output(output)) }.orEmpty()
                 else output(output)
-            val json = if (genericJson) ToolJson.pretty(rendered) else null
             if (fileRead(heading.name(), rendered)) {
                 lines.add(ToolCardLine(label(R.string.open_code_file_read), FactoryStyle.BLUE))
                 code(rendered, fileRead = true, key = "output")
-            } else code(json ?: rendered, if (json != null) "json" else "", json != null, key = "output")
+            } else if (genericJson) {
+                for ((index, section) in ToolJson.outputSections(rendered).withIndex()) {
+                    code(section.text, if (section.json) "json" else "", section.json,
+                        key = if (index == 0) "output" else "output-text-$index")
+                }
+            } else code(rendered, key = "output")
             if (error.isNotEmpty()) lines.add(ToolCardLine(budget.take(error), FactoryStyle.RED, key = "error"))
             if (absent(inputValue) && absent(output) && error.isEmpty()) code(value(part), "json", true)
         }

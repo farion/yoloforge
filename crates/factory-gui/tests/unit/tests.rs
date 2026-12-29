@@ -5,6 +5,7 @@ include!("tests/open_session_prompt_uses_the_task_editor_and_submits_a_manual_tu
 include!("tests/restored_chat_drafts_only_reuse_the_identity_of_their_exact_pending_submission.rs");
 include!("tests/runner_failures_remain_in_diagnostics_after_successful_factory_polls.rs");
 include!("tests/intent_history_opens_the_exact_routing_run.rs");
+include!("tests/reopening_drafts_reconciles_server_revisions.rs");
 include!("tests/sidebar_shows_only_intent_drafts_and_working_agents.rs");
 include!("tests/agents_menu_counter.rs");
 include!("tests/session_intent_actions_confirm_in_compact_dialogs_before_sending.rs");

@@ -2280,9 +2280,9 @@
     "{} · vollständige Anhangdaten noch nicht verfügbar",
     "{} · full attachment data not available yet"
   ],
-  "Der Intent wurde inzwischen geändert. Dein Entwurf bleibt erhalten. Übernimm deine Änderungen bei Bedarf in einen neuen Intent.": [
-    "Der Intent wurde inzwischen geändert. Dein Entwurf bleibt erhalten. Übernimm deine Änderungen bei Bedarf in einen neuen Intent.",
-    "The Intent has changed. Your draft is preserved. Copy your changes to a new Intent if needed."
+  "Der Serverentwurf enthält andere Änderungen. Deine lokalen Änderungen bleiben erhalten; der Serverstand wird nicht überschrieben.": [
+    "Der Serverentwurf enthält andere Änderungen. Deine lokalen Änderungen bleiben erhalten; der Serverstand wird nicht überschrieben.",
+    "The server draft contains different changes. Your local changes are preserved; the server version will not be overwritten."
   ],
   "Der Intent wird eingereiht.": ["Der Intent wird eingereiht.", "The Intent is being queued."],
   "Lokale Änderungen separat sichern": ["Lokale Änderungen separat sichern", "Save local changes separately"],

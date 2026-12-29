@@ -69,7 +69,7 @@ class ToolCardProjectionTest {
         val arrayOutput = project(tool("custom", JSONObject().put("output", array))).lines.single { it.key == "output" }
         assertEquals(array.toString(), JSONArray(arrayOutput.text).toString())
         assertTrue(arrayOutput.code!!.any { it.tokens.isNotEmpty() })
-        for (raw in listOf("plain output", """{"unfinished":""", """{"ok":true} trailing""")) {
+        for (raw in listOf("plain output", """{"unfinished":""", "42 trailing")) {
             val rendered = project(tool("custom", JSONObject().put("output", raw))).lines.single { it.key == "output" }
             assertEquals(raw, rendered.text)
             assertTrue(rendered.code!!.all { it.tokens.isEmpty() })
@@ -78,6 +78,38 @@ class ToolCardProjectionTest {
         for (name in listOf("shell", "bash", "read", "read_file")) {
             assertEquals(raw, project(tool(name, JSONObject().put("output", raw))).lines.single { it.key == "output" }.text)
         }
+    }
+
+    @Test
+    fun jsonPrefixIsHighlightedAndTrailingTextRemainsCompleteAndPlain() {
+        val raw = """{"status":"PENDING","pollAfterSeconds":5,"text":"literal } [ and \"quotes\" 😀"}"""
+        for (suffix in listOf("\nGeneration submitted. Call openart_creation_wait.",
+            " trailing text", "\r\nKeep native text 😀\r\n{\"not\":\"another inferred block\"}\r\n")) {
+            val captured = raw + suffix
+            for (output in listOf<Any>(captured,
+                JSONArray().put(JSONObject().put("text", captured)))) {
+                val part = tool("openart_generate_image", JSONObject().put("status", "completed").put("output", output))
+                val original = part.toString()
+                val lines = project(part).lines
+                val json = lines.single { it.key == "output" }
+                assertTrue(json.text.contains("\n  \"status\":"))
+                assertEquals(JSONObject(raw).toString(), JSONObject(json.text).toString())
+                assertTrue(json.code!!.flatMap { it.tokens }.any { it.tone == TranscriptCodeLine.Tone.NUMBER })
+                val text = lines.single { it.key == "output-text-1" }
+                assertEquals(suffix, text.text)
+                assertTrue(text.code!!.all { it.tokens.isEmpty() })
+                assertEquals(original, part.toString())
+            }
+            for (name in listOf("shell", "bash", "read", "read_file")) {
+                assertEquals(captured,
+                    project(tool(name, JSONObject().put("output", captured))).lines.single { it.key == "output" }.text)
+            }
+        }
+        val array = """[{"ok":true}]"""
+        val sections = ToolJson.outputSections("$array\nNative tail")
+        assertTrue(sections.first().json)
+        assertEquals(JSONArray(array).toString(), JSONArray(sections.first().text).toString())
+        assertEquals("\nNative tail", sections.last().text)
     }
 
     @Test

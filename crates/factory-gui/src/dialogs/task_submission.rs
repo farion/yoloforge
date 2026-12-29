@@ -1,6 +1,37 @@
 use super::*;
 
 impl TaskDialog {
+    pub(crate) fn restore_local_draft(&mut self, app: &mut App) -> bool {
+        let offline_error = (!app.online).then(|| crate::tr!("Keine Verbindung zur Factory.").into());
+        if app.online {
+            if app.models.setup_pending() { return false; }
+            self.load_model(app);
+            if app.models.managed() && !self.draft.model_loaded && self.model.error.is_none() {
+                return false;
+            }
+        }
+        if let Some(local) = app.settings.task_drafts.iter().find(|local|
+            local.server == self.draft.server && local.project == self.draft.project
+                && local.ticket == self.draft.ticket)
+        {
+            if let Some(error) = offline_error.as_ref().or(self.model.error.as_ref()) {
+                self.draft = local.clone();
+                self.error = Some(error.clone());
+            } else if let Some(rebased) = local.rebase_onto(&self.draft) {
+                self.draft = rebased;
+            } else {
+                self.draft = local.clone();
+                self.draft.queue_resolution = Some(crate::persistence::DraftQueueResolution::Conflict);
+                self.error = Some(crate::tr!(
+                    "Der Serverentwurf enthält andere Änderungen. Deine lokalen Änderungen bleiben erhalten; der Serverstand wird nicht überschrieben."
+                ).into());
+            }
+        }
+        self.restoring_draft = false;
+        self.persist(app);
+        true
+    }
+
     pub(super) fn submit(&mut self, app: &mut App, action: TaskSubmitAction) {
         self.submit_checked(app, action, false);
     }
@@ -91,7 +122,7 @@ impl TaskDialog {
             Some(ticket.id) == self.draft.ticket && ticket.revision.0 > self.draft.revision.0))
         {
             app.project_notice(crate::app::ToastKind::Error, Some(self.draft.project), crate::tr!(
-                "Der Intent wurde inzwischen geändert. Dein Entwurf bleibt erhalten. Übernimm deine Änderungen bei Bedarf in einen neuen Intent."
+                "Der Serverentwurf enthält andere Änderungen. Deine lokalen Änderungen bleiben erhalten; der Serverstand wird nicht überschrieben."
             ));
             return;
         }
@@ -129,6 +160,9 @@ impl TaskDialog {
             }))
         } else { ("/v1/tasks/submit".into(), json!(body)) };
         self.request = Some(app.write(label, "POST", path, value));
+        // The receipt must match the finalized payload, including reconciled
+        // MCP selections, rather than resurrecting an older local copy.
+        self.persist(app);
         if let Some(key) = &self.direct_action {
             app.settings.pending_direct_actions.insert(self.request.unwrap(), key.clone());
             app.backend.persist(app.settings.clone());
@@ -192,34 +226,15 @@ impl TaskDialog {
                 && local.ticket == self.draft.ticket && local.revision != self.draft.revision
                 && local.queue_resolution != Some(DraftQueueResolution::LocalCopySaved))
         {
-            let fresh = &self.draft;
-            let mut rebased = local.clone();
-            if !rebased.model_loaded { rebased.implementer = fresh.implementer.clone(); }
-            if rebased.local_mcps.is_none() { rebased.local_mcps = fresh.local_mcps.clone(); }
-            let local_content = rebased.content_digest();
-            let same = local_content == fresh.content_digest() && rebased.implementer == fresh.implementer;
-            let unchanged = local.base.as_ref().is_some_and(|base|
-                base.content == local_content && (!local.model_loaded
-                    || base.model_known && base.implementer == local.implementer));
-            let server_unchanged = local.base.as_ref().is_some_and(|base|
-                base.content == fresh.content_digest() && (if base.model_known {
-                    base.implementer == fresh.implementer
-                } else { !local.model_loaded }));
-            if !same && !unchanged {
-                if server_unchanged {
-                    rebased.revision = fresh.revision;
-                    rebased.base = fresh.base.clone();
-                    rebased.edit_token = fresh.edit_token;
-                    rebased.model_loaded = fresh.model_loaded;
-                    self.draft = rebased;
-                } else {
-                    local.queue_resolution = Some(DraftQueueResolution::Conflict);
-                    app.settings_dirty = true;
-                    app.project_notice(crate::app::ToastKind::Error, project, crate::tr!(
-                        "Serverentwurf und lokale Änderungen lassen sich nicht sicher zusammenführen. Wähle „Lokale Änderungen separat sichern“ und danach erneut „Einreihen“."
-                    ));
-                    return true;
-                }
+            if let Some(rebased) = local.rebase_onto(&self.draft) {
+                self.draft = rebased;
+            } else {
+                local.queue_resolution = Some(DraftQueueResolution::Conflict);
+                app.settings_dirty = true;
+                app.project_notice(crate::app::ToastKind::Error, project, crate::tr!(
+                    "Serverentwurf und lokale Änderungen lassen sich nicht sicher zusammenführen. Wähle „Lokale Änderungen separat sichern“ und danach erneut „Einreihen“."
+                ));
+                return true;
             }
         }
         self.draft.queue_resolution = None;

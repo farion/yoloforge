@@ -4,8 +4,24 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 
-/** Presentation only: keep native text unless the entire output is a JSON object or array. */
+/** Presentation only: JSON uses the native parser; accompanying text stays intact. */
 internal object ToolJson {
+    data class Section(val text: String, val json: Boolean)
+
+    fun outputSections(text: String): List<Section> = try {
+        val parser = JSONTokener(text)
+        val value = parser.nextValue()
+        if (value is JSONObject || value is JSONArray) {
+            val suffix = buildString { while (parser.more()) append(parser.next()) }
+            buildList {
+                add(Section(format(value, 0), true))
+                if (suffix.isNotEmpty()) add(Section(suffix, false))
+            }
+        } else listOf(Section(text, false))
+    } catch (_: org.json.JSONException) {
+        listOf(Section(text, false))
+    }
+
     fun pretty(text: String): String? = try {
         val parser = JSONTokener(text)
         val value = parser.nextValue()

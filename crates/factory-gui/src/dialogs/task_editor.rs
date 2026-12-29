@@ -47,6 +47,11 @@ impl TaskDialog {
         if self.read_only {
             return;
         }
+        // The saved local draft is still the authoritative unsent input while
+        // the fresh server payload/model is being compared with its baseline.
+        if self.restoring_draft {
+            return;
+        }
         if let Some((direct,_,_)) = self.direct_conversion {
             app.settings.direct_intent_drafts.retain(|d| d.direct != direct || d.draft.server != self.draft.server);
             if !self.request.is_some_and(|id|app.responses.get(&id).is_some_and(Result::is_ok)) {
