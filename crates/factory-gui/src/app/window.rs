@@ -21,13 +21,14 @@ impl App {
         Some(crate::backend::AttachmentTarget::Question(question))
     }
 
-    pub fn on_exit(&mut self) {
+    pub fn on_exit(&mut self, reopen: bool) {
         if let Some((language, ack)) = self.language_save.take() {
             if matches!(ack.recv_timeout(Duration::from_secs(5)), Ok(Ok(()))) {
                 self.settings.language = language;
             }
         }
         self.persist_window_drafts();
+        self.remember_workspace(reopen);
         if let Err(error) = self.backend.flush(self.settings.clone()) {
             eprintln!("{}", crate::tr!("YoloForge: Desktop-Settings beim Beenden: {error:#}", error = error));
         }
@@ -36,6 +37,7 @@ impl App {
     /// Window teardown saves local input only; chat/Intent lifecycle belongs to
     /// explicit user actions, not to the lifetime of a native window.
     pub(crate) fn persist_window_drafts(&mut self) {
+        self.remember_workspace(true);
         for (_, composer) in std::mem::take(&mut self.session_prompts) { composer.persist(self); }
         if let Some(settings) = self.factory_settings.take() {
             settings.persist(self);
@@ -125,6 +127,7 @@ impl App {
         crate::session_interrupt::input(ctx, self);
         crate::mcp_settings::tick(self);
         crate::project_merger_view::tick(self);
+        self.load_active_workspace_context();
         self.poll_intent_phases();
         if self.snapshot.as_ref().is_some_and(|s|crate::model::server_supports(s,factory_protocol::project_sync::TARGETS_CAPABILITY)) {
             crate::project_sync_view::migrate_local_copy(self);
@@ -195,6 +198,7 @@ impl App {
             ctx,
             self.native_attachment_target().is_some(),
         );
+        self.remember_workspace(true);
         if self.settings_dirty && Instant::now() >= self.next_save {
             self.backend.persist(self.settings.clone());
             self.settings_dirty = false;

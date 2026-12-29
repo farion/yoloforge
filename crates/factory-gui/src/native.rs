@@ -222,6 +222,7 @@ impl DesktopData {
         if app.backend.sync_connection() {
             app.snapshot = None;
             app.reset_global_reads();
+            app.restore_workspace();
             app.online = false;
             app.connecting = app.backend.is_connected();
         }
@@ -277,6 +278,12 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
         |ctx| App::new(ctx, server, screenshot, exit_after_ms))?;
     let mut data = DesktopData::new(&first.app, first.window.id());
     let mut windows = std::collections::BTreeMap::from([(first.window.id(), first)]);
+    let first_id = *windows.keys().next().expect("initial window");
+    for project in windows[&first_id].app.workspace_projects_to_reopen() {
+        let window = ProjectWindow::new(&video, &events,
+            |ctx| App::project_window(ctx, &windows[&first_id].app, project))?;
+        windows.insert(window.window.id(), window);
+    }
     let mut profiler = crate::render_profile::Profiler::requested();
     let mut pump = sdl
         .event_pump()
@@ -516,10 +523,11 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
                 }
             }
         }
+        let reopen = closing.len() == windows.len();
         for id in closing {
             if let Some(mut state) = windows.remove(&id) {
                 data.enter(&mut state.app);
-                state.app.on_exit();
+                state.app.on_exit(reopen);
                 data.leave(&state.app, id);
                 // Requests keep running on the shared runtime. If the receiver
                 // closes, another window can reconcile their durable journal.
@@ -570,6 +578,9 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/native/support/enter_k
 #[cfg(test)]
 #[path = "../tests/unit/native/tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "../tests/unit/native/workspace.rs"]
+mod workspace_tests;
 
 #[path = "native/clipboard.rs"]
 mod clipboard;

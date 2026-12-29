@@ -56,8 +56,7 @@ impl App {
         };
         let settings_load_failed = loaded.is_err();
         let mut settings = loaded.as_ref().cloned().unwrap_or_default();
-        // Navigation is session-local; start in Overview even with older saved state.
-        settings.page = Page::default();
+        if source.is_some() { settings.page = Page::default(); }
         let mut remembered_local = None;
         let connection_load_failed = if settings_load_failed || cfg!(test) || source.is_some() {
             false
@@ -227,6 +226,7 @@ impl App {
             app.access = source.access.clone();
             app.local_runners = source.local_runners.clone();
             app.next_request = source.next_request;
+            app.restore_workspace();
             return app;
         }
         // Keep the actual format/read error on the usable UI, but do not
@@ -234,6 +234,7 @@ impl App {
         if settings_load_failed {
             return app;
         }
+        app.restore_startup_workspace();
         if connection_load_failed {
             app.notice(crate::tr!("Gespeicherte Factory-Verbindung konnte nicht geladen werden."));
         }
@@ -317,6 +318,7 @@ impl App {
             Some(path) => ConnectionCredential::Existing(path),
             None => ConnectionCredential::New(token),
         });
+        self.remember_workspace(true);
         self.server = server;
         self.server_peer = None;
         self.restore_local_runners_at = Some(Instant::now());
@@ -385,6 +387,7 @@ impl App {
         self.delivery_retry_after.clear();
         self.notifications_initialized = false;
         self.latest_notification = 0;
+        self.restore_workspace();
         Ok(())
     }
 

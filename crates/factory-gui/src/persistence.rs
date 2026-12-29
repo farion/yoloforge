@@ -11,10 +11,12 @@ use std::{
 };
 mod format;
 mod bridge;
+pub(crate) mod workspace;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    pub workspaces: Vec<workspace::Window>,
     /// Historical delivery journal imported by the bridge, never an executable outbox.
     pub bridge_retired_delivery: Option<serde_json::Value>,
     pub local_copies: Vec<LocalCopy>,

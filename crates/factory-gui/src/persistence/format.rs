@@ -76,6 +76,10 @@ fn upgrade_v1_drafts(data: &mut Value) -> Result<()> {
 fn decode_settings(value: &Value) -> Result<Settings> {
     let mut data = payload(value, DESKTOP)?.clone();
     upgrade_v1_drafts(&mut data)?;
+    // Navigation was not stored in early v1 documents.
+    if let Some(fields) = data.as_object_mut() {
+        fields.entry("workspaces").or_insert_with(|| serde_json::json!([]));
+    }
     let settings = Settings::deserialize(&data)
         .map_err(|error| anyhow::anyhow!("desktop.data: {error}; file unchanged"))?;
     // Defaults are available to callers constructing Settings, not to current disk documents.

@@ -11,6 +11,7 @@ fn factory_claude_consent_is_opt_in_and_only_passes_an_absolute_path() {
 }
 use super::*;
 mod bridge;
+mod workspace;
 #[cfg(windows)]
 #[test]
 #[ignore = "subprocess fixture for the Windows executable-lock regression"]

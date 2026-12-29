@@ -21,10 +21,13 @@ internal object AndroidNavigationState {
     }
 
     @JvmStatic
-    fun normalize(state: Bundle): Bundle {
-        val snapshot = snapshot(state)
+    fun normalize(state: Bundle): Bundle = applySnapshot(Bundle(state), snapshot(state))
+
+    fun bundle(snapshot: NavigationSnapshot): Bundle = applySnapshot(Bundle(), snapshot)
+
+    private fun applySnapshot(state: Bundle, snapshot: NavigationSnapshot): Bundle {
         val normalized = snapshot.toLegacyJson()
-        return Bundle(state).apply {
+        return state.apply {
             for (key in strings) {
                 if (normalized.isNull(key)) remove(key) else putString(key, normalized.getString(key))
             }
