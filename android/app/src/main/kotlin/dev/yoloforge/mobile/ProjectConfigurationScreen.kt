@@ -48,12 +48,13 @@ internal fun ProjectIdentityFields(state: ProjectIdentityState, creating: Boolea
 }
 
 @Composable
-internal fun ProjectEditorScreen(state: ProjectEditorState, values: () -> Unit) {
+internal fun ProjectEditorScreen(state: ProjectEditorState, models: (() -> Unit)? = null, values: () -> Unit) {
     Column {
         ProjectIdentityFields(state.identity, false)
         ProjectInput("Repository", "factory:managed", state.repository, state.errors["repository"])
         ProjectInput("Basisbranch", "main", state.branch, state.errors["branch"])
         CollectionAction("Werte und Secrets", values)
+        if (models != null) CollectionAction("Models / Reasoning",models)
     }
 }
 

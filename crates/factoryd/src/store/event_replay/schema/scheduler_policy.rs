@@ -8,6 +8,6 @@ Column { path:&["enabled"],name:"enabled",kind:Kind::Boolean,source:None,scope:f
 Column { path:&["runner_ids"],name:"runner_ids",kind:Kind::Array,source:None,scope:false },
 Column { path:&["max_parallel"],name:"max_parallel",kind:Kind::Unsigned,source:None,scope:false },
 ]};
-pub(super) const HISTORY_SCHEDULER_POLICY_RUNNER_IDS: Table = Table { name:"history_scheduler_policy_runner_ids", parent:Some(77), path:&["runner_ids"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_SCHEDULER_POLICY_RUNNER_IDS: Table = Table { name:"history_scheduler_policy_runner_ids", parent:Some(81), path:&["runner_ids"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};

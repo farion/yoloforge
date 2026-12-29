@@ -4,6 +4,15 @@ import java.util.function.IntFunction
 import org.json.JSONObject
 
 internal object TranscriptToolHeading {
+    // Only strip the generated Factory server namespace, never arbitrary tool prefixes.
+    private val managedTool = Regex("^(?:yfr-([a-z0-9]+(?:-[a-z0-9]+)*)-([0-9]+)|yf-([a-z0-9]+(?:-[a-z0-9]+)*)-([0-9a-f]{12}))_(.+)$")
+
+    fun displayName(name: String): String {
+        val match = managedTool.matchEntire(name) ?: return name
+        val id = match.groups[1]?.value ?: match.groups[3]?.value ?: return name
+        return if (id.length <= 64) match.groupValues[5] else name
+    }
+
     @JvmStatic
     fun name(part: JSONObject): String {
         var name = TranscriptNativeProjection.string(part, "name")

@@ -392,6 +392,18 @@ test("native model registration preserves limits, freeform tools, variants and W
   f.cleanup()
 })
 
+test("Fast remains a selectable native model even when its transport modelID is shared", () => {
+  const base = {...structuredClone(nativeModel),id:"sol",modelID:"sol"}
+  const fast = {...structuredClone(nativeModel),id:"sol-fast",modelID:"sol",
+    name:"Sol Fast",settings:{...nativeModel.settings,serviceTier:"priority"}}
+  const definition = nativeDefinition({id:accessA,name:"OpenAI",models:["sol","sol-fast"]},
+    {models:[base,fast]})
+  assert.deepEqual(definition.models.map(model => model.id),["sol","sol-fast"])
+  assert.equal(definition.models[1].modelID,"sol")
+  assert.equal(definition.models[1].settings.serviceTier,"priority")
+  assert.deepEqual(definition.models[1].variants,fast.variants)
+})
+
 test("accounts remain separate; native request headers go directly to ChatGPT without rewriting payloads", async () => {
   const f = await fixture()
   const request = f.hooks.get("model.request")

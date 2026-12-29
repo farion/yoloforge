@@ -13,7 +13,7 @@ fn selection(access: &str) -> ModelSelection {
 }
 
 fn settings(revision: u64, default: Option<ModelSelection>) -> FactoryModelSettings {
-    FactoryModelSettings {
+    FactoryModelSettings { reasoning: Default::default(),
         revision: Revision(revision),
         default_model: default,
         roles: RoleModels {
@@ -24,7 +24,7 @@ fn settings(revision: u64, default: Option<ModelSelection>) -> FactoryModelSetti
         },
         accesses: ["a", "b", "c"]
             .into_iter()
-            .map(|name| ModelAccess {
+            .map(|name| ModelAccess { details: Default::default(),
                 id: format!("factory-{name}"),
                 name: name.into(),
                 models: vec!["same-model".into()],
@@ -119,7 +119,7 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
             project.id,
             SetProjectModels {
                 request_id: RequestId::new(),
-                settings: ProjectModelSettings {
+                settings: ProjectModelSettings { reasoning: Default::default(),
                     revision: Revision(0),
                     roles: RoleModels {
                         implementer: Some(selection("b")),
@@ -134,7 +134,7 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
         .unwrap();
     let runner = RunnerId::new();
     let ticket = store
-        .submit_task_with_model(SubmitTaskWithModel {
+        .submit_task_with_model(SubmitTaskWithModel { reasoning: Default::default(),
             submission: SubmitTask {
                 runner_selection: None,
                 include_project_knowledge: Some(false),
@@ -203,7 +203,7 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
     assert_eq!(work.agent_spec.as_ref().unwrap().profile.provider_id, "factory-c");
     let mut fixed = submit(project.id, "Continue with incompatible access");
     fixed.requested_session = Some(work.id);
-    let result = store.submit_task_with_model(SubmitTaskWithModel {
+    let result = store.submit_task_with_model(SubmitTaskWithModel { reasoning: Default::default(),
         submission: SubmitTask {
             runner_selection: None,
             include_project_knowledge: Some(false),

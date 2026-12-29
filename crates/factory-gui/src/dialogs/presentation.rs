@@ -37,6 +37,7 @@ impl Dialog {
             image_keys: vec![],
             focused: false,
             draft: TaskDraft {
+                reasoning: Default::default(),
                 base: None,
                 queue_resolution: None,
                 edit_token: None,

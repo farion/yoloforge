@@ -29,7 +29,7 @@ fn double_escape_in_opencode_view_preserves_prompt_draft() {
         id: factory_core::CommandId::new(), project_id: s.projects[0].id,
         state: factory_protocol::directs::DirectState::Open, created_unix_ms: 1,
         stream_id: Some(s.commands[0].stream_id),
-        selection: Some(factory_protocol::directs::DirectSelection {
+        selection: Some(factory_protocol::directs::DirectSelection { reasoning: Default::default(),
             runner_id: s.commands[0].runner_id, model: None, optional_mcps: None,
         }),
         root_command_id: Some(root), current_command_id: Some(root), preparation_failed: false,

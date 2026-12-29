@@ -17,7 +17,7 @@ fn example() -> Record {
             command_id: CommandId::new(), commit: "a".repeat(40),
             bundle_sha256: "b".repeat(64), bundle_bytes: u64::MAX,
         }),
-        profile: ExecutionProfile {
+        profile: ExecutionProfile { reasoning_variant: Some("high".into()),
             toolchain: "Rust".into(), start_command: "cargo run".into(), test_command: "cargo test".into(),
             provider_id: "provider".into(), model_id: "model".into(),
             context_planning: Some(ContextPlanning {

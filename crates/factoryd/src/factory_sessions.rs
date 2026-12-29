@@ -315,6 +315,17 @@ async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &E
     let session=command.session_id();
     let message=agent_message_id(command.id);
     let observed = client.session(&session).await?;
+    if observed.is_some() && execution.prompt_admitted {
+        let mut poll = factory_protocol::directs::SessionSelectionPoll {
+            ownership_epoch: command.ownership_epoch, settled: None,
+        };
+        if let Some(update) = store.poll_session_selection(command.runner_id,command.id,poll.clone()).map_err(store_error)? {
+            client.set_session_model_variant(&session,&update.model.access_id,&update.model.model_id,
+                update.reasoning_variant.as_deref()).await?;
+            poll.settled = Some(update.request_id);
+            store.poll_session_selection(command.runner_id,command.id,poll).map_err(store_error)?;
+        }
+    }
     let mut permissions=serde_json::json!([{"action":"*","resource":"*","effect":"allow"}]);
     permissions.as_array_mut().context("Invalid Factory permissions")?.push(
         serde_json::json!({"action":"shell","resource":"git push *","effect":"deny"}));
@@ -323,6 +334,10 @@ async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &E
             "Bestehende OpenCode-Session ist nicht erreichbar; automatische Wiederholung ohne neue Session oder Prompt-Ausführung");
         client.create_session(&session,path,&command.session_root().to_string(),&agent.profile.provider_id,&agent.profile.model_id,
             Some(permissions.clone()),false).await?;
+        if agent.profile.reasoning_variant.is_some() {
+            client.set_session_model_variant(&session,&agent.profile.provider_id,&agent.profile.model_id,
+                agent.profile.reasoning_variant.as_deref()).await?;
+        }
     }
     let projected=client.message(&session,&message).await?;
     let inbox=client.session_items(&session,"inbox").await?;
@@ -355,9 +370,11 @@ async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &E
         if let Some(observed) = observed.as_ref() {
             ensure!(observed["metadata"]["factory_command"] == command.session_root().to_string(),
                 "Merger session identity differs");
-            if observed["model"]["providerID"] != agent.profile.provider_id || observed["model"]["id"] != agent.profile.model_id {
-                ensure!(agent.continuation.is_some(), "Merger model differs from its pinned profile");
-                client.set_session_model(&session,&agent.profile.provider_id,&agent.profile.model_id).await?;
+            if observed["model"]["providerID"] != agent.profile.provider_id || observed["model"]["id"] != agent.profile.model_id
+                || observed["model"]["variant"].as_str() != agent.profile.reasoning_variant.as_deref() {
+                ensure!(agent.continuation.is_some() || !execution.prompt_attempted, "Merger model differs from its pinned profile");
+                client.set_session_model_variant(&session,&agent.profile.provider_id,&agent.profile.model_id,
+                    agent.profile.reasoning_variant.as_deref()).await?;
             }
         }
         tokio::task::block_in_place(|| -> Result<()> {

@@ -20,15 +20,23 @@ internal class DirectOptions {
     @JvmField val models = ArrayList<Model>().apply { add(Model("Default Modell", null)) }
     @JvmField val mcps = ArrayList<Mcp>()
     @JvmField var mcpsAvailable = true
+    @JvmField val accesses = JSONArray()
+    @JvmField var effectiveModel: JSONObject? = null
+    @JvmField var factorySettings: JSONObject? = null
+    @JvmField var projectSettings: JSONObject? = null
+
+    fun variants(model: JSONObject?): List<String> = ReasoningOptions.variants(accesses, model ?: effectiveModel)
 
     @Throws(JSONException::class)
     fun addModels(access: JSONObject) {
+        accesses.put(access)
         val id = access.getString("id")
         val name = access.optString("name", id)
         val items = access.getJSONArray("models")
         for (i in 0 until items.length()) {
             val model = items.getString(i)
-            models.add(Model("$model / $name", JSONObject().put("access_id", id).put("model_id", model)))
+            val title = access.optJSONObject("details")?.optJSONObject(model)?.optString("name", model) ?: model
+            models.add(Model("$title / $name", JSONObject().put("access_id", id).put("model_id", model)))
         }
     }
 
@@ -95,10 +103,13 @@ internal class DirectOptions {
             val options = DirectOptions()
             if (optionalObject(api, "/v1/model-settings/setup").optBoolean("managed")) {
                 val settings = optionalObject(api, "/v1/model-settings")
+                options.factorySettings = settings
+                val projectSettings = optionalObject(api, "/v1/projects/$project/models")
+                options.projectSettings = projectSettings
+                options.effectiveModel = projectSettings.optJSONObject("roles")?.optJSONObject("implementer")
+                    ?: settings.optJSONObject("roles")?.optJSONObject("implementer") ?: settings.optJSONObject("default_model")
                 for (access in IntentFlow.records(settings.optJSONArray("accesses"))) {
-                    val id = access.getString("id")
-                    val status = optionalObject(api, "/v1/model-settings/accesses/${android.net.Uri.encode(id)}/status")
-                    if (status.optString("state") in setOf("ready", "local_only", "checking")) options.addModels(access)
+                    options.addModels(access)
                 }
             }
             // Catalog observation runs in its own lifecycle coroutine after controls are usable.

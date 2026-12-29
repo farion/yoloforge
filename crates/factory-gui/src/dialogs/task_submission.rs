@@ -151,10 +151,10 @@ impl TaskDialog {
         let (path, value) = if let Some((direct,source,with_changes)) = self.direct_conversion {
             let mode=if with_changes { "with-changes" } else { "without-changes" };
             (format!("/v1/directs/{direct}/finish/intent/{}/{mode}",source.map_or_else(||"none".into(),|id|id.to_string())),
-                json!(factory_protocol::models::SubmitTaskWithModel {submission:body,
+                json!(factory_protocol::models::SubmitTaskWithModel {reasoning:Some(self.draft.reasoning.clone()),submission:body,
                     implementer:self.draft.implementer.clone(),local_mcps:self.draft.local_mcps.clone()}))
         } else if app.models.managed() || self.draft.implementer.is_some() || self.draft.local_mcps.is_some() {
-            ("/v1/tasks/submit-with-model".into(), json!(factory_protocol::models::SubmitTaskWithModel {
+            ("/v1/tasks/submit-with-model".into(), json!(factory_protocol::models::SubmitTaskWithModel {reasoning:Some(self.draft.reasoning.clone()),
                 submission: body, implementer: self.draft.implementer.clone(),
                 local_mcps: self.draft.local_mcps.clone(),
             }))

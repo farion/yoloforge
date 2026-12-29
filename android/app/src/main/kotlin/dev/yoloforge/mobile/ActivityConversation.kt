@@ -139,6 +139,7 @@ internal class ActivityConversation(
         with(owner) { with(this@ActivityConversation) { null } }
 
     internal var initialModel = with(owner) { with(this@ActivityConversation) { 0 } }
+    internal var initialReasoning: JSONObject = ReasoningOptions.inherit()
 
     internal val initialMcps: MutableSet<String> =
         with(owner) { with(this@ActivityConversation) { LinkedHashSet<String>() } }

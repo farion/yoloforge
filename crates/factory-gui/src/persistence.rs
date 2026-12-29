@@ -181,6 +181,8 @@ pub struct TaskDraft {
     #[serde(default)]
     pub implementer: Option<factory_protocol::models::ModelSelection>,
     #[serde(default)]
+    pub reasoning: factory_core::Reasoning,
+    #[serde(default)]
     pub local_mcps: Option<Vec<String>>,
     #[serde(default)]
     pub model_loaded: bool,
@@ -191,6 +193,8 @@ pub struct TaskDraftBase {
     pub content: String,
     pub model_known: bool,
     pub implementer: Option<factory_protocol::models::ModelSelection>,
+    #[serde(default)]
+    pub reasoning: factory_core::Reasoning,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -204,16 +208,19 @@ impl TaskDraft {
     /// A reservation/metadata revision is not a content conflict.
     pub(crate) fn rebase_onto(&self, fresh: &Self) -> Option<Self> {
         let mut local = self.clone();
-        if !local.model_loaded { local.implementer = fresh.implementer.clone(); }
+        if !local.model_loaded {
+            local.implementer = fresh.implementer.clone();
+            local.reasoning = fresh.reasoning.clone();
+        }
         if local.local_mcps.is_none() { local.local_mcps = fresh.local_mcps.clone(); }
         let content = local.content_digest();
-        let same = content == fresh.content_digest() && local.implementer == fresh.implementer;
+        let same = content == fresh.content_digest() && local.implementer == fresh.implementer && local.reasoning == fresh.reasoning;
         let unchanged = self.base.as_ref().is_some_and(|base|
             base.content == content && (!self.model_loaded
-                || base.model_known && base.implementer == self.implementer));
+                || base.model_known && base.implementer == self.implementer && base.reasoning == self.reasoning));
         let server_unchanged = self.base.as_ref().is_some_and(|base|
             base.content == fresh.content_digest() && (if base.model_known {
-                base.implementer == fresh.implementer
+                base.implementer == fresh.implementer && base.reasoning == fresh.reasoning
             } else { !self.model_loaded }));
         if same || unchanged { return Some(fresh.clone()); }
         if !server_unchanged { return None; }

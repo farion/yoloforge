@@ -31576,6 +31576,132 @@
         }
       }
     },
+    "/v1/runners/{runner}/commands/{id}/selection": {
+      "post": {
+        "operationId": "post_v1_runners_runner_commands_id_selection",
+        "tags": [
+          "work_routes"
+        ],
+        "summary": "Poll session selection",
+        "description": "Implemented by `work_routes::poll_session_selection` in `crates/factoryd/src/work_routes.rs`.",
+        "x-rust-handler": "work_routes::poll_session_selection",
+        "x-rust-source": "crates/factoryd/src/work_routes.rs",
+        "parameters": [
+          {
+            "name": "runner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.CommandId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "2"
+              ],
+              "default": "2"
+            }
+          },
+          {
+            "name": "x-factory-runner-registration",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current registration ID from runner registration; invalidated by re-registration."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/protocol.directs.SessionSelectionUpdate"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 2 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.directs.SessionSelectionPoll"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/runners/{runner}/session-interrupts": {
       "get": {
         "operationId": "get_v1_runners_runner_session_interrupts",
@@ -36115,6 +36241,16 @@
           },
           "model_id": {
             "type": "string"
+          },
+          "reasoning_variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -39220,6 +39356,48 @@
         ],
         "additionalProperties": false,
         "x-rust-source": "crates/factory-core/src/project_logo.rs"
+      },
+      "core.reasoning.Reasoning": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "const": "inherit"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "const": "model_default"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "const": "variant"
+              },
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "mode",
+              "id"
+            ]
+          }
+        ],
+        "x-rust-source": "crates/factory-core/src/reasoning.rs"
       },
       "core.resources.ResourceUsage": {
         "type": "object",
@@ -43297,6 +43475,12 @@
               "$ref": "#/components/schemas/protocol.models.ModelSelection"
             }
           },
+          "session_reasoning": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/core.reasoning.Reasoning"
+            }
+          },
           "compactions": {
             "type": "array",
             "items": {
@@ -46035,6 +46219,9 @@
                 "type": "null"
               }
             ]
+          },
+          "reasoning": {
+            "$ref": "#/components/schemas/core.reasoning.Reasoning"
           }
         },
         "required": [
@@ -46163,6 +46350,30 @@
           {
             "type": "object",
             "properties": {
+              "selection": {
+                "type": "object",
+                "properties": {
+                  "model": {
+                    "$ref": "#/components/schemas/protocol.models.ModelSelection"
+                  },
+                  "reasoning": {
+                    "$ref": "#/components/schemas/core.reasoning.Reasoning"
+                  }
+                },
+                "required": [
+                  "model",
+                  "reasoning"
+                ]
+              }
+            },
+            "required": [
+              "selection"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
               "optional_mcps": {
                 "type": "array",
                 "items": {
@@ -46192,12 +46403,64 @@
           },
           "mcp_editable": {
             "type": "boolean"
+          },
+          "reasoning": {
+            "$ref": "#/components/schemas/core.reasoning.Reasoning"
           }
         },
         "required": [
           "model",
           "optional_mcps",
           "mcp_editable"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/directs.rs"
+      },
+      "protocol.directs.SessionSelectionPoll": {
+        "type": "object",
+        "properties": {
+          "ownership_epoch": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "settled": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.RequestId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ownership_epoch"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/directs.rs"
+      },
+      "protocol.directs.SessionSelectionUpdate": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "$ref": "#/components/schemas/core.RequestId"
+          },
+          "model": {
+            "$ref": "#/components/schemas/protocol.models.ModelSelection"
+          },
+          "reasoning_variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "request_id",
+          "model"
         ],
         "x-rust-source": "crates/factory-protocol/src/directs.rs"
       },
@@ -47138,6 +47401,9 @@
           },
           "claude_enabled": {
             "type": "boolean"
+          },
+          "model_details": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -47160,6 +47426,21 @@
             },
             "required": [
               "models"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "detailed": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/protocol.models.ModelDetails"
+                }
+              }
+            },
+            "required": [
+              "detailed"
             ],
             "additionalProperties": false
           },
@@ -47194,6 +47475,12 @@
             "items": {
               "$ref": "#/components/schemas/protocol.models.ModelAccess"
             }
+          },
+          "reasoning": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/core.reasoning.Reasoning"
+            }
           }
         },
         "required": [
@@ -47222,12 +47509,37 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/protocol.models.ModelTransport"
             }
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/protocol.models.ModelDetails"
+            }
           }
         },
         "required": [
           "id",
           "name",
           "models"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/models.rs"
+      },
+      "protocol.models.ModelDetails": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "variants": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "name"
         ],
         "additionalProperties": false,
         "x-rust-source": "crates/factory-protocol/src/models.rs"
@@ -47266,6 +47578,12 @@
           },
           "roles": {
             "$ref": "#/components/schemas/protocol.models.RoleModels"
+          },
+          "reasoning": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/core.reasoning.Reasoning"
+            }
           }
         },
         "required": [
@@ -47404,6 +47722,16 @@
                 "type": "null"
               }
             ]
+          },
+          "reasoning": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.reasoning.Reasoning"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -47474,6 +47802,12 @@
                 "type": "null"
               }
             ]
+          },
+          "reasoning": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/core.reasoning.Reasoning"
+            }
           }
         },
         "x-rust-source": "crates/factory-protocol/src/models.rs"

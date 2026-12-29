@@ -6,9 +6,9 @@ fn claude_agent_serves_every_role_and_the_default() {
         reviewer: Some(selected.clone()), supervisor: Some(selected.clone()),
         memorizer: Some(selected.clone()), merger: None,
     };
-    let factory = FactoryModelSettings {
+    let factory = FactoryModelSettings { reasoning: Default::default(),
         revision: Revision(0), default_model: None, roles: RoleModels::default(),
-        accesses: vec![ModelAccess { id: selected.access_id.clone(), name: "Claude Agent".into(),
+        accesses: vec![ModelAccess { details: Default::default(), id: selected.access_id.clone(), name: "Claude Agent".into(),
             models: vec![selected.model_id.clone()], transports: Default::default() }],
     };
     assert!(check_roles(&factory, &roles, None).is_ok());

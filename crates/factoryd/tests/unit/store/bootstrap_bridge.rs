@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn stateless_postgres_bridge_has_a_contiguous_plan_for_every_supported_entry() {
-    for entry in 166..=193 {
+    for entry in 166..=194 {
         let actual=pending_steps(entry).map(|(from,_)|from).collect::<Vec<_>>();
         let expected=(entry..186).collect::<Vec<_>>();
         assert_eq!(actual,expected,"entry {entry}");
@@ -15,12 +15,29 @@ fn stateless_postgres_bridge_has_a_contiguous_plan_for_every_supported_entry() {
     assert!(source.contains("if version == 190"));
     assert!(source.contains("if version == 191"));
     assert!(source.contains("if version == 192"));
+    assert!(source.contains("if version == 193"));
+    assert!(source.contains("/current/model_reasoning.sql"));
     for (_,sql) in STEPS {
         for forbidden in ["INSERT INTO commands","INSERT INTO tickets","UPDATE commands","UPDATE tickets",
             "DELETE FROM events","DELETE FROM requests","DROP TABLE history_"] {
             assert!(!sql.contains(forbidden),"{forbidden}");
         }
     }
+}
+
+#[test]
+fn stateless_postgres_193_converges_both_shipped_schema_variants() {
+    let source=include_str!("../../../src/store/bootstrap/bridge.rs");
+    let upgrade=source.split_once("if version == 193 {").unwrap().1
+        .split_once("anyhow::ensure!").unwrap().0;
+    let probe=upgrade.find("to_regclass(format('%I.factory_reasoning',current_schema()))").unwrap();
+    let guard=upgrade.find("if !reasoning_installed {").unwrap();
+    let reasoning=upgrade.find("/current/model_reasoning.sql").unwrap();
+    let history=upgrade.find("structured_storage::migrate_event_replay_contracts(tx)?").unwrap();
+    let purge=upgrade.find("/current/purge_events.sql").unwrap();
+    let version=upgrade.find("version = 194").unwrap();
+    assert!(probe<guard && guard<reasoning && reasoning<history && history<purge && purge<version);
+    assert!(upgrade.contains("UPDATE factory_schema SET version=$1"));
 }
 
 #[test]

@@ -62,6 +62,7 @@ internal fun MainActivity.compose(
         "requested_runner"
     )
     composeModel = if (draft == null) null else draft.optJSONObject("implementer")
+    composeReasoning = draft?.optJSONObject("reasoning") ?: ReasoningOptions.inherit()
     composeMcps = if (draft == null) null else draft.optJSONArray("local_mcps")
     composeOptionsChanged = draft != null && draft.has("implementer")
     page!!.setGravity(Gravity.BOTTOM)
@@ -228,11 +229,13 @@ internal fun MainActivity.submitDraft(mode: IntentSubmitMode) {
             body = JSONObject().put("request_id", task.getString("request_id"))
                 .put("submission", body)
                 .put("implementer", if (composeModel == null) JSONObject.NULL else composeModel)
+                .put("reasoning", composeReasoning)
                 .put("local_mcps", if (composeMcps == null) JSONObject.NULL else composeMcps)
         } else if (composeOptionsChanged) {
             path = "/v1/tasks/submit-with-model"
             body = JSONObject().put("submission", body)
                 .put("implementer", if (composeModel == null) JSONObject.NULL else composeModel)
+                .put("reasoning", composeReasoning)
                 .put("local_mcps", if (composeMcps == null) JSONObject.NULL else composeMcps)
         }
         body.put("request_id", task.getString("request_id"))

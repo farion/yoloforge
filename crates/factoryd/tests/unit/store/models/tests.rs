@@ -7,7 +7,7 @@ use super::*;
 fn model_removal_clears_project_roles_but_protects_open_intents() {
     let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     store.enable_model_settings().unwrap();
-    let access = ModelAccess {
+    let access = ModelAccess { details: Default::default(),
         id: "factory-removal-test".into(), name: "Test".into(),
         models: vec!["model".into()], transports: Default::default(),
     };
@@ -19,7 +19,7 @@ fn model_removal_clears_project_roles_but_protects_open_intents() {
     }).unwrap();
     store.set_project_models(project.id, SetProjectModels {
         request_id: RequestId::new(),
-        settings: ProjectModelSettings {
+        settings: ProjectModelSettings { reasoning: Default::default(),
             revision: Revision(0),
             roles: RoleModels { implementer: Some(model), ..Default::default() },
         },
@@ -48,7 +48,7 @@ fn only_first_connected_access_sets_a_default_and_roles_inherit_it() {
     let path = dir.path().join("factory.state");
     let store = Store::open_test(&path).unwrap();
     store.enable_model_settings().unwrap();
-    let access = |id: &str, model: &str| ModelAccess {
+    let access = |id: &str, model: &str| ModelAccess { details: Default::default(),
         id: format!("factory-{id}"),
         name: id.into(),
         models: vec![model.into()],

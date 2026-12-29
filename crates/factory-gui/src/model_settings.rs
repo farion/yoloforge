@@ -387,6 +387,8 @@ pub(crate) use model_choices::provider_label;
 pub use model_choices::label;
 pub use model_choices::choice;
 pub(crate) use model_choices::choice_with_width;
+mod reasoning;
+pub(crate) use reasoning::{reasoning_choice, normalize_reasoning, execution_label, effective_reasoning};
 use model_choices::name_blocked;
 use model_choices::roles;
 pub(crate) use factory_dialogs::claude_runner_result;

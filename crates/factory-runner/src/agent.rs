@@ -270,6 +270,7 @@ use followups::queues_followups;
 use followups::poll_followup;
 pub(crate) use followups::seal_followups;
 use followups::deliver_followup;
+use followups::deliver_selection;
 #[cfg(test)]
 use followups::steer_followup;
 use followups::resume_followups;

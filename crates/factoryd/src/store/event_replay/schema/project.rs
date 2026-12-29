@@ -36,6 +36,7 @@ Column { path:&["profile","start_command"],name:"profile_start_command",kind:Kin
 Column { path:&["profile","test_command"],name:"profile_test_command",kind:Kind::Text,source:None,scope:false },
 Column { path:&["profile","provider_id"],name:"profile_provider_id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["profile","model_id"],name:"profile_model_id",kind:Kind::Text,source:None,scope:false },
+Column { path:&["profile","reasoning_variant"],name:"profile_reasoning_variant",kind:Kind::Text,source:None,scope:false },
 ]};
 pub(super) const HISTORY_PROJECT_RUNNER_BINDINGS: Table = Table { name:"history_project_runner_bindings", parent:Some(0), path:&["runner_bindings"],depth:1, named:true, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },

@@ -93,7 +93,7 @@ fn provider_edit_keeps_failed_draft_and_actions_visible_and_validates_names() {
         assert_eq!(app.models.pane.name, "Neue Arbeit");
         assert_eq!(app.models.pane.api_key, "replacement-key");
         assert_eq!(app.models.pane.endpoint, "http://localhost:4000");
-        app.models.factory.value.as_mut().unwrap().accesses.push(ModelAccess {
+        app.models.factory.value.as_mut().unwrap().accesses.push(ModelAccess { details: Default::default(),
             id: "another".into(), name: "Privat".into(), models: vec![], transports: Default::default(),
         });
         app.models.pane.name = "pRiVaT".into();
@@ -147,7 +147,7 @@ fn claude_registration_completion_clears_form_and_displays_pending_provider() {
     assert!(!app.models.pane.naming);
     assert!(app.models.pane.key_request.is_none());
     let mut settings = app.models.factory.value.clone().unwrap();
-    settings.accesses.push(ModelAccess { id: CLAUDE_AGENT_ACCESS.into(), name: "Claude Arbeit".into(),
+    settings.accesses.push(ModelAccess { details: Default::default(), id: CLAUDE_AGENT_ACCESS.into(), name: "Claude Arbeit".into(),
         models: vec![], transports: Default::default() });
     let request = app.models.factory.request.unwrap();
     app.responses.insert(request, Ok(serde_json::to_value(&settings).unwrap()));
@@ -231,7 +231,7 @@ fn setup_wizard_hides_claude_default_until_factory_consent_is_active() {
     let mut app = crate::tests::fixture();
     app.access = Some(factory_protocol::AccessView { role: DeviceRole::Admin, device_id: None, runner_id: None });
     seed(&mut app, false);
-    let claude = ModelAccess { id: CLAUDE_AGENT_ACCESS.into(), name: "Claude".into(), models: vec!["opus".into()], transports: Default::default() };
+    let claude = ModelAccess { details: Default::default(), id: CLAUDE_AGENT_ACCESS.into(), name: "Claude".into(), models: vec!["opus".into()], transports: Default::default() };
     app.models.factory.value.as_mut().unwrap().accesses.push(claude.clone());
     app.models.pane.status.entry(claude.id).or_default().value = Some(Status { state: "ready".into() });
     app.models.setup_access_connected = true;
@@ -271,7 +271,7 @@ fn setup_wizard_blocks_claude_after_consent_query_failure_and_recovers() {
     app.access = Some(factory_protocol::AccessView { role: DeviceRole::Admin, device_id: None, runner_id: None });
     seed(&mut app, false);
     let other = app.models.factory.value.as_ref().unwrap().accesses[0].id.clone();
-    app.models.factory.value.as_mut().unwrap().accesses.push(ModelAccess {
+    app.models.factory.value.as_mut().unwrap().accesses.push(ModelAccess { details: Default::default(),
         id: CLAUDE_AGENT_ACCESS.into(), name: "Claude".into(), models: vec!["opus".into()], transports: Default::default(),
     });
     app.models.pane.status.entry(CLAUDE_AGENT_ACCESS.into()).or_default().value = Some(Status { state: "ready".into() });
@@ -325,7 +325,7 @@ fn rejected_default_models_show_the_factory_reason() {
 #[test]
 fn defaults_conflict_only_reapplies_user_changed_fields() {
     let model = |id: &str| ModelSelection { access_id: "test".into(), model_id: id.into() };
-    let base = FactoryModelSettings { revision: factory_core::Revision(1), default_model: Some(model("base")), roles: Default::default(), accesses: vec![] };
+    let base = FactoryModelSettings { reasoning: Default::default(), revision: factory_core::Revision(1), default_model: Some(model("base")), roles: Default::default(), accesses: vec![] };
     let mut draft = base.clone();
     draft.default_model = Some(model("user-default"));
     draft.roles.reviewer = Some(model("user-reviewer"));
@@ -428,7 +428,7 @@ fn memorizer_and_merger_model_selections_are_visible_in_factory_and_project_sett
     let mut app = crate::tests::fixture();
     seed(&mut app, true);
     let project = app.project().unwrap().id;
-    app.models.projects.entry(project).or_default().value = Some(ProjectModelSettings {
+    app.models.projects.entry(project).or_default().value = Some(ProjectModelSettings { reasoning: Default::default(),
         revision: factory_core::Revision(1),
         roles: RoleModels::default(),
     });

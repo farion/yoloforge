@@ -38,7 +38,7 @@ pub enum StoreError {
     ReadProjectionPending,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 193;
+pub const SCHEMA_VERSION: u32 = 194;
 impl From<pg::Error> for StoreError {
     fn from(_error: pg::Error) -> Self {
         eprintln!("Store database operation failed: {_error:?}");
@@ -79,6 +79,7 @@ pub struct DurableSnapshot {
     pub intent_session_activity: std::collections::BTreeMap<TicketId, String>,
     pub session_closures: Vec<SessionClosure>,
     pub session_models: std::collections::BTreeMap<CommandId, factory_protocol::models::ModelSelection>,
+    pub session_reasoning: std::collections::BTreeMap<CommandId, Reasoning>,
     pub compactions: Vec<Compaction>,
     pub runtime_terminations: Vec<RuntimeTermination>,
     pub token_budgets: Vec<TokenBudget>,

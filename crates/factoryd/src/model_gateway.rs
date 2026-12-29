@@ -20,6 +20,7 @@ use url::Url;
 pub(super) mod key_provider;
 mod copilot;
 mod native_tokens;
+mod catalog;
 mod usage;
 pub(crate) mod google_usage;
 pub(super) mod opencode_free;

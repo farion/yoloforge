@@ -1,4 +1,8 @@
 {
+  "Für dieses Modell fehlen noch die OpenCode-Katalogdaten. Der Provider-Katalog wird im Hintergrund aktualisiert.": ["Für dieses Modell fehlen noch die OpenCode-Katalogdaten. Der Provider-Katalog wird im Hintergrund aktualisiert.", "OpenCode catalog data for this model is not available yet. The provider catalog is refreshed in the background."],
+  "Erben": ["Erben", "Inherit"],
+  "Modellstandard": ["Modellstandard", "Model default"],
+  "Dieses Modell bietet keine Reasoning-Auswahl.": ["Dieses Modell bietet keine Reasoning-Auswahl.", "This model does not offer reasoning choices."],
   "Modell gewechselt · {}": ["Modell gewechselt · {}", "Model switched · {}"],
   "Erneut anmelden": ["Erneut anmelden", "Sign in again"],
   "Dieser Zugang verwendet eine Kontoanmeldung, keinen API-Schlüssel. Melde dich erneut mit dem bisherigen Konto an. Für ein anderes Konto lege einen eigenen Zugang an.": ["Dieser Zugang verwendet eine Kontoanmeldung, keinen API-Schlüssel. Melde dich erneut mit dem bisherigen Konto an. Für ein anderes Konto lege einen eigenen Zugang an.", "This access uses an account sign-in, not an API key. Sign in again with the same account. For a different account, create a separate access."],

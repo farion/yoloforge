@@ -547,7 +547,7 @@ pub async fn execute(client: &FactoryClient, command: Command, before: Option<&s
                     &UpdateProfile {
                         request_id: request(request_id),
                         expected_revision: Revision(expected_revision),
-                        profile: ExecutionProfile {
+                        profile: ExecutionProfile { reasoning_variant: None,
                             context_planning: context_tokenizer
                                 .map(|tokenizer| {
                                     Ok::<_, anyhow::Error>(ContextPlanning {

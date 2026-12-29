@@ -25,7 +25,8 @@ pub(super) fn direct_row(row: &pg::Row) -> pg::Result<Direct> {
                 None => None,
             };
             let optional_mcps = row.get::<_, Option<bool>>("optional_mcps_selected")?.unwrap_or(false).then(Vec::new);
-            Some(DirectSelection { runner_id, model, optional_mcps })
+            Some(DirectSelection { runner_id, model, optional_mcps,
+                reasoning: Reasoning::from_stored(row.get("reasoning_variant")?) })
         }
         None => None,
     };
@@ -168,6 +169,8 @@ pub(in super::super) fn save_direct(tx: &Transaction<'_>, d: &Direct) -> Result<
             d.preparation_failed,
         ],
     )?;
+    tx.execute("UPDATE directs SET reasoning_variant=$2 WHERE id=$1",
+        params![d.id.to_string(),sel.and_then(|selection|selection.reasoning.stored())])?;
     tx.execute("DELETE FROM direct_optional_mcps WHERE direct_id=$1", [d.id.to_string()])?;
     if let Some(list) = sel.and_then(|s| s.optional_mcps.as_ref()) {
         for (pos, mcp_id) in list.iter().enumerate() {

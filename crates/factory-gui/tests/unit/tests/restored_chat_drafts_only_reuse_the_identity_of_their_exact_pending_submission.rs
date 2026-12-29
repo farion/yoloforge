@@ -40,7 +40,7 @@ fn direct_composer_accepts_interjections_before_receipts_and_preserves_the_next_
     let direct = Direct { queue_wait: None, decision_pending: false, id: CommandId::new(),
         reference: None, project_id: s.projects[0].id, state: DirectState::Open,
         created_unix_ms: 1, release_agent: false, stream_id: Some(command.stream_id),
-        selection: Some(DirectSelection { runner_id: command.runner_id, model: None, optional_mcps: None }),
+        selection: Some(DirectSelection { reasoning: Default::default(), runner_id: command.runner_id, model: None, optional_mcps: None }),
         root_command_id: Some(command.session_root()), current_command_id: Some(command.id), preparation_failed: false };
     s.directs.push(direct.clone());
     app.open_direct(&direct);
@@ -123,7 +123,7 @@ fn direct_composer_can_send_while_workspace_is_preparing() {
     prepare.agent_spec = None;
     let direct = Direct { queue_wait: None, decision_pending: false, id: CommandId::new(), reference: None, project_id: s.projects[0].id,
         state: DirectState::Open, created_unix_ms: 1, release_agent: false, stream_id: Some(prepare.stream_id),
-        selection: Some(DirectSelection { runner_id: prepare.runner_id, model: None, optional_mcps: None }),
+        selection: Some(DirectSelection { reasoning: Default::default(), runner_id: prepare.runner_id, model: None, optional_mcps: None }),
         root_command_id: None, current_command_id: Some(prepare.id), preparation_failed: false };
     s.directs.push(direct.clone());
     app.open_direct(&direct);
@@ -381,7 +381,7 @@ fn engineer_result_follows_its_own_prompt_and_precedes_the_next_prompt_during_ar
         let direct=Direct {queue_wait:None,decision_pending:false,
             id:CommandId::new(),project_id:snapshot.projects[0].id,reference:None,release_agent:true,
             state:DirectState::Open,created_unix_ms:1,stream_id:Some(command.stream_id),
-            selection:Some(DirectSelection {runner_id:command.runner_id,model:None,optional_mcps:None}),
+            selection:Some(DirectSelection { reasoning: Default::default(),runner_id:command.runner_id,model:None,optional_mcps:None}),
             root_command_id:Some(command.session_root()),current_command_id:Some(command.id),preparation_failed:false,
         };
         snapshot.directs.push(direct.clone());
@@ -439,7 +439,7 @@ fn engineer_transcript_keeps_instructions_after_their_prompt_despite_conflicting
     let direct = Direct { queue_wait: None, decision_pending: false,
         id: CommandId::new(), project_id: project, reference: None, release_agent: true,
         state: DirectState::Open, created_unix_ms: 1, stream_id: Some(command.stream_id),
-        selection: Some(DirectSelection { runner_id: command.runner_id, model: None, optional_mcps: None }),
+        selection: Some(DirectSelection { reasoning: Default::default(), runner_id: command.runner_id, model: None, optional_mcps: None }),
         root_command_id: Some(command.session_root()), current_command_id: Some(command.id), preparation_failed: false,
     };
     snapshot.directs.push(direct.clone());
@@ -485,7 +485,7 @@ fn engineer_history_tab_reuses_the_direct_composer_while_busy() {
     let direct = Direct { queue_wait: None, decision_pending: false,
         id: CommandId::new(), project_id: project, reference: None, release_agent: true,
         state: DirectState::Open, created_unix_ms: 1, stream_id: Some(command.stream_id),
-        selection: Some(DirectSelection { runner_id: command.runner_id, model: None, optional_mcps: None }),
+        selection: Some(DirectSelection { reasoning: Default::default(), runner_id: command.runner_id, model: None, optional_mcps: None }),
         root_command_id: Some(root), current_command_id: Some(command.id), preparation_failed: false,
     };
     app.open_session(project, root);
@@ -523,7 +523,7 @@ fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
         reference: None,
         id: CommandId::new(), project_id: snapshot.projects[0].id, release_agent: true,
         state: DirectState::Open, created_unix_ms: 1, stream_id: Some(command.stream_id),
-        selection: Some(DirectSelection { runner_id: command.runner_id, model: None, optional_mcps: None }),
+        selection: Some(DirectSelection { reasoning: Default::default(), runner_id: command.runner_id, model: None, optional_mcps: None }),
         root_command_id: None, current_command_id: None, preparation_failed: false,
     };
     snapshot.directs.push(direct.clone());

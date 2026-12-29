@@ -38,7 +38,7 @@ pub(super) fn store_blob(tx: &Transaction<'_>, data: &str) -> Result<String> {
 // ---- Directs ----
 const DIRECT_COLS: &str = "d.id,d.project_id,d.stream_id,d.release_agent,d.state,d.reference,
     d.created_ms::text AS created_ms,d.selection_runner,d.model_access_id,d.model_id,
-    d.optional_mcps_selected,d.root_command_id,d.current_command_id,d.preparation_failed";
+    d.optional_mcps_selected,d.root_command_id,d.current_command_id,d.preparation_failed,d.reasoning_variant";
 
 
 #[cfg(test)]
@@ -386,15 +386,15 @@ pub(super) fn save_deferred_turn(tx: &Transaction<'_>, root: CommandId, c: &Runn
             "INSERT INTO deferred_turn_agents(root_id,prompt_utf8,user_prompt_utf8,role,read_only,factory_handoff,
                 discussion,manual_turn,defer_publication,repo_skills_selected,review_of,review_source,
                 continuation_root,continuation_previous,toolchain,start_command,test_command,provider_id,
-                model_id,context_tokenizer,context_knowledge_tokens)
-             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)",
+                model_id,context_tokenizer,context_knowledge_tokens,reasoning_variant)
+             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)",
             params![
                 key, a.prompt.as_bytes(), a.user_prompt.as_ref().map(|s| s.as_bytes().to_vec()),
                 a.role, a.read_only, a.factory_handoff, a.discussion, a.manual_turn, a.defer_publication,
                 a.repo_skills.is_some(), a.review_of.map(|x| x.to_string()), a.review_source.map(|x| x.to_string()),
                 cont.map(|x| x.root_command_id.to_string()), cont.map(|x| x.previous_command_id.to_string()),
                 a.profile.toolchain, a.profile.start_command, a.profile.test_command, a.profile.provider_id,
-                a.profile.model_id, tok, ctx.map(|p| p.knowledge_tokens),
+                a.profile.model_id, tok, ctx.map(|p| p.knowledge_tokens), a.profile.reasoning_variant,
             ],
         )?;
         for (pos, skill) in a.repo_skills.as_deref().unwrap_or_default().iter().enumerate() {
@@ -542,7 +542,7 @@ pub(super) fn query_deferred_turns(db: &Connection, sql: &str, values: impl pg::
     let mut stmt = db.prepare(
         "SELECT root_id,prompt_utf8,user_prompt_utf8,role,read_only,factory_handoff,discussion,manual_turn,
             defer_publication,repo_skills_selected,review_of,review_source,continuation_root,continuation_previous,
-            toolchain,start_command,test_command,provider_id,model_id,context_tokenizer,
+            toolchain,start_command,test_command,provider_id,model_id,context_tokenizer,reasoning_variant,
             context_knowledge_tokens::text AS context_knowledge_tokens
          FROM deferred_turn_agents WHERE root_id=ANY($1::text[])",
     )?;
@@ -593,6 +593,7 @@ pub(super) fn query_deferred_turns(db: &Connection, sql: &str, values: impl pg::
                     test_command: r.get("test_command")?,
                     provider_id: r.get("provider_id")?,
                     model_id: r.get("model_id")?,
+                    reasoning_variant: r.get("reasoning_variant")?,
                     context_planning,
                 },
             },

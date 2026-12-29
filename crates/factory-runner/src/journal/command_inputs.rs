@@ -345,7 +345,7 @@ pub(super) fn save(tx: &Transaction<'_>, record: &Record) -> Result<()> {
             agent_repo_skills_selected,agent_review_of,agent_review_source,
             agent_continuation_root,agent_continuation_previous,
             agent_toolchain,agent_start_command,agent_test_command,agent_provider_id,agent_model_id,
-            agent_context_tokenizer,agent_context_knowledge_tokens,
+            agent_context_tokenizer,agent_context_knowledge_tokens,agent_reasoning_variant,
             progress_session_id,progress_message_id,progress_phase,progress_summary
          ) VALUES (
             :command,:intent,:created,:workspace,
@@ -354,7 +354,7 @@ pub(super) fn save(tx: &Transaction<'_>, record: &Record) -> Result<()> {
             :repo_skills_selected,:review_of,:review_source,
             :continuation_root,:continuation_previous,
             :toolchain,:start_command,:test_command,:provider_id,:model_id,
-            :context_tokenizer,:context_knowledge_tokens,
+            :context_tokenizer,:context_knowledge_tokens,:reasoning_variant,
             :progress_session,:progress_message,:progress_phase,:progress_summary
          ) ON CONFLICT(command_id) DO UPDATE SET
             progress_session_id=excluded.progress_session_id,
@@ -385,6 +385,7 @@ pub(super) fn save(tx: &Transaction<'_>, record: &Record) -> Result<()> {
             ":test_command": profile.map(|value| value.test_command.as_str()),
             ":provider_id": profile.map(|value| value.provider_id.as_str()),
             ":model_id": profile.map(|value| value.model_id.as_str()),
+            ":reasoning_variant": profile.and_then(|value|value.reasoning_variant.as_deref()),
             ":context_tokenizer": context.map(|value| tokenizer_name(value.tokenizer)),
             ":context_knowledge_tokens": context.map(|value| value.knowledge_tokens.to_string()),
             ":progress_session": progress.map(|value| value.session_id.as_str()),
@@ -580,7 +581,7 @@ fn load_agent_spec(db: &Connection, command: CommandId) -> Result<Option<AgentSp
                 agent_repo_skills_selected,agent_review_of,agent_review_source,
                 agent_continuation_root,agent_continuation_previous,
                 agent_toolchain,agent_start_command,agent_test_command,agent_provider_id,
-                agent_model_id,agent_context_tokenizer,agent_context_knowledge_tokens
+                agent_model_id,agent_context_tokenizer,agent_context_knowledge_tokens,agent_reasoning_variant
              FROM command_inputs WHERE command_id=?1 AND agent_present=1",
             [&id],
             |row| {
@@ -631,6 +632,7 @@ fn load_agent_spec(db: &Connection, command: CommandId) -> Result<Option<AgentSp
                         test_command: row.get("agent_test_command")?,
                         provider_id: row.get("agent_provider_id")?,
                         model_id: row.get("agent_model_id")?,
+                        reasoning_variant: row.get("agent_reasoning_variant")?,
                     },
                 })
             },

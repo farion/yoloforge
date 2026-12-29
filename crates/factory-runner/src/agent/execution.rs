@@ -168,6 +168,7 @@ pub(super) async fn advance(
         ));
     };
     let model_matches = session["model"]["providerID"] == *provider && session["model"]["id"] == *model;
+    let reasoning_matches = session["model"]["variant"].as_str() == spec.profile.reasoning_variant.as_deref();
     ensure!(
         session["id"] == session_id
             && session["metadata"]["factory_command"] == command.session_root().to_string()
@@ -361,13 +362,16 @@ pub(super) async fn advance(
             if scoped_mcp_update {
                 client.set_session_permissions(&session_id, permissions.as_ref().context("Managed permissions missing")?).await?;
             }
-            if !model_matches {
+            if !model_matches || !reasoning_matches {
                 let prior_spec = previous.command.agent_spec.as_ref().context("Previous model missing")?;
                 ensure!(session["model"]["providerID"] == prior_spec.profile.provider_id
                     && session["model"]["id"] == prior_spec.profile.model_id,
                     "OpenCode model is neither the previous nor the selected model");
-                client.set_session_model(&session_id, provider, model).await?;
+                client.set_session_model_variant(&session_id, provider, model, spec.profile.reasoning_variant.as_deref()).await?;
             }
+        }
+        if spec.continuation.is_none() && model_matches && !reasoning_matches {
+            client.set_session_model_variant(&session_id,provider,model,spec.profile.reasoning_variant.as_deref()).await?;
         }
         if spec.discussion && session.get("permissions") != permissions.as_ref() {
             ensure!(spec.continuation.is_some(), "OpenCode did not apply discussion permissions");
@@ -524,6 +528,7 @@ pub(super) async fn advance(
     let waiting = refresh_session_questions(client, record).await?;
     if admitted {
         if let Some((factory, registration)) = factory {
+            deliver_selection(factory,registration,&command,client,&session_id).await;
             if !process_steering(factory,registration,record,client,&session_id).await {
                 return Ok(progress(&command,AgentPhase::Running,
                     "Queue-Aktionen werden mit Factory und OpenCode abgeglichen; automatisches Starten wartet auf die Serverantwort"));

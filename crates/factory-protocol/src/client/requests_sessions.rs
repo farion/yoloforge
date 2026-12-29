@@ -538,6 +538,15 @@ impl FactoryClient {
             .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
     }
 
+    pub async fn poll_session_selection(
+        &self, runner: RunnerId, registration: RegistrationId, id: CommandId,
+        body: &crate::directs::SessionSelectionPoll,
+    ) -> Result<Option<crate::directs::SessionSelectionUpdate>, ClientError> {
+        Self::decode(self.http.post(format!(
+            "{}/v1/runners/{runner}/commands/{id}/selection", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
+    }
+
     pub async fn runner_control(
         &self,
         runner: RunnerId,

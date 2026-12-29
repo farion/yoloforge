@@ -9,6 +9,8 @@ pub fn default_session_limit() -> u8 {
     2
 }
 mod images;
+mod reasoning;
+pub use reasoning::Reasoning;
 mod runner_paths;
 pub use runner_paths::absolute_runner_path;
 mod harness;

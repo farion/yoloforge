@@ -43,19 +43,19 @@ impl NativeSchedule {
     fn refreshed(&mut self) {self.due=Some(Instant::now()+Schedule::interval());}
 }
 
-async fn native(args:&Args)->Result<factory_protocol::models::ClaudeCatalog> {
+async fn native(args:&Args,detailed:bool)->Result<factory_protocol::models::ClaudeCatalog> {
     let path=args.opencode_registration.as_deref().ok_or_else(||anyhow::anyhow!("OpenCode registration missing"))?;
     let client=factory_opencode::OpenCodeClient::from_registration(path)?;
-    let mut models=client.claude_agent_models(None).await?;
-    models.retain(|id|factory_protocol::models::valid_claude_model_id(id));
-    models.truncate(256);
-    Ok(factory_protocol::models::ClaudeCatalog::Models(models))
+    let models=client.claude_agent_catalog(None).await?;
+    Ok(if detailed {factory_protocol::models::ClaudeCatalog::Detailed(models)}
+        else {factory_protocol::models::ClaudeCatalog::Models(models.into_keys().collect())})
 }
 
 pub(super) async fn run(client:&FactoryClient,args:&Args,registration:RegistrationId,health:&Health,
     catalog:tokio::sync::watch::Sender<Option<factory_protocol::models::ClaudeCatalog>>)->Result<()> {
     let mut schedule=Schedule::new();
     let mut native_schedule=NativeSchedule::default();
+    let mut model_details=false;
     loop {
         if Instant::now()>=schedule.refresh_due && args.managed_opencode.is_some() {
             let settings=args.managed_opencode.as_deref().expect("Managed settings");
@@ -65,7 +65,7 @@ pub(super) async fn run(client:&FactoryClient,args:&Args,registration:Registrati
             health.deferred("Factory model catalog refresh",result)?;
         }
         if native_schedule.due.is_some_and(|due|due<=Instant::now()) {
-            let result=native(args).await;
+            let result=native(args,model_details).await;
             native_schedule.refreshed();
             catalog.send_replace(Some(result.as_ref().cloned()
                 .unwrap_or(factory_protocol::models::ClaudeCatalog::Unavailable)));
@@ -81,6 +81,7 @@ pub(super) async fn run(client:&FactoryClient,args:&Args,registration:Registrati
             Ok(Ok(state))=>{
                 health.deferred("Factory model catalog notifications",Ok(()))?;
                 schedule.observed(state.revision);
+                model_details=state.model_details;
                 native_schedule.configured(state.claude_enabled && args.allows_local_models());
             },
             Ok(Err(factory_protocol::client::ClientError::Http {status,..})) if status.as_u16()==404=>{

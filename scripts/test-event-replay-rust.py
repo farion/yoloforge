@@ -36,35 +36,16 @@ def original_lines():
 
 
 class HistoricalSchemaLayoutTests(unittest.TestCase):
-    def test_domain_split_preserves_every_historical_column_and_table_index(self):
+    def test_domain_split_preserves_every_current_historical_column_and_table_index(self):
         lines = original_lines()
-        start = lines.index("pub(super) const TABLES: &[Table] = &[")
-        schemas = lines.index("pub(super) const SCHEMAS: &[Schema] = &[")
-        tables = []
-        for line in lines[start + 1:schemas - 1]:
-            if line.startswith("Table {"):
-                tables.append([])
-            tables[-1].append(line)
-        legacy = lines[:start + 1]
-        for table in tables[:194]:
-            name = re.search(r'name:"([^"]+)"', table[0])[1]
-            for line in table:
-                # Schema 187 only adds these live projection fields.
-                if name == "history_question" and 'path:&["observed_unix_ms"]' in line:
-                    continue
-                if name == "history_release" and 'path:&["tag"]' in line:
-                    continue
-                if name == "history_project_sync_state" and re.search(
-                    r'path:&\["(?:integration|integrator|local_targets)"', line
-                ):
-                    continue
-                legacy.append(line)
-        legacy += ["];", lines[schemas], *lines[schemas + 1:schemas + 75], "];"]
+        # Model details/reasoning add twelve relations and shift domain ranges.
+        # Pin the complete current contract, including all older columns, rather
+        # than slicing at obsolete pre-addition table indexes.
         self.assertEqual(
-            "db8c0e4bf4c223bcc7a92f5a5f789ebe35e9b36e17860af7d4a25cf914d5527e",
-            hashlib.sha256(("\n".join(legacy) + "\n").encode()).hexdigest(),
+            "f1ccde0c1df7dd183fa36e54b8d38e973acfb4055e174417aa867777bceada0c",
+            hashlib.sha256(("\n".join(lines) + "\n").encode()).hexdigest(),
         )
-        self.assertEqual(223, len(tables))
+        self.assertEqual(235, sum(line.startswith("Table {") for line in lines))
 
     def test_checked_in_layout_is_exactly_the_generator_layout_and_under_limit(self):
         outputs = schema_files(original_lines())

@@ -2,6 +2,44 @@ use super::*;
 use factory_protocol::{directs::*, models::ModelSelection};
 use std::collections::BTreeMap;
 
+pub(super) fn reasoning(db: &Connection, root: CommandId) -> Result<Option<Reasoning>> {
+    Ok(db.query_row("SELECT variant FROM session_reasoning WHERE root_id=$1",
+        [root.to_string()], |row|row.get::<_, Option<String>>(0)).optional()?
+        .map(Reasoning::from_stored))
+}
+
+pub(super) fn reasonings(db: &Connection, roots: Option<Vec<String>>) -> Result<BTreeMap<CommandId, Reasoning>> {
+    // Resolve from stored relations in this one bounded projection. The options
+    // editor still reads the independent raw preference through reasoning().
+    let filter = if roots.is_some() {"WHERE r.root_id=ANY($1::text[])"} else {""};
+    let sql = format!("WITH selected AS (
+        SELECT r.root_id,COALESCE(o.access_id,a.provider_id) AS access_id,
+            COALESCE(o.model_id,a.model_id) AS model_id,
+            COALESCE(r.variant,p.variant,f.variant,d.variant,'') AS variant
+        FROM session_reasoning r JOIN commands c ON c.id=r.root_id
+        JOIN command_agents a ON a.command_id=c.id JOIN streams s ON s.id=c.stream_id
+        LEFT JOIN session_model_overrides o ON o.root_id=r.root_id
+        LEFT JOIN project_reasoning p ON p.project_id=s.project_id AND p.role=CASE
+            WHEN a.role IN ('orchestrator','orchestrator-question','orchestrator-memory') THEN 'orchestrator'
+            WHEN a.role IN ('reviewer','supervisor','memorizer','merger') THEN a.role ELSE 'implementer' END
+        LEFT JOIN factory_reasoning f ON f.settings_id=1 AND f.role=CASE
+            WHEN a.role IN ('orchestrator','orchestrator-question','orchestrator-memory') THEN 'orchestrator'
+            WHEN a.role IN ('reviewer','supervisor','memorizer','merger') THEN a.role ELSE 'implementer' END
+        LEFT JOIN factory_reasoning d ON d.settings_id=1 AND d.role='default' {filter}
+        ) SELECT root_id,CASE WHEN variant<>'' AND NOT (
+            EXISTS(SELECT 1 FROM model_reasoning_variants v WHERE v.access_id=selected.access_id
+                AND v.model_id=selected.model_id AND v.variant=selected.variant)
+            OR access_id='claude-agent' AND EXISTS(SELECT 1 FROM claude_reasoning_variants v
+                JOIN factory_model_settings f ON f.claude_runner_id=v.runner_id
+                WHERE f.id=1 AND v.model_id=selected.model_id AND v.variant=selected.variant))
+            THEN '' ELSE variant END FROM selected");
+    let rows = db.prepare(&sql)?.query_map(roots.map_or_else(Vec::new,|roots|params![roots]),|row| {
+        let id = row.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?;
+        Ok((id,Reasoning::from_stored(row.get(1)?)))
+    })?.collect::<pg::Result<_>>()?;
+    Ok(rows)
+}
+
 pub(super) fn model(db: &Connection, root: CommandId) -> Result<Option<ModelSelection>> {
     Ok(db.query_row("SELECT access_id,model_id FROM session_model_overrides WHERE root_id=$1",
         [root.to_string()], |r| Ok(ModelSelection { access_id:r.get(0)?, model_id:r.get(1)? })).optional()?)
@@ -89,6 +127,8 @@ fn options(tx: &Connection, command: &RunnerCommand, project: ProjectId) -> Resu
     };
     Ok(SessionOptions {
         model: continuation_model(tx, command)?,
+        reasoning: reasoning(tx, root)?.unwrap_or_else(||spec.profile.reasoning_variant.clone()
+            .map_or(Reasoning::ModelDefault,|id|Reasoning::Variant {id})),
         optional_mcps,
         mcp_editable: !spec.read_only && !spec.discussion && spec.role != MERGER_ROLE,
     })
@@ -105,19 +145,34 @@ impl Store {
     pub fn set_session_options(&self, root: CommandId, body: SetSessionOptions, supported: &[RunnerId]) -> Result<bool> {
         self.mutate(body.request_id,&format!("session.options/{root}"),&body,|tx| {
             let (command, owner) = context(tx,root)?;
-            if !super::manual_sessions::idle(tx,&command)? {
+            if matches!(body.change, SessionOptionChange::OptionalMcps(_)) && !super::manual_sessions::idle(tx,&command)? {
                 return Err(StoreError::Invalid("Warte, bis der laufende OpenCode-Turn beendet ist."));
             }
             if owner.runner_id != super::factory_merger::actor() && !supported.contains(&owner.runner_id) {
                 return Err(StoreError::Invalid("The session runner is offline or does not support session settings"));
             }
             match &body.change {
-                SessionOptionChange::Model(model) => {
+                SessionOptionChange::Model(model) | SessionOptionChange::Selection { model, .. } => {
                     super::models::require_available(tx,model)?;
                     super::models::require_runner(tx,owner.runner_id,&model.access_id)?;
                     tx.execute("INSERT INTO session_model_overrides(root_id,access_id,model_id) VALUES($1,$2,$3)
                         ON CONFLICT(root_id) DO UPDATE SET access_id=EXCLUDED.access_id,model_id=EXCLUDED.model_id",
-                        params![root.to_string(),model.access_id,model.model_id])?;
+                         params![root.to_string(),model.access_id,model.model_id])?;
+                    let preference = match &body.change {
+                        SessionOptionChange::Selection { reasoning, .. } => reasoning.clone(),
+                        _ => reasoning(tx,root)?.unwrap_or_else(||command.agent_spec.as_ref()
+                            .and_then(|spec|spec.profile.reasoning_variant.clone())
+                            .map_or(Reasoning::ModelDefault,|id|Reasoning::Variant {id})),
+                    };
+                    let value = if preference.is_inherited() { preference } else {
+                        super::models::reasoning_for_role(tx,owner.project_id,"implementer",model,&preference)?
+                    };
+                    tx.execute("INSERT INTO session_reasoning(root_id,variant) VALUES($1,$2)
+                        ON CONFLICT(root_id) DO UPDATE SET variant=EXCLUDED.variant",
+                        params![root.to_string(),value.stored()])?;
+                    tx.execute("INSERT INTO session_selection_delivery(root_id,request_id,command_id) VALUES($1,$2,$3)
+                        ON CONFLICT(root_id) DO UPDATE SET request_id=EXCLUDED.request_id,command_id=EXCLUDED.command_id,settled=false",
+                        params![root.to_string(),body.request_id.to_string(),command.id.to_string()])?;
                 }
                 SessionOptionChange::OptionalMcps(ids) => {
                     if !options(tx,&command,owner.project_id)?.mcp_editable {
@@ -133,5 +188,56 @@ impl Store {
             }
             Ok(true)
         })
+    }
+}
+
+pub(super) fn pin_queued_selection(tx: &Transaction<'_>, id: CommandId, request: RequestId) -> Result<()> {
+    let command = super::command_storage::load(tx,id)?;
+    let Some(spec) = command.agent_spec.as_ref() else {return Ok(())};
+    let owner = super::work::stream(tx,command.stream_id)?;
+    let model = continuation_model(tx,&command)?;
+    let variant = match reasoning(tx,command.session_root())? {
+        Some(preference) => super::models::reasoning_for_role(tx,owner.project_id,&spec.role,&model,&preference)?
+            .variant().map(str::to_owned),
+        None => spec.profile.reasoning_variant.clone(),
+    };
+    tx.execute("INSERT INTO session_prompt_selections(sequence,access_id,model_id,reasoning_variant)
+        SELECT sequence,$2,$3,$4 FROM session_prompt_queue WHERE request_id=$1",
+        params![request.to_string(),model.access_id,model.model_id,variant])?;
+    Ok(())
+}
+
+pub(super) fn queued_selection(db: &Connection, request: RequestId) -> Result<Option<(ModelSelection,Option<String>)>> {
+    Ok(db.query_row("SELECT s.access_id,s.model_id,s.reasoning_variant
+        FROM session_prompt_selections s JOIN session_prompt_queue q USING(sequence) WHERE q.request_id=$1",
+        [request.to_string()],|row|Ok((ModelSelection {access_id:row.get(0)?,model_id:row.get(1)?},row.get(2)?))).optional()?)
+}
+
+impl Store {
+    pub fn poll_session_selection(&self, runner: RunnerId, id: CommandId, body: SessionSelectionPoll)
+        -> Result<Option<SessionSelectionUpdate>> {
+        let mut db = self.0.get().map_err(|_|StoreError::Internal)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let command = super::work::command(&tx,id,runner,body.ownership_epoch)?;
+        let root = command.session_root();
+        if let Some(settled) = body.settled {
+            tx.execute("UPDATE session_selection_delivery SET settled=true WHERE root_id=$1 AND request_id=$2 AND command_id=$3",
+                params![root.to_string(),settled.to_string(),id.to_string()])?;
+        }
+        let pending: Option<String> = tx.query_row("SELECT request_id FROM session_selection_delivery
+            WHERE root_id=$1 AND command_id=$2 AND NOT settled",params![root.to_string(),id.to_string()],|row|row.get(0)).optional()?;
+        let update = if let Some(request) = pending {
+            let owner = super::work::stream(&tx,command.stream_id)?;
+            let model = continuation_model(&tx,&command)?;
+            let preference = reasoning(&tx,root)?.unwrap_or_default();
+            let role = command.agent_spec.as_ref().map_or("implementer",|spec|spec.role.as_str());
+            let resolved = super::models::reasoning_for_role(&tx,owner.project_id,role,&model,&preference)?;
+            Some(SessionSelectionUpdate {
+                request_id: request.parse().map_err(|_|StoreError::Internal)?, model,
+                reasoning_variant: resolved.variant().map(str::to_owned),
+            })
+        } else {None};
+        tx.commit()?;
+        Ok(update)
     }
 }

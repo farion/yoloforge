@@ -293,21 +293,6 @@ async fn wait_for_oauth_method(gateway: &Gateway, integration: &str, method: &st
 }
 
 async fn discovered_models(gateway: &Gateway, credential: &str) -> Option<Vec<String>> {
-    #[derive(Deserialize)]
-    struct Catalog {
-        data: Vec<ProviderModel>,
-    }
-    #[derive(Deserialize)]
-    struct ProviderModel {
-        id: String,
-        #[serde(rename = "modelID")]
-        model_id: Option<String>,
-        #[serde(rename = "providerID")]
-        provider_id: String,
-        #[serde(rename = "type")]
-        kind: Option<String>,
-        enabled: Option<bool>,
-    }
     let active = |entries: Vec<Entry>| {
         entries
             .into_iter()
@@ -327,20 +312,8 @@ async fn discovered_models(gateway: &Gateway, credential: &str) -> Option<Vec<St
                 .send()
                 .await
                 .ok()?;
-            let catalog: Catalog = response.error_for_status().ok()?.json().await.ok()?;
-            let mut seen = std::collections::HashSet::new();
-            let models: Vec<_> = catalog
-                .data
-                .into_iter()
-                .filter(|m| {
-                    m.provider_id == "openai"
-                        && m.kind.as_deref().is_none_or(|kind| kind == "chat")
-                        && m.enabled != Some(false)
-                })
-                .map(|m| m.model_id.unwrap_or(m.id))
-                .filter(|id| crate::valid_text(id, 200) && seen.insert(id.clone()))
-                .take(256)
-                .collect();
+            let value: Value = response.error_for_status().ok()?.json().await.ok()?;
+            let models: Vec<_> = catalog::entries(&value, "openai")?.into_keys().collect();
             if !models.is_empty() && active(gateway.entries().await?) {
                 return Some(models);
             }
@@ -542,6 +515,7 @@ pub(super) async fn finish(
                         name: name.expect("validated new access"),
                         models,
                         transports,
+                        details: Default::default(),
                     };
                     let pending = gateway.0.pending.lock().await;
                     if !pending

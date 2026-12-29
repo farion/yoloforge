@@ -17,6 +17,11 @@ async fn switches_model_and_checks_the_native_session_receipt() {
     let server = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
     let client = OpenCodeClient::from_credentials(url,"test".into()).unwrap();
     client.set_session_model("ses_test","provider","selected").await.unwrap();
+    client.set_session_model_variant("ses_test","provider","selected-fast",Some("low")).await.unwrap();
+    let selected = client.session("ses_test").await.unwrap().unwrap();
+    assert_eq!(selected["model"],serde_json::json!({"providerID":"provider","id":"selected-fast","variant":"low"}));
+    client.set_session_model_variant("ses_test","provider","selected-fast",None).await.unwrap();
+    assert!(client.session("ses_test").await.unwrap().unwrap()["model"]["variant"].is_null());
     assert!(client.set_session_model("ses_test","provider","ignored").await.is_err());
     server.abort();
 }

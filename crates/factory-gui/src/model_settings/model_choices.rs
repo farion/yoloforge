@@ -58,7 +58,9 @@ pub(crate) fn provider_label(access_id: &str, provider_id: &str) -> Option<&'sta
 
 pub fn label(catalog: &[ModelAccess], model: &ModelSelection) -> String {
     let name = provider_name(catalog, &model.access_id).unwrap_or(&model.access_id);
-    format!("{} / {name}", model.model_id)
+    let title = catalog.iter().find(|access|access.id == model.access_id)
+        .and_then(|access|access.details.get(&model.model_id)).map_or(model.model_id.as_str(),|details|details.name.as_str());
+    format!("{title} / {name}")
 }
 
 pub fn choice(
@@ -121,17 +123,25 @@ pub(super) fn name_blocked(name: &str, duplicate: bool) -> Option<&'static str> 
         .or(duplicate.then_some(crate::tr!("Dieser Name ist bereits vergeben.")))
 }
 
-pub(super) fn roles(ui: &mut egui::Ui, scope: &str, catalog: &[ModelAccess], models: &mut RoleModels, blocked: Option<&str>) {
-    for (name, selection) in [
-        ("Orchestrator", &mut models.orchestrator),
-        ("Implementer", &mut models.implementer),
-        ("Reviewer", &mut models.reviewer),
-        ("Supervisor", &mut models.supervisor),
-        ("Memorizer", &mut models.memorizer),
-        ("Integrator", &mut models.merger),
+pub(super) fn roles(ui: &mut egui::Ui, scope: &str, catalog: &[ModelAccess], models: &mut RoleModels,
+    preferences: &mut ReasoningPreferences, inherited: &RoleModels, default: Option<&ModelSelection>, blocked: Option<&str>) {
+    for (name,key,selection,parent) in [
+        ("Orchestrator","orchestrator",&mut models.orchestrator,&inherited.orchestrator),
+        ("Implementer","implementer",&mut models.implementer,&inherited.implementer),
+        ("Reviewer","reviewer",&mut models.reviewer,&inherited.reviewer),
+        ("Supervisor","supervisor",&mut models.supervisor,&inherited.supervisor),
+        ("Memorizer","memorizer",&mut models.memorizer,&inherited.memorizer),
+        ("Integrator","merger",&mut models.merger,&inherited.merger),
     ] {
+        let reasoning = preferences.entry(key.into()).or_default();
         design::settings_field(ui, name, |ui| {
-            choice(ui, (scope, name), catalog, selection, "Default", blocked);
+            if choice(ui, (scope, name), catalog, selection, "Default", blocked) {
+                normalize_reasoning(catalog,selection.as_ref().or(parent.as_ref()).or(default),reasoning);
+            }
+        });
+        design::settings_field(ui, crate::tr!("Reasoning"), |ui| {
+            reasoning_choice(ui,(scope,key,"reasoning"),catalog,selection.as_ref().or(parent.as_ref()).or(default),reasoning,blocked);
         });
     }
+    preferences.retain(|_,value| !value.is_inherited());
 }

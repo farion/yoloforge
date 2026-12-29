@@ -109,6 +109,7 @@ Column { path:&["agent_spec","profile","start_command"],name:"agent_spec_profile
 Column { path:&["agent_spec","profile","test_command"],name:"agent_spec_profile_test_command",kind:Kind::Text,source:None,scope:false },
 Column { path:&["agent_spec","profile","provider_id"],name:"agent_spec_profile_provider_id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["agent_spec","profile","model_id"],name:"agent_spec_profile_model_id",kind:Kind::Text,source:None,scope:false },
+Column { path:&["agent_spec","profile","reasoning_variant"],name:"agent_spec_profile_reasoning_variant",kind:Kind::Text,source:None,scope:false },
 Column { path:&["agent_spec","__yoloforge_deleted_inputs_v1"],name:"agent_spec___yoloforge_deleted_inputs_v1",kind:Kind::Array,source:None,scope:false },
 Column { path:&["agent_progress"],name:"agent_progress",kind:Kind::Object,source:None,scope:false },
 Column { path:&["agent_progress","session_id"],name:"agent_progress_session_id",kind:Kind::Text,source:None,scope:false },

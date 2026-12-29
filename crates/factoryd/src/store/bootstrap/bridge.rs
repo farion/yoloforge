@@ -49,6 +49,20 @@ pub(super) fn upgrade(tx: &Transaction<'_>, mut version: u32) -> anyhow::Result<
         version = 193;
         tx.execute("UPDATE factory_schema SET version=$1", [version])?;
     }
+    if version == 193 {
+        // Schema 193 shipped purge notifications and model reasoning separately.
+        // Reasoning DDL is transactional, so its root relation marks that variant.
+        let reasoning_installed: bool = tx.query_row(
+            "SELECT to_regclass(format('%I.factory_reasoning',current_schema())) IS NOT NULL",
+            [], |row| row.get(0))?;
+        if !reasoning_installed {
+            tx.execute_batch(include_str!("../../../postgres/current/model_reasoning.sql"))?;
+        }
+        structured_storage::migrate_event_replay_contracts(tx)?;
+        tx.execute_batch(include_str!("../../../postgres/current/purge_events.sql"))?;
+        version = 194;
+        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
+    }
     anyhow::ensure!(version == CURRENT_SCHEMA, "Factory PostgreSQL bridge stopped at schema {version}");
     Ok(())
 }

@@ -7,7 +7,7 @@ fn stateless_orchestrator_has_no_runner_workspace_or_mcp_dependencies() {
         "goal":"Orchestrator","runner_id":super::super::factory_merger::actor(),
         "ownership_epoch":1,"branch":"unused","ticket_ids":[],"status":"queued","created_unix_ms":1
     })).unwrap();
-    let profile = ExecutionProfile { toolchain:String::new(), start_command:String::new(),
+    let profile = ExecutionProfile { reasoning_variant: None, toolchain:String::new(), start_command:String::new(),
         test_command:String::new(), provider_id:"factory-test".into(), model_id:"test".into(),
         context_planning: Default::default() };
     for role in ["orchestrator", "orchestrator-question", "orchestrator-memory"] {

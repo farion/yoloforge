@@ -49,6 +49,8 @@ pub(in super::super) fn save_project(tx: &Transaction<'_>, project: &Project) ->
         "DELETE FROM project_runner_bindings WHERE project_id=$1",
         [project.id.to_string()],
     )?;
+    tx.execute("UPDATE projects SET profile_reasoning_variant=$2 WHERE id=$1",
+        params![project.id.to_string(),project.profile.reasoning_variant])?;
     for (runner, location) in &project.runner_bindings {
         tx.execute("INSERT INTO project_runner_bindings(project_id,runner_id,repository_path,service_registration)
             VALUES($1,$2,$3,$4)",params![project.id.to_string(),runner.to_string(),
@@ -102,7 +104,8 @@ pub(in super::super) fn query_projects(
 ) -> Result<Vec<Project>> {
     let columns="p.id,p.revision,p.key,p.name,p.repository,p.base_branch,p.created_ms,p.deleted,p.paused,
         p.max_sessions,p.mapping_kind,p.mapping_runner,p.profile_toolchain,p.profile_start_command,p.profile_test_command,
-        p.profile_provider_id,p.profile_model_id,p.context_tokenizer,p.context_knowledge_tokens,b.content AS logo_bytes";
+        p.profile_provider_id,p.profile_model_id,p.context_tokenizer,p.context_knowledge_tokens,
+        p.profile_reasoning_variant,b.content AS logo_bytes";
     let mut statement = db.prepare(&format!(
         "SELECT {columns}
         FROM projects p LEFT JOIN input_blobs b ON b.digest=p.logo_digest {suffix}"
@@ -155,6 +158,7 @@ pub(in super::super) fn query_projects(
                     test_command: r.get("profile_test_command")?,
                     provider_id: r.get("profile_provider_id")?,
                     model_id: r.get("profile_model_id")?,
+                    reasoning_variant: r.get("profile_reasoning_variant")?,
                     context_planning,
                 },
             })

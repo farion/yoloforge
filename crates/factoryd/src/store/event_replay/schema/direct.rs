@@ -19,10 +19,13 @@ Column { path:&["selection","model"],name:"selection_model",kind:Kind::Object,so
 Column { path:&["selection","model","access_id"],name:"selection_model_access_id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["selection","model","model_id"],name:"selection_model_model_id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["selection","optional_mcps"],name:"selection_optional_mcps",kind:Kind::Array,source:None,scope:false },
+Column { path:&["selection","reasoning"],name:"selection_reasoning",kind:Kind::Object,source:None,scope:false },
+Column { path:&["selection","reasoning","id"],name:"selection_reasoning_id",kind:Kind::Text,source:None,scope:false },
+Column { path:&["selection","reasoning","mode"],name:"selection_reasoning_mode",kind:Kind::Text,source:None,scope:false },
 Column { path:&["root_command_id"],name:"root_command_id",kind:Kind::Text,source:None,scope:true },
 Column { path:&["current_command_id"],name:"current_command_id",kind:Kind::Text,source:None,scope:false },
 Column { path:&["preparation_failed"],name:"preparation_failed",kind:Kind::Boolean,source:None,scope:false },
 ]};
-pub(super) const HISTORY_DIRECT_SELECTION_OPTIONAL_MCPS: Table = Table { name:"history_direct_selection_optional_mcps", parent:Some(63), path:&["selection","optional_mcps"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_DIRECT_SELECTION_OPTIONAL_MCPS: Table = Table { name:"history_direct_selection_optional_mcps", parent:Some(67), path:&["selection","optional_mcps"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};

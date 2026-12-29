@@ -584,7 +584,7 @@ fn merger_uses_direct_native_providers_for_every_supported_access() {
         .map(|provider|provider.new_access_id()).collect::<Vec<_>>();
     providers.push(format!("{COPILOT_ACCESS_PREFIX}{}",RequestId::new()));
     for provider_id in providers {
-        let profile=ExecutionProfile {context_planning:None,toolchain:String::new(),
+        let profile=ExecutionProfile { reasoning_variant: None,context_planning:None,toolchain:String::new(),
             start_command:String::new(),test_command:String::new(),
             provider_id:provider_id.clone(),model_id:"native-model".into()};
         let config=model_configuration(&profile,"https://factory.example",None).unwrap();
@@ -599,7 +599,7 @@ fn merger_uses_direct_native_providers_for_every_supported_access() {
 
 #[test]
 fn merger_configuration_uses_the_existing_factory_key_without_persisting_credentials() {
-    let mut profile=ExecutionProfile {context_planning:None,toolchain:String::new(),
+    let mut profile=ExecutionProfile { reasoning_variant: None,context_planning:None,toolchain:String::new(),
         start_command:String::new(),test_command:String::new(),
         provider_id:format!("factory-openai-{}",RequestId::new()),model_id:"gpt-6.2-sol".into()};
     let config=model_configuration(&profile,"http://127.0.0.1:7432",None).unwrap();

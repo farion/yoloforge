@@ -117,7 +117,11 @@ CREATE TABLE history_project (
     profile_model_id_present boolean,
     profile_model_id_value bytea,
     CHECK(profile_model_id_present IS TRUE OR profile_model_id_value IS NULL),
-    CHECK(profile_model_id_present IS NOT TRUE OR profile_model_id_value IS NOT NULL)
+    CHECK(profile_model_id_present IS NOT TRUE OR profile_model_id_value IS NOT NULL),
+    profile_reasoning_variant_present boolean,
+    profile_reasoning_variant_value bytea,
+    CHECK(profile_reasoning_variant_present IS TRUE OR profile_reasoning_variant_value IS NULL),
+    CHECK(profile_reasoning_variant_present IS NOT TRUE OR profile_reasoning_variant_value IS NOT NULL)
 );
 CREATE FUNCTION history_project_sources_valid() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

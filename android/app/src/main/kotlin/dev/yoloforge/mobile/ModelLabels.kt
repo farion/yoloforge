@@ -5,10 +5,19 @@ import org.json.JSONObject
 
 /** Catalog labels are presentation only; selected access/model IDs never change. */
 internal object ModelLabels {
+    fun execution(selection: JSONObject?, providerKey: String, accesses: JSONArray?, reasoning: String?,
+        modelDefault: String = "Modellstandard"): String {
+        if (selection == null) return ""
+        val id = selection.optString("model_id", "")
+        val identity = selection.optString(providerKey)
+        val provider = IntentFlow.records(accesses).firstOrNull { it.optString("id") == identity }
+            ?.optString("name", identity) ?: identity.takeUnless { it.startsWith("factory-") }.orEmpty()
+        return listOf(id, reasoning ?: modelDefault, provider).filter { it.isNotEmpty() }.joinToString(" / ")
+    }
     @JvmStatic
     fun label(selection: JSONObject?, providerKey: String, accesses: JSONArray?): String {
         if (selection == null) return ""
-        val model = selection.optString("model_id", "")
+        var model = selection.optString("model_id", "")
         var provider = selection.optString(providerKey, "")
         val providerId = provider
         var named = false
@@ -16,6 +25,7 @@ internal object ModelLabels {
             val access = accesses.optJSONObject(i)
             if (access != null && provider == access.optString("id")) {
                 val name = access.optString("name", "")
+                model = access.optJSONObject("details")?.optJSONObject(model)?.optString("name", model) ?: model
                 if (!TextPolicy.blank(name)) {
                     provider = name
                     named = true

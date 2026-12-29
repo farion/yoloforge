@@ -179,11 +179,9 @@ internal fun ActivityConversation.renderMessages() {
                 ) provisional.add(body)
             }
             val composerVisible = updateActivityFooter()
-            var profile = IntentFlow.child(IntentFlow.spec(run), "profile")
-            if (profile == null && direct != null) profile = IntentFlow.child(direct, "selection")
-            val selectedModel = SessionModels.selected(flow.snapshot, run)
-            val model = if (selectedModel != null) intentModel(selectedModel, "access_id")
-                else intentModel(profile, "provider_id")
+            val defaultReasoning = owner.getString(R.string.reasoning_model_default)
+            val model = if (run != null) SessionModels.details(flow.snapshot, run,defaultReasoning)
+                else initialOptions?.let { SessionModels.initialDetails(it,initialModel,initialReasoning,defaultReasoning) }.orEmpty()
             val runner = IntentFlow.field(flow.runner(run), "name")
             val details =
                 if (direct != null || composerVisible) if (model.isEmpty()) runner else if (runner.isEmpty()) model else model + " · " + runner else ""

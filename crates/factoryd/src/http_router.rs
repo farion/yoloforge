@@ -501,6 +501,7 @@ pub fn router_with_shutdown(
         .route("/v1/runners/{runner}/commands/{id}/waiting-turn", post(work_routes::settle_waiting_turn))
         .route("/v1/runners/{runner}/commands/{id}/prompt-steering", post(work_routes::poll_session_prompt_steering))
         .route("/v1/runners/{runner}/commands/{id}/interrupt", post(work_routes::poll_session_interrupt))
+        .route("/v1/runners/{runner}/commands/{id}/selection", post(work_routes::poll_session_selection))
         .route("/v1/runners/{runner}/session-interrupts", get(work_routes::pending_session_interrupts))
         .route("/v1/runners/{runner}/commands/{id}/prompt-delivery", post(work_routes::poll_prompt_delivery))
         .route("/v1/runners/{runner}/commands/{command}/project-knowledge-grant", post(project_knowledge_tool::issue))

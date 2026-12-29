@@ -10,6 +10,6 @@ Column { path:&["stream_id"],name:"stream_id",kind:Kind::Text,source:None,scope:
 Column { path:&["ownership_epoch"],name:"ownership_epoch",kind:Kind::Unsigned,source:None,scope:false },
 Column { path:&["merger_commands"],name:"merger_commands",kind:Kind::Array,source:None,scope:false },
 ]};
-pub(super) const HISTORY_DRAFT_RESET_MERGER_COMMANDS: Table = Table { name:"history_draft_reset_merger_commands", parent:Some(66), path:&["merger_commands"],depth:1, named:false, columns:&[
+pub(super) const HISTORY_DRAFT_RESET_MERGER_COMMANDS: Table = Table { name:"history_draft_reset_merger_commands", parent:Some(70), path:&["merger_commands"],depth:1, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Text,source:None,scope:false },
 ]};

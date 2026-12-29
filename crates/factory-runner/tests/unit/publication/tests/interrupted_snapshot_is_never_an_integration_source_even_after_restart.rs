@@ -144,6 +144,22 @@ fn approved_submission_transport_retries_preserve_identity_across_runner_restart
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn review_snapshot_preserves_a_blob_larger_than_one_mebibyte() {
+    let f = fixture().await;
+    let content = "original image details\n".repeat(60_000);
+    assert!(content.len() > 1_048_576);
+    fs::write(f.work.join("result.txt"), &content).unwrap();
+    assert!(prepare_for_review(&f.journal, &f.record, &f.args, "Implemented")
+        .unwrap().is_some());
+    let plan = load(&f.journal, f.record.command.id).unwrap().unwrap();
+    let snapshot = plan.snapshot.unwrap();
+    assert_eq!(git(&plan.repository, &["show", &format!("{snapshot}:result.txt")]).unwrap(),
+        content.trim_end());
+    assert!(!f.target.join("result.txt").exists(),
+        "Preparing a large snapshot must not integrate it before review");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn write_tree_timeouts_retry_only_snapshot_and_survive_journal_restart() {
     let mut f = fixture_with(|command| {
         command.agent_spec = Some(serde_json::from_value(serde_json::json!({
@@ -286,8 +302,9 @@ async fn checkout_preview_keeps_staged_and_unstaged_edits_out_of_the_reviewed_co
     for i in 0..4500 {
         fs::write(f.target.join("build-cache").join(format!("{i:04}-{}", "x".repeat(230))), "").unwrap();
     }
-    assert!(git(&f.target, &["ls-files", "--others", "-z"]).unwrap_err()
-        .to_string().contains("inspection limit"));
+    let all_paths = git(&f.target, &["ls-files", "--others", "-z"]).unwrap();
+    assert!(all_paths.len() > 1_048_576);
+    assert_eq!(all_paths.split_terminator('\0').count(), 4500);
     fs::write(&path, &staged).unwrap();
     git(&f.target, &["add", "layers.txt"]).unwrap();
     fs::write(&path, &working).unwrap();

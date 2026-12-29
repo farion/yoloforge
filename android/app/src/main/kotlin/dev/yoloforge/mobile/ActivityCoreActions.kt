@@ -47,6 +47,7 @@ internal fun MainActivity.saveDraft() {
         editToken
     )
     val payload = draft.toJson()
+    payload.put("reasoning", composeReasoning)
     vault.put(draftKey(), payload)
 }
 

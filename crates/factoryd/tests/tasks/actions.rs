@@ -165,7 +165,7 @@ pub(super) async fn long_http_prompt_reaches_its_own_worker_without_truncation_o
     configure_models(&store);
     let runner = RunnerId::new();
     let prompt = format!("Implement changes\n{}Do not push.", "Details: ä, ö, ü.\n".repeat(3_000));
-    let ticket = post_prompt(&store, "/v1/tasks/submit-with-model", &models::SubmitTaskWithModel {
+    let ticket = post_prompt(&store, "/v1/tasks/submit-with-model", &models::SubmitTaskWithModel { reasoning: Default::default(),
         submission: SubmitTask {
             runner_selection: None,
             include_project_knowledge: Some(false),

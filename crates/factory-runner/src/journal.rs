@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-pub(crate) const SCHEMA_VERSION: u32 = 38;
+pub(crate) const SCHEMA_VERSION: u32 = 39;
 
 mod schema;
 mod storage;

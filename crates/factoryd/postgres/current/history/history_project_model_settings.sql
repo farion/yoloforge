@@ -66,6 +66,7 @@ CREATE TABLE history_project_model_settings (
     roles_merger_model_id_present boolean,
     roles_merger_model_id_value bytea,
     CHECK(roles_merger_model_id_present IS TRUE OR roles_merger_model_id_value IS NULL),
-    CHECK(roles_merger_model_id_present IS NOT TRUE OR roles_merger_model_id_value IS NOT NULL)
+    CHECK(roles_merger_model_id_present IS NOT TRUE OR roles_merger_model_id_value IS NOT NULL),
+    reasoning_present boolean
 );
 

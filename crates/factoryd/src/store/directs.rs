@@ -155,10 +155,12 @@ impl Store {
                     ticket_ids: vec![],
                 })?;
                 direct.stream_id = Some(owner.id);
+                let reasoning = super::models::reasoning_for_role(tx,project.id,"implementer",&model,&selection.reasoning)?;
                 direct.selection = Some(DirectSelection {
                     runner_id: selection.runner_id,
                     model: Some(model),
                     optional_mcps: Some(optional),
+                    reasoning,
                 });
             }
             let turn = Turn { request_id: Some(body.request_id), prompt: body.prompt.clone(),
@@ -214,6 +216,7 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/directs/support/
 pub(super) fn queue_followup(tx: &Transaction<'_>, direct: &mut Direct, input: &PromptSession) -> Result<()> {
     let current = direct.current_command_id.ok_or(StoreError::WorkConflict)?;
     super::workflow_storage::insert_queued_prompt(tx, current, input, Some(direct.id))?;
+    super::session_options::pin_queued_selection(tx,current,input.request_id)?;
     advance(tx, direct)?;
     save(tx, direct)?;
     direct.queue_wait=load(tx,direct.id)?.queue_wait;
@@ -573,10 +576,12 @@ pub(super) fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn
         turn.mcps.ok_or(StoreError::Internal)?
     };
     let mut model = selection.model.clone();
+    let pinned = turn.request_id.map(|request|super::session_options::queued_selection(tx,request)).transpose()?.flatten();
     if let Some(root) = direct.root_command_id {
         model = super::session_options::model(tx, root)?.or(model);
         mcps = super::session_options::mcps(tx, root, direct.project_id)?.unwrap_or(mcps);
     }
+    if let Some((selected,_)) = &pinned {model=Some(selected.clone());}
     let user_prompt = if turn.prompt.trim().is_empty() { String::new() } else { turn.prompt };
     // The Engineer role lives in the native agent's system prompt. Send only
     // the user's input, on first turns and continuations alike.
@@ -589,6 +594,14 @@ pub(super) fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn
         prompt: Some(prompt),
     }, previous, role(direct), model.as_ref(), Some((&skills, &mcps)), None, false, None)?;
     let agent = command.agent_spec.as_mut().ok_or(StoreError::Internal)?;
+    let reasoning = direct.root_command_id.map(|root|super::session_options::reasoning(tx,root)).transpose()?.flatten()
+        .unwrap_or_else(||selection.reasoning.clone());
+    let effective = factory_protocol::models::ModelSelection {
+        access_id:agent.profile.provider_id.clone(),model_id:agent.profile.model_id.clone(),
+    };
+    agent.profile.reasoning_variant = super::models::reasoning_for_role(tx,direct.project_id,"implementer",&effective,&reasoning)?
+        .variant().map(str::to_owned);
+    if let Some((_,variant)) = pinned {agent.profile.reasoning_variant=variant;}
     agent.user_prompt = original;
     agent.files = turn.files;
     agent.images = turn.images;

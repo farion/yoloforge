@@ -29,7 +29,7 @@ fun MainActivity.projectEditor(project: JSONObject?) {
     val state = projectConfiguration.editor(key, project)
     screen("Projekteinstellungen", Runnable { returnToProjectMenu() }, project)
     collectionContent(labels = listOf("Projektname", "Kürzel", "Repository", "Basisbranch", "Werte und Secrets")) {
-        ProjectEditorScreen(state) { projectValues(project) }
+        ProjectEditorScreen(state,models = { projectModelOptions(project) }) { projectValues(project) }
     }
     projectCreateFooter("Speichern", Runnable {
         try {

@@ -7,56 +7,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from read_boundary_support import source, function
+from read_boundary_model_tests import ModelSelectionBoundaries
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def source(path, visited=None):
-    visited = set() if visited is None else visited
-    resolved = (ROOT / path).resolve()
-    if resolved in visited:
-        return ""
-    visited.add(resolved)
-    text = resolved.read_text()
-    # Follow the explicit production-module paths after source modularization.
-    # Test modules remain excluded: these contracts inspect production reads.
-    for relative in re.findall(r'#\[path\s*=\s*"([^"]+)"\]\s*mod\s+\w+\s*;', text):
-        module = resolved.parent / relative
-        if "tests" not in module.parts:
-            text += "\n" + source(str(module), visited)
-    if path == "crates/factory-runner/src/main.rs":
-        for module in ("main_execution.rs", "main_maintenance.rs"):
-            text += "\n" + (ROOT / "crates/factory-runner/src" / module).read_text()
-    if path == "crates/factoryd/src/lib.rs":
-        for module in ("http_router.rs", "runner_registration.rs"):
-            text += "\n" + (ROOT / "crates/factoryd/src" / module).read_text()
-    if path == "crates/factoryd/src/store.rs":
-        for module in ("bootstrap.rs", "bootstrap/bridge.rs", "bootstrap/current.rs", "snapshot_reads.rs"):
-            text += "\n" + (ROOT / "crates/factoryd/src/store" / module).read_text()
-    if path == "crates/factoryd/src/store/scheduler.rs":
-        for module in ("capacity.rs", "tick.rs"):
-            text += "\n" + (ROOT / "crates/factoryd/src/store/scheduler" / module).read_text()
-    if path == "crates/factory-gui/src/project_sync_view.rs":
-        for module in ("reads.rs", "targets.rs"):
-            text += "\n" + (ROOT / "crates/factory-gui/src/project_sync_view" / module).read_text()
-    if path == "crates/factoryd/src/work_routes.rs":
-        text += "\n" + (ROOT / "crates/factoryd/src/work_routes/receive.rs").read_text()
-    return text
-
-
-def function(path, name):
-    text = source(path)
-    start = re.search(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn " + re.escape(name) + r"\b", text, re.M).start()
-    # Erase strings/comments before balancing Rust bodies, retaining offsets.
-    masked = re.sub(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/',
-                    lambda match: " " * len(match[0]), text, flags=re.S)
-    opening = masked.index("{", start)
-    depth = 1
-    for index in range(opening + 1, len(masked)):
-        depth += (masked[index] == "{") - (masked[index] == "}")
-        if depth == 0:
-            return text[start:index + 1]
-    raise AssertionError(f"Unclosed function {path}:{name}")
 
 
 class ReadBoundaries(unittest.TestCase):
@@ -654,9 +608,9 @@ class ReadBoundaries(unittest.TestCase):
     def test_current_schema_has_current_background_projections_without_old_upgrade_steps(self):
         store = source("crates/factoryd/src/store.rs")
         version = int(re.search(r"pub const SCHEMA_VERSION: u32 = (\d+);", store)[1])
-        self.assertEqual(version, 193)
+        self.assertEqual(version, 194)
         fresh = source("crates/factoryd/src/store/bootstrap/current.rs")
-        for declaration in ("statistics", "token_projection", "background", "capacity", "integration_reads"):
+        for declaration in ("statistics", "token_projection", "background", "capacity", "integration_reads", "model_reasoning"):
             self.assertIn(f"/current/{declaration}.sql", fresh)
         self.assertNotIn("bridge::upgrade", fresh)
         self.assertNotIn("if version == 151", store)
@@ -671,7 +625,7 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("/postgres/189_session_navigation.sql", reconciliation)
         migration = source("crates/factoryd/postgres/189_session_navigation.sql")
         core = source("crates/factoryd/postgres/current/core.sql")
-        self.assertIn("INSERT INTO factory_schema VALUES(193)", core)
+        self.assertIn("INSERT INTO factory_schema VALUES(194)", core)
         for column in ("native_status", "started_ms", "ended_ms", "observed_ms"):
             self.assertIn(f"ADD COLUMN IF NOT EXISTS {column}", migration)
             self.assertIn(column, core.split("CREATE TABLE archive_subagents(", 1)[1]
@@ -682,6 +636,20 @@ class ReadBoundaries(unittest.TestCase):
                          fresh.split("CREATE TABLE native_shells", 1)[1])
         self.assertIn("/current/session_navigation.sql",
                       source("crates/factoryd/src/store/bootstrap/current.rs"))
+
+    def test_schema_194_converges_purge_and_reasoning_193_variants(self):
+        bridge = source("crates/factoryd/src/store/bootstrap/bridge.rs")
+        reconciliation = bridge.split("if version == 193 {", 1)[1].split(
+            "version = 194", 1)[0]
+        self.assertIn("to_regclass(format('%I.factory_reasoning',current_schema()))", reconciliation)
+        self.assertRegex(reconciliation, r"if !reasoning_installed \{\s*"
+                         r'tx.execute_batch\(include_str!\("[^"]+/current/model_reasoning.sql"\)\)\?;\s*\}')
+        self.assertIn("structured_storage::migrate_event_replay_contracts(tx)?;", reconciliation)
+        self.assertIn("/current/purge_events.sql", reconciliation)
+        self.assertLess(reconciliation.index("/current/model_reasoning.sql"),
+                        reconciliation.index("migrate_event_replay_contracts"))
+        self.assertIn("pub(super) const CURRENT_SCHEMA: u32 = 194;",
+                      source("crates/factoryd/src/store/bootstrap.rs"))
 
     def test_integration_timelines_are_observed_in_existing_background_not_view_requests(self):
         context = function("crates/factoryd/src/store/desktop_reads.rs", "intent_context_read")
