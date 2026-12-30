@@ -136,7 +136,7 @@ impl App {
                     let t = tasks[index];
                     let start=ui.next_widget_position().y;
                     ui.push_id(t.id, |ui| {
-                        let (color, border, working) = crate::overview::intent_card_appearance(&s, t);
+                        let (color, border, working, offline) = crate::overview::intent_card_appearance(&s, t);
                         let gear_angle = working.then(|| if intent_analyzing(t) {
                              analysis_gear_angle(ui, self.online && self.factory_flow.animations_enabled())
                         } else { 0.0 });
@@ -151,7 +151,7 @@ impl App {
                                 let status = task_display_status(&s, t);
                                 let tokens = task_tokens(&s, t);
                                 let (_title, _pills) = design::intent_list_header(ui, &task_intent_text(t), tokens, None,
-                                    |ui, width| design::IntentCardPill::status(ui, &t.key, status, color, gear_angle, width),
+                                    |ui, width| design::IntentCardPill::status(ui, &t.key, status, color, gear_angle, width).with_runner(offline),
                                     |_| {});
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| {
@@ -168,7 +168,7 @@ impl App {
                                 let attachments = self.desktop_attachments.get(&t.id).copied()
                                     .unwrap_or(t.images.len() + t.files.len());
                                 intent_list_metadata(ui, attachments, t.created_unix_ms,
-                                    crate::overview::intent_milestones(&s, t), self.online && self.factory_flow.animations_enabled());
+                                    crate::overview::intent_milestones(t, offline), offline, self.online && self.factory_flow.animations_enabled());
                             })
                         }).inner;
                         if has_accept {
@@ -372,7 +372,7 @@ impl App {
             let footer_gap = ui.min_rect().bottom() - ui.next_widget_position().y - design::intent_footer_height(ui);
             if footer_gap > 0.0 { ui.add_space(footer_gap); }
             intent_list_metadata(ui, row.attachment_count, row.created_unix_ms,
-                design::IntentMilestones::new(row.status, false), false);
+                design::IntentMilestones::new(row.status, false), Default::default(), false);
         });
         if clickable && card.clicked() {
             if snapshot.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::CAPABILITY) {

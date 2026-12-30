@@ -102,6 +102,7 @@ fn paint_status_contents(
     label_inset: f32,
     label: std::sync::Arc<egui::Galley>,
     icon: Option<(f32, Color32, f32, &'static str)>,
+    offline: bool,
 ) {
     let ppp = painter.ctx().pixels_per_point();
     let (round_rect, round_text) = painter.ctx().tessellation_options(|opts| {
@@ -114,12 +115,14 @@ fn paint_status_contents(
         let ink_y = label.mesh_bounds.center().y;
         let origin = snap(egui::pos2(rect.left() + label_inset, center_y - ink_y));
         center_y = origin.y + ink_y;
-        painter.galley(origin, label, Color32::WHITE);
+        if offline {
+            painter.galley_with_override_text_color(origin, label, Color32::from_gray(220));
+        } else { painter.galley(origin, label, Color32::WHITE); }
     }
     if let Some((inset, color, angle, glyph)) = icon {
         let angle = if color == crate::app::BLUE && glyph == egui_phosphor::regular::GEAR_SIX { angle } else { 0.0 };
         // The pill already conveys the status color; keep its icon neutral.
-        let color = Color32::WHITE;
+        let color = if offline { Color32::from_gray(220) } else { Color32::WHITE };
         let mut glyph = painter.layout_no_wrap(
             glyph.into(), egui::FontId::proportional(STATUS_ICON_SIZE), color,
         );
@@ -157,6 +160,7 @@ pub(crate) struct IntentMilestones {
     completed: usize,
     working: bool,
     integration_skipped: bool,
+    offline: bool,
     input: Option<usize>,
 }
 
@@ -167,6 +171,7 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/design/support/intent_
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/design/support/intent_milestone_input_overrides_gray_and_green_without_pulsing.rs"));
 
 pub(crate) struct IntentCardPill {
+    offline: bool,
     galley: std::sync::Arc<egui::Galley>,
     color: Color32,
     icon: Option<&'static str>,
@@ -282,7 +287,12 @@ pub fn badge_frame(fill: Color32) -> egui::Frame {
 }
 
 pub(crate) fn status_badge(ui: &mut egui::Ui, text: String, color: Color32, animate: bool) {
+    runner_badge(ui, text, color, animate, Default::default());
+}
+
+pub(crate) fn runner_badge(ui: &mut egui::Ui, text: String, color: Color32, animate: bool, offline: crate::runner_status::Offline) {
     let glyph = labeled_status_icon(&text, color);
+    let color = offline.color(color);
     let left = f32::from(BADGE_PADDING.left);
     let label_inset = left + STATUS_ICON_WIDTH;
     let insets = label_inset + f32::from(BADGE_PADDING.right);
@@ -299,7 +309,7 @@ pub(crate) fn status_badge(ui: &mut egui::Ui, text: String, color: Color32, anim
         ui.painter().rect_filled(rect, 6, pill_fill(color));
         let angle = gear_angle(ui, animate && glyph == egui_phosphor::regular::GEAR_SIX && color == crate::app::BLUE);
         paint_status_contents(&ui.painter().with_clip_rect(rect), rect, label_inset, label,
-            Some((left + STATUS_ICON_SIZE / 2.0, color, angle, glyph)));
+            Some((left + STATUS_ICON_SIZE / 2.0, color, angle, glyph)), offline.is_offline());
     }
 }
 
@@ -445,7 +455,7 @@ pub fn compact_status_pill(
     max_width: f32,
 ) -> egui::Response {
     let galley = compact_status_galley(ui, text, max_width);
-    show_compact_status_pill(ui, text, color, galley)
+    show_compact_status_pill(ui, text, color, galley, Default::default())
 }
 
 fn show_compact_status_pill(
@@ -453,7 +463,10 @@ fn show_compact_status_pill(
     text: &str,
     color: Color32,
     galley: std::sync::Arc<egui::Galley>,
+    offline: crate::runner_status::Offline,
 ) -> egui::Response {
+    let glyph = labeled_status_icon(text, color);
+    let color = offline.color(color);
     let (rect, response) = ui.allocate_exact_size(compact_status_size(&galley), egui::Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), text));
     if ui.is_rect_visible(rect) {
@@ -462,7 +475,7 @@ fn show_compact_status_pill(
         let angle = gear_angle(ui, color == crate::app::BLUE &&
             labeled_status_icon(text, color) == egui_phosphor::regular::GEAR_SIX);
         paint_status_contents(ui.painter(), rect, left + STATUS_ICON_WIDTH, galley,
-            Some((left + STATUS_ICON_SIZE / 2.0, color, angle, labeled_status_icon(text, color))));
+            Some((left + STATUS_ICON_SIZE / 2.0, color, angle, glyph)), offline.is_offline());
     }
     response.on_hover_text(text)
 }

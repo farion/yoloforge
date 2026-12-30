@@ -84,7 +84,7 @@ impl App {
             .and_then(|id| self.snapshot.as_ref()?.runners.iter().find(|r| r.id == id));
         let actor=if execution.is_some_and(|c|c.runner_id.to_string()==FACTORY_EXECUTOR_ID) {Some("Factory".into())}
             else {runner.map(|r|r.name.clone())};
-        let actor = actor.filter(|name| !status.is_some_and(|label| label.ends_with(&format!(": {name}"))));
+        let actor = actor.filter(|name| !status.is_some_and(|label| label.ends_with(&format!(": {name}")) || label.ends_with(&format!(": {}", crate::runner_status::marked(name)))));
         model.into_iter().chain(actor).collect::<Vec<_>>().join(" · ")
     }
 

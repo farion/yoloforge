@@ -3,6 +3,8 @@ fn factory_prompt_describes_the_request_without_claiming_execution_or_success() 
     let conflict = embedded_prompt!("merger/project-integration.md", base="base", source="source");
     for (role, text, expected) in [
         ("merger", conflict.as_ref(), crate::tr!("Merge-Konflikte beheben und Ergebnis prüfen")),
+        ("merger", "Resolve the Git conflict for this Factory integration in the isolated worktree.",
+            crate::tr!("Merge-Konflikte beheben und Ergebnis prüfen")),
         ("merger", embedded_prompt!("merger/maintenance.md"), crate::tr!("Fehlgeschlagene Projektprüfung reparieren")),
         ("merger", "Other integration instructions", crate::tr!("Änderungen integrieren und prüfen")),
         ("reviewer", "Review", crate::tr!("Umsetzung prüfen und Review erstellen")),

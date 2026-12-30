@@ -440,6 +440,7 @@ fn is_approved_publication(command: &RunnerCommand) -> bool {
 
 struct Card<'a> {
     ticket: &'a Ticket,
+    offline: crate::runner_status::Offline<'a>,
     command: Option<&'a RunnerCommand>,
     stage: Stage,
     waiting: bool,

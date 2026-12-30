@@ -119,9 +119,10 @@ pub(super) fn analysis_gear_angle(ui: &egui::Ui, animate: bool) -> f32 {
 pub(super) fn intent_status_badge(ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket, animate: bool) {
     let label = implementation_startup_label(snapshot, ticket).unwrap_or_else(|| task_display_status(snapshot, ticket).into());
     let color=intent_wait_color(ticket.status, ticket.state_changed_unix_ms);
-    ui.scope(|ui|design::status_badge(ui,label,color,animate)).response.on_hover_ui(|ui| {
+    let offline = crate::runner_status::Offline::intent(snapshot, ticket);
+    ui.scope(|ui|design::runner_badge(ui,label,color,animate,offline)).response.on_hover_ui(|ui| {
         ui.add(egui::Label::new(egui::RichText::new(crate::model::intent_status_description(snapshot,ticket))
-            .color(color)).wrap());
+            .color(offline.color(color))).wrap());
     });
 }
 

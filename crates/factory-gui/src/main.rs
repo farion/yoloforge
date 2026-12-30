@@ -42,6 +42,7 @@ mod native;
 mod operations;
 mod offline;
 mod overview;
+mod runner_status;
 mod patch_view;
 mod persistence;
 mod project_settings;

@@ -531,7 +531,7 @@ fn check_task_list_layout(size: egui::Vec2) {
     }).expect("Integration milestone inside the Intent card");
     assert!(metadata.right() < milestone.left());
     assert!(card.contains_rect(milestone) && card.bottom() - milestone.bottom() < 20.0);
-    let (_, border, _) = crate::overview::intent_card_appearance(s, &s.tickets[0]);
+    let (_, border, _, _) = crate::overview::intent_card_appearance(s, &s.tickets[0]);
     assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
         if r.rect == card && r.fill == crate::design::FLOW_TASK_FILL.gamma_multiply(0.8))),
         "Inactive Intent cards retain a slightly translucent fill");

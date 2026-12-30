@@ -33,6 +33,7 @@ impl App {
         }
         ui.horizontal_wrapped(|ui| {
              intent_status_badge(ui, &s, t, self.online && self.factory_flow.animations_enabled());
+            if let Some(name) = crate::runner_status::Offline::intent(&s, t).name() { ui.colored_label(MUTED, name); }
             design::token_pill(ui, design::token_label(task_tokens(&s, t)).as_deref());
             if t.status.permits("accept") {
                 ui.menu_button(crate::tr!("Weitere Intent-Aktionen"), |ui| self.intent_accept_menu(ui, &s, t));
@@ -83,7 +84,7 @@ impl App {
                 ui.separator();
                 if let Some(note) = visible_routing_note(t) {
                     design::routing_note_spacing(ui);
-                    ui.colored_label(intent_wait_color(t.status, t.state_changed_unix_ms), note);
+                    ui.colored_label(crate::runner_status::Offline::intent(&s, t).color(intent_wait_color(t.status, t.state_changed_unix_ms)), note);
                 }
                 if t.status == TicketState::IntegrationQueued && ui.link(crate::tr!("Zu Sync")).clicked() {
                     self.set_project(Some(t.project_id));
@@ -120,10 +121,11 @@ impl App {
                 ui.push_id((ticket.id, problem.command_id), |ui| {
                     ui.scope(|ui| {
                         ui.strong(crate::tr!("Problem"));
-                        ui.add(egui::Label::new(RichText::new(&problem.reason).color(RED)).wrap().selectable(true));
+                        let offline = crate::runner_status::Offline::intent(s, ticket);
+                        ui.add(egui::Label::new(RichText::new(&problem.reason).color(offline.color(RED))).wrap().selectable(true));
                         let resetting = s.draft_resets.iter().any(|reset| reset.ticket_id == ticket.id);
                         if resetting {
-                            ui.colored_label(AMBER, crate::tr!("Wartet auf das Verwerfen von Session und Worktree"));
+                            ui.colored_label(offline.color(AMBER), crate::tr!("Wartet auf das Verwerfen von Session und Worktree"));
                         }
                         let work = task_command(s, ticket);
                         let after_merger = work.is_some_and(|c| s.commands.iter().skip_while(|other| other.id != c.id)

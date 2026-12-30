@@ -16,6 +16,7 @@ pub(super) fn completed_card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a
     Card {
         ticket,
         command: task_command(s, ticket),
+        offline: crate::runner_status::Offline::intent(s, ticket),
         stage: Stage::Result,
         waiting: false,
         failure: None,
@@ -45,7 +46,8 @@ pub(super) fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
         c.state == CommandState::Accepted);
     let running = command_active && command.is_some_and(|c| agent_running(s, c));
     let analyzing = intent_analyzing(ticket) && ticket.status.pill_status() == "working";
-    Card { ticket, command, stage, waiting, failure, active: command_active || (analyzing && runner_wait.is_none()),
+    let offline = crate::runner_status::Offline::intent_with_run(s, ticket, command);
+    Card { ticket, command, offline, stage, waiting, failure, active: command_active || (analyzing && runner_wait.is_none()),
         working: (running || analyzing) && runner_wait.is_none(), success: false, runner_wait }
 }
 
@@ -135,13 +137,13 @@ pub(crate) fn intent_status_label(s: &Snapshot, ticket: &Ticket) -> Cow<'static,
     task_display_status(s, ticket).into()
 }
 
-pub(crate) fn intent_card_appearance(s: &Snapshot, ticket: &Ticket) -> (Color32, Color32, bool) {
+pub(crate) fn intent_card_appearance<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> (Color32, Color32, bool, crate::runner_status::Offline<'a>) {
     let c = card(s, ticket);
-    (c.color(s), card_border_color(s, &c, false, 0), c.working)
+    (c.color(s), card_border_color(s, &c, false, 0), c.working, c.offline)
 }
 
-pub(crate) fn intent_milestones(_s: &Snapshot, ticket: &Ticket) -> design::IntentMilestones {
-    design::IntentMilestones::new(ticket.status, false)
+pub(crate) fn intent_milestones(ticket: &Ticket, offline: crate::runner_status::Offline) -> design::IntentMilestones {
+    design::IntentMilestones::new(ticket.status, false).with_runner(offline)
 }
 
 impl Lane<'_> {

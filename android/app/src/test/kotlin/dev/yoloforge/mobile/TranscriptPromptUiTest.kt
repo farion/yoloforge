@@ -12,6 +12,8 @@ class TranscriptPromptUiTest {
         assertEquals(R.string.factory_purpose_conflict, prompt.purpose)
         assertEquals(conflict, prompt.instructions)
         assertEquals(listOf(conflict), TranscriptRichTextProjection.textBlocks(prompt.factoryCode))
+        assertEquals(R.string.factory_purpose_conflict, TranscriptPromptUi.purpose("merger",
+            "Resolve the Git conflict in this project's existing Merger working copy."))
         assertEquals(R.string.factory_purpose_repair, TranscriptPromptUi.purpose("merger",
             "This is automatic maintenance, not a\nuser conversation."))
         assertEquals(R.string.factory_purpose_merge, TranscriptPromptUi.purpose("merger", "Other instructions"))

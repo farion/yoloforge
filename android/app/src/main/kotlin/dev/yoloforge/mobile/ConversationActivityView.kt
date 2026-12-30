@@ -52,6 +52,7 @@ internal data class ConversationActivityState(
     val working: Boolean = false,
     val intentState: IntentState? = null, val stateSince: Long = 0,
     val checkoutSync: ChatCheckoutBadge? = null,
+    val runner: RunnerPresentation = RunnerPresentation(),
 )
 
 /** Native placement boundary only; the complete activity/status content is Compose. */
@@ -78,27 +79,28 @@ internal class ConversationActivityView(context: Context) : AbstractComposeView(
 
 @Composable
 internal fun ConversationActivityScreen(state: ConversationActivityState) {
-    val statusColor = intentWaitColor(state.intentState, state.stateSince, state.color)
+    val statusColor = state.runner.color(intentWaitColor(state.intentState, state.stateSince, state.color))
+    val details = state.runner.details(state.details, state.label)
     Row(Modifier.fillMaxWidth().background(Color.Black).testTag("conversation-activity").padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (state.waveVisible) OpenCodeWave(state.working)
+        if (state.waveVisible) OpenCodeWave(state.working, state.runner.offline())
         if (state.statusVisible) {
             Text(
-                state.label, modifier = Modifier.weight(1f, fill = false),
+                state.runner.label(state.label), modifier = Modifier.weight(1f, fill = false),
                 color = Color(statusColor), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = TextStyle(fontSize = 13.sp, platformStyle = PlatformTextStyle(includeFontPadding = false)),
             )
         }
         state.checkoutSync?.let { sync ->
             Icon(painterResource(FactoryStyle.statusIcon(sync.color)), null,
-                Modifier.size(14.dp), tint = Color(sync.color))
+                Modifier.size(14.dp), tint = Color(state.runner.color(sync.color)))
             Text(sync.label, modifier = Modifier.weight(1f, fill = false),
-                color = Color(sync.color),
+                color = Color(state.runner.color(sync.color)),
                 style = TextStyle(fontSize = 12.sp, platformStyle = PlatformTextStyle(includeFontPadding = false)))
         }
-        if (state.details.isNotEmpty()) {
+        if (details.isNotEmpty()) {
             Text(
-                state.details, modifier = Modifier.weight(1f),
+                details, modifier = Modifier.weight(1f),
                 color = Color(FactoryStyle.MUTED), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = TextStyle(fontSize = 10.sp, platformStyle = PlatformTextStyle(includeFontPadding = false)),
             )
@@ -107,7 +109,7 @@ internal fun ConversationActivityScreen(state: ConversationActivityState) {
 }
 
 @Composable
-private fun OpenCodeWave(active: Boolean) {
+private fun OpenCodeWave(active: Boolean, offline: Boolean) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var time by remember { mutableLongStateOf(0) }
     LaunchedEffect(active, lifecycle) {
@@ -124,7 +126,7 @@ private fun OpenCodeWave(active: Boolean) {
     }
     Canvas(modifier) {
         for (dot in OpenCodeWorkingDots.frame(time, active, size.width, size.height, density)) {
-            drawRect(Color(dot.color), Offset(dot.x - dot.radius, dot.y - dot.radius), Size(dot.radius * 2, dot.radius * 2))
+            drawRect(Color(if (offline) FactoryStyle.MUTED else dot.color), Offset(dot.x - dot.radius, dot.y - dot.radius), Size(dot.radius * 2, dot.radius * 2))
         }
     }
 }

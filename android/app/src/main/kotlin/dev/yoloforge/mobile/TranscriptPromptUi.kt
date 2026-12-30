@@ -90,7 +90,7 @@ internal data class TranscriptPromptUi(
 
         fun purpose(role: String, text: String): Int = when (role) {
             "merger" -> when {
-                text.contains("Resolve the Git conflict for this Factory integration") ||
+                text.contains("Resolve the Git conflict ") ||
                     text.contains("Resolve the integration conflict only.") ||
                     text.contains("Resolve the reviewed change against the target pin") -> R.string.factory_purpose_conflict
                 text.contains("This is automatic maintenance, not a\nuser conversation.") -> R.string.factory_purpose_repair

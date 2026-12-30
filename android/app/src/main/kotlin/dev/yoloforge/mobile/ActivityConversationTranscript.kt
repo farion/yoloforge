@@ -242,6 +242,8 @@ internal fun ActivityConversation.renderMessages() {
                 activityColor = FactoryStyle.PURPLE
                 statusVisible = true
             }
+            val placement = direct?.let { infrastructureObservations.connections.chat(flow, it, run, activityColor) }
+                ?: infrastructureObservations.connections.intent(flow, flow.conversationIntent(run, ticket), run)
             val runner = IntentFlow.field(flow.runner(run), "name")
                 .takeUnless { activityLabel.endsWith(": $it") }.orEmpty()
             val details = if (direct != null || composerVisible)
@@ -257,6 +259,7 @@ internal fun ActivityConversation.renderMessages() {
                     if (ticket != null && activityColor != FactoryStyle.PURPLE) IntentFlow.state(ticket) else null,
                     ticket?.optLong("state_changed_unix_ms") ?: 0L,
                     checkoutSync = ChatCheckoutBadge.from(direct),
+                    runner = placement,
                 )
             )
             val key = (provisional.toString() + "\n" + provisional.stream()

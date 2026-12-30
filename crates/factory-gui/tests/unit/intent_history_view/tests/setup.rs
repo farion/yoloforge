@@ -260,7 +260,7 @@ fn compact_header_keeps_navigation_before_acceptance_in_both_languages() {
                         (egui_phosphor::regular::DOTS_THREE,crate::tr!("Statistik"),None),
                         (egui_phosphor::regular::LIST,crate::tr!("Zu Abschnitt springen"),None)],
                         Some((crate::tr!("Warten auf Abnahme"),crate::app::PURPLE)),
-                        Some((egui_phosphor::regular::CHECK,crate::tr!("Abgeschlossen"),None)));
+                        Some((egui_phosphor::regular::CHECK,crate::tr!("Abgeschlossen"),None)), Default::default());
                     let pill=ui.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-intent-title-pill"))).unwrap();
                     let accept=accept.unwrap();
                     assert!(pill.right()<=jump.rect.left());

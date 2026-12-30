@@ -17,6 +17,7 @@ internal class PhaseSelectorView(context: Context, private val status: PhaseStat
     data class Entry(
         val title: String, val icon: Int, val color: Int, val selected: Boolean,
         val open: Runnable?, val attempts: List<Entry>,
+        val runner: RunnerPresentation = RunnerPresentation(),
         val intentState: IntentState? = null, val stateSince: Long = 0,
     ) {
         fun title() = title
@@ -38,7 +39,7 @@ internal class PhaseSelectorView(context: Context, private val status: PhaseStat
     }
 
     @Composable override fun Content() {
-        val shown = entries.map { it.copy(color = intentWaitColor(it.intentState, it.stateSince, it.color)) }
+        val shown = entries.map { it.copy(color = it.runner.color(intentWaitColor(it.intentState, it.stateSince, it.color))) }
         YoloTheme { PhaseSelectorScreen(shown, status.value, open = {
             OverflowMenu.open(this, Consumer { populate(it, entries) }, selectorBounds)
         }, positioned = { rect ->
@@ -53,7 +54,7 @@ internal class PhaseSelectorView(context: Context, private val status: PhaseStat
                 if (it.presentationStatus(entry.stateSince, System.currentTimeMillis()) == "waiting")
                     FactoryStyle.BLUE else FactoryStyle.AMBER
             } ?: entry.color
-            menu.choice(entry.title, entry.selected, entry.icon, color, entry.open)
+            menu.choice(entry.title, entry.selected, entry.icon, entry.runner.color(color), entry.open)
             if (entry.open != null && entry.attempts.isNotEmpty())
                 menu.submenu("${entry.title} · Versuche",
                     { populate(it, entries) }, { populate(it, entry.attempts) })

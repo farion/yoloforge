@@ -184,6 +184,7 @@ pub(crate) use intents::current_intent_run;
 pub use intents::runner_offline_for_command;
 #[cfg(test)]
 pub(crate) use intents::intent_waiting_runner;
+pub(crate) use intents::live_intent_command;
 pub(crate) use intents::intent_runner_wait_description;
 pub(crate) use intents::publication_session_source;
 pub use intents::execution_was_published;
@@ -255,4 +256,3 @@ pub use sessions::session_title;
 pub use sessions::session_last_task;
 pub use sessions::session_row_status;
 pub use sessions::viewed_execution;
-

@@ -60,11 +60,16 @@ impl WorkingIndicator {
         let (rect, response) = ui.allocate_exact_size(
             egui::vec2(Self::COUNT as f32 * 10.0, height), egui::Sense::hover(),
         );
-        Self(ui.painter().with_clip_rect(rect), response)
+        Self(ui.painter().with_clip_rect(rect), response, false)
+    }
+
+    pub(crate) fn with_offline(mut self, offline: bool) -> Self {
+        self.2 = offline;
+        self
     }
 
     pub(crate) fn paint(self, active: bool) {
-        let Self(painter, response) = self;
+        let Self(painter, response, offline) = self;
         let rect = response.rect;
         let ctx = &response.ctx;
         let now = ctx.input(|input| input.time);
@@ -97,7 +102,7 @@ impl WorkingIndicator {
                     egui::Vec2::splat(if color.is_some() { 8.0 } else { 3.0 }),
                 ),
                 0,
-                color.unwrap_or(dot),
+                if offline && color.is_some() { crate::app::MUTED } else { color.unwrap_or(dot) },
             );
         }
         if active && painter.is_visible() && painter.clip_rect().is_positive() && design::animations_enabled(ctx) {

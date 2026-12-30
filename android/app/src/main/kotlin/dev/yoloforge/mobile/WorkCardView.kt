@@ -57,6 +57,7 @@ internal data class WorkCard(
     val tokens: String = "",
     val intentState: IntentState? = null, val stateSince: Long = 0,
     val wrapFooter: Boolean = false,
+    val runner: RunnerPresentation = RunnerPresentation(),
 )
 
 /** Mounting/animation boundary for the existing board; all card content and actions are Compose. */
@@ -108,18 +109,23 @@ internal class WorkCardView(context: Context) : AbstractComposeView(context) {
 internal fun WorkCardScreen(
     card: WorkCard, lines: List<PreviewLine> = emptyList(), open: () -> Unit, accept: () -> Unit = {},
 ) {
+    val runner = card.runner
+    val inFooter = card.wrapFooter || card.compact && card.metadata.isEmpty()
+    val metadata = if (inFooter) card.metadata else runner.details(card.metadata, card.status)
+    val footer = if (inFooter) runner.details(card.footer) else card.footer
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
         // Keep Row parent data on a direct layout child, not TooltipBox's internal anchor.
         Box(Modifier.weight(1f)) {
-            ActionHelp(card.description, null) {
+            ActionHelp(runner.details(card.description), null) {
                 Column(Modifier.fillMaxWidth()
-                    .workCardSurface(card.color)
+                    .workCardSurface(runner.color(card.color))
                     .clickable(onClick = open).semantics { contentDescription = card.title }.padding(12.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         if (card.status.isNotEmpty()) androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
                             ComposeStatusPill(
-                                if (card.reference.isEmpty()) card.status else "${card.reference}: ${card.status}", card.color,
+                                runner.label(if (card.reference.isEmpty()) card.status else "${card.reference}: ${card.status}"), card.color,
+                                offline = runner.offline(),
                                 icon = if (card.color == FactoryStyle.MUTED) 0 else FactoryStyle.labeledStatusIcon(card.status, card.color))
                         }
                         if (card.tokens.isNotEmpty()) ComposeStatusPill(card.tokens, FactoryStyle.MUTED)
@@ -128,7 +134,7 @@ internal fun WorkCardScreen(
                     Text(card.title, Modifier.padding(top = 4.dp), color = Color(FactoryStyle.TEXT),
                         fontSize = if (card.compact) 14.sp else 16.sp, lineHeight = 19.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (card.metadata.isNotEmpty()) Text(card.metadata, color = Color(FactoryStyle.MUTED),
+                    if (metadata.isNotEmpty()) Text(metadata, color = Color(FactoryStyle.MUTED),
                         fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (card.preview.isNotEmpty()) Text(card.preview, color = Color(FactoryStyle.TEXT), fontSize = 14.sp,
                         maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -144,13 +150,13 @@ internal fun WorkCardScreen(
                             }
                         }
                     }
-                    if (card.footer.isNotEmpty() || card.milestones.isNotEmpty()) Row(
+                    if (footer.isNotEmpty() || card.milestones.isNotEmpty()) Row(
                         Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(card.footer, Modifier.weight(1f), color = Color(FactoryStyle.MUTED), fontSize = 12.sp,
+                        Text(footer, Modifier.weight(1f), color = Color(FactoryStyle.MUTED), fontSize = 12.sp,
                             maxLines = if (card.wrapFooter) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
                         for (milestone in card.milestones) Icon(painterResource(milestone.icon), milestone.description,
                             Modifier.padding(start = 4.dp).size(14.dp).alpha(workAlpha(milestone.working)),
-                            tint = Color(milestone.color))
+                            tint = Color(runner.color(milestone.color)))
                     }
                 }
             }

@@ -236,7 +236,8 @@ internal fun MainActivity.intentCard(
     val run = flow.currentRun(ticket)
     val command = flow.command(ticket)
     val assigned = if (run != null) run else command
-    val runnerId = flow.cardRunnerId(ticket, assigned)
+    val runnerId = if (flow.bucket(ticket) == IntentFlow.CURRENT) flow.presentationRunnerId(ticket, assigned)
+        else flow.cardRunnerId(ticket, assigned)
     val actor = intentRunnerLabel(runnerId)
     var profile = IntentFlow.child(IntentFlow.spec(assigned), "profile")
     if (profile == null) profile =
@@ -256,7 +257,7 @@ internal fun MainActivity.intentCard(
         preview = if (overview) "" else IntentFlow.listPreview(IntentText.preview(ticket)).orEmpty(),
         metadata = if (runnerWait == null && (!overview || inlinePreview)) metadata else "",
         footer = runnerWait ?: if (overview) { if (inlinePreview) "" else metadata } else intentListFooter(ticket),
-        wrapFooter = runnerWait != null,
+        wrapFooter = runnerWait != null, runner = infrastructureObservations.connections.intent(flow, ticket),
         compact = overview, error = if (overview) overviewDismissals.error(overviewCloseKey(ticket.optString("id"))) else null,
         milestones = intentMilestones(IntentFlow.state(ticket), flow.milestoneWorking(ticket)),
         activityRole = if (activityRun != null) IntentFlow.runRole(activityRun) else if (gitCommands.isNotEmpty()) "Git Merge" else "",

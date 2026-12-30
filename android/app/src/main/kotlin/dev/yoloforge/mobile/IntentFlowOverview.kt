@@ -191,15 +191,18 @@ internal fun IntentFlow.projectStatus(ticket: JSONObject?): String {
 
 internal fun IntentFlow.projectWaitingRunner(ticket: JSONObject?): JSONObject? {
     if (state(ticket).pillStatus !in listOf("working", "technical")) return null
+    val run = projectLiveIntentCommand(ticket) ?: return null
+    return runner(run)?.takeIf { field(it, "connection") == "unreachable" }
+}
+
+internal fun IntentFlow.projectLiveIntentCommand(ticket: JSONObject?): JSONObject? {
     // currentRun may intentionally show the completed source's transcript
     // while execution_command points at the live publication on another Runner.
     val execution = find("commands", field(ticket, "execution_command"))?.takeIf { live(it) }
-    val run = execution?.takeIf { role(it) == "approved-publication"
+    return execution?.takeIf { role(it) == "approved-publication"
             || (role(it) == "merger" && field(spec(it), "prompt").startsWith("factory_direct_merge=")) }
         ?: currentRun(ticket)?.takeIf { live(it) }
         ?: execution
-        ?: return null
-    return runner(run)?.takeIf { field(it, "connection") == "unreachable" }
 }
 
 internal fun IntentFlow.projectRunnerWaitDescription(ticket: JSONObject?): String? {

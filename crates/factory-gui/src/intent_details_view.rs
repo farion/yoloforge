@@ -67,8 +67,8 @@ pub(crate) fn settings(ui:&mut egui::Ui,app:&mut App,index:usize,ticket:&Ticket)
         let line_height=conversation::line_height(ui);
         ui.add_space(line_height);
         let snapshot=app.snapshot.as_deref();
-        let runner=ticket.requested_runner.map(|id|snapshot.and_then(|s|s.runners.iter()
-            .find(|runner|runner.id==id)).map(|runner|runner.name.clone()).unwrap_or_else(||id.to_string()))
+        let runner=snapshot.and_then(|s| crate::runner_status::Offline::intent(s, ticket).name()).or_else(|| ticket.requested_runner.map(|id|snapshot.and_then(|s|s.runners.iter()
+            .find(|runner|runner.id==id)).map(|runner|runner.name.clone()).unwrap_or_else(||id.to_string())))
             .unwrap_or_else(||crate::tr!("Auto Runner").into());
         ui.label(format!("Runner: {runner}"));
         if let Some(Some(value))=&settings.value {

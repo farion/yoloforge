@@ -136,6 +136,26 @@ pub(crate) fn presence_changed(app:&mut App,runners:&[factory_protocol::RunnerVi
     }
 }
 
+pub(crate) fn offline<'a>(app: &'a App, index: usize, status: &SessionTabStatus) -> crate::runner_status::Offline<'a> {
+    use crate::runner_status::{active, Offline};
+    let Some(s) = app.snapshot.as_deref() else { return Offline::default() };
+    let tab = &app.tabs[index];
+    let summary = server(app).filter(|server| app.tab_activity.server == Some(*server))
+        .and_then(|server| app.tab_activity.statuses.get(&target(app, tab, Some(server))));
+    if let Some(summary) = summary {
+        if summary.intent_status.is_some_and(|state| !active(state)) || summary.intent_status.is_none()
+            && (matches!(summary.session, TabSessionStatus::Closed | TabSessionStatus::Done) || status.color == GREEN) {
+            return Offline::default();
+        }
+        if summary.runner_id.is_some() { return Offline::assigned(s, summary.runner_id); }
+    }
+    if let Some(id) = tab.direct_id {
+        return s.directs.iter().find(|d| d.id == id).map_or_else(Offline::default, |d| Offline::direct(s, d, status));
+    }
+    if let Some(ticket) = tab.title_intent(s) { return Offline::intent(s, ticket); }
+    Offline::assigned(s, s.commands.iter().find(|c| c.session_root() == tab.root && crate::model::runner_offline_for_command(s,c)).map(|c| c.runner_id))
+}
+
 pub(crate) fn direct_status(app: &App, index: usize) -> Option<SessionTabStatus> {
     let server=server(app)?;
     let read=&app.tab_activity;

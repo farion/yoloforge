@@ -1,7 +1,7 @@
 /// Describe the archived request, never infer execution progress from it.
 pub(super) fn purpose<'a>(role: &str, text: &'a str) -> &'a str {
     match role {
-        "merger" if text.contains("Resolve the Git conflict for this Factory integration")
+        "merger" if text.contains("Resolve the Git conflict ")
             || text.contains("Resolve the integration conflict only.")
             || text.contains("Resolve the reviewed change against the target pin") =>
             crate::tr!("Merge-Konflikte beheben und Ergebnis prüfen"),

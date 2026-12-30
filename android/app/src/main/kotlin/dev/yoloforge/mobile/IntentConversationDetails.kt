@@ -24,10 +24,15 @@ internal fun ActivityConversation.intentSupport(intent: JSONObject): IntentConve
         IntentConversationSupport(recovery, detail)
     }
 
-internal fun ActivityConversation.renderIntentSupport(target: LinearLayout, intent: JSONObject) {
-    val support = intentSupport(intent)
+internal fun ActivityConversation.renderIntentSupport(target: LinearLayout, intent: JSONObject,
+    support: IntentConversationSupport = intentSupport(intent)) {
     with(owner) {
-        if (support.blockerDetail.isNotEmpty()) intentIntegrationLabel(target, support.blockerDetail, FactoryStyle.RED)
+        if (support.blockerDetail.isNotEmpty()) {
+            val runner = infrastructureObservations.connections.intent(intentFlow(), intent)
+            collectionContent(target, listOf(support.blockerDetail)) {
+                TranscriptDetailText(support.blockerDetail, runner.color(FactoryStyle.RED))
+            }
+        }
         support.recovery?.let { renderIntentRecovery(target, it, intent) }
     }
 }
@@ -37,7 +42,11 @@ internal fun MainActivity.renderIntentSettings(
 ) {
     intentIntegrationLabel(target, "Settings", FactoryStyle.TEXT)
     intentDetailBlankLine(target)
-    intentIntegrationLabel(target, "Runner: " + intentRunnerLabel(IntentFlow.field(intent, "requested_runner")), FactoryStyle.MUTED)
+    val runner = infrastructureObservations.connections.intent(intentFlow(), intent)
+    val assignment = intentRunnerLabel(IntentFlow.field(intent, "requested_runner"))
+    collectionContent(target, listOf("Runner: $assignment")) {
+        TranscriptDetailText(runner.assignment(assignment), FactoryStyle.MUTED)
+    }
     if (settings != null) {
         val models = IntentFlow.child(settings, "models")
         val override = intentModel(IntentFlow.child(models, "implementer_override"), "access_id")

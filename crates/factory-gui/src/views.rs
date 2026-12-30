@@ -103,11 +103,11 @@ pub(crate) fn intent_action_label(action: IntentAction) -> &'static str {
 }
 
 fn intent_list_metadata(ui: &mut egui::Ui, attachments: usize, created_unix_ms: u64,
-    milestones: design::IntentMilestones, animate: bool,
+    milestones: design::IntentMilestones, offline: crate::runner_status::Offline, animate: bool,
 ) {
     let unit = if attachments == 1 { crate::tr!("Anhang") } else { crate::tr!("Anhänge") };
     let text = format!("{attachments} {unit} · {}", timestamp(created_unix_ms));
-    design::intent_list_footer(ui, text, milestones, animate);
+    design::intent_list_footer(ui, offline.metadata(text), milestones, animate);
 }
 
 fn session_menu_item(ui: &mut egui::Ui, label: &str, blocked: Option<&str>) -> egui::Response {
