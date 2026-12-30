@@ -51,7 +51,7 @@ fn local_changes_are_named_even_when_commit_differs_from_factory() {
 fn runner_checkout_states_render_takeover_only_for_pending_local_work() {
     for (phase, pending, connected, error, expected) in [
         (wire::TargetPhase::Current, false, true, None, Status::Current),
-        (wire::TargetPhase::LocalChanges, false, true, None, Status::LocalChanges),
+        (wire::TargetPhase::LocalChanges, false, true, None, Status::AutoSubmit),
         (wire::TargetPhase::LocalChanges, true, true, None, Status::Queued),
         (wire::TargetPhase::Syncing, true, true, None, Status::Syncing),
         (wire::TargetPhase::Waiting, false, true, None, Status::CheckoutWaiting),
@@ -100,6 +100,7 @@ fn runner_checkout_states_render_takeover_only_for_pending_local_work() {
             assert_eq!(row.status.color(),MUTED);
         }
         if phase == wire::TargetPhase::LocalChanges && connected && !pending {
+            assert_eq!(row.status.color(), BLUE);
             assert!(shows(&output,crate::tr!("Jetzt direkt übernehmen")));
             assert!(shows(&output, &local_countdown(crate::overview::now_ms()+300_000,crate::overview::now_ms())));
         }
@@ -723,7 +724,8 @@ fn local_copy_is_one_target_with_one_submit_action_in_small_and_large_windows() 
         assert!(shows(&output,egui_phosphor::regular::BOX_ARROW_UP),
             "Automatic takeover countdown must not hide uploadable local changes");
         assert!(shows(&output,&local_countdown(due, due - 272_000)));
-        assert_eq!(personal_status(&app,project).0,crate::connection_info::SyncBar::Technical);
+        assert_eq!(personal_status(&app,project).0,crate::connection_info::SyncBar::AutoSubmit);
+        assert_eq!(summary(&app).color(), BLUE);
         app.local_copy_status.get_mut(&project).unwrap().phase = wire::TargetPhase::Syncing;
         let output=frame(&mut app,size,vec![]);
         assert!(!shows(&output,crate::tr!("Lokale Änderungen einreichen")),

@@ -87,7 +87,7 @@ internal fun SyncTileScreen(tile: SyncTile) {
             }
         }
         for (message in tile.messages) Text(message, color = Color(tile.messageColor), fontSize = 14.sp)
-        if (tile.status == ProjectSync.Status.LOCAL_CHANGES || tile.status == ProjectSync.Status.CHECKOUT_CHANGES) tile.autoSubmitAtMs?.let { due ->
+        if (tile.status == ProjectSync.Status.AUTO_SUBMIT) tile.autoSubmitAtMs?.let { due ->
             LocalCopyCountdown(due, tile.status.color())
         }
         tile.action?.let { TextButton(onClick = it.run) { Text(it.title, color = Color(FactoryStyle.BLUE)) } }

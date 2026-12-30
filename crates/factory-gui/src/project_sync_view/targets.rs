@@ -48,6 +48,7 @@ pub(super) fn target_status(target: &wire::LocalTarget, state: &wire::State, con
     match target.phase {
         wire::TargetPhase::Syncing => Status::Syncing,
         wire::TargetPhase::Waiting => Status::CheckoutWaiting,
+        wire::TargetPhase::LocalChanges if target.auto_submit_at_ms.is_some() => Status::AutoSubmit,
         wire::TargetPhase::LocalChanges => Status::LocalChanges,
         wire::TargetPhase::Unavailable => Status::Retrying,
         wire::TargetPhase::Current if target.commit.is_some() && target.commit == state.head => Status::Current,
@@ -87,7 +88,7 @@ pub(super) fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: Proj
             }, |ui| {
             if connected && target.phase == wire::TargetPhase::LocalChanges {
                 if let Some(due) = target.auto_submit_at_ms {
-                    ui.colored_label(AMBER, local_countdown(due, crate::overview::now_ms()));
+                    ui.colored_label(color, local_countdown(due, crate::overview::now_ms()));
                     ui.ctx().request_repaint_after(Duration::from_secs(1));
                 }
             }

@@ -43,7 +43,7 @@ fn personal_copy_status(app: &App, copy: &crate::persistence::LocalCopy) -> (cra
         wire::TargetPhase::Unavailable=>(SyncBar::Failed,crate::tr!("Arbeitskopie nicht verfügbar. Pfad und bestätigten Git-Stand prüfen.")),
         wire::TargetPhase::Syncing=>(SyncBar::Syncing,crate::tr!("Sync läuft")),
         wire::TargetPhase::LocalChanges if report.auto_submit_at_ms.is_some() =>
-            (SyncBar::Technical,crate::tr!("Lokale Änderungen – warte auf automatische Übernahme")),
+            (SyncBar::AutoSubmit,crate::tr!("Lokale Änderungen – warte auf automatische Übernahme")),
         wire::TargetPhase::LocalChanges=>(SyncBar::Action,crate::tr!("Lokale Änderungen einreichen")),
         wire::TargetPhase::Waiting => (SyncBar::Technical,crate::tr!("Warte auf Sync")),
         wire::TargetPhase::Current if report.commit.is_some()
@@ -159,7 +159,7 @@ pub(crate) fn target_removed(app: &mut App, project: ProjectId, desktop: Request
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Status { Retrying, CheckFailed, ConnectionWaiting, CheckoutWaiting, IntegrationWaiting, LocalChanges, LocalBehind, Syncing, Current, Offline, Queued, Unknown }
+enum Status { Retrying, CheckFailed, ConnectionWaiting, CheckoutWaiting, IntegrationWaiting, LocalChanges, AutoSubmit, LocalBehind, Syncing, Current, Offline, Queued, Unknown }
 
 impl Status {
     fn runner_label(self) -> &'static str {
@@ -174,7 +174,7 @@ impl Status {
             Self::IntegrationWaiting => crate::tr!("Warte auf Integration"),
             Self::CheckoutWaiting => crate::tr!("Warte auf Sync"),
             Self::ConnectionWaiting => crate::tr!("Warte auf Verbindung"),
-            Self::LocalChanges => crate::tr!("Lokale Änderungen vorhanden"),
+            Self::LocalChanges | Self::AutoSubmit => crate::tr!("Lokale Änderungen vorhanden"),
             Self::LocalBehind => crate::tr!("Lokale Kopie nicht synchron"),
             Self::Syncing => crate::tr!("Synchronisieren"),
             Self::Current => crate::tr!("Synchron"),
@@ -187,7 +187,7 @@ impl Status {
         match self {
             Self::Retrying | Self::CheckFailed => RED,
             Self::LocalChanges => AMBER,
-            Self::Syncing | Self::Queued | Self::CheckoutWaiting | Self::IntegrationWaiting | Self::LocalBehind | Self::ConnectionWaiting => BLUE,
+            Self::AutoSubmit | Self::Syncing | Self::Queued | Self::CheckoutWaiting | Self::IntegrationWaiting | Self::LocalBehind | Self::ConnectionWaiting => BLUE,
             Self::Unknown | Self::Offline => MUTED,
             Self::Current => GREEN,
         }
@@ -197,7 +197,7 @@ impl Status {
         match self {
             Self::Retrying | Self::CheckFailed => icons::WARNING_CIRCLE, Self::Current => icons::CHECK_CIRCLE,
             Self::Syncing => icons::GEAR_SIX,
-            Self::LocalChanges => icons::BOX_ARROW_UP,
+            Self::LocalChanges | Self::AutoSubmit => icons::BOX_ARROW_UP,
             Self::Offline => icons::CLOUD_SLASH,
             _ => icons::CLOCK,
         }
@@ -283,6 +283,16 @@ fn repair_path(project: ProjectId) -> String {
     format!("/v1/projects/{project}/sync-repair")
 }
 
+fn auto_submit_scheduled(checkout: &wire::RunnerCheckout) -> bool {
+    checkout.report.phase == wire::TargetPhase::LocalChanges && checkout.report.auto_submit_at_ms.is_some()
+        && checkout.request.is_none() && checkout.error.is_none()
+}
+
+pub(crate) fn runner_auto_submit(app: &App, project: ProjectId, runner: RunnerId) -> bool {
+    current_view(app, project).is_some_and(|view| view.runner_checkouts.iter()
+        .any(|checkout| checkout.runner == runner && auto_submit_scheduled(checkout)))
+}
+
 fn runner_status(row: &Row, checkout: Option<&wire::RunnerCheckout>) -> Status {
     if !row.connected { return Status::Offline; }
     let Some(checkout) = checkout else { return row.status; };
@@ -298,6 +308,7 @@ fn runner_status(row: &Row, checkout: Option<&wire::RunnerCheckout>) -> Status {
     if checkout.request.is_some() { return Status::Queued; }
     match checkout.report.phase {
         wire::TargetPhase::Current => row.status,
+        wire::TargetPhase::LocalChanges if auto_submit_scheduled(checkout) => Status::AutoSubmit,
         wire::TargetPhase::LocalChanges => Status::LocalChanges,
         wire::TargetPhase::Waiting => Status::CheckoutWaiting,
         wire::TargetPhase::Unavailable => Status::Retrying,
@@ -394,6 +405,8 @@ fn summary(app: &App) -> Status {
     // A concrete pending upload is more informative than a passive checkout wait.
     if targets.contains(&Status::LocalChanges)
         || rows.iter().any(|row|row.status==Status::LocalChanges) { return Status::LocalChanges; }
+    if targets.contains(&Status::AutoSubmit)
+        || rows.iter().any(|row|row.status==Status::AutoSubmit) { return Status::AutoSubmit; }
     if targets.contains(&Status::CheckoutWaiting)
         || rows.iter().any(|row| row.status == Status::CheckoutWaiting) {
         return Status::CheckoutWaiting;
@@ -653,10 +666,9 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
                     if let Some(reason) = reason {
                         ui.label(RichText::new(reason).size(design::LIST_CARD_DETAIL_SIZE));
                     }
-                    if let Some(due) = checkout.report.auto_submit_at_ms.filter(|_|row.connected
-                        && submitting.is_none() && checkout.request.is_none() && checkout.report.phase == wire::TargetPhase::LocalChanges) {
+                    if let Some(due) = checkout.report.auto_submit_at_ms.filter(|_| status == Status::AutoSubmit) {
                         ui.label(RichText::new(local_countdown(due, crate::overview::now_ms()))
-                            .size(design::LIST_CARD_DETAIL_SIZE).color(AMBER));
+                            .size(design::LIST_CARD_DETAIL_SIZE).color(status.color()));
                         ui.ctx().request_repaint_after(Duration::from_secs(1));
                     }
                     let label = if checkout.report.phase == wire::TargetPhase::Unavailable { crate::tr!("Übernahme erneut versuchen") }

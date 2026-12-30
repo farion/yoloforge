@@ -117,17 +117,18 @@ fn presence_project(app: &App, project: ProjectId) -> Option<&project_sync::Head
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum RunnerSync { Current, Syncing, Pending, Blocked }
+enum RunnerSync { Current, Syncing, AutoSubmit, Pending, Blocked }
 
 fn runner_project_sync(app: &App, runner: &RunnerView, project: ProjectId) -> Option<RunnerSync> {
-    let status = runner.project_sync_status.get(&project)?;
+    let status = runner.project_sync_status.get(&project);
     let blocked = presence_project(app, project).is_some_and(|s| s.conflicted)
         || crate::project_sync_view::state(app, project).is_some_and(|s|
             !s.conflict.is_empty() || s.blocked.contains_key(&runner.id.to_string()));
     Some(if blocked { RunnerSync::Blocked }
-        else if status.syncing { RunnerSync::Syncing }
-        else if status.repair_pending { RunnerSync::Pending }
-        else if status.confirmed { RunnerSync::Current }
+        else if status.is_some_and(|s| s.syncing) { RunnerSync::Syncing }
+        else if status.is_some_and(|s| s.repair_pending) { RunnerSync::Pending }
+        else if crate::project_sync_view::runner_auto_submit(app, project, runner.id) { RunnerSync::AutoSubmit }
+        else if status?.confirmed { RunnerSync::Current }
         else { RunnerSync::Pending })
 }
 
@@ -197,6 +198,7 @@ impl RunnerDetails<'_> {
             Some(RunnerSync::Current) if self.online() => crate::tr!("Sync aktuell"),
             Some(RunnerSync::Current) => crate::tr!("Sync zuletzt aktuell"),
             Some(RunnerSync::Syncing) if self.online() => crate::tr!("Sync läuft"),
+            Some(RunnerSync::AutoSubmit) if self.online() => crate::tr!("Lokale Änderungen – warte auf automatische Übernahme"),
             Some(RunnerSync::Blocked) => crate::tr!("Sync blockiert"),
             _ if self.online() => crate::tr!("Abgleich ausstehend"),
             _ => crate::tr!("Offline"),
@@ -237,7 +239,7 @@ impl RunnerDetails<'_> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum SyncBar { Unknown, Current, Syncing, Technical, Failed, Action }
+pub(crate) enum SyncBar { Unknown, Current, Syncing, AutoSubmit, Technical, Failed, Action }
 
 pub(crate) fn pulse_color(ctx: &egui::Context, color: Color32) -> Color32 {
     if !crate::design::animations_enabled(ctx) { return color; }
@@ -252,6 +254,7 @@ impl SyncBar {
             Self::Unknown => MUTED.gamma_multiply(0.5),
             Self::Current => GREEN,
             Self::Syncing => pulse_color(ctx, BLUE),
+            Self::AutoSubmit => BLUE,
             Self::Failed => RED,
             Self::Action => crate::app::PURPLE,
             Self::Technical => AMBER,
@@ -337,6 +340,7 @@ pub(crate) fn header_runners(ui: &egui::Ui, app: &App, project: Option<ProjectId
         let detail = HeaderItem::line(ui, version_text(Some(&details.runner.version), None), 11.0, MUTED, 120.0);
         let sync = match details.sync.filter(|_| details.online()) {
             Some(RunnerSync::Syncing) => SyncBar::Syncing,
+            Some(RunnerSync::AutoSubmit) => SyncBar::AutoSubmit,
             Some(RunnerSync::Current) => SyncBar::Current,
             Some(RunnerSync::Pending | RunnerSync::Blocked) => SyncBar::Technical,
             _ => SyncBar::Unknown,
@@ -373,6 +377,7 @@ pub(crate) fn header_factory(ui: &egui::Ui, app: &App, project: Option<ProjectId
         SyncBar::Current => crate::tr!("Factory-Stand bestätigt"),
         SyncBar::Failed => crate::tr!("Sync fehlgeschlagen"),
         SyncBar::Syncing => crate::tr!("Sync läuft"),
+        SyncBar::AutoSubmit => crate::tr!("Lokale Änderungen – warte auf automatische Übernahme"),
         SyncBar::Action => crate::tr!("Zielbranch wird abgeglichen"),
         SyncBar::Technical => crate::tr!("Wartet auf Integration"),
         SyncBar::Unknown => crate::tr!("Abgleich ausstehend"),
@@ -413,7 +418,7 @@ pub(crate) fn header_personal(ui: &egui::Ui, app: &App, project: &Project, width
                 _ => crate::tr!("Wartend"),
             }.into(),
             status_color: match sync {
-                SyncBar::Current => GREEN, SyncBar::Syncing => BLUE, SyncBar::Failed => RED,
+                SyncBar::Current => GREEN, SyncBar::Syncing | SyncBar::AutoSubmit => BLUE, SyncBar::Failed => RED,
                 SyncBar::Action => crate::app::PURPLE, SyncBar::Technical => AMBER, SyncBar::Unknown => MUTED,
             },
             version: String::new(), sync: status.into(), resources: Vec::new(),

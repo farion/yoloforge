@@ -46,8 +46,9 @@ class RunnerSyncTileTest {
         val checkout = JSONObject().put("phase", "local_changes").put("auto_submit_at_ms", 301000L)
         val action = SyncAction(runnerCheckoutTakeoverLabel(checkout)) {}
         val tile = runnerCheckoutTile(null, checkout, true, "Kein Git-Abstand vorhanden", action)
-        assertEquals(ProjectSync.Status.CHECKOUT_CHANGES, tile.status)
-        assertEquals(FactoryStyle.AMBER, tile.status.color())
+        assertEquals(ProjectSync.Status.AUTO_SUBMIT, tile.status)
+        assertEquals(FactoryStyle.BLUE, tile.status.color())
+        assertEquals(R.drawable.ic_box_arrow_up, tile.icon())
         assertEquals(301000L, tile.autoSubmitAtMs)
         assertEquals("Jetzt direkt übernehmen", tile.secondaryAction?.title)
         checkout.put("request", "queued")

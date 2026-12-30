@@ -27,6 +27,11 @@ class SyncNavigationConsistencyTest {
                 assertNotEquals(ProjectSync.Status.RUNNING, sync.summary)
             }
         }
+        copy.put("phase", "local_changes").put("auto_submit_at_ms", 300_000L)
+        val scheduled = ProjectSync.fromStatus(response, "p", true)
+        assertEquals(FactoryStyle.BLUE, scheduled.copyStatus(copy, true).color())
+        assertEquals(FactoryStyle.BLUE, scheduled.summary.color())
+        assertEquals(R.drawable.ic_box_arrow_up, scheduled.summary.icon())
         copy.put("phase", "waiting").put("fresh", false)
         assertEquals(ProjectSync.Status.CURRENT, ProjectSync.fromStatus(response, "p", true).summary)
         assertEquals(ProjectSync.Status.OFFLINE, ProjectSync.fromStatus(response, "p", false).summary)

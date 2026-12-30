@@ -77,6 +77,16 @@ fn personal_header_icon_is_green_only_for_a_current_local_copy() {
     check(TargetPhase::LocalChanges, Some(head.clone()), true, SyncBar::Action, MUTED);
     check(TargetPhase::Unavailable, Some(head.clone()), true, SyncBar::Failed, MUTED);
     check(TargetPhase::Current, Some(head), false, SyncBar::Unknown, MUTED);
+    app.online = true;
+    let report = app.local_copy_status.get_mut(&project.id).unwrap();
+    report.phase = TargetPhase::LocalChanges;
+    report.auto_submit_at_ms = Some(crate::overview::now_ms() + 300_000);
+    let _ = ctx.run(Default::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            let item = header_personal(ui, &app, &project, 120.0);
+            assert_eq!(item.sync.unwrap().color(ctx), BLUE);
+        });
+    });
 }
 
 #[test]

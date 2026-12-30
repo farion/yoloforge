@@ -28,7 +28,8 @@ internal class ProjectSync private constructor(
         RUNNING("Sync läuft"), CURRENT("Synchron"), OFFLINE("Offline · Warte auf Verbindung"),
         COPY_OFFLINE("Warte auf Sync · GUI offline"),
         QUEUED("Warte auf Runner-Start"), UNKNOWN("Kein Sync-Status vorhanden"),
-        LOCAL_CHANGES("Lokale Änderungen vorhanden"), LOCAL_BEHIND("Lokale Kopie nicht synchron"),
+        LOCAL_CHANGES("Lokale Änderungen vorhanden"), AUTO_SUBMIT("Lokale Änderungen vorhanden"),
+        LOCAL_BEHIND("Lokale Kopie nicht synchron"),
         CHECK_FAILED("Integrationsprüfung fehlgeschlagen"), INTEGRATION_WAITING("Warte auf Integration"),
         CONNECTION_WAITING("Warte auf Verbindung"),
         UNAVAILABLE("Lokale Kopie nicht verfügbar"),
@@ -38,14 +39,14 @@ internal class ProjectSync private constructor(
         fun runnerLabel() = if (this == OFFLINE || this == CHECKOUT_OFFLINE) "Offline" else label
         fun color(): Int = when (this) {
             CURRENT -> GREEN
-            RUNNING, QUEUED, LOCAL_BEHIND, INTEGRATION_WAITING, CHECKOUT_WAITING, CONNECTION_WAITING -> BLUE
+            AUTO_SUBMIT, RUNNING, QUEUED, LOCAL_BEHIND, INTEGRATION_WAITING, CHECKOUT_WAITING, CONNECTION_WAITING -> BLUE
             RETRYING, UNAVAILABLE, CHECK_FAILED -> RED
             LOCAL_CHANGES, CHECKOUT_CHANGES -> AMBER
             NEEDS_INPUT -> PURPLE
             UNKNOWN, COPY_OFFLINE, OFFLINE, CHECKOUT_OFFLINE -> MUTED
         }
         fun icon() = when (this) {
-            LOCAL_CHANGES, CHECKOUT_CHANGES -> R.drawable.ic_box_arrow_up
+            LOCAL_CHANGES, CHECKOUT_CHANGES, AUTO_SUBMIT -> R.drawable.ic_box_arrow_up
             CHECKOUT_WAITING, CHECKOUT_OFFLINE, QUEUED, INTEGRATION_WAITING, LOCAL_BEHIND, CONNECTION_WAITING -> R.drawable.ic_clock
             else -> statusIcon(color())
         }
@@ -140,6 +141,7 @@ internal class ProjectSync private constructor(
             // A concrete pending upload is more informative than a passive checkout wait.
             Status.LOCAL_CHANGES in copyStatuses ||
                 rows.any { it.status == Status.CHECKOUT_CHANGES } -> Status.LOCAL_CHANGES
+            Status.AUTO_SUBMIT in copyStatuses || rows.any { it.status == Status.AUTO_SUBMIT } -> Status.AUTO_SUBMIT
             Status.CHECKOUT_WAITING in copyStatuses ||
                 rows.any { it.status == Status.CHECKOUT_WAITING } -> Status.CHECKOUT_WAITING
             rows.any { it.connected && it.status == Status.UNKNOWN } -> Status.UNKNOWN
@@ -187,7 +189,7 @@ internal class ProjectSync private constructor(
         return when (field(copy, "phase")) {
             "syncing" -> Status.RUNNING
             "unavailable" -> Status.UNAVAILABLE
-            "local_changes" -> Status.LOCAL_CHANGES
+            "local_changes" -> if (copy.isNull("auto_submit_at_ms")) Status.LOCAL_CHANGES else Status.AUTO_SUBMIT
             "waiting" -> Status.CHECKOUT_WAITING
             else -> if (field(copy, "commit").isNotEmpty() && head == field(copy, "commit"))
                 Status.CURRENT else Status.LOCAL_BEHIND
@@ -229,7 +231,8 @@ internal class ProjectSync private constructor(
         @JvmStatic fun runnerCheckoutStatus(checkout: JSONObject): Status = when {
             field(checkout, "phase") == "waiting" && field(checkout, "error").isNotEmpty() -> Status.CONNECTION_WAITING
             field(checkout, "error").isNotEmpty() -> Status.UNAVAILABLE
-            field(checkout, "phase") == "local_changes" -> Status.CHECKOUT_CHANGES
+            field(checkout, "phase") == "local_changes" ->
+                if (checkout.isNull("auto_submit_at_ms")) Status.CHECKOUT_CHANGES else Status.AUTO_SUBMIT
             field(checkout, "phase") == "current" -> Status.CURRENT
             field(checkout, "phase") == "syncing" -> Status.RUNNING
             field(checkout, "phase") == "unavailable" -> Status.UNAVAILABLE
