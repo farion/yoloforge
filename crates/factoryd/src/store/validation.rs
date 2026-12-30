@@ -828,13 +828,8 @@ pub(super) fn dispatch(tx: &Transaction<'_>, project: ProjectId, slots: usize) -
             continue;
         }
         if !super::delivery::ready(tx, ticket.id, "rework")? { continue; }
-        let reviewer = tx.query_row("SELECT reviewer_id FROM validations WHERE source_id=$1 AND retired=0",
-            [previous.id.to_string()], |r| r.get::<_, String>(0))?;
-        let reviewer = super::command_storage::load(tx, reviewer.parse().map_err(|_| StoreError::Internal)?)?;
-        if !current_review(&reviewer) {
-            retry_review(tx, &mut ticket, &reviewer, "Der Review verwendet veraltete Prüfvorgaben.")?;
-            continue;
-        }
+        // resolve() validated the policy before committing this followup. A
+        // deployment while waiting for capacity must not reopen that decision.
         let owner = super::work::stream(tx, previous.stream_id)?;
         if !super::scheduler::capacity_available(tx, project, Some(owner.id))? { continue; }
         if owner.ticket_ids.as_slice() != [ticket.id] {

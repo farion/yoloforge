@@ -46,13 +46,20 @@ impl App {
             // Only initial loads and explicit reconnect/catch-up work issue
             // reads. Live changes arrive through the shared SSE subscription.
             let unified=tab.intent.is_some() && server_supports(snapshot,factory_protocol::intent_history::CAPABILITY);
-            let integration = !unified && tab.showing_intent_integrator(Some(snapshot));
-            let commands = tab.archive_sources(snapshot).into_iter().enumerate().filter_map(|(i, id)|
-                ((integration || i == 0 || tab.initialized.contains(&id)) && !tab.loading.contains_key(&id)
-                    && (!tab.archive_errors.contains_key(&id) || tab.archive_refresh.contains(&id))
-                    && (!tab.initialized.contains(&id) || tab.archive_refresh.contains(&id))
-                    && !tab.statuses.get(&id).is_some_and(|s| s.final_scan_complete)).then_some(id)
-            ).collect::<Vec<_>>();
+            // A short review can first appear alongside the subsequent merge.
+            // Each new Intent run needs its own baseline even if a final delta
+            // arrived before the first read.
+            let all_runs = unified || tab.showing_intent_integrator(Some(snapshot));
+            let commands = tab.archive_sources(snapshot).into_iter().enumerate().filter_map(|(i, id)| {
+                let refresh = tab.archive_refresh.contains(&id);
+                if tab.loading.contains_key(&id) || tab.archive_errors.contains_key(&id) && !refresh {
+                    return None;
+                }
+                if !tab.initialized.contains(&id) {
+                    return (all_runs || i == 0).then_some(id);
+                }
+                (refresh && !tab.statuses.get(&id).is_some_and(|s| s.final_scan_complete)).then_some(id)
+            }).collect::<Vec<_>>();
             if !commands.is_empty() {
                 let slots = 4usize.saturating_sub(tab.loading.len());
                 for id in commands.into_iter().take(slots) {

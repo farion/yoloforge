@@ -1,3 +1,54 @@
+#[test]
+fn live_review_keeps_its_native_answer_when_merge_is_already_newer() {
+    for final_delta in [false,true] {
+        let (mut app,_,root)=setup();
+        let tab=&mut app.tabs[0];
+        let mut review=tab.intent_history.commands[&root].clone();
+        review.id=CommandId::new();
+        review.created_unix_ms+=1;
+        review.state=CommandState::Succeeded;
+        review.agent_spec.as_mut().unwrap().role="reviewer".into();
+        let mut merge=review.clone();
+        merge.id=CommandId::new();
+        merge.created_unix_ms+=1;
+        merge.agent_spec.as_mut().unwrap().role="merger".into();
+        tab.intent_history.commands.insert(merge.id,merge.clone());
+        tab.intent_history.commands.insert(review.id,review.clone());
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.extend([review.clone(),merge.clone()]);
+        let mut window=factory_protocol::ArchiveWindow {
+            entries:vec![],positions:Default::default(),next_before:None,next_after:0,
+            latest_sequence:0,more_newer:false,status:Some(ArchiveStatus {
+                session_id:review.session_id(),revision:2,captured_unix_ms:3,final_scan_complete:true,
+            }),
+        };
+        if final_delta {tab.merge_archive_window(review.id,&window,false);}
+        app.poll_tabs();
+        assert!(app.tabs[0].loading.contains_key(&merge.id));
+        let (request,mode)=app.tabs[0].loading[&review.id];
+        assert_eq!(mode,ArchiveRead::Latest);
+        window.entries.push(ArchivedMessage {sequence:1,sample_revision:1,captured_unix_ms:1,
+            message:json!({"id":"review-order","type":"user","text":"Reviewauftrag"})});
+        window.entries.push(ArchivedMessage {sequence:2,sample_revision:2,captured_unix_ms:2,
+            message:json!({"id":"review-answer","type":"assistant",
+                "content":[{"type":"text","text":"{\"action\":\"approve\"}"}],
+                "finish":"stop","model":{"id":"review-model"},"time":{"created":1,"completed":1001},
+                "tokens":{"output":12}})});
+        window.next_after=2;
+        window.latest_sequence=2;
+        app.backend.emit_for_test(crate::backend::Event::Archive(review.id,request,mode,Ok(Box::new(window))));
+        app.receive();
+        app.poll_tabs();
+        assert!(!app.tabs[0].loading.contains_key(&review.id));
+        let entries=&app.tabs[0].archives[&review.id];
+        assert_eq!(entries.len(),2);
+        assert_eq!(entries[0].message["text"],"Reviewauftrag");
+        assert_eq!(entries[1].message["content"][0]["text"],"{\"action\":\"approve\"}");
+        let text=draw(&mut app,vec![]);
+        assert_eq!(text.iter().filter(|line|line.contains(crate::tr!("Freigegeben"))).count(),1,"{text:?}");
+        assert!(text.iter().any(|line|line.contains("review-model")),"{text:?}");
+    }
+}
+
 fn lifecycle_event(sequence:u64,time:u64,command:CommandId,state:CommandState)->Row {
     let mut row=event(sequence,time,command);
     if let Row::Event(e)=&mut row {
