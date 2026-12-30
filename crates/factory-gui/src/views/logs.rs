@@ -27,12 +27,21 @@ impl App {
             if export.clicked() {
                 self.log_export_options = Some(true);
             }
-            if self.log_source != Some(LogSource::Gui) && self.event_before.is_some()
-                && design::button(ui, egui::Button::new(crate::tr!("Ältere Einträge laden")), design::offline(self.online)
-                    .or(self.events_loading.then_some(crate::tr!("Ältere Einträge werden gerade geladen.")))).clicked()
+            let local = self.runner_process_logs.has_older(self.log_source);
+            let remote = self.log_source != Some(LogSource::Gui) && self.event_before.is_some();
+            let disabled = design::offline(self.online)
+                .or(self.events_loading.then_some(crate::tr!("Ältere Einträge werden gerade geladen.")));
+            if (local || remote)
+                && design::button(ui, egui::Button::new(crate::tr!("Ältere Einträge laden")), if local { None } else { disabled }).clicked()
             {
-                self.events_loading = true;
-                self.backend.history(self.event_before);
+                if local {
+                    self.runner_process_logs.load_older(self.log_source);
+                    ui.ctx().request_repaint();
+                }
+                if remote && self.online && !self.events_loading {
+                    self.events_loading = true;
+                    self.backend.history(self.event_before);
+                }
             }
             // Wrap the filters as a group rather than overlapping the actions.
             let fits = ui.available_width() >= 410.0;

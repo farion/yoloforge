@@ -73,11 +73,13 @@ impl Backend {
                                     perform_request(&request.client, &request.method, &request.path, &request.body).await));
                             }
                         });
-                    } else {
-                        request.sender.send(Event::Request(request.id, Err(Failure { message: crate::tr!("Nicht gesendet: lokales Anfragejournal konnte nicht gespeichert werden.").into(), uncertain: false })));
+                    } else if let Err(error) = result {
+                        let message = format!("{} {error:#}", crate::tr!("Nicht gesendet: lokales Anfragejournal konnte nicht gespeichert werden."));
+                        request.sender.send(Event::Request(request.id, Err(Failure { message, uncertain: false })));
                     }
-                } else if result.is_err() {
-                    write.sender.send(Event::Saved(Err(crate::tr!("Lokales Speichern fehlgeschlagen. Entwurf vor dem Beenden sichern.").into())));
+                } else if let Err(error) = result {
+                    let message = format!("{} {error:#}", crate::tr!("Lokales Speichern fehlgeschlagen. Entwurf vor dem Beenden sichern."));
+                    write.sender.send(Event::Saved(Err(message)));
                 }
             }
         });

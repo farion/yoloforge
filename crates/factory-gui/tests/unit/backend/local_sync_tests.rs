@@ -161,6 +161,20 @@ async fn chat_delivery_skips_quiet_wait_preserves_local_work_and_fetches_locally
 }
 
 #[tokio::test]
+async fn stateless_late_receipt_wakes_due_submission_without_a_file_event() {
+    let mut quiet = crate::personal_checkout::QuietPeriod::default();
+    let observed = std::time::Instant::now() - Duration::from_secs(301);
+    quiet.observe(Some(1), observed);
+    let mut report = project_sync::TargetReport { auto_submit_at_ms: quiet.deadline_ms(observed, 1000, false),
+        name: "Desktop".into(), path: "repo".into(), commit: None, phase: project_sync::TargetPhase::LocalChanges };
+    let due = local_copies::submission_wake(&report, &quiet).unwrap();
+    assert!(due <= std::time::Instant::now());
+    report.auto_submit_at_ms = None;
+    report.phase = project_sync::TargetPhase::Waiting;
+    assert!(local_copies::submission_wake(&report, &quiet).is_none());
+}
+
+#[tokio::test]
 async fn dirty_checkout_waits_without_network_or_commits_and_cancels_when_reverted() {
     use crate::personal_checkout as checkout;
     let dir = tempfile::tempdir().unwrap();

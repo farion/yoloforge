@@ -16,6 +16,10 @@ pub(crate) mod workspace;
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    /// A failed startup read must never authorize saving the fallback snapshot,
+    /// even if the original file becomes readable again before shutdown.
+    #[serde(skip)]
+    pub(crate) load_error: Option<String>,
     pub workspaces: Vec<workspace::Window>,
     /// Historical delivery journal imported by the bridge, never an executable outbox.
     pub bridge_retired_delivery: Option<serde_json::Value>,
@@ -82,6 +86,13 @@ pub struct MergerSubmission {
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/persistence/support/retired_sidebar_pages_restore_to_their_replacements.rs"));
 impl Settings {
+    pub(crate) fn from_startup(loaded: &Result<Self>) -> Self {
+        match loaded {
+            Ok(settings) => settings.clone(),
+            Err(error) => Self { load_error: Some(format!("{error:#}")), ..Self::default() },
+        }
+    }
+
     pub fn startup_server(&self, requested: String) -> String {
         if requested.is_empty() {
             self.server.clone()

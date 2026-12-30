@@ -2,6 +2,37 @@ use super::*;
 use std::io::Write;
 
 #[test]
+fn stateless_large_process_log_opens_at_tail_and_pages_complete_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("runner.log");
+    let runner = RunnerId::new();
+    let sources = vec![(runner, path.clone())];
+    let mut file = fs::File::create(&path).unwrap();
+    file.set_len(322_000_000).unwrap();
+    file.seek(SeekFrom::End(0)).unwrap();
+    writeln!(file, "\nold").unwrap();
+    for i in 0..256 {
+        writeln!(file, "Error: {i}\r\nCaused by:\r\n    café").unwrap();
+    }
+    let mut reader = Reader::default();
+    let rows = reader.refresh(sources.clone()).unwrap();
+    assert_eq!(rows.len(), 128);
+    assert!(reader.files[&sources[0]].start > 322_000_000);
+    assert_eq!(rows[127].message.as_str(), "Error: 128\nCaused by:\n    café");
+    write!(file, "live").unwrap();
+    reader.older.push(runner);
+    let rows = reader.refresh(sources.clone()).unwrap();
+    assert_eq!(rows.len(), 257);
+    assert_eq!(rows[0].message.as_str(), "live");
+    for (i, row) in rows[1..].iter().rev().enumerate() {
+        assert_eq!(row.message.as_str(), format!("Error: {i}\nCaused by:\n    café"));
+    }
+    fs::write(&path, "rotated\n").unwrap();
+    assert_eq!(reader.refresh(sources.clone()).unwrap().len(), 1);
+    assert_eq!(reader.files[&sources[0]].start, 0);
+}
+
+#[test]
 fn process_log_append_finishes_partial_utf8_lines_without_repeating_the_tail() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("runner.log");

@@ -82,14 +82,17 @@ fn decode_settings(value: &Value) -> Result<Settings> {
     }
     let settings = Settings::deserialize(&data)
         .map_err(|error| anyhow::anyhow!("desktop.data: {error}; file unchanged"))?;
-    // Defaults are available to callers constructing Settings, not to current disk documents.
-    let defaults = settings_data(&Settings::default())?;
-    for key in defaults.as_object().expect("settings object").keys() {
-        ensure!(data.get(key).is_some(), "desktop.data.{key}: missing field; file unchanged");
-    }
     let normalized = settings_data(&settings)?;
+    // Nothing already on disk may disappear or change. Cached Factory projects
+    // follow the wire schema: serde may add fields with declared defaults as
+    // that schema evolves. Keep the desktop document itself strictly versioned.
     check_preserved(&data, &normalized, "desktop.data")?;
-    check_preserved(&normalized, &data, "desktop.data")?;
+    for (key, value) in normalized.as_object().expect("settings object") {
+        let stored = data.get(key).with_context(|| format!("desktop.data.{key}: missing field; file unchanged"))?;
+        if key != "cached_projects" {
+            check_preserved(value, stored, &format!("desktop.data.{key}"))?;
+        }
+    }
     Ok(settings)
 }
 
@@ -136,9 +139,13 @@ fn atomic_write(path: &Path, value: &Value) -> Result<()> {
     let directory = path.parent().context("local document directory missing")?;
     let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
     factory_platform::private_file(temporary.path())?;
-    serde_json::to_writer_pretty(temporary.as_file_mut(), value)?;
+    // Avoid a separate Windows file write for every JSON token and indent.
+    let mut buffer = std::io::BufWriter::new(temporary.as_file_mut());
+    serde_json::to_writer_pretty(&mut buffer, value)?;
+    buffer.flush()?;
+    drop(buffer);
     temporary.as_file().sync_all()?;
-    temporary.persist(path)?;
+    temporary.persist(path).with_context(|| path.display().to_string())?;
     factory_platform::sync_dir(directory)
 }
 
@@ -179,6 +186,9 @@ pub(super) fn load_settings_in(directory: &Path) -> Result<Settings> {
 }
 
 pub(super) fn save_settings_in(directory: &Path, settings: &Settings) -> Result<()> {
+    if let Some(reason) = &settings.load_error {
+        anyhow::bail!("{}", crate::tr!("Einstellungen konnten nicht geladen werden: {e}", e = reason));
+    }
     let _guard = IO.lock().unwrap_or_else(|p| p.into_inner());
     let path = directory.join("desktop.json");
     if let Some(existing) = read(&path)? {

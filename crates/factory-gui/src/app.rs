@@ -529,7 +529,11 @@ impl App {
                             self.settings.local_copies.push(crate::persistence::LocalCopy { import_existing: false, server: server.clone(), project, path });
                             self.backend.persist(self.settings.clone());
                             if self.server == server {
-                                self.local_copy_status.remove(&project);
+                                if self.local_copy_status.get(&project).is_some_and(|report|
+                                    !self.settings.local_copies.iter().any(|copy| copy.project == project
+                                        && copy.server == server && copy.path == report.path)) {
+                                    self.local_copy_status.remove(&project);
+                                }
                                 self.clear_local_copy_error(project);
                                 self.sync_details.refresh = true;
                                 self.project_notice(ToastKind::Success, Some(project), crate::tr!("Lokaler Ordner zugeordnet."));

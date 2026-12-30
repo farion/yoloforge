@@ -55,7 +55,7 @@ impl App {
             crate::persistence::load_settings()
         };
         let settings_load_failed = loaded.is_err();
-        let mut settings = loaded.as_ref().cloned().unwrap_or_default();
+        let mut settings = Settings::from_startup(&loaded);
         if source.is_some() { settings.page = Page::default(); }
         let mut remembered_local = None;
         let connection_load_failed = if settings_load_failed || cfg!(test) || source.is_some() {

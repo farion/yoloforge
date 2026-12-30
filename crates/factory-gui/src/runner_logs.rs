@@ -13,6 +13,7 @@ pub(crate) struct Row {
 
 #[derive(Default)]
 struct FileLog {
+    start: u64,
     offset: u64,
     partial: Vec<u8>,
     rows: Vec<Row>,
@@ -21,7 +22,7 @@ struct FileLog {
 }
 
 impl FileLog {
-    fn refresh(&mut self, runner: RunnerId, path: &std::path::Path) -> std::io::Result<bool> {
+    fn refresh(&mut self, runner: RunnerId, path: &std::path::Path, older: bool) -> std::io::Result<bool> {
         let mut file = match fs::File::open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -33,13 +34,37 @@ impl FileLog {
         };
         let metadata = file.metadata()?;
         let modified = metadata.modified().ok();
-        if metadata.len() == self.offset && modified == self.modified { return Ok(false); }
-        let reset = metadata.len() <= self.offset;
-        let start = if reset { 0 } else { self.offset };
+        let unchanged = metadata.len() == self.offset && modified == self.modified;
+        if unchanged && (!older || self.start == 0) { return Ok(false); }
+        let reset = !unchanged && (metadata.len() <= self.offset
+            || metadata.len().saturating_sub(self.offset) > 64 * 1024);
+        let start = if reset || self.offset == 0 {
+            page_start(&mut file, metadata.len())?
+        } else { self.offset };
+        let previous = if older && !reset && self.start > 0 {
+            let first = page_start(&mut file, self.start)?;
+            file.seek(SeekFrom::Start(first))?;
+            let mut bytes = vec![0; (self.start - first) as usize];
+            file.read_exact(&mut bytes)?;
+            Some((first, bytes))
+        } else { None };
         file.seek(SeekFrom::Start(start))?;
-        let mut appended = vec![];
-        file.read_to_end(&mut appended)?;
-        if reset { self.rows.clear(); self.partial.clear(); }
+        let mut appended = vec![0; (metadata.len() - start) as usize];
+        file.read_exact(&mut appended)?;
+        if reset || self.offset == 0 {
+            self.rows.clear();
+            self.partial.clear();
+            self.start = start;
+        }
+        if let Some((first, bytes)) = previous {
+            let mut rows = vec![];
+            for line in String::from_utf8_lossy(&bytes).lines() {
+                push_line(&mut rows, runner, line);
+            }
+            rows.append(&mut self.rows);
+            self.rows = rows;
+            self.start = first;
+        }
         self.offset = start + appended.len() as u64;
         self.partial.extend_from_slice(&appended);
         if let Some(end) = self.partial.iter().rposition(|b| *b == b'\n') {
@@ -53,20 +78,54 @@ impl FileLog {
     }
 }
 
+// Seek from the end of the requested page. Only split at a message boundary:
+// even a stack trace spanning multiple blocks belongs to its original error.
+fn page_start(file: &mut fs::File, end: u64) -> std::io::Result<u64> {
+    let mut block = [0; 32 * 1024];
+    let mut cursor = end;
+    let mut next = Vec::new();
+    let mut count = 0;
+    while cursor > 0 {
+        let start = cursor.saturating_sub(block.len() as u64);
+        file.seek(SeekFrom::Start(start))?;
+        let bytes = &mut block[..(cursor - start) as usize];
+        file.read_exact(bytes)?;
+        for (index, &byte) in bytes.iter().enumerate().rev() {
+            if byte == b'\n' {
+                next.reverse();
+                let line = String::from_utf8_lossy(&next);
+                if !continuation(line.trim_end_matches('\r')) {
+                    count += 1;
+                    if count >= 128 || cursor != end {
+                        return Ok(start + index as u64 + 1);
+                    }
+                }
+                next.clear();
+            } else {
+                next.push(byte);
+            }
+        }
+        cursor = start;
+    }
+    Ok(0)
+}
+
 #[derive(Default)]
 struct Reader {
     files: BTreeMap<(RunnerId, PathBuf), FileLog>,
+    older: Vec<RunnerId>,
 }
 
 impl Reader {
     fn refresh(&mut self, sources: Vec<(RunnerId, PathBuf)>) -> Option<Vec<Row>> {
+        let older = std::mem::take(&mut self.older);
         let before = self.files.len();
         self.files.retain(|source, _| sources.contains(source));
         let mut changed = self.files.len() != before;
         for (runner, path) in &sources {
             let log = self.files.entry((*runner, path.clone())).or_default();
             let old_error = log.error.take();
-            match log.refresh(*runner, path) {
+            match log.refresh(*runner, path, older.contains(runner)) {
                 Ok(updated) => changed |= updated,
                 Err(error) => log.error = Some(format!("{}: {error}", path.display())),
             }
@@ -96,10 +155,12 @@ impl Reader {
     }
 }
 
+fn continuation(line: &str) -> bool {
+    line.is_empty() || line.starts_with(char::is_whitespace) || line == "Caused by:"
+}
+
 fn push_line(rows: &mut Vec<Row>, runner: RunnerId, line: &str) {
-    let continuation = line.is_empty() || line.starts_with(char::is_whitespace)
-        || line == "Caused by:";
-    if continuation {
+    if continuation(line) {
         if let Some(row) = rows.last_mut() {
             let message = Arc::make_mut(&mut row.message);
             message.push('\n');
@@ -128,13 +189,26 @@ pub(crate) struct Monitor {
     reader: Reader,
     pending: Option<mpsc::Receiver<(Reader, Option<Vec<Row>>)>>,
     next_poll: Option<Instant>,
+    more: Vec<RunnerId>,
+    requested: Vec<RunnerId>,
 }
 
 impl Monitor {
+    pub fn has_older(&self, source: Option<crate::views::LogSource>) -> bool {
+        self.more.iter().any(|&id| source.is_none_or(|s| s == crate::views::LogSource::Runner(id)))
+    }
+
+    pub fn load_older(&mut self, source: Option<crate::views::LogSource>) {
+        self.requested = self.more.iter().copied()
+            .filter(|&id| source.is_none_or(|s| s == crate::views::LogSource::Runner(id))).collect();
+        self.next_poll = None;
+    }
+
     pub fn poll(&mut self, server: &str, runners: &[crate::local_runners::LocalRunner], ctx: &egui::Context) {
         if let Some(receiver) = &self.pending {
             match receiver.try_recv() {
                 Ok((reader, rows)) => {
+                    self.more = reader.files.iter().filter_map(|(&(id, _), log)| (log.start > 0).then_some(id)).collect();
                     self.reader = reader;
                     if let Some(rows) = rows {
                         self.rows = rows;
@@ -147,6 +221,8 @@ impl Monitor {
             }
         }
         if self.server != server {
+            self.more.clear();
+            self.requested.clear();
             if !self.rows.is_empty() {
                 self.rows.clear();
                 self.revision += 1;
@@ -161,13 +237,15 @@ impl Monitor {
         }
         ctx.request_repaint_after(Duration::from_secs(1));
         if self.pending.is_some() || self.next_poll.is_some_and(|at| Instant::now() < at) { return; }
-        let sources = runners.iter().filter(|runner| runner.server == server)
-            .filter_map(|runner| runner.root().ok().map(|root| (runner.id, root.join("factory-runner.log"))))
-            .collect();
+        let runners: Vec<_> = runners.iter().filter(|runner| runner.server == server).cloned().collect();
         let mut reader = std::mem::take(&mut self.reader);
+        reader.older = std::mem::take(&mut self.requested);
         let (sender, receiver) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
+            let sources = runners.iter()
+                .filter_map(|runner| runner.root().ok().map(|root| (runner.id, root.join("factory-runner.log"))))
+                .collect();
             let rows = reader.refresh(sources);
             let changed = rows.is_some();
             let _ = sender.send((reader, rows));

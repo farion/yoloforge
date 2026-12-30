@@ -267,6 +267,7 @@ struct CommonReadTasks {
 }
 #[derive(Default)]
 struct CommonReadCache {
+    local_targets: std::collections::BTreeMap<ProjectId, project_sync::TargetReport>,
     presence: Option<DesktopPresence>,
     presence_error: Option<String>,
     access: Option<Result<AccessView, String>>,
@@ -300,6 +301,9 @@ impl CommonReads {
         // window cannot miss an update between cache replay and subscription.
         let cached = self.cached.lock().unwrap();
         self.subscribers.lock().unwrap().push(std::sync::Arc::downgrade(&reader));
+        for (&project, report) in &cached.local_targets {
+            reader.sender.send(Event::LocalTarget(project, report.clone()));
+        }
         if let Some(value) = &cached.presence { reader.sender.send(Event::Presence(value.clone())); }
         if let Some(error) = &cached.presence_error { reader.sender.send(Event::PresenceFailure(error.clone())); }
         if let Some(value) = &cached.access { reader.sender.send(Event::Access(value.clone())); }
@@ -319,7 +323,8 @@ impl CommonReads {
             if let Some(boot) = tasks.boot { retired_boots.insert(boot); }
             *tasks = CommonReadTasks { boot: Some(snapshot.boot_id), retired_boots, ..Default::default() };
             let mut cache = self.cached.lock().unwrap();
-            *cache = CommonReadCache { presence: cache.presence.take(), ..Default::default() };
+            *cache = CommonReadCache { presence: cache.presence.take(),
+                local_targets: std::mem::take(&mut cache.local_targets), ..Default::default() };
         }
         if tasks.feed.as_ref().is_none_or(|task| task.0.is_finished()) {
             let client = client.clone();
@@ -482,21 +487,23 @@ struct Sender {
     tx: mpsc::Sender<Envelope>,
     ctx: egui::Context,
     generation: u64,
-    local_readers: Option<std::sync::Arc<std::sync::Mutex<Vec<std::sync::Weak<ReadSubscriber>>>>>,
+    local_readers: Option<std::sync::Arc<CommonReads>>,
 }
 impl Sender {
     fn send(&self, event: Event) {
         if let Some(readers) = &self.local_readers {
             match &event {
                 Event::LocalTarget(project, report) => {
-                    each_reader(readers, |reader| {
+                    let mut cache = readers.cached.lock().unwrap();
+                    cache.local_targets.insert(*project, report.clone());
+                    each_reader(&readers.subscribers, |reader| {
                         if reader.sender.id != self.id {
                             reader.sender.send(Event::LocalTarget(*project, report.clone()));
                         }
                     });
                 }
                 Event::LocalSyncFailure(project, error) => {
-                    each_reader(readers, |reader| {
+                    each_reader(&readers.subscribers, |reader| {
                         if reader.sender.id != self.id {
                             reader.sender.send(Event::LocalSyncFailure(*project, error.clone()));
                         }

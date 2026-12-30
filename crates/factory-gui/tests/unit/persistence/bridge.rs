@@ -274,6 +274,66 @@ fn future_local_format_is_rejected_before_creating_a_desktop_identity() {
 }
 
 #[test]
+fn stateless_failed_startup_cannot_overwrite_settings_after_file_becomes_readable() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut original = format::load_settings_in(dir.path()).unwrap();
+    original.task_keep_open = true;
+    original.pending_chat_prompts.insert(42, "Entwurf 🦀\n".repeat(100_000));
+    format::save_settings_in(dir.path(), &original).unwrap();
+    let path = dir.path().join("desktop.json");
+    let before = fs::read(&path).unwrap();
+    let failed = Err(anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::PermissionDenied)));
+    let fallback = Settings::from_startup(&failed);
+    assert!(format::save_settings_in(dir.path(), &fallback.clone()).is_err());
+    assert_eq!(fs::read(&path).unwrap(), before);
+    let restored = format::load_settings_in(dir.path()).unwrap();
+    assert!(restored.task_keep_open);
+    assert_eq!(restored.pending_chat_prompts, original.pending_chat_prompts);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn stateless_v1_cached_projects_accept_new_defaults_without_losing_desktop_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let mut settings = format::load_settings_in(dir.path()).unwrap();
+    settings.pending_chat_prompts.insert(7, "keep my draft".into());
+    let project = ProjectId::new();
+    settings.local_copies.push(LocalCopy {server:"https://factory.example".into(),project,
+        path:r"C:\Repos\YoloForge".into(),import_existing:false});
+    settings.cached_projects = serde_json::from_value(json!([{"server":"https://factory.example","projects":[
+        {"id":project,"revision":1,"name":"Old","repository":"factory:managed","base_branch":"main","created_unix_ms":1},
+        {"id":ProjectId::new(),"revision":2,"name":"New","repository":"factory:managed","base_branch":"main","created_unix_ms":2,"cross_project_logs":true}
+    ]}])).unwrap();
+    format::save_settings_in(dir.path(), &settings).unwrap();
+    let mut doc:Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let old = &mut doc["data"]["cached_projects"][0]["projects"][0];
+    assert_eq!(old.as_object_mut().unwrap().remove("cross_project_logs"),Some(json!(false)));
+    let original = serde_json::to_vec(&doc).unwrap();
+    fs::write(&path, &original).unwrap();
+    let mut loaded = format::load_settings_in(dir.path()).unwrap();
+    assert!(!loaded.cached_projects[0].projects[0].cross_project_logs);
+    assert!(loaded.cached_projects[0].projects[1].cross_project_logs);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    loaded.task_keep_open = true;
+    format::save_settings_in(dir.path(), &loaded).unwrap();
+    let restarted = format::load_settings_in(dir.path()).unwrap();
+    assert!(restarted.task_keep_open);
+    assert_eq!(restarted.local_copies, settings.local_copies);
+    assert_eq!(restarted.pending_chat_prompts, settings.pending_chat_prompts);
+    assert!(restarted.cached_projects[0].projects[1].cross_project_logs);
+    for (field, invalid) in [("cross_project_logs",json!("false")),("future_field",json!(true)),("id",Value::Null)] {
+        let mut bad = doc.clone();
+        bad["data"]["cached_projects"][0]["projects"][0][field] = invalid;
+        let bytes = serde_json::to_vec(&bad).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        assert!(format::load_settings_in(dir.path()).is_err());
+        assert!(format::save_settings_in(dir.path(), &loaded).is_err());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+}
+
+#[test]
 fn failed_startup_defaults_cannot_overwrite_rejected_data_from_a_background_writer() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("desktop.json");

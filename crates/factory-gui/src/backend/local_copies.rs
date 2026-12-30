@@ -64,13 +64,15 @@ impl Backend {
                 }
             });
         }
+        shared.reads.cached.lock().unwrap().local_targets.retain(|project,report|
+            copies.iter().any(|copy|copy.project==*project && copy.path==report.path));
         shared.local_copies=copies.clone();
         if let Some(worker)=shared.local_sync.as_ref() {
             worker.settings.send_replace(copies);
             return;
         }
         let mut sender=self.sender();
-        sender.local_readers = Some(shared.reads.subscribers.clone());
+        sender.local_readers = Some(shared.reads.clone());
         let desktop=self.desktop_id;
         let changed=shared.reads.sync.clone();
         let (settings,mut configuration)=tokio::sync::watch::channel(copies);
@@ -126,6 +128,13 @@ impl Backend {
             wake.project(project);
         })
     }
+}
+
+// Receipt delivery may cross the deadline. The report tells us whether an
+// automatic submission is still scheduled, even if its timer is already due.
+pub(super) fn submission_wake(report: &project_sync::TargetReport, quiet: &crate::personal_checkout::QuietPeriod)
+    -> Option<std::time::Instant> {
+    report.auto_submit_at_ms.and_then(|_| quiet.wake_at())
 }
 
 pub(super) async fn copy_worker(client: FactoryClient, copy: crate::persistence::LocalCopy, sender: Sender,
@@ -199,7 +208,7 @@ pub(super) async fn copy_worker(client: FactoryClient, copy: crate::persistence:
             Ok(true)=>{
                 force=false;
                 retry.reset();
-                quiet.wake_at().filter(|due|*due>std::time::Instant::now())
+                submission_wake(&report, &quiet)
             },
             Ok(false)=>{
                 // A busy checkout produced no new observation.
