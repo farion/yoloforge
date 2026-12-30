@@ -185,7 +185,8 @@ fn interrupted_resume_matches(command:Option<CommandId>,active:Option<&RunnerCom
         && active.kind==CommandKind::RunAgent && active.state==CommandState::Accepted)
 }
 
-// controls are created only by the manual stream API or by intent deletion.
+// The general stream API excludes Intents. Chat control checks the exact
+// Intent, execution and ownership before entering the shared transition.
 // Include Reviewer streams as well as implementation streams; deletion and
 // termination retain their independent stop protocol.
 const INTENT_STREAM_SQL: &str = "SELECT EXISTS(
@@ -211,9 +212,13 @@ fn automatic_release_state(control:&StreamControl,active:Option<&RunnerCommand>,
 }
 
 pub(super) fn release_manual_intent_pauses(tx:&Transaction<'_>,project:Option<ProjectId>)->Result<()> {
+    // Legacy manual pauses have no Chat receipt. The receipt is committed
+    // atomically with the control, even when the Runner reports much later.
     let scope=project.map_or_else(||"TRUE".into(),|id|format!(
         "EXISTS(SELECT 1 FROM streams scoped WHERE scoped.id=controls.stream_id AND scoped.project_id='{id}')"));
     for mut control in query(tx,&format!("WHERE {scope} AND state IN ('held_before_execution','session_interrupted','frozen')
+        AND NOT EXISTS(SELECT 1 FROM requests r WHERE r.id=controls.request_id
+            AND r.history_kind='ChatAdminMutationReceipt')
         AND (EXISTS(SELECT 1 FROM stream_tickets st WHERE st.stream_id=controls.stream_id)
             OR EXISTS(SELECT 1 FROM command_agents a JOIN commands c ON c.id=a.command_id
                 WHERE c.stream_id=controls.stream_id AND a.review_of IS NOT NULL))"),[])? {
@@ -279,10 +284,13 @@ impl Store {
             |tx| Self::set_control_in(tx,id,&body))
     }
     pub(super) fn set_control_in(tx: &Transaction<'_>, id: StreamId, body: &SetControl) -> Result<StreamControl> {
-            if super::termination::active(tx,id)? {return Err(StoreError::WorkConflict);}
             if tx.query_row(INTENT_STREAM_SQL,[id.to_string()],|row|row.get::<_,bool>(0))? {
                 return Err(StoreError::Invalid("Manual Intent pause and resume are not supported"));
             }
+            Self::apply_stream_control(tx,id,body)
+    }
+    pub(super) fn apply_stream_control(tx: &Transaction<'_>, id: StreamId, body: &SetControl) -> Result<StreamControl> {
+            if super::termination::active(tx,id)? {return Err(StoreError::WorkConflict);}
             let mut owner=super::work::stream(tx,id)?;
             if owner.revision!=body.expected_revision {return Err(StoreError::RevisionConflict(owner.revision));}
             let previous=load(tx,id)?;
@@ -293,9 +301,12 @@ impl Store {
                 ControlAction::Pause=>{
                     if let Some(previous)=previous.filter(|c|c.state!=PauseState::Released) {return Ok(previous);}
                     if active.as_ref().is_some_and(|c|c.kind!=CommandKind::RunAgent) {return Err(StoreError::WorkConflict);}
+                    // Pending commands cannot be acknowledged while held and
+                    // therefore cannot report a Runner pause observation.
+                    let running=active.as_ref().is_some_and(|c|c.state==CommandState::Accepted);
                     StreamControl {retry:None,action:ControlAction::Pause,proof:None,stream_id:id,request_id:body.request_id,command_id:active.as_ref().map(|c|c.id),
-                        state:if active.is_some() {PauseState::Requested} else {PauseState::HeldBeforeExecution},
-                        summary:if active.is_some() {"Stop requested; awaiting runner"} else {"Scheduling held; no active Factory command"}.into(),previous_status:owner.status}
+                        state:if running {PauseState::Requested} else {PauseState::HeldBeforeExecution},
+                        summary:if running {"Stop requested; awaiting runner"} else {"Scheduling held before execution"}.into(),previous_status:owner.status}
                 },
                 ControlAction::Resume=>{
                     let previous=previous.ok_or(StoreError::WorkConflict)?;

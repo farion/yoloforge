@@ -58,8 +58,27 @@ pub struct ReleaseOrphan {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IntentMessage {
+    pub request_id: RequestId,
+    pub command_id: CommandId,
+    pub prompt: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IntentControl {
+    pub request_id: RequestId,
+    pub command_id: CommandId,
+    pub expected_revision: Revision,
+    pub action: ControlAction,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
+    MessageIntent { resource: TicketId, body: IntentMessage },
+    ControlIntent { resource: TicketId, body: IntentControl },
     IntentAction { resource: TicketId, body: RunIntentAction },
     EditIntent { resource: TicketId, body: SubmitTask },
     RetryIntent { resource: TicketId, body: RetryTask },
@@ -80,6 +99,8 @@ pub enum Operation {
 impl Operation {
     pub fn request_id(&self) -> RequestId {
         match self {
+            Self::MessageIntent {body,..} => body.request_id,
+            Self::ControlIntent {body,..} => body.request_id,
             Self::IntentAction {body,..} => body.request_id,
             Self::EditIntent {body,..} => body.task.request_id,
             Self::RetryIntent {body,..} => body.request_id,
@@ -99,6 +120,7 @@ impl Operation {
     }
     pub fn permission(&self) -> Permission {
         let (capability,resource) = match self {
+            Self::MessageIntent {resource,..} | Self::ControlIntent {resource,..} |
             Self::IntentAction {resource,..} | Self::EditIntent {resource,..} |
             Self::RetryIntent {resource,..} | Self::CancelIntent {resource,..} |
             Self::ReleaseOrphan {resource,..} => (Capability::Intents,resource.to_string()),

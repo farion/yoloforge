@@ -7,7 +7,11 @@ verfügbar, nicht in Unteragenten oder Factory-Rollen.
 
 ## Freigabe
 
-Bestehende und neue Chats bleiben standardmäßig schreibgeschützt. Ein Factory-Admin
+Bestehende und neue Chats dürfen auf ausdrücklichen Nutzerauftrag im eigenen Projekt
+`message_intent`, `control_intent`, `edit_intent`, `cancel_intent`, `retry_intent`
+und `intent_action` mit `requeue` oder `implement` verwenden (`default_intent_access`).
+Ein explizit konfigurierter Grant ersetzt diesen Standard, auch bei Widerruf.
+Für zusätzliche Rechte oder Einschränkungen gilt: Ein Factory-Admin
 liest `GET /v1/projects/{project}/chat-admin/{root}` und setzt ausdrücklich
 `PUT` auf derselben URL (reguläre Geräteauthentifizierung, Protokollheader
 `x-factory-protocol: 2`). `{root}` ist die Command-ID der Chat-Stammsession,
@@ -44,7 +48,26 @@ Projekt und konkrete Zielressource werden serverseitig zugeordnet.
 
 ## Werkzeugaufrufe
 
-Zuerst `factory_admin_context` aufrufen; optional `stream` oder `grant_root` angeben.
+`factory_list_intents` mit `query: {bucket: "active", q: "NOCA-27"}` verwenden,
+den Schlüssel exakt abgleichen und die Intent-UUID als `intent` an `factory_admin_context`
+geben. `intent.execution` nennt Rolle, `command_id`, `stream_revision` und `control`.
+Nur den gewünschten aktiven Lauf adressieren. Für `factory_admin_manage` die Felder
+`reason` (konkreter Nutzerauftrag) und `operation` unter `request` senden.
+
+- `message_intent`: `resource` = Intent-UUID, `body` = `{request_id, command_id, prompt}`.
+  Die Anweisung erreicht die reguläre Intent-Warteschlange für den nächsten Modellschritt.
+  `queued` bestätigt nur die Aufnahme. Danach `factory_admin_context` mit `intent`
+  und `message` = Request-UUID lesen. `intent.delivery` nennt den aktuellen Zustand,
+  ggf. Fehler, `delivered_ms` (zugestellt) und `processed_ms` (verarbeitet).
+  Nur bestätigte Schritte melden. Kein automatischer Wechsel zu einem anderen Lauf.
+- `control_intent`: dieselbe `resource`, `body` = `{request_id, command_id, expected_revision, action}`.
+  `expected_revision` ist die `stream_revision`, `action` ist `pause` oder `resume`.
+  Angeforderte Übergänge sind erst nach Runner-Bestätigung abgeschlossen.
+- `edit_intent`: nur editierbare Aufträge. `body` = `{task: {request_id, id, project_id,
+  expected_revision, prompt, images}, draft, files}`. Bestehende Anhänge und Entwurfsstatus
+  erhalten. Für laufende Implementierungen die Änderung mit `message_intent` übermitteln.
+
+Bei weiteren Verwaltungsaktionen zuerst `factory_admin_context` aufrufen; optional `stream` oder `grant_root` angeben.
 `grant_root` liest die Freigabe und Revision eines anderen Chat-Roots nur mit
 passender `grants`-Berechtigung und nur im selben Projekt. Das Ergebnis
 enthält aktuelle Rechte, Revisionen, Scheduler-Einstellungen sowie gespeicherte
@@ -110,7 +133,7 @@ ID ergibt `request_conflict`. Nach einem Verbindungsabbruch **dieselbe** Request
 und Eingabe verwenden, keine neue Reparatur auslösen.
 
 `chat.admin.mutated` protokolliert Chat-Root, Turn-Command, Runner, Registrierung,
-Request-ID, Begründung und Operation im Projektlog. Admin-Freigaben protokollieren
+Request-ID, Begründung und Operation im Projektlog und bei Intent-Aktionen im Intent-Verlauf. Admin-Freigaben protokollieren
 zusätzlich das Admin-Gerät (`null` bei Server-Admin-Token). Delegationen erscheinen
 ebenfalls als vollständige Operation im Projektlog. Es gelangen keine
 Admin-Geräte- oder Provider-Zugangstokens in den Chat-Arbeitsbereich.

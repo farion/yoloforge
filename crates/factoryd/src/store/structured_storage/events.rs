@@ -35,7 +35,9 @@ pub(super) fn extract_event_meta<'a>(kind: &str, value: &'a serde_json::Value) -
         ),
         _ => None,
     };
-    let action = value.get("action").and_then(|v| v.as_str());
+    let action = if kind == "chat.admin.mutated" {
+        value.pointer("/operation/body/action").or_else(||value.pointer("/operation/action"))
+    } else {value.get("action")}.and_then(|v| v.as_str());
     let outcome = value.get("outcome").and_then(|v| v.as_str());
     let reason = match kind {
         "publication.recovery_failed" => value.as_str(),

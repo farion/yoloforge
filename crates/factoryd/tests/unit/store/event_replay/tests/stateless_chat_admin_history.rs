@@ -41,6 +41,10 @@ fn stateless_chat_admin_audit_keeps_each_operation_body_in_typed_relations() {
     let id=CommandId::new();
     let request=RequestId::new();
     for operation in [
+        serde_json::json!({"action":"message_intent","resource":TicketId::new(),"body":{
+            "request_id":request,"command_id":id,"prompt":"Grundriss auf 120 m² vergrößern"}}),
+        serde_json::json!({"action":"control_intent","resource":TicketId::new(),"body":{
+            "request_id":request,"command_id":id,"expected_revision":7,"action":"pause"}}),
         serde_json::json!({"action":"set_grant","resource":id,"body":{
             "request_id":request,"expected_revision":0,"reason":"delegation",
             "permissions":[{"capability":"intents","resource":"*"}]}}),
@@ -90,6 +94,8 @@ fn stateless_chat_admin_audit_keeps_each_operation_body_in_typed_relations() {
 
 #[test]
 fn stateless_chat_admin_response_preserves_the_unwrapped_wire_result() {
+    roundtrip(find("ChatAdminMutationReceipt").unwrap(),&serde_json::json!({
+        "request_id":RequestId::new(),"result":{"command_id":CommandId::new(),"state":"queued"}}));
     let receipt=serde_json::json!({"request_id":RequestId::new(),
         "result":InterruptSession {request_id:RequestId::new(),command_id:CommandId::new()}});
     assert_eq!(request_variant("request",&receipt,Some("ChatAdminMutationReceipt")).unwrap(),

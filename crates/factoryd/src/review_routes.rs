@@ -6,10 +6,14 @@ pub(super) async fn submit_intent_input(
     body: Result<Json<factory_protocol::intent_history::SubmitInput>, JsonRejection>,
 ) -> Response {
     let Ok(Json(body))=body else {return error(StatusCode::BAD_REQUEST,ErrorCode::InvalidRequest,"Invalid Intent input");};
-    let supported=app.registry.read().await.entries.iter().filter(|(_,r)|
-        r.input.capabilities.iter().any(|c|c==SESSION_PROMPT_QUEUE_CAPABILITY)
-        && r.input.capabilities.iter().any(|c|c==SESSION_PROMPT_DELIVERY_CAPABILITY)).map(|(id,_)|*id).collect::<Vec<_>>();
+    let supported=intent_input_runners(&app).await;
     db_call(body.request_id,move ||app.store.submit_intent_input(id,body,&supported)).await
+}
+
+pub(super) async fn intent_input_runners(app: &App) -> Vec<RunnerId> {
+    app.registry.read().await.entries.iter().filter(|(_,r)|
+        r.input.capabilities.iter().any(|c|c==SESSION_PROMPT_QUEUE_CAPABILITY)
+        && r.input.capabilities.iter().any(|c|c==SESSION_PROMPT_DELIVERY_CAPABILITY)).map(|(id,_)|*id).collect()
 }
 
 pub(super) async fn intent_inputs(

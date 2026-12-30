@@ -7,6 +7,22 @@ use base64::Engine as _;
 impl Store {
     pub fn submit_intent_input(&self, id: TicketId, body: SubmitInput, supported:&[RunnerId]) -> Result<InputReceipt> {
         let result = self.mutate::<bool>(body.request_id, &format!("intent.input/{id}"), &body, |tx| {
+            Self::submit_intent_input_in(tx,id,&body,supported,None)
+        });
+        result?;
+        // The immutable request journal owns idempotency, while the normalized
+        // inbox owns receipt data. Do not duplicate the requirement or timestamps
+        // into another request document.
+        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
+        let (sequence,accepted_unix_ms)=db.query_row("SELECT i.sequence,i.accepted_ms FROM intent_inputs i
+            JOIN session_prompt_queue q ON q.sequence=i.sequence WHERE i.ticket_id=$1 AND q.request_id=$2",
+            params![id.to_string(),body.request_id.to_string()],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        Ok(InputReceipt {sequence,request_id:body.request_id,ticket_id:id,accepted_unix_ms})
+    }
+
+    pub(super) fn submit_intent_input_in(tx: &Transaction<'_>, id: TicketId, body: &SubmitInput,
+        supported: &[RunnerId], target: Option<CommandId>) -> Result<bool> {
             let ticket = super::relational::load_ticket(tx, id)?;
             if tx.query_row("SELECT EXISTS(SELECT 1 FROM deleted_intents WHERE ticket_id=$1)",
                 [id.to_string()],|r|r.get::<_,bool>(0))? {return Err(StoreError::WorkConflict);}
@@ -28,12 +44,13 @@ impl Store {
                 return Err(StoreError::WorkConflict);
             }
             let active = command.as_ref().filter(|_|plan==intent_history::Admission::Inbox);
+            require_target(target,active.map(|c|c.id))?;
             if let Some(command)=active {
                 if !supported.contains(&command.runner_id) {
                     return Err(StoreError::Invalid("Runner does not support next-model-step prompt delivery"));
                 }
                 let owner=super::work::stream(tx,command.stream_id)?;
-                if owner.runner_id!=command.runner_id || owner.ownership_epoch!=command.ownership_epoch {
+                if owner.project_id!=ticket.project_id || owner.runner_id!=command.runner_id || owner.ownership_epoch!=command.ownership_epoch {
                     return Err(StoreError::WorkConflict);
                 }
                 if command.agent_spec.as_ref().is_none_or(|s|!s.discussion) {
@@ -54,17 +71,6 @@ impl Store {
             }
             event(tx,"intent.input_accepted",id.to_string(),&sequence.to_string())?;
             Ok(true)
-        });
-        result?;
-        // The immutable request journal owns idempotency, while the normalized
-        // inbox owns receipt data. Do not duplicate the requirement or timestamps
-        // into another request document.
-        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
-        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
-        let (sequence,accepted_unix_ms)=db.query_row("SELECT i.sequence,i.accepted_ms FROM intent_inputs i
-            JOIN session_prompt_queue q ON q.sequence=i.sequence WHERE i.ticket_id=$1 AND q.request_id=$2",
-            params![id.to_string(),body.request_id.to_string()],|r|Ok((r.get(0)?,r.get(1)?)))?;
-        Ok(InputReceipt {sequence,request_id:body.request_id,ticket_id:id,accepted_unix_ms})
     }
 
     pub fn intent_inputs(&self, id: TicketId, before: Option<u64>) -> Result<InputPage> {
@@ -103,6 +109,11 @@ impl Store {
         drop(query);
         Ok(InputPage {entries,next_before})
     }
+}
+
+fn require_target(target:Option<CommandId>, inbox:Option<CommandId>)->Result<()> {
+    if target.is_some() && target!=inbox {return Err(StoreError::WorkConflict);}
+    Ok(())
 }
 
 fn history_attachment(input:&mut Input,kind:&str,name:String,mime:String,bytes:Option<Vec<u8>>)->Result<()> {

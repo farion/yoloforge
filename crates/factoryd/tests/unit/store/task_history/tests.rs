@@ -53,6 +53,15 @@ fn history_row() -> HistoryRow {
 }
 
 #[test]
+fn stateless_chat_admin_history_names_action_and_user_request() {
+    let mut row=history_row();
+    row.kind="chat.admin.mutated".into();
+    row.action=Some("pause".into());
+    row.reason=Some("Auf Rücksprache warten".into());
+    assert_eq!(summarize(&row).unwrap().0,"Chat · pause: Auf Rücksprache warten");
+}
+
+#[test]
 fn stateless_acceptance_history_requires_user_action_until_accepted() {
     let mut row = history_row();
     row.kind = "ticket.updated".into();

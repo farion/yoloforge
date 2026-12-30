@@ -296,6 +296,17 @@ test("Chat administration uses native scoped transport, concrete errors and iden
   assert.equal(calls[2].options.body, calls[3].options.body)
   await tools.factory_admin_context.execute({ grant_root: command, project: "foreign" }, { sessionID: root })
   assert.deepEqual(JSON.parse(calls.at(-1).options.body), { action: "admin_context", grant_root: command })
+  const intent = "a22a9807-25cb-4190-82a9-820aa3624bf4"
+  const message = "c57a70df-15f8-4510-9da2-07ffcc8d6396"
+  const change = { request: { reason: "Grundriss ändern", operation: { action: "message_intent",
+    resource: intent, body: { command_id: command, request_id: message, prompt: "Auf 120 m² vergrößern" } } } }
+  response = () => Response.json({ request_id: message, result: { command_id: command, state: "queued" } })
+  assert.equal(JSON.parse((await tools.factory_admin_manage.execute(change, { sessionID: root })).content).result.state, "queued")
+  assert.deepEqual(JSON.parse(calls.at(-1).options.body), { action: "admin_manage", ...change })
+  response = () => Response.json({ intent: { delivery: { delivered_ms: 42, processed_ms: null } } })
+  const receipt = await tools.factory_admin_context.execute({ intent, message }, { sessionID: root })
+  assert.deepEqual(JSON.parse(calls.at(-1).options.body), { action: "admin_context", intent, message })
+  assert.deepEqual(JSON.parse(receipt.content).intent.delivery, { delivered_ms: 42, processed_ms: null })
   const event = { sessionID: root, tools: { ...tools }, system: [] }
   for (const hook of hooks) await hook(event)
   assert.match(event.system[0].text, /visibility is not permission/)

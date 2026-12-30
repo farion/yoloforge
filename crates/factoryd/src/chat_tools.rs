@@ -5,7 +5,7 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Tool {
-    AdminContext { stream: Option<StreamId>, grant_root: Option<CommandId> },
+    AdminContext { intent: Option<TicketId>, message: Option<RequestId>, stream: Option<StreamId>, grant_root: Option<CommandId> },
     AdminManage { request: factory_protocol::chat_admin::Manage },
     Project {},
     ListIntents { query: factory_protocol::desktop_reads::IntentQuery },
@@ -59,10 +59,13 @@ pub(super) async fn agent(State(app): State<App>,
         Err(_)=>return db_error(StoreError::Internal,RequestId::new()),
     };
     let response=match tool {
-        Tool::AdminContext {stream,grant_root}=>db_call(RequestId::new(),
-            move ||app.store.chat_admin_context(runner,registration,command,&token,stream,grant_root)).await,
-        Tool::AdminManage {request}=>db_call(request.operation.request_id(),
-            move ||app.store.chat_admin_manage(runner,registration,command,&token,request)).await,
+        Tool::AdminContext {intent,message,stream,grant_root}=>db_call(RequestId::new(),
+            move ||app.store.chat_admin_context(runner,registration,command,&token,stream,grant_root,intent,message)).await,
+        Tool::AdminManage {request}=>{
+            let supported=super::review_routes::intent_input_runners(&app).await;
+            db_call(request.operation.request_id(),
+                move ||app.store.chat_admin_manage(runner,registration,command,&token,request,&supported)).await
+        },
         Tool::Releases {before}=>super::releases::overview(State(app.clone()),Path(project),
             axum::extract::Query(super::releases::HistoryQuery {before})).await,
         tool=>{

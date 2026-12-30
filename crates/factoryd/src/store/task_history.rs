@@ -145,7 +145,7 @@ impl Store {
                   LEFT JOIN title_step ts ON ts.title_sequence=e.sequence
                WHERE sequence<$2
                   AND sequence >= (SELECT sequence FROM history_start)
-               AND (($3='' AND kind IN ('ticket.created','ticket.updated','task.saved','task.edit_started',
+               AND (($3='' AND kind IN ('chat.admin.mutated','ticket.created','ticket.updated','task.saved','task.edit_started',
                     'task.routing','task.retried','task.session_recovered','task.merger_recovered','scheduler.blocked','command.created','command.updated',
                       'question.created','question.updated','validation.snapshot_recovered','validation.rework_queued','validation.approved',
                       'validation.failed','validation.uncertain','validation.limit','validation.retry_queued',
@@ -322,6 +322,7 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
     use TaskHistoryLevel::*;
     let line = |text: &str, level| Some((text.to_owned(), level));
     match row.kind.as_str() {
+        "chat.admin.mutated" => line(&format!("Chat · {}: {}",row.action.as_deref().unwrap_or("Aktion"),row.reason.as_deref()?),Info),
         "ticket.created" => line("Aufgabe angelegt", Info),
         "task.saved" if row.bool_flag == Some(true) => line("Entwurf gespeichert", Info),
         "task.saved" => line("Aufgabe eingereiht", Info),

@@ -1,5 +1,13 @@
 use crate::store::structured_storage::event_replay::check_original;
 #[test]
+fn stateless_chat_admin_target_never_falls_back_to_initial_input_or_a_new_run() {
+    let command=factory_core::CommandId::new();
+    assert!(super::require_target(Some(command),Some(command)).is_ok());
+    assert!(super::require_target(Some(command),None).is_err());
+    assert!(super::require_target(Some(command),Some(factory_core::CommandId::new())).is_err());
+    assert!(super::require_target(None,None).is_ok());
+}
+#[test]
 fn stateless_initial_and_deferred_inputs_bind_after_command_insert_before_publication() {
     let work=include_str!("../../../../src/store/work/enqueue.rs");
     let start=work.split("pub(super) fn queue_command(").nth(1).unwrap().split("pub fn pending(").next().unwrap();

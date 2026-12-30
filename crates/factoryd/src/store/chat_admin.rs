@@ -35,6 +35,35 @@ fn allows(permissions: &[Permission], wanted: &Permission) -> bool {
         (p.resource == "*" || p.resource == wanted.resource))
 }
 
+fn authorized(own: &ChatAdminGrant, op: &Operation) -> bool {
+    // An explicitly configured grant replaces the baseline, including revocation.
+    if own.revision != Revision(0) { return allows(&own.permissions,&op.permission()); }
+    matches!(op, Operation::MessageIntent {..} | Operation::ControlIntent {..}
+        | Operation::EditIntent {..} | Operation::RetryIntent {..} | Operation::CancelIntent {..})
+        || matches!(op, Operation::IntentAction {body,..}
+            if matches!(body.action,IntentAction::Requeue|IntentAction::Implement))
+}
+
+fn intent_context(db: &Transaction<'_>, project: ProjectId, id: TicketId, message: Option<RequestId>) -> Result<Value> {
+    let ticket=relational::load_ticket(db,id)?;
+    require_project_scope(project,ticket.project_id)?;
+    let execution=ticket.execution_command.map(|cid| {
+        let c=command_storage::load(db,cid)?;
+        let owner=work::stream(db,c.stream_id)?;
+        require_project_scope(project,owner.project_id)?;
+        Ok::<_,StoreError>(json!({"command_id":cid,"role":c.agent_spec.as_ref().map(|s|&s.role),
+            "state":c.state,"stream":owner.id,"stream_revision":owner.revision,"control":controls::load(db,owner.id)?}))
+    }).transpose()?;
+    let delivery=message.map(|request| db.query_row("SELECT q.command_id,i.accepted_ms,i.delivered_ms,i.processed_ms,d.actual,d.pending,d.error
+        FROM intent_inputs i JOIN session_prompt_queue q ON q.sequence=i.sequence
+        LEFT JOIN session_prompt_deliveries d ON d.sequence=i.sequence WHERE i.ticket_id=$1 AND q.request_id=$2",
+        params![id.to_string(),request.to_string()],|r|Ok(json!({"request_id":request,"command_id":r.get::<_,Option<String>>(0)?,
+            "accepted_ms":r.get::<_,u64>(1)?,"delivered_ms":r.get::<_,Option<u64>>(2)?,"processed_ms":r.get::<_,Option<u64>>(3)?,
+            "actual":r.get::<_,Option<String>>(4)?,"pending":r.get::<_,Option<bool>>(5)?,"error":r.get::<_,Option<String>>(6)?})))
+        .optional()?.ok_or(StoreError::NotFound)).transpose()?;
+    Ok(json!({"id":id,"key":ticket.key,"revision":ticket.revision,"status":ticket.status,"execution":execution,"delivery":delivery}))
+}
+
 fn delegation(actor: CommandId, target: CommandId, own: &[Permission], next: &[Permission]) -> Result<()> {
     if actor == target || next.iter().any(|p| p.capability == Capability::Grants || !allows(own,p)) {
         return Err(StoreError::Forbidden("Chat grants cannot modify themselves, delegate grant administration or exceed the caller's permissions"));
@@ -170,6 +199,7 @@ fn operation_scope(db: &Connection, project: ProjectId, op: &Operation) -> Resul
             }
             intent_no_release(db,*resource)?;
         },
+        Operation::MessageIntent {resource,..} | Operation::ControlIntent {resource,..} |
         Operation::IntentAction {resource,..} | Operation::RetryIntent {resource,..} |
         Operation::CancelIntent {resource,..} | Operation::ReleaseOrphan {resource,..} => {
             intent_no_release(db,*resource)?;
@@ -293,11 +323,14 @@ impl Store {
     }
 
     pub(crate) fn chat_admin_context(&self, runner: RunnerId, registration: RegistrationId,
-        command: CommandId, token: &str, stream: Option<StreamId>, grant_root: Option<CommandId>) -> Result<Value> {
+        command: CommandId, token: &str, stream: Option<StreamId>, grant_root: Option<CommandId>,
+        intent: Option<TicketId>, message: Option<RequestId>) -> Result<Value> {
         let mut connection=self.0.read().map_err(|_|StoreError::Internal)?;
         let db=connection.read_transaction()?;
         let (project,root)=chat_tools::chat_context(&db,runner,registration,command,token)?;
         let own=grant(&db,root)?;
+        if message.is_some() && intent.is_none() {return Err(StoreError::Invalid("Message status requires an Intent"));}
+        let intent=intent.map(|id|intent_context(&db,project,id,message)).transpose()?;
         let target_grant=grant_root.map(|target| {
             if target!=root && !allows(&own.permissions,&Permission {capability:Capability::Grants,resource:target.to_string()}) {
                 return Err(StoreError::Forbidden("Explicit grant-administration permission for this Chat root is missing"));
@@ -316,7 +349,7 @@ impl Store {
             Ok::<_,StoreError>(json!({"stream":owner,"control":controls::load(&db,id)?,"runtimes":runtimes}))
         }).transpose()?;
         Ok(json!({"project":project,"root":root,"grant":own,"stream":stream,
-            "target_grant":target_grant,
+            "target_grant":target_grant,"intent":intent,"default_intent_access":own.revision==Revision(0),
             "project_settings":{"revision":project_state.revision,"paused":project_state.paused,
                 "max_sessions":project_state.max_sessions},
             "scheduler":scheduler::policy(&db,project)?,
@@ -327,7 +360,7 @@ impl Store {
     }
 
     pub(crate) fn chat_admin_manage(&self, runner: RunnerId, registration: RegistrationId,
-        command: CommandId, token: &str, request: Manage) -> Result<Value> {
+        command: CommandId, token: &str, request: Manage, supported: &[RunnerId]) -> Result<Value> {
         let (project,root)={
             let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
             let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
@@ -339,7 +372,7 @@ impl Store {
                 let context=chat_tools::chat_context(tx,runner,registration,command,token)?;
                 if context!=(project,root) {return Err(StoreError::Forbidden("Chat context changed"));}
                 let own=grant(tx,root)?;
-                if !allows(&own.permissions,&permission) {
+                if !authorized(&own,&request.operation) {
                     return Err(StoreError::Forbidden("Explicit Chat administration permission for this capability and resource is missing; a Factory admin must grant it"));
                 }
                 operation_scope(tx,project,&request.operation)?;
@@ -349,8 +382,9 @@ impl Store {
                 Ok(())
             },|tx| {
                 line(&request.reason,512)?;
-                let value=apply(tx,project,&request.operation)?;
-                event(tx,"chat.admin.mutated",project.to_string(),&json!({
+                let value=apply(tx,project,&request.operation,supported)?;
+                let aggregate=if permission.capability==Capability::Intents {permission.resource.clone()} else {project.to_string()};
+                event(tx,"chat.admin.mutated",aggregate,&json!({
                     "chat_root":root,"command":command,"runner":runner,"registration":registration,
                     "request_id":request.operation.request_id(),"reason":request.reason,"operation":request.operation,
                 }))?;
@@ -361,8 +395,31 @@ impl Store {
     }
 }
 
-fn apply(tx: &Transaction<'_>, project: ProjectId, op: &Operation) -> Result<Value> {
+fn apply(tx: &Transaction<'_>, project: ProjectId, op: &Operation, supported: &[RunnerId]) -> Result<Value> {
     let value=match op {
+        Operation::MessageIntent {resource,body} => {
+            intent_questions(tx,*resource)?;
+            let input=factory_protocol::intent_history::SubmitInput {request_id:body.request_id,
+                prompt:body.prompt.clone(),images:vec![],files:vec![],delivery:PromptDelivery::Steer};
+            Store::submit_intent_input_in(tx,*resource,&input,supported,Some(body.command_id))?;
+            json!({"command_id":body.command_id,"state":"queued"})
+        },
+        Operation::ControlIntent {resource,body} => {
+            intent_questions(tx,*resource)?;
+            let ticket=relational::load_ticket(tx,*resource)?;
+            if ticket.execution_command!=Some(body.command_id) {return Err(StoreError::WorkConflict);}
+            let c=no_release_command(tx,body.command_id)?;
+            let owner=work::stream(tx,c.stream_id)?;
+            require_project_scope(project,owner.project_id)?;
+            if owner.ticket_ids.as_slice()!=[*resource] || owner.runner_id!=c.runner_id
+                || owner.ownership_epoch!=c.ownership_epoch || c.kind!=CommandKind::RunAgent
+                || !matches!(c.state,CommandState::Pending|CommandState::Accepted)
+                || tasks::deletion_stop_requested(tx,c.id)? {return Err(StoreError::WorkConflict);}
+            let control=Store::apply_stream_control(tx,c.stream_id,&SetControl {request_id:body.request_id,
+                expected_revision:body.expected_revision,action:body.action})?;
+            if control.command_id!=Some(c.id) {return Err(StoreError::WorkConflict);}
+            serde_json::to_value(control)?
+        },
         Operation::IntentAction {resource,body} => {
             if body.action==IntentAction::Accept {return Err(StoreError::Forbidden("Solution acceptance remains an explicit user decision in the Factory"));}
             intent_questions(tx,*resource)?;
