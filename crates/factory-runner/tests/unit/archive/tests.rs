@@ -765,3 +765,18 @@ async fn restart_replays_identical_archive_outbox_before_advancing() {
     assert_eq!(seen[0].batch, seen[1].batch);
     task.abort();
 }
+#[test]
+fn stateless_live_archive_requires_a_matching_confirmed_revision_and_full_page() {
+    let receipts=super::LiveReceipts::default();
+    let id=CommandId::new();
+    let mut page=vec![serde_json::json!({"id":"msg_1","parts":[{"status":"running"}]})];
+    let digest=receipts.pending(id,1,7,&page).unwrap().unwrap();
+    assert!(receipts.pending(id,1,7,&page).unwrap().is_some());
+    receipts.0.insert(id,(1,8,digest));
+    assert!(receipts.clone().pending(id,1,8,&page).unwrap().is_none());
+    assert!(receipts.pending(id,2,8,&page).unwrap().is_some());
+    assert!(receipts.pending(id,1,9,&page).unwrap().is_some());
+    assert!(receipts.pending(CommandId::new(),1,8,&page).unwrap().is_some());
+    page[0]["parts"][0]["status"]=serde_json::json!("done");
+    assert!(receipts.pending(id,1,8,&page).unwrap().is_some());
+}

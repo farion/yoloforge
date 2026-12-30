@@ -341,6 +341,8 @@ async fn presence_failure_does_not_cancel_connected_work_with_healthy_heartbeats
     });
     server.next(&registration).await.send(Ok(registration.clone())).unwrap();
     timeout(TEST_TIMEOUT,attempts.recv()).await.unwrap().unwrap();
+    let mut connection=lease.connection();
+    assert!(connection.borrow_and_update().is_some());
     server.presence.send_replace(false);
     timeout(TEST_TIMEOUT,async {
         loop {
@@ -353,6 +355,8 @@ async fn presence_failure_does_not_cancel_connected_work_with_healthy_heartbeats
     }
     assert!(timeout(TEST_INTERVAL,releases.recv()).await.is_err(),
         "A stream failure must not cancel work while heartbeats succeed");
+    assert!(!connection.has_changed().unwrap(),
+        "Renewing the same lease must not wake all project sync workers");
     assert!(timeout(TEST_INTERVAL,attempts.recv()).await.is_err(),
         "Transport recovery must not manufacture a duplicate attempt");
     drop(lease);

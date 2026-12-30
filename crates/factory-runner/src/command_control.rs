@@ -65,7 +65,7 @@ pub(crate) async fn reconcile(client: &FactoryClient, journal: &Journal, record:
         if agent::capture(record, args).await.is_ok() {
             tokio::task::block_in_place(|| journal.save(record))?;
         }
-        crate::sync_excerpt(client, registration, record).await?;
+        crate::sync_excerpt(client, journal, registration, record).await?;
         archive::step_with_live_output(client, journal, record, args, registration,
             live_output.get(&record.command.id)).await?;
     }

@@ -61,7 +61,7 @@ impl Store {
         let ids=work.iter().map(|(id,_)|id.clone()).collect::<Vec<_>>();
         let current=tx.prepare("SELECT DISTINCT current_command_id FROM directs
             WHERE current_command_id=ANY($1::text[]) AND NOT deleted AND state<>'archived'")?
-            .query_map([ids],|row|row.get::<_,String>(0))?.collect::<pg::Result<Vec<_>>>()?;
+            .query_map([ids.clone()],|row|row.get::<_,String>(0))?.collect::<pg::Result<Vec<_>>>()?;
         let decisions=super::evaluate_decisions(&tx,&current)?;
         tx.commit()?;
         drop(db);
@@ -69,25 +69,31 @@ impl Store {
         // write waits. A changed source revision still rejects the old plan.
         let mut writer=self.0.background("decisions")?;
         let tx=writer.transaction()?;
-        let mut applied=0;
-        for (id,revision) in work {
-            if tx.execute("DELETE FROM direct_decision_work WHERE command_id=$1 AND revision=$2",
-                params![id,revision])?!=1 {continue;}
-            let old:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM direct_decision_cache WHERE command_id=$1)",
-                [&id],|row|row.get(0))?;
-            // Only explicit, decision-free completions enter the read model.
-            // Missing archives/signals can never briefly publish a green tick.
-            let next=decisions.get(&id)==Some(&false);
-            if next {
-                tx.execute("INSERT INTO direct_decision_cache(command_id) VALUES($1) ON CONFLICT DO NOTHING",[&id])?;
-            } else {
-                tx.execute("DELETE FROM direct_decision_cache WHERE command_id=$1",[&id])?;
-            }
-            if old!=next {event(&tx,"direct.attention",id.clone(),&Revision(revision))?;}
-            applied+=1;
+        // Only explicit decision-free completions enter the cache. Both
+        // disjoint writes consume the same revision-fenced set; RETURNING
+        // distinguishes actual transitions from unchanged acknowledgements.
+        let revisions=work.iter().map(|(_,rev)|rev.to_string()).collect::<Vec<_>>();
+        let clear=ids.iter().filter(|id|decisions.get(*id)==Some(&false)).cloned().collect::<Vec<_>>();
+        let applied=tx.prepare("WITH accepted AS (
+            DELETE FROM direct_decision_work w USING unnest($1::text[],$2::text[]) batch(id,rev)
+            WHERE w.command_id=batch.id AND w.revision=batch.rev::bigint RETURNING w.command_id,w.revision
+        ), added AS (
+            INSERT INTO direct_decision_cache(command_id)
+            SELECT command_id FROM accepted WHERE command_id=ANY($3::text[])
+            ON CONFLICT DO NOTHING RETURNING command_id
+        ), removed AS (
+            DELETE FROM direct_decision_cache d USING accepted a
+            WHERE d.command_id=a.command_id AND NOT (a.command_id=ANY($3::text[])) RETURNING d.command_id
+        ) SELECT a.command_id,a.revision,changed.command_id IS NOT NULL FROM accepted a
+            LEFT JOIN (SELECT command_id FROM added UNION ALL SELECT command_id FROM removed) changed
+            USING(command_id) ORDER BY a.revision")?
+            .query_map(params![ids,revisions,clear],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?,r.get::<_,bool>(2)?)))?
+            .collect::<pg::Result<Vec<_>>>()?;
+        for (id,revision,changed) in &applied {
+            if *changed {event(&tx,"direct.attention",id.clone(),&Revision(*revision))?;}
         }
         tx.commit()?;
-        Ok(applied)
+        Ok(applied.len())
     }
 }
 

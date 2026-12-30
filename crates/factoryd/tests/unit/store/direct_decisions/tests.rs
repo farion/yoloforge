@@ -11,9 +11,12 @@ fn stateless_decisions_are_background_only_and_revision_checked_before_publish()
     let worker=include_str!("../../../../src/store/direct_decisions.rs").split("#[cfg(test)]").next().unwrap();
     assert!(worker.find("tx.commit()?;\n        drop(db);").unwrap()<worker.rfind("self.0.background(\"decisions\")").unwrap());
     assert!(worker.contains("LIMIT 16"));
-    assert!(worker.contains("WHERE command_id=$1 AND revision=$2"));
-    assert!(worker.contains("if old!=next"));
-    assert!(worker.contains("decisions.get(&id)==Some(&false)"));
+    assert!(worker.contains("w.command_id=batch.id AND w.revision=batch.rev::bigint"));
+    assert!(worker.contains("FROM accepted WHERE command_id=ANY($3::text[])"));
+    assert!(worker.contains("USING accepted a"));
+    assert!(worker.contains("NOT (a.command_id=ANY($3::text[]))"));
+    assert!(worker.contains("if *changed {event("));
+    assert!(worker.contains("decisions.get(*id)==Some(&false)"));
     let migration=include_str!("../../../../postgres/current/decisions.sql");
     for table in ["archive_messages","command_progress","commands","directs"] {
         assert!(migration.contains(&format!("ON {table}")));

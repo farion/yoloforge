@@ -47,19 +47,17 @@ impl Store {
     }
 
     fn ready_background(&self,kind:&str)->Result<(Vec<Work>,Option<u64>),StoreError> {
-        let mut db_lease=self.0.background(kind)?;
-        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
+        let db=self.0.background(kind)?;
         let now=crate::unix_ms();
-        let work=db.prepare("SELECT project_id,pg_current_snapshot()::text FROM background_work
-            WHERE kind=$1 AND ready_ms<=$2 GROUP BY project_id ORDER BY min(ready_ms),project_id LIMIT 32")?
-            .query_map(params![kind,now],|row|Ok(Work {
+        // A single statement supplies both the producer fence and the next
+        // deadline. Due projects sort before every future project.
+        let rows=db.prepare("SELECT project_id,pg_current_snapshot()::text,min(ready_ms) FROM background_work
+            WHERE kind=$1 GROUP BY project_id ORDER BY min(ready_ms),project_id LIMIT 32")?
+            .query_map([kind],|row|Ok((Work {
                 project:row.get::<_,String>(0)?.parse().map_err(|_|crate::database::Error::Conversion)?,
                 snapshot:row.get(1)?,
-            }))?.collect::<crate::database::Result<Vec<_>>>()?;
-        let deadline=if work.is_empty() {
-            db.query_row("SELECT min(ready_ms) FROM background_work WHERE kind=$1",[kind],|r|r.get(0))?
-        } else {None};
-        Ok((work,deadline))
+            },row.get::<_,u64>(2)?)))?.collect::<crate::database::Result<Vec<_>>>()?;
+        Ok(due_work(rows,now))
     }
 
     pub async fn next_background(&self,kind:&'static str,stopping:&AtomicBool)->Option<Vec<Work>> {
@@ -218,6 +216,15 @@ impl Store {
         }
         Ok(())
     }
+}
+
+fn due_work(rows:Vec<(Work,u64)>,now:u64)->(Vec<Work>,Option<u64>) {
+    let mut due=Vec::new();
+    for (item,at) in rows {
+        if at>now {return (due,Some(at));}
+        due.push(item);
+    }
+    (due,None)
 }
 
 #[cfg(test)]

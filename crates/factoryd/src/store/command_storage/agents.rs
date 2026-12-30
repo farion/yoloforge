@@ -131,58 +131,77 @@ fn selected_agent<'a>(commands: &'a mut BTreeMap<CommandId,RunnerCommand>,id: &s
 
 pub(super) fn read(db: &Connection,commands: &mut BTreeMap<CommandId,RunnerCommand>,ids: Vec<pg::Value>) -> Result<()> {
     let columns=COLUMNS.replace("context_knowledge_tokens","context_knowledge_tokens::text AS context_knowledge_tokens");
-    let mut statement=db.prepare(&format!("SELECT {columns} FROM command_agents WHERE command_id=ANY($1::text[])"))?;
-    for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>("command_id")?,agent(row)?)))? {
-        let (id,agent)=row?;
+    let mut statement=db.prepare(&format!("SELECT {columns},
+        EXISTS(SELECT 1 FROM command_repo_skills s WHERE s.command_id=a.command_id) AS has_repo,
+        EXISTS(SELECT 1 FROM command_factory_skills s WHERE s.command_id=a.command_id) AS has_factory,
+        EXISTS(SELECT 1 FROM command_local_mcps m WHERE m.command_id=a.command_id) AS has_local,
+        EXISTS(SELECT 1 FROM command_remote_mcps m WHERE m.command_id=a.command_id) AS has_remote,
+        EXISTS(SELECT 1 FROM command_attachments f WHERE f.command_id=a.command_id) AS has_files
+        FROM command_agents a WHERE command_id=ANY($1::text[])"))?;
+    let mut inventory=[false;5];
+    for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>("command_id")?,agent(row)?,
+        [row.get("has_repo")?,row.get("has_factory")?,row.get("has_local")?,row.get("has_remote")?,row.get("has_files")?])))? {
+        let (id,agent,present):(String,AgentSpec,[bool;5])=row?;
+        for (any,found) in inventory.iter_mut().zip(present) { *any|=found; }
         selected(commands,&id)?.agent_spec=Some(agent);
     }
-    let mut statement=db.prepare("SELECT command_id,skill_id FROM command_repo_skills
-        WHERE command_id=ANY($1::text[]) ORDER BY command_id,position")?;
-    for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)))? {
-        let (id,skill)=row?;
-        selected_agent(commands,&id)?.repo_skills.as_mut().ok_or(StoreError::Internal)?.push(skill);
+    let [repo,factory,local,remote,files]=inventory;
+    if repo {
+        let mut statement=db.prepare("SELECT command_id,skill_id FROM command_repo_skills
+            WHERE command_id=ANY($1::text[]) ORDER BY command_id,position")?;
+        for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)))? {
+            let (id,skill)=row?;
+            selected_agent(commands,&id)?.repo_skills.as_mut().ok_or(StoreError::Internal)?.push(skill);
+        }
     }
-    let mut statement=db.prepare("SELECT command_id,skill_id,version FROM command_factory_skills
-        WHERE command_id=ANY($1::text[]) ORDER BY command_id,position")?;
-    for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,
-        FactorySkillRef {id:row.get(1)?,version:row.get(2)?})))? {
-        let (id,skill)=row?;
-        selected_agent(commands,&id)?.factory_skills.push(skill);
+    if factory {
+        let mut statement=db.prepare("SELECT command_id,skill_id,version FROM command_factory_skills
+            WHERE command_id=ANY($1::text[]) ORDER BY command_id,position")?;
+        for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,
+            FactorySkillRef {id:row.get(1)?,version:row.get(2)?})))? {
+            let (id,skill)=row?;
+            selected_agent(commands,&id)?.factory_skills.push(skill);
+        }
     }
-    let mut positions=BTreeMap::new();
-    let mut statement=db.prepare("SELECT command_id,position,mcp_id,name,all_runners FROM command_local_mcps
-        WHERE command_id=ANY($1::text[]) ORDER BY command_id,position")?;
-    for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,row.get::<_,usize>(1)?,
-        LocalMcp {id:row.get(2)?,name:row.get(3)?,all_runners:row.get(4)?,command:Vec::new(),runners:Vec::new(),excluded_runners:Vec::new()})))? {
-        let (id,position,mcp)=row?;
-        let agent=selected_agent(commands,&id)?;
-        positions.insert((id,position),agent.local_mcps.len());
-        agent.local_mcps.push(mcp);
+    if local {
+        let mut positions=BTreeMap::new();
+        let mut statement=db.prepare("SELECT command_id,position,mcp_id,name,all_runners FROM command_local_mcps
+            WHERE command_id=ANY($1::text[]) ORDER BY command_id,position")?;
+        for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,row.get::<_,usize>(1)?,
+            LocalMcp {id:row.get(2)?,name:row.get(3)?,all_runners:row.get(4)?,command:Vec::new(),runners:Vec::new(),excluded_runners:Vec::new()})))? {
+            let (id,position,mcp)=row?;
+            let agent=selected_agent(commands,&id)?;
+            positions.insert((id,position),agent.local_mcps.len());
+            agent.local_mcps.push(mcp);
+        }
+        let mut statement=db.prepare("SELECT command_id,mcp_position,argument FROM command_mcp_arguments
+            WHERE command_id=ANY($1::text[]) ORDER BY command_id,mcp_position,position")?;
+        for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,row.get::<_,usize>(1)?,row.get::<_,String>(2)?)))? {
+            let (id,position,argument)=row?;
+            let index=*positions.get(&(id.clone(),position)).ok_or(StoreError::Internal)?;
+            selected_agent(commands,&id)?.local_mcps[index].command.push(argument);
+        }
+        let mut statement=db.prepare("SELECT command_id,mcp_position,excluded,runner_id FROM command_mcp_runners
+            WHERE command_id=ANY($1::text[]) ORDER BY command_id,mcp_position,excluded,position")?;
+        for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,row.get::<_,usize>(1)?,
+            row.get::<_,bool>(2)?,row.get::<_,String>(3)?)))? {
+            let (id,position,excluded,runner)=row?;
+            let index=*positions.get(&(id.clone(),position)).ok_or(StoreError::Internal)?;
+            let mcp=&mut selected_agent(commands,&id)?.local_mcps[index];
+            let runner=runner.parse().map_err(|_|StoreError::Internal)?;
+            if excluded {mcp.excluded_runners.push(runner);} else {mcp.runners.push(runner);}
+        }
     }
-    let mut statement=db.prepare("SELECT command_id,mcp_position,argument FROM command_mcp_arguments
-        WHERE command_id=ANY($1::text[]) ORDER BY command_id,mcp_position,position")?;
-    for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,row.get::<_,usize>(1)?,row.get::<_,String>(2)?)))? {
-        let (id,position,argument)=row?;
-        let index=*positions.get(&(id.clone(),position)).ok_or(StoreError::Internal)?;
-        selected_agent(commands,&id)?.local_mcps[index].command.push(argument);
+    if remote {
+        let mut statement=db.prepare("SELECT command_id,mcp_id,name,revision::text AS revision FROM command_remote_mcps
+            WHERE command_id=ANY($1::text[]) ORDER BY command_id,position")?;
+        for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,
+            RemoteMcpRef {id:row.get(1)?,name:row.get(2)?,revision:Revision(integer(row,"revision")?)})))? {
+            let (id,mcp)=row?;
+            selected_agent(commands,&id)?.remote_mcps.push(mcp);
+        }
     }
-    let mut statement=db.prepare("SELECT command_id,mcp_position,excluded,runner_id FROM command_mcp_runners
-        WHERE command_id=ANY($1::text[]) ORDER BY command_id,mcp_position,excluded,position")?;
-    for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,row.get::<_,usize>(1)?,
-        row.get::<_,bool>(2)?,row.get::<_,String>(3)?)))? {
-        let (id,position,excluded,runner)=row?;
-        let index=*positions.get(&(id.clone(),position)).ok_or(StoreError::Internal)?;
-        let mcp=&mut selected_agent(commands,&id)?.local_mcps[index];
-        let runner=runner.parse().map_err(|_|StoreError::Internal)?;
-        if excluded {mcp.excluded_runners.push(runner);} else {mcp.runners.push(runner);}
-    }
-    let mut statement=db.prepare("SELECT command_id,mcp_id,name,revision::text AS revision FROM command_remote_mcps
-        WHERE command_id=ANY($1::text[]) ORDER BY command_id,position")?;
-    for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,
-        RemoteMcpRef {id:row.get(1)?,name:row.get(2)?,revision:Revision(integer(row,"revision")?)})))? {
-        let (id,mcp)=row?;
-        selected_agent(commands,&id)?.remote_mcps.push(mcp);
-    }
+    if !files {return Ok(());}
     let mut statement=db.prepare("SELECT a.command_id,a.kind,a.name,a.mime,b.content FROM command_attachments a
         JOIN input_blobs b ON b.digest=a.blob_digest WHERE a.command_id=ANY($1::text[]) ORDER BY a.command_id,a.kind,a.position")?;
     for row in statement.query_map(ids,|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,

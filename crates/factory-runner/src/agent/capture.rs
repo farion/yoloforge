@@ -51,16 +51,7 @@ pub async fn capture(record: &mut Record, args: &Args) -> Result<()> {
     if messages.is_empty() {
         return Ok(());
     }
-    let revision = record
-        .excerpt
-        .as_ref()
-        .map_or(0, |v| v.revision.0)
-        .checked_add(1)
-        .context("Excerpt revision exhausted")?;
-    let captured_unix_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)?
-        .as_millis() as u64;
-    record.excerpt = Some(SessionExcerpt {
+    update_excerpt(&mut record.excerpt,SessionExcerpt {
         activity,
         session_title: session["title"]
             .as_str()
@@ -73,11 +64,22 @@ pub async fn capture(record: &mut Record, args: &Args) -> Result<()> {
             })
             .filter(|v: &String| !v.is_empty()),
         session_id: id,
-        revision: Revision(revision),
-        captured_unix_ms,
+        revision: Revision(0),
+        captured_unix_ms: 0,
         older_omitted,
         messages,
-    });
+    })
+}
+
+pub(super) fn update_excerpt(previous:&mut Option<SessionExcerpt>,mut sample:SessionExcerpt)->Result<()> {
+    if let Some(old)=previous.as_ref() {
+        sample.revision=old.revision;
+        sample.captured_unix_ms=old.captured_unix_ms;
+        if old==&sample {return Ok(());}
+    }
+    sample.revision=Revision(sample.revision.0.checked_add(1).context("Excerpt revision exhausted")?);
+    sample.captured_unix_ms=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
+    *previous=Some(sample);
     Ok(())
 }
 

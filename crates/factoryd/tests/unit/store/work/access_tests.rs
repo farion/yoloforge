@@ -8,6 +8,7 @@ fn stateless_navigation_empty_inventory_checks_family_and_ownership_before_loadi
     assert!(access.contains("authorized(db,id,runner,epoch,true,&probe)"));
     assert!(access.contains("SELECT {root} UNION ALL SELECT child.command_id"));
     assert!(access.contains("n.status='running' OR n.output_cursor<n.output_size"));
+    assert!(access.contains(r#"n.root_command_id={root} COLLATE \"default\""#));
     for (source,method,inventory,full) in [
         (navigation,"navigation_cache","Navigation","db.read_transaction()"),
         (navigation,"report_navigation","Deleting","self.0.get()"),

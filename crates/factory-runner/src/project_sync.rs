@@ -451,12 +451,12 @@ fn update_personal_tracking(raw: &str, cache: &Path, branch: &str, head: &str) -
     // A branch and its original checkout are never repointed by this fetch.
     let reference = format!("refs/remotes/factory/{branch}");
     if tip(&path, &reference).as_deref() == Some(head) { return Ok(()); }
-    let probe = tempfile::tempdir()?;
-    let probe_path=fs::canonicalize(probe.path())?;
-    init(&probe_path, head)?;
-    fetch(&probe_path, &path, "HEAD:refs/factory/personal-probe")?;
-    fetch(&probe_path, cache, head)?;
-    git(&probe_path, &["merge-base", head, "refs/factory/personal-probe"])
+    // Let Git inspect both existing object stores for this one read only.
+    // Quote the path for Git's C-style alternate list (including separators).
+    let objects=crate::workspace::common_dir(cache)?.join("objects");
+    let alternate=serde_json::to_string(git_path(&objects)?.as_ref())?;
+    git_env(&path, &["merge-base", head, "HEAD"], &[
+        ("GIT_NO_REPLACE_OBJECTS","1"), ("GIT_ALTERNATE_OBJECT_DIRECTORIES",&alternate)])
         .context("Arbeitskopie gehört nicht zum bestätigten Factory-Stand")?;
     fetch(&path, cache, &format!("+{head}:{reference}"))
 }

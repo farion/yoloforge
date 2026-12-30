@@ -12,7 +12,7 @@ flate2 = { version = "1", optional = true }
 factory-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-reqwest = { workspace = true, optional = true, features = ["stream"] }
+reqwest = { workspace = true, optional = true, features = ["stream", "zstd"] }
 tokio = { workspace = true, optional = true, features = ["fs", "io-util", "process"] }
 anyhow = { workspace = true, optional = true }
 pulldown-cmark = { version = "0.13", default-features = false }

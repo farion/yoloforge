@@ -65,6 +65,8 @@ pub struct Journal {
     writes: Arc<Mutex<()>>,
     changed: Arc<tokio::sync::Notify>,
     pub(crate) checkout_events: chat_sync::CheckoutEvents,
+    pub(crate) live_receipts: crate::archive::LiveReceipts,
+    pub(crate) excerpt_receipts: crate::archive::LiveReceipts,
 }
 
 struct JournalLock(File);
@@ -280,7 +282,8 @@ impl Journal {
         )?;
         ensure!(json_artifacts == 0, "runner journal schema must not contain JSON checks or projections");
         tx.commit()?;
-        Ok(Self { db, path: path.canonicalize()?, lock: Arc::new(JournalLock(lock)), work_claims: Default::default(), claims_changed:Default::default(), writes: Default::default(),changed:Default::default(),checkout_events:Default::default() })
+        Ok(Self { db, path: path.canonicalize()?, lock: Arc::new(JournalLock(lock)), work_claims: Default::default(), claims_changed:Default::default(), writes: Default::default(),changed:Default::default(),checkout_events:Default::default(),
+            live_receipts:Default::default(),excerpt_receipts:Default::default() })
     }
 
     /// A separate SQLite connection on the maintenance thread; share the
@@ -290,7 +293,8 @@ impl Journal {
         predicates::register(&db)?;
         db.busy_timeout(Duration::from_secs(3))?;
         db.execute_batch("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;")?;
-        Ok(Self { db, path: self.path.clone(), lock: self.lock.clone(), work_claims: self.work_claims.clone(), claims_changed:self.claims_changed.clone(), writes: self.writes.clone(),changed:self.changed.clone(),checkout_events:self.checkout_events.clone() })
+        Ok(Self { db, path: self.path.clone(), lock: self.lock.clone(), work_claims: self.work_claims.clone(), claims_changed:self.claims_changed.clone(), writes: self.writes.clone(),changed:self.changed.clone(),checkout_events:self.checkout_events.clone(),
+            live_receipts:self.live_receipts.clone(),excerpt_receipts:self.excerpt_receipts.clone() })
     }
 
     pub(crate) fn path(&self) -> &Path {

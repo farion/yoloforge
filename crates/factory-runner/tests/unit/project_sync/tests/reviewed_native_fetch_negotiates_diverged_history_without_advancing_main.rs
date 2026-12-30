@@ -384,7 +384,7 @@ fn personal_tracking_updates_only_the_factory_ref_and_rejects_an_unrelated_check
     let root = tmp.path().canonicalize().unwrap();
     let personal = root.join("personal");
     let base = checkout(&personal);
-    let upstream = root.join("upstream");
+    let upstream = root.join(if cfg!(windows) {"upstream; repo"} else {"upstream: repo"});
     git_bulk(&root, &["clone", "--", &git_path(&personal).unwrap(), &git_path(&upstream).unwrap()]).unwrap();
     git(&upstream, &["config", "user.name", "Test"]).unwrap();
     git(&upstream, &["config", "user.email", "test@example.com"]).unwrap();
@@ -405,6 +405,11 @@ fn personal_tracking_updates_only_the_factory_ref_and_rejects_an_unrelated_check
     assert_ne!(tip(&other, "HEAD"), Some(base));
     assert!(update_personal_tracking(other.to_str().unwrap(), &upstream, "main", &confirmed).is_err());
     assert!(tip(&other, "refs/remotes/factory/main").is_none());
+    assert!(git(&other,&["cat-file","-e",&confirmed]).is_err());
+    assert!(!other.join(".git/objects/info/alternates").exists());
+    assert!(!include_str!(concat!(env!("CARGO_MANIFEST_DIR"),"/src/project_sync.rs"))
+        .split("fn update_personal_tracking(").nth(1).unwrap().split("async fn with_activity").next().unwrap()
+        .contains("tempfile::"));
 }
 
 #[test]

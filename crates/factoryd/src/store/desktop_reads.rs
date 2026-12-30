@@ -16,16 +16,20 @@ const SHARED_VALIDATION_SQL:&str="WITH recent AS MATERIALIZED (
 
 /// Legacy Intents may only retain their delivery command as the execution pin.
 /// Load its explicit source chain, never unrelated commands from the stream.
+fn extend_command_selection(selected:&mut Vec<CommandId>,additional:impl Iterator<Item=CommandId>) {
+    let mut seen=selected.iter().copied().collect::<BTreeSet<_>>();
+    selected.extend(additional.filter(|id|seen.insert(*id)));
+}
+
 fn append_publication_sources(
     commands: &mut Vec<RunnerCommand>,
     mut load: impl FnMut(CommandId) -> Result<Option<RunnerCommand>>,
 ) -> Result<()> {
-    let mut visited = BTreeSet::new();
+    let mut known=commands.iter().map(|command|command.id).collect::<BTreeSet<_>>();
     let mut index = 0;
-    while index < commands.len() && visited.len() < 50 {
+    while index < commands.len() {
         let command = &commands[index];
         index += 1;
-        if !visited.insert(command.id) { continue; }
         let Some(spec) = command.agent_spec.as_ref() else { continue; };
         let parent = match spec.role.as_str() {
             MERGER_ROLE => direct_merge_source(command).or_else(||
@@ -33,10 +37,11 @@ fn append_publication_sources(
             APPROVED_PUBLICATION_ROLE => spec.prompt.parse().ok(),
             _ => None,
         };
-        let Some(parent) = parent.filter(|id| !commands.iter().any(|c| c.id == *id)) else { continue; };
+        let Some(parent) = parent.filter(|id| !known.contains(id)) else { continue; };
         let stream = command.stream_id;
         if let Some(source) = load(parent)?.filter(|c| c.id == parent && c.stream_id == stream
             && c.kind == CommandKind::RunAgent) {
+            known.insert(parent);
             commands.push(source);
         }
     }

@@ -55,10 +55,12 @@ impl Store {
             SELECT id FROM tickets t WHERE execution_command IS NOT NULL
                 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
             ORDER BY created_ms DESC LIMIT 12
+        ), sources AS (
+            SELECT i.command_id FROM recent r JOIN intent_input_commands i ON i.ticket_id=r.id
+            UNION SELECT a.command_id FROM recent r JOIN command_agents a ON a.review_of=r.id AND a.role='reviewer'
         ), latest AS (
             SELECT a.sequence,a.fingerprint,sum(a.estimated_bytes) OVER(ORDER BY a.sequence DESC) AS bytes
-            FROM (SELECT DISTINCT m.content_sequence FROM recent r
-                JOIN intent_input_commands i ON i.ticket_id=r.id
+            FROM (SELECT DISTINCT m.content_sequence FROM sources i
                 JOIN archive_conversation_messages m ON m.command_id=i.command_id AND m.child_id='') h
             JOIN archive_messages a ON a.sequence=h.content_sequence
         ) SELECT sequence,fingerprint FROM latest WHERE bytes<=16777216 ORDER BY sequence DESC LIMIT 4096")?

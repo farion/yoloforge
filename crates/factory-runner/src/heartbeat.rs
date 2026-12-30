@@ -183,7 +183,16 @@ impl Lease {
                             );
                             retrying = false;
                         }
-                        status.send_replace(Some(registration.clone()));
+                        // The sync worker treats a connection notification as
+                        // a reconnect and reconciles every registered checkout.
+                        // A routine lease renewal only updates the cadence.
+                        status.send_if_modified(|previous: &mut Option<Registration>| {
+                            let connected=previous.as_ref().is_none_or(|old|
+                                old.boot_id!=registration.boot_id ||
+                                old.registration_id!=registration.registration_id);
+                            *previous=Some(registration.clone());
+                            connected
+                        });
                         next = started + cadence.interval(&registration);
                     }
                     // During container replacement Traefik can briefly have

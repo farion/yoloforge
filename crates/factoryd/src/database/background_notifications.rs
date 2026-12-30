@@ -39,7 +39,7 @@ async fn listen(url: &str, schema: &str, setup: &str,
     client.batch_execute("LISTEN factory_background; LISTEN factory_events").await?;
     if *bootstrap {
         client.batch_execute("INSERT INTO background_work(kind,project_id)
-            SELECT kind,id FROM projects CROSS JOIN
+            SELECT kind,id FROM active_projects CROSS JOIN
             (VALUES('orchestration'),('scheduler'),('desktop'),('capacity'),('tokens')) work(kind)
             UNION ALL SELECT 'supervisor',project_id FROM supervisor_policies WHERE enabled
             UNION SELECT 'supervisor',project_id FROM supervisor_evaluations WHERE resolved=0

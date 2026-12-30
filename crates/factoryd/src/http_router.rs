@@ -40,7 +40,7 @@ pub fn router_with_shutdown(
         .route("/v1/desktop/projects/{id}/intent-counts", get(indexed_intent_counts))
         .route("/v1/desktop/intents/{id}/context", get(indexed_intent_context)
             .layer(tower_http::compression::CompressionLayer::new()
-                .quality(tower_http::CompressionLevel::Fastest)))
+                .quality(tower_http::CompressionLevel::Precise(3))))
         .route("/v1/desktop/view", get(indexed_desktop_view).post(indexed_desktop_view_json)
             .layer(tower_http::compression::CompressionLayer::new()
                 .quality(tower_http::CompressionLevel::Fastest)))

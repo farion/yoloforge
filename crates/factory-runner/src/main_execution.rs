@@ -93,7 +93,7 @@ pub(super) async fn report_inner(
     // Excerpts are a live preview, not a prerequisite for native continuation.
     // A frozen conversational archive delivers the complete text in background.
     if !conversational && !lost_session {
-        sync_excerpt(client, registration, &record).await
+        sync_excerpt(client, journal, registration, &record).await
             .with_context(|| format!("Reporting session excerpt for command {}", record.command.id))?;
     }
     let result = record
@@ -180,11 +180,15 @@ pub(super) async fn upload_result_bundle(client: &FactoryClient, registration: R
 
 pub(super) async fn sync_excerpt(
     client: &FactoryClient,
+    journal: &Journal,
     registration: RegistrationId,
     record: &Record,
 ) -> Result<()> {
     if let Some(excerpt) = &record.excerpt {
-        client
+        let id=record.command.id;
+        let epoch=record.command.ownership_epoch;
+        let Some(digest)=journal.excerpt_receipts.pending(id,epoch,excerpt.revision.0,excerpt)? else {return Ok(());};
+        let ack=client
             .report_excerpt(
                 record.command.runner_id,
                 registration,
@@ -195,6 +199,8 @@ pub(super) async fn sync_excerpt(
                 },
             )
             .await?;
+        anyhow::ensure!(&ack==excerpt,"Factory returned a different session excerpt");
+        journal.excerpt_receipts.confirm(id,epoch,excerpt.revision.0,digest);
     }
     Ok(())
 }
@@ -685,7 +691,7 @@ pub(super) async fn process_command(client: &FactoryClient, journal: &Journal, a
                         )
                         .await?;
                 }
-                sync_excerpt(client, registration, &record).await?;
+                sync_excerpt(client, journal, registration, &record).await?;
                 let live = live_output.get(&record.command.id);
                 archive::step_with_live_output(client, journal, &mut record, args, registration, live).await?;
             }

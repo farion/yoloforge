@@ -91,36 +91,28 @@ impl Store {
         let next_before = if !complete && records.len()>PAGE_SIZE {
             records.pop(); records.last().map(|(id,_)| *id)
         } else { None };
-        let selected=records.into_iter().map(|(_,id)|id.parse().map_err(|_|StoreError::Internal))
+        let mut selected=records.into_iter().map(|(_,id)|id.parse().map_err(|_|StoreError::Internal))
             .collect::<Result<Vec<_>>>()?;
-        let load=|ids:&[CommandId]| if complete {
-            super::super::command_storage::for_ids(&tx,ids)
-        } else {
-            super::super::command_storage::list_for_ids(&tx,ids)
-        };
-        let mut commands=load(&selected)?;
-        // Legacy tasks may predate the durable ownership table. Fetch only
-        // their pinned execution, never every command from the project.
-        if before.is_none() {
-            if let Some(id) = ticket.execution_command {
-                if !commands.iter().any(|c| c.id==id) {
-                    commands.extend(load(&[id])?);
-                }
-            }
-        }
-        append_publication_sources(&mut commands, |id|
-            Ok(load(&[id])?.pop()))?;
         let (integration,integration_pending) = if before.is_none() {
             match intent_integration_source(&tx,&ticket)? {
                 Some((sequence,paused,revision))=>self.observed_intent_integration(&tx,ticket.project_id,sequence,paused,revision)?,
                 None=>(None,false),
             }
         } else {(None,false)};
-        if let Some(timeline)=integration.as_ref().and_then(|i|i.timeline.as_ref()) {
-            let missing=timeline.tasks.iter().flat_map(|task|&task.commands)
-                .filter(|id|!commands.iter().any(|c|c.id==**id)).copied().collect::<Vec<_>>();
-            commands.extend(load(&missing)?);
-        }
+        // Resolve all known owners before loading the relational command graph.
+        // Legacy tickets may have only a pinned execution; several integration
+        // tasks can also refer to the same command.
+        let pinned=ticket.execution_command.filter(|_|before.is_none());
+        let timeline=integration.iter().filter_map(|i|i.timeline.as_ref())
+            .flat_map(|timeline|timeline.tasks.iter().flat_map(|task|&task.commands)).copied();
+        extend_command_selection(&mut selected,pinned.into_iter().chain(timeline));
+        let load=|ids:&[CommandId]| if complete {
+            super::super::command_storage::for_ids(&tx,ids)
+        } else {
+            super::super::command_storage::list_for_ids(&tx,ids)
+        };
+        let mut commands=load(&selected)?;
+        append_publication_sources(&mut commands, |id| Ok(load(&[id])?.pop()))?;
         commands.sort_by_key(|c| (c.created_unix_ms,c.id));
         // A successful OpenCode turn can still request rework. Read the actual
         // scheduler decision, not the (possibly truncated) Reviewer response.

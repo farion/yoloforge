@@ -2,6 +2,20 @@ use super::*;
 use tokio::sync::Notify;
 
 #[test]
+fn stateless_background_deadlines_keep_due_snapshot_and_earliest_future() {
+    let project=ProjectId::new();
+    let item=|at|(Work {project,snapshot:format!("snapshot-{at}")},at);
+    assert_eq!(due_work(vec![],10).1,None);
+    let (due,deadline)=due_work(vec![item(11),item(12)],10);
+    assert!(due.is_empty());
+    assert_eq!(deadline,Some(11));
+    let (due,deadline)=due_work(vec![item(10),item(12)],10);
+    assert_eq!(due.len(),1);
+    assert_eq!(due[0].snapshot,"snapshot-10");
+    assert_eq!(deadline,Some(12));
+}
+
+#[test]
 fn stateless_capacity_inputs_are_explicit_and_never_status_or_time_based() {
     let migration=include_str!("../../../postgres/current/capacity.sql").replace("\r\n","\n");
     assert!(KINDS.contains(&"capacity"));
@@ -51,6 +65,7 @@ fn stateless_background_acknowledgement_is_snapshot_fenced_and_restart_safe() {
     let listener=include_str!("../../../src/database/background_notifications.rs");
     assert!(listener.find("LISTEN factory_background").unwrap()<listener.find("if *bootstrap").unwrap());
     assert!(listener.contains("wakeups.background_all()"));
+    assert!(listener.contains("SELECT kind,id FROM active_projects CROSS JOIN"));
 }
 
 #[test]

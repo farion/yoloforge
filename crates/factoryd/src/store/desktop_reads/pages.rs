@@ -121,7 +121,7 @@ pub(super) fn intent_integration_source(db: &crate::database::Transaction<'_>, t
     let selected = db.query_row("SELECT i.sequence,p.paused,r.revision
         FROM commands c LEFT JOIN command_agents a ON a.command_id=c.id
         LEFT JOIN command_agents parent ON parent.command_id=a.merge_parent
-        JOIN project_integrations i ON i.command_id=COALESCE(a.merge_source,parent.merge_source,a.approved_publication_source,c.id)
+        JOIN project_integrations i ON i.command_id=COALESCE(a.merge_source,parent.merge_source,a.approved_publication_source,c.id) COLLATE \"default\"
         JOIN integration_read_revisions r ON r.integration=i.sequence
         JOIN active_projects p ON p.id=i.project_id WHERE c.id=$1 AND i.project_id=$2",
         params![execution.to_string(),ticket.project_id.to_string()],

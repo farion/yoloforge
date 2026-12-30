@@ -8,6 +8,29 @@ use factory_opencode::OpenCodeClient;
 use factory_protocol::{client::FactoryClient, ReportArchive};
 use serde::{Deserialize, Serialize};
 
+// Only successful live deliveries are reusable. A restart, lost receipt,
+// different owner or intervening revision must send the sample again.
+#[derive(Clone)]
+pub(crate) struct LiveReceipts(moka::sync::Cache<CommandId,(u64,u64,[u8;32])>);
+
+impl Default for LiveReceipts {
+    fn default()->Self {Self(moka::sync::Cache::new(1024))}
+}
+
+impl LiveReceipts {
+    pub(crate) fn pending(&self,id:CommandId,epoch:u64,revision:u64,messages:&(impl Serialize+?Sized))->Result<Option<[u8;32]>> {
+        use sha2::{Digest,Sha256};
+        let mut hash=Sha256::new();
+        serde_json::to_writer(&mut hash,messages)?;
+        let digest=hash.finalize().into();
+        Ok((self.0.get(&id)!=Some((epoch,revision,digest))).then_some(digest))
+    }
+
+    pub(crate) fn confirm(&self,id:CommandId,epoch:u64,revision:u64,digest:[u8;32]) {
+        self.0.insert(id,(epoch,revision,digest));
+    }
+}
+
 pub(crate) fn adapter_failure(error: &anyhow::Error) -> bool {
     error.is::<factory_core::native_archive::AdapterError>()
 }
@@ -390,6 +413,11 @@ async fn step_native(
     tokio::task::block_in_place(|| {
         crate::archive_files::capture(&mut messages, &execution.workspace.path)
     })?;
+    let live_digest=if live_sample && !record.archive.final_scan {
+        let Some(digest)=journal.live_receipts.pending(record.command.id,record.command.ownership_epoch,
+            record.archive.revision,&messages)? else {return Ok(!final_result);};
+        Some(digest)
+    } else {None};
     let revision = record
         .archive
         .revision
@@ -421,6 +449,9 @@ async fn step_native(
     record.archive.pending = Some(batch);
     tokio::task::block_in_place(|| journal.save(record))?;
     upload(factory, journal, record, registration).await?;
+    if let Some(digest)=live_digest {
+        journal.live_receipts.confirm(record.command.id,record.command.ownership_epoch,record.archive.revision,digest);
+    }
     Ok((record.archive.finished
         && record
             .archive

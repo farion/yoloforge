@@ -408,7 +408,8 @@ class ReadBoundaries(unittest.TestCase):
         self.assertNotIn("DECISION_FACTS_SQL", body)
         worker = source("crates/factoryd/src/store/direct_decisions.rs")
         self.assertIn("evaluate_decisions(&tx,&current)", worker)
-        self.assertIn("WHERE command_id=$1 AND revision=$2", worker)
+        self.assertIn("WHERE w.command_id=batch.id AND w.revision=batch.rev::bigint", worker)
+        self.assertIn("FROM accepted WHERE command_id=ANY($3::text[])", worker)
 
     def test_overview_and_comparison_use_observations(self):
         body = function("crates/factoryd/src/store/desktop_reads.rs", "desktop_view")
@@ -602,7 +603,9 @@ class ReadBoundaries(unittest.TestCase):
         for requirement in ("i.status='integrated'", "t.phase='current'", "t.commit_oid=ps.head",
                             "receipt.desktop_id=t.desktop_id", "receipt.path=t.path"):
             self.assertIn(requirement, receipts)
-        self.assertIn("i.oid=cs.oid OR i.result_oid=cs.oid", receipts)
+        for column in ("oid", "result_oid"):
+            self.assertIn(f"i.{column}=cs.oid AND i.status='integrated'", receipts)
+        self.assertIn("UNION ALL SELECT 1 FROM project_integrations", receipts)
         self.assertIn("git_journal::integration_failure", receipts)
         self.assertNotIn("i.source='personal/'", receipts)
         migration = source("crates/factoryd/postgres/current/chat_checkout_sync.sql")

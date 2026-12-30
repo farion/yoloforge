@@ -34,10 +34,10 @@ pub(in crate::store) fn inventory_access(db:&Connection,id:CommandId,runner:Runn
     let family=format!("SELECT {root} UNION ALL SELECT child.command_id FROM command_agents child WHERE child.continuation_root={root}");
     let probe=match inventory {
         Inventory::Navigation=>format!("EXISTS(SELECT 1 FROM archive_subagents x WHERE x.command_id IN ({family}))
-            OR EXISTS(SELECT 1 FROM native_shells n WHERE n.root_command_id={root}
+            OR EXISTS(SELECT 1 FROM native_shells n WHERE n.root_command_id={root} COLLATE \"default\"
                 AND (n.status='running' OR n.output_cursor<n.output_size))"),
         Inventory::Questions=>format!("EXISTS(SELECT 1 FROM questions q WHERE q.command_id IN ({family}))"),
-        Inventory::Deleting=>format!("EXISTS(SELECT 1 FROM project_agent_session_deletions d WHERE d.root_id={root})"),
+        Inventory::Deleting=>format!("EXISTS(SELECT 1 FROM project_agent_session_deletions d WHERE d.root_id={root} COLLATE \"default\")"),
     };
     authorized(db,id,runner,epoch,true,&probe)
 }
