@@ -27,6 +27,18 @@ pub async fn wait_for_change(changed:impl std::future::Future<Output=()>,deadlin
 }
 
 impl Store {
+    // Axum drains open responses before returning. Release idle subscriptions
+    // at signal time, while writes and already dispatched work can still finish.
+    pub fn shutdown_subscriptions(&self) {
+        let wakeups=&self.0.work_wakeups;
+        wakeups.shutdown.cancel();
+        wakeups.background("auth").notify_waiters();
+        wakeups.background("mcp-probe").notify_waiters();
+        wakeups.interrupts.wake_all();
+        self.signal_sync_event();
+        self.wake_background_all();
+    }
+
     pub fn wake_background_all(&self) {
         self.0.work_wakeups.background_all();
         self.0.work_wakeups.wake_all();
@@ -90,7 +102,7 @@ impl Store {
                             WHERE project_id=$1 AND (status IN ('queued','proposed')
                                 OR (status='conflict' AND merger_command IS NULL))
                                 AND greatest(retry_after_ms,processing_until_ms)>$2
-                        UNION ALL SELECT v.lease_until FROM project_validation_runs v
+                        UNION ALL SELECT v.lease_until+1 FROM project_validation_runs v
                             JOIN project_integrations i ON i.sequence=v.integration
                             WHERE i.project_id=$1 AND v.state='running'
                          UNION ALL SELECT q.requested_ms FROM project_engineer_requests q

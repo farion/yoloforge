@@ -142,10 +142,10 @@ async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire:
     }
     let oid=job.commit.clone();
     let fallback=cache_root.to_owned();
-    let directory=crate::lifecycle::spawn_blocking(move ||{
-        validation_directory(&fallback,|source|prepare(source,&repository,&oid))
+    let checkout=crate::lifecycle::spawn_blocking(move ||{
+        prepare(&repository,&oid,&fallback)
     }).await??;
-    let root=directory.path().join("source");
+    let root=checkout.directory.path().join("source");
     let script=root.join(wire::SCRIPT);
     let entry=crate::workspace::git(&root,&["ls-tree","-z",&job.commit,"--",wire::SCRIPT])?;
     ensure!(entry.starts_with("100644 blob ") || entry.starts_with("100755 blob "),
@@ -219,11 +219,10 @@ async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire:
     outcome
 }
 
-fn validation_directory(fallback:&Path,prepare_source:impl Fn(&Path)->Result<()>) -> Result<tempfile::TempDir> {
-    let attempt=|parent:&Path|->Result<tempfile::TempDir>{
+fn validation_directory<T>(fallback:&Path,prepare_source:impl Fn(tempfile::TempDir)->Result<T>) -> Result<T> {
+    let attempt=|parent:&Path|->Result<T>{
         let directory=tempfile::Builder::new().prefix("factory-validation-").tempdir_in(parent)?;
-        prepare_source(&directory.path().join("source"))?;
-        Ok(directory)
+        prepare_source(directory)
     };
     // The system temp volume can fill while Git writes its pack or worktree.
     // Drop the partial checkout before retrying on Runner storage, never the script.
@@ -237,18 +236,33 @@ fn validation_directory(fallback:&Path,prepare_source:impl Fn(&Path)->Result<()>
     }
 }
 
-fn prepare(root:&Path,repository:&Path,oid:&str) -> Result<()> {
+struct ValidationCheckout {
+    directory: tempfile::TempDir,
+    repository: std::path::PathBuf,
+}
+
+impl Drop for ValidationCheckout {
+    fn drop(&mut self) {
+        let source=self.directory.path().join("source");
+        if let Ok(path)=crate::workspace::git_path(&source) {
+            if let Err(error)=crate::workspace::git_bulk(&self.repository,
+                &["worktree","remove","--force","--",path.as_ref()]) {
+                eprintln!("Validation worktree cleanup failed: {error:#}");
+            }
+        }
+    }
+}
+
+fn prepare(repository:&Path,oid:&str,fallback:&Path) -> Result<ValidationCheckout> {
     ensure!(valid_git_oid(oid),"Invalid validation commit");
-    std::fs::create_dir(root)?;
-    // Checkout preparation is separate from the validation script's own budget.
-    // Do not copy machine-specific templates into this disposable repository.
-    crate::workspace::git_with_timeout(root,&["init","--quiet","--template=",
-        if oid.len()==64 {"--object-format=sha256"} else {"--object-format=sha1"}],
-        &[],Duration::from_secs(30))?;
-    crate::project_sync::fetch(root,repository,oid)?;
-    crate::workspace::git_bulk(root,&["-c","core.hooksPath=/dev/null","checkout","--detach",oid])?;
-    ensure!(crate::workspace::git(root,&["rev-parse","HEAD"])?==oid,"Validation checkout differs from candidate");
-    Ok(())
+    validation_directory(fallback,|directory|{
+        let root=directory.path().join("source");
+        crate::workspace::git_bulk(repository,&["-c","core.hooksPath=/dev/null","worktree","add",
+            "--detach","--",crate::workspace::git_path(&root)?.as_ref(),oid])?;
+        let checkout=ValidationCheckout{directory,repository:repository.to_owned()};
+        ensure!(crate::workspace::git(&root,&["rev-parse","HEAD"])?==oid,"Validation checkout differs from candidate");
+        Ok(checkout)
+    })
 }
 
 #[cfg(test)]

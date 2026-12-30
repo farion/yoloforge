@@ -55,8 +55,6 @@ CREATE INDEX project_integrations_memory ON project_integrations(project_id,sequ
 CREATE INDEX memory_project_observations ON memory_evaluations(knowledge_id) WHERE outcome='stored_project_observation';
 CREATE INDEX project_merger_git_legacy_page ON project_merger_git_operations(project_id,sequence DESC) WHERE integration_step IS NULL;
 CREATE INDEX merger_git_batches ON project_merger_git_operations(project_id,batch_sequence) WHERE batch_sequence IS NOT NULL;
-CREATE INDEX project_merger_git_integration_preview ON project_merger_git_operations(project_id,integration_sequence,sequence DESC)
-    WHERE integration_step IS NULL;
 CREATE INDEX statistics_sources_source ON statistics_sources(source);
 CREATE INDEX scheduler_runs_stream_current ON scheduler_runs(stream_id) INCLUDE(agent_id,prepare_id);
 CREATE INDEX events_question_push ON events(kind,sequence);

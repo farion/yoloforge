@@ -1,6 +1,14 @@
 use super::*;
 
 #[test]
+fn stateless_command_admission_locks_member_tickets_before_the_stream() {
+    let access=include_str!("../../../../src/store/work/access.rs");
+    let (before,_)=access.split_once("FOR NO KEY UPDATE OF s,c").unwrap();
+    assert!(before.contains("JOIN stream_memberships m ON m.stream_id=c.stream_id"));
+    assert!(before.contains("ORDER BY t.id FOR NO KEY UPDATE OF t"));
+}
+
+#[test]
 fn stateless_command_authorization_keeps_assignment_and_epoch_fences() {
     let runner=RunnerId::new();
     let other=RunnerId::new();

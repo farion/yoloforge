@@ -10,7 +10,7 @@ pub(super) fn query(db: &Connection,suffix: &str,values: impl pg::Params) -> Res
     Ok(states)
 }
 
-fn query_base(db: &Connection,suffix: &str,values: impl pg::Params) -> Result<BTreeMap<ProjectId,wire::State>> {
+pub(super) fn query_base(db: &Connection,suffix: &str,values: impl pg::Params) -> Result<BTreeMap<ProjectId,wire::State>> {
     let mut statement=db.prepare(&format!("SELECT p.project_id,p.head,p.revision::text AS revision,
         p.bootstrap_ms::text AS bootstrap_ms FROM project_sync p {suffix}"))?;
     let mut states=statement.query_map(values,|row|Ok((

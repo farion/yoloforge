@@ -60,6 +60,7 @@ pub(super) const SQL: &str = concat!(
     include_str!("../../../postgres/current/model_reasoning.sql"),
     include_str!("../../../postgres/current/chat_checkout_sync.sql"),
     include_str!("../../../postgres/current/indexes.sql"),
+    include_str!("../../../postgres/current/integration_lookup.sql"),
 );
 
 pub(super) fn install(tx: &Transaction<'_>) -> anyhow::Result<()> {
@@ -68,5 +69,6 @@ pub(super) fn install(tx: &Transaction<'_>) -> anyhow::Result<()> {
     tx.execute_batch(history::SQL)?;
     tx.execute_batch(include_str!("../../../postgres/196_targeted_work.sql"))?;
     tx.execute_batch(include_str!("../../../postgres/196_purge_inputs.sql"))?;
+    tx.execute_batch(include_str!("../../../postgres/current/scoped_owners.sql"))?;
     Ok(())
 }

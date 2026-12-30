@@ -47,7 +47,49 @@ impl Request {
     }
 }
 fn should_report(verbose: bool, elapsed: Duration) -> bool {
-    verbose || elapsed >= Duration::from_millis(250)
+    verbose || elapsed >= Duration::from_millis(100)
+}
+
+pub(crate) async fn http(request: axum::extract::Request, next: axum::middleware::Next)
+    -> axum::response::Response {
+    let started = Instant::now();
+    let route = request.extensions().get::<axum::extract::MatchedPath>().cloned();
+    let response = next.run(request).await;
+    let headers=started.elapsed();
+    let status=response.status().as_u16();
+    response.map(|inner|axum::body::Body::new(TimedBody {inner,started,headers,route,status}))
+}
+
+// Keep the original frames, trailers and size hint. Hyper may drop a body
+// after its last data frame without ever polling for a trailing None.
+struct TimedBody {
+    inner:axum::body::Body,
+    started:Instant,
+    headers:Duration,
+    route:Option<axum::extract::MatchedPath>,
+    status:u16,
+}
+
+impl http_body::Body for TimedBody {
+    type Data=bytes::Bytes;
+    type Error=axum::Error;
+    fn size_hint(&self)->http_body::SizeHint {self.inner.size_hint()}
+    fn is_end_stream(&self)->bool {self.inner.is_end_stream()}
+    fn poll_frame(mut self:std::pin::Pin<&mut Self>,cx:&mut std::task::Context<'_>)
+        ->std::task::Poll<Option<Result<http_body::Frame<Self::Data>,Self::Error>>> {
+        std::pin::Pin::new(&mut self.inner).poll_frame(cx)
+    }
+}
+
+impl Drop for TimedBody {
+    fn drop(&mut self) {
+        let elapsed=self.started.elapsed();
+        if should_report(enabled(),elapsed) {
+            eprintln!("factory_http_timing route={} status={} headers_us={} total_us={} end_stream={}",
+                self.route.as_ref().map_or("unmatched",|path|path.as_str()),self.status,
+                self.headers.as_micros(),elapsed.as_micros(),http_body::Body::is_end_stream(&self.inner));
+        }
+    }
 }
 impl Drop for Request {
     fn drop(&mut self) {

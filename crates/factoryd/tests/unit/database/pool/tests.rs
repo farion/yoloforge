@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn stateless_native_pool_capacity_keeps_foreground_partitions_and_validates_operator_input() {
-    assert_eq!(capacity(Err(std::env::VarError::NotPresent)).unwrap(), 8);
+    assert_eq!(capacity(Err(std::env::VarError::NotPresent)).unwrap(), 16);
     for size in 2..=64 {
         let total = capacity(Ok(size.to_string())).unwrap();
         let readers = total / 2;

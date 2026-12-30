@@ -34,6 +34,23 @@ fn markers(source: Option<String>,recovery: bool,reviewed: bool) -> String {
     }
 }
 
+// Presence uses the local journal for agent setup. Only continuations need
+// agent metadata to identify the session; workspace probes need registration.
+pub(in crate::store) fn presence(db:&Connection,sql:&str,values:impl pg::Params)->Result<Vec<RunnerCommand>> {
+    let mut statement=db.prepare(&format!("WITH chosen AS ({sql})
+        SELECT {HEADER} FROM commands WHERE id IN (SELECT id FROM chosen) ORDER BY rowid NULLS FIRST"))?;
+    let rows=statement.query_map(values,header)?.collect::<pg::Result<Vec<_>>>()?;
+    let ids=rows.iter().map(|c|c.id).collect::<Vec<_>>();
+    let workspaces=rows.iter().filter(|c|c.kind==CommandKind::PrepareWorkspace)
+        .map(|c|c.id.to_string()).collect::<Vec<_>>();
+    let mut commands=rows.into_iter().map(|c|(c.id,c)).collect::<BTreeMap<_,_>>();
+    let agents=commands.values().filter(|c|c.kind==CommandKind::RunAgent)
+        .map(|c|c.id.to_string()).collect::<Vec<_>>();
+    if !agents.is_empty() {read_agents(db,&mut commands,params![agents],true)?;}
+    if !workspaces.is_empty() {workspaces::read_metadata(db,&mut commands,params![workspaces])?;}
+    ids.into_iter().map(|id|commands.remove(&id).ok_or(StoreError::Internal)).collect()
+}
+
 pub(super) fn for_ids(db: &Connection,requested: &[CommandId]) -> Result<Vec<RunnerCommand>> {
     if requested.is_empty() {return Ok(Vec::new());}
     let keys=requested.iter().map(ToString::to_string).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>();
@@ -41,9 +58,20 @@ pub(super) fn for_ids(db: &Connection,requested: &[CommandId]) -> Result<Vec<Run
     let mut statement=db.prepare(&format!("SELECT {HEADER} FROM commands WHERE id=ANY($1::text[])"))?;
     let mut commands=statement.query_map(values.clone(),header)?
         .map(|row|row.map(|command|(command.id,command))).collect::<pg::Result<BTreeMap<_,_>>>()?;
-    let mut statement=db.prepare(&format!("SELECT {AGENT_COLUMNS}, {AGENT_WITHOUT_USER_INPUT} AS without_user_input
-        FROM command_agents WHERE command_id=ANY($1::text[])"))?;
-    for row in statement.query_map(values.clone(),|row|Ok((row.get::<_,String>("command_id")?,AgentSpec {
+    read_agents(db,&mut commands,values.clone(),false)?;
+    workspaces::read_metadata(db,&mut commands,values.clone())?;
+    read_previews(db,&mut commands,values)?;
+    // Missing historical references are omitted, matching an SQL membership
+    // query. Execution loaders deliberately require every requested ID.
+    Ok(requested.iter().filter_map(|id|commands.get(id).cloned()).collect())
+}
+
+fn read_agents(db:&Connection,commands:&mut BTreeMap<CommandId,RunnerCommand>,values:Vec<pg::Value>,presence:bool)->Result<()> {
+    let (origin,filter)=if presence {("NULL::boolean"," AND continuation_root IS NOT NULL")}
+        else {(AGENT_WITHOUT_USER_INPUT,"")};
+    let mut statement=db.prepare(&format!("SELECT {AGENT_COLUMNS}, {origin} AS without_user_input
+        FROM command_agents WHERE command_id=ANY($1::text[]){filter}"))?;
+    for row in statement.query_map(values,|row|Ok((row.get::<_,String>("command_id")?,AgentSpec {
         role:row.get("role")?,read_only:row.get("read_only")?,factory_handoff:row.get("factory_handoff")?,
         discussion:row.get("discussion")?,manual_turn:row.get("manual_turn")?,defer_publication:row.get("defer_publication")?,
         review_of:row.get::<_,Option<String>>("review_of")?.map(|id|id.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
@@ -61,16 +89,19 @@ pub(super) fn for_ids(db: &Connection,requested: &[CommandId]) -> Result<Vec<Run
         files:Vec::new(),images:Vec::new(),
     })))? {
         let (id,agent)=row?;
-        selected(&mut commands,&id)?.agent_spec=Some(agent);
+        selected(commands,&id)?.agent_spec=Some(agent);
     }
-    workspaces::read_metadata(db,&mut commands,values.clone())?;
+    Ok(())
+}
+
+fn read_previews(db:&Connection,commands:&mut BTreeMap<CommandId,RunnerCommand>,values:Vec<pg::Value>)->Result<()> {
     let mut statement=db.prepare(&format!("SELECT {PROGRESS_COLUMNS} FROM command_progress WHERE command_id=ANY($1::text[])"))?;
     for row in statement.query_map(values.clone(),|row|Ok((row.get::<_,String>("command_id")?,AgentProgress {
         session_id:row.get("session_id")?,message_id:row.get("message_id")?,
         phase:read_phase(&row.get::<_,String>("phase")?)?,summary:preview(row.get("preview")?)?,
     })))? {
         let (id,progress)=row?;
-        selected(&mut commands,&id)?.agent_progress=Some(progress);
+        selected(commands,&id)?.agent_progress=Some(progress);
     }
     let mut statement=db.prepare(&format!("SELECT {RESULT_COLUMNS} FROM command_results
         WHERE command_id=ANY($1::text[]) AND kind='agent'"))?;
@@ -84,11 +115,9 @@ pub(super) fn for_ids(db: &Connection,requested: &[CommandId]) -> Result<Vec<Run
         },
     })))? {
         let (id,agent)=row?;
-        selected(&mut commands,&id)?.result=Some(CommandOutput::Agent {agent});
+        selected(commands,&id)?.result=Some(CommandOutput::Agent {agent});
     }
-    // Missing historical references are omitted, matching an SQL membership
-    // query. Execution loaders deliberately require every requested ID.
-    Ok(requested.iter().filter_map(|id|commands.get(id).cloned()).collect())
+    Ok(())
 }
 
 #[cfg(test)]

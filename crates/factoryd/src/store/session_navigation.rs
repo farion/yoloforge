@@ -13,8 +13,9 @@ pub(super) fn family_sources(tx:&Transaction<'_>,id:CommandId)->Result<(CommandI
     let root:Option<String>=tx.query_row("SELECT continuation_root FROM command_agents WHERE command_id=$1",
         [id.to_string()],|r|r.get(0)).optional()?.flatten();
     let root=root.map(|root|root.parse().map_err(|_|StoreError::Internal)).transpose()?.unwrap_or(id);
-    let mut stmt=tx.prepare("SELECT c.id FROM commands c LEFT JOIN command_agents a ON a.command_id=c.id
-        WHERE c.id=$1 OR a.continuation_root=$1 ORDER BY c.created_ms,c.id")?;
+    let mut stmt=tx.prepare("SELECT c.id FROM (
+        SELECT $1::text AS id UNION SELECT command_id FROM command_agents WHERE continuation_root=$1
+        ) family JOIN commands c ON c.id=family.id ORDER BY c.created_ms,c.id")?;
     let sources=stmt.query_map([root.to_string()],|r|r.get(0))?.collect::<pg::Result<Vec<String>>>()?;
     Ok((root,sources))
 }
@@ -23,8 +24,9 @@ impl Store {
     pub fn navigation_cache(&self,runner:RunnerId,id:CommandId,epoch:u64)->Result<SubagentPage> {
         let mut db=self.0.read().map_err(|_|StoreError::Internal)?;
         let tx=db.read_transaction()?;
-        super::work::command_access(&tx,id,runner,epoch,true)?;
-        let (root,sources)=family_sources(&tx,id)?;
+        let root=super::work::command_access(&tx,id,runner,epoch,true)?.session_root();
+        let sources=tx.prepare("SELECT $1::text UNION SELECT command_id FROM command_agents WHERE continuation_root=$1")?
+            .query_map([root.to_string()],|r|r.get(0))?.collect::<pg::Result<Vec<String>>>()?;
         let mut stmt=tx.prepare(&format!("{LATEST_SUBAGENTS} SELECT session_id,parent_session_id,title,complete,
             native_status,started_ms,ended_ms FROM latest ORDER BY session_id"))?;
         let entries=stmt.query_map(params![sources],subagent_row)?.collect::<pg::Result<Vec<_>>>()?;

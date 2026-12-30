@@ -157,7 +157,9 @@ fn stateless_checkout_progress_and_unchanged_receipts_do_not_readmit_commands() 
     let source=include_str!("../../../src/store/project_sync.rs");
     let report=source.split("pub(crate) fn sync_report(").nth(1).unwrap()
         .split("pub(crate) fn resolve_sync(").next().unwrap();
-    assert!(report.contains("oid=$3 AND seen_ms>0"));
+    assert!(report.contains("r.oid IS DISTINCT FROM excluded.oid OR r.seen_ms=0"));
+    assert!(!report.contains("project_sync_storage::save"));
+    assert!(report.contains("repair_request IS NOT NULL AND blocked_reason IS NOT NULL"));
     assert!(!report.contains("now.saturating_sub(RUNNER_LEASE_MS)"));
     assert!(report.contains("if !was_ready {"));
     let sql=include_str!("../../../postgres/185_sync_observation_scope.sql");

@@ -569,6 +569,7 @@ pub fn router_with_shutdown(
             .layer(axum::extract::DefaultBodyLimit::max(4096)))
         .layer(middleware::from_fn_with_state(state.clone(), authenticate))
         .layer(middleware::map_response(json_encoding::response))
+        .layer(middleware::from_fn(crate::read_diagnostics::http))
         .with_state(state)
 }
 

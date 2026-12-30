@@ -63,7 +63,9 @@ class BackgroundBoundaries(unittest.TestCase):
         self.assertIn("db.read_transaction()", capacity)
 
     def test_purge_plan_invalidation_is_scoped_and_digest_matching_is_bounded(self):
-        boundary = source("crates/factoryd/postgres/196_purge_inputs.sql")
+        boundary = source("crates/factoryd/postgres/current/scoped_owners.sql")
+        for install in ("bridge", "current"):
+            self.assertIn("current/scoped_owners.sql", source(f"crates/factoryd/src/store/bootstrap/{install}.rs"))
         self.assertIn("p.ticket_id IN (SELECT ticket_id FROM affected)", boundary)
         self.assertIn("input_version=input_version+1", boundary)
         for edge in ("continuation_root", "target_command_id", "requested_session_id",

@@ -140,11 +140,7 @@ impl Store {
             return Err(StoreError::WorkConflict);
         }
         let mut seen = std::collections::HashSet::new();
-        let mut messages=batch.messages.clone();
-        let mut content_changed=false;
-        for message in &mut messages {
-            content_changed|=super::conversation_order::capture(&tx,id,"",message)?;
-        }
+        let mut messages=batch.messages;
         for message in &messages {
             let message_id = message["id"]
                 .as_str()
@@ -157,10 +153,13 @@ impl Store {
             {
                 return Err(StoreError::Invalid("Foreign or duplicate archive message"));
             }
+        }
+        let (mut content_changed,fingerprints)=super::conversation_order::capture_batch(&tx,id,&mut messages)?;
+        for message in &messages {
+            let message_id=message["id"].as_str().ok_or(StoreError::Invalid("Archive message ID missing"))?;
             let data = serde_json::to_string(message)?;
             let hash = format!("{:x}", Sha256::digest(data.as_bytes()));
-            let latest:Option<String>=tx.query_row("SELECT fingerprint FROM archive_messages WHERE command_id=$1 AND message_id=$2 AND child_session_id IS NULL ORDER BY sequence DESC NULLS LAST LIMIT 1",params![id.to_string(),message_id],|r|r.get(0)).optional()?;
-            if latest.as_ref() != Some(&hash) {
+            if fingerprints.get(message_id) != Some(&hash) {
                 content_changed=true;
                 let sequence=super::structured_storage::insert_archive_message(
                     &tx,

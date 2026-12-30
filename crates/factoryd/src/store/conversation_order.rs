@@ -16,10 +16,15 @@ pub(super) fn track(tx:&Transaction<'_>,id:CommandId,child:&str,mid:&str,sequenc
 
 pub(super) fn save(tx:&Transaction<'_>,id:CommandId,child:&str,mid:&str,native:u64,after:bool,captured:bool)->Result<bool> {
     let (root,ordinal)=root(tx,id)?;
-    if position(ordinal,native,after).is_none() {return Err(StoreError::Invalid("Native conversation position exceeds range"));}
     let previous:Option<(u64,bool,bool)>=tx.query_row("SELECT native_position,after_native,captured_order
         FROM archive_conversation_order WHERE root_id=$1 AND child_id=$2 AND message_id=$3",
         params![root,child,mid],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+    save_position(tx,&root,ordinal,child,mid,native,after,captured,previous)
+}
+
+fn save_position(tx:&Transaction<'_>,root:&str,ordinal:u64,child:&str,mid:&str,native:u64,
+    after:bool,captured:bool,previous:Option<(u64,bool,bool)>)->Result<bool> {
+    if position(ordinal,native,after).is_none() {return Err(StoreError::Invalid("Native conversation position exceeds range"));}
     if let Some(previous)=previous {
         if previous==(native,after,captured) || !previous.2 && captured {return Ok(false);}
         if !previous.2 && !captured && !previous.1 {
@@ -37,6 +42,38 @@ pub(super) fn save(tx:&Transaction<'_>,id:CommandId,child:&str,mid:&str,native:u
               IS DISTINCT FROM (excluded.native_position,excluded.after_native,excluded.captured_order)",
         params![root,child,mid,native,after,captured])?;
     Ok(written>0)
+}
+
+/// The caller holds the stream lock and has validated unique message IDs.
+/// Read order and current content once for the whole native batch.
+pub(super) fn capture_batch(tx:&Transaction<'_>,id:CommandId,messages:&mut [serde_json::Value])
+    ->Result<(bool,std::collections::BTreeMap<String,String>)> {
+    let mut fingerprints=std::collections::BTreeMap::new();
+    if messages.is_empty() {return Ok((false,fingerprints));}
+    let (root,ordinal)=root(tx,id)?;
+    let ids=messages.iter().map(|m|m["id"].as_str().ok_or(StoreError::Invalid("Missing native identity"))
+        .map(str::to_owned)).collect::<Result<Vec<_>>>()?;
+    let mut positions=std::collections::BTreeMap::new();
+    for row in tx.prepare("SELECT x.mid,o.native_position,o.after_native,o.captured_order,m.fingerprint
+        FROM unnest($1::text[]) x(mid)
+        LEFT JOIN archive_conversation_order o ON o.root_id=$2 AND o.child_id='' AND o.message_id=x.mid
+        LEFT JOIN LATERAL (SELECT fingerprint FROM archive_messages
+            WHERE command_id=$3 AND message_id=x.mid AND child_session_id IS NULL
+            ORDER BY sequence DESC NULLS LAST LIMIT 1) m ON true")?
+        .query_map(params![ids,root,id.to_string()],|r|Ok((r.get::<_,String>(0)?,
+            r.get::<_,Option<u64>>(1)?,r.get::<_,Option<bool>>(2)?,r.get::<_,Option<bool>>(3)?,
+            r.get::<_,Option<String>>(4)?)))? {
+        let (mid,native,after,captured,hash)=row?;
+        if let (Some(n),Some(a),Some(c))=(native,after,captured) {positions.insert(mid.clone(),(n,a,c));}
+        if let Some(hash)=hash {fingerprints.insert(mid,hash);}
+    }
+    let mut changed=false;
+    for (mid,message) in ids.iter().zip(messages) {
+        if let Some(native)=factory_core::conversation_order::unwrap(message).map_err(StoreError::Invalid)? {
+            changed|=save_position(tx,&root,ordinal,"",mid,native,false,false,positions.remove(mid))?;
+        }
+    }
+    Ok((changed,fingerprints))
 }
 
 /// Factory notices belong after their own native turn, not after whichever

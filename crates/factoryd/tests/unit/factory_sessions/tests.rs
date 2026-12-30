@@ -552,6 +552,9 @@ fn workspace_preparation_creates_private_parents_and_preserves_existing_work() {
         }),
     };
     let prepared=prepare_with(&spec,&repository,&directory,test_git).unwrap();
+    assert!(directory.join(".git").is_file());
+    assert_eq!(test_git(&directory,&["rev-parse","--path-format=absolute","--git-common-dir"]).unwrap(),
+        test_git(&repository,&["rev-parse","--path-format=absolute","--git-common-dir"]).unwrap());
     assert_eq!(prepared.base_commit,base);
     assert_eq!(prepared.branch,spec.branch);
     factory_platform::ensure_private(directory.parent().unwrap()).unwrap();
@@ -564,8 +567,42 @@ fn workspace_preparation_creates_private_parents_and_preserves_existing_work() {
     std::fs::remove_file(draft).unwrap();
     test_git(&directory,&["commit","--allow-empty","-m","keep this new commit"]).unwrap();
     let changed=test_git(&directory,&["rev-parse","HEAD"]).unwrap();
+    assert_eq!(test_git(&repository,&["rev-parse",&spec.branch]).unwrap(),changed);
     assert!(prepare_with(&spec,&repository,&directory,test_git).is_err());
     assert_eq!(test_git(&directory,&["rev-parse","HEAD"]).unwrap(),changed);
+}
+
+#[test]
+fn legacy_merger_reuses_files_and_publishes_directly_in_factory_git() {
+    let temp=tempfile::tempdir().unwrap();
+    let repo=temp.path().join("factory.git");
+    let dir=temp.path().join("merger");
+    std::fs::create_dir(&repo).unwrap();
+    test_git(&repo,&["init","--bare"]).unwrap();
+    test_git(temp.path(),&["clone",repo.to_str().unwrap(),dir.to_str().unwrap()]).unwrap();
+    test_git(&dir,&["switch","-c","factory/example"]).unwrap();
+    let file=dir.join("file");
+    std::fs::write(&file,b"local").unwrap();
+    test_git(&dir,&["add","file"]).unwrap();
+    test_git(&dir,&["commit","-m","legacy"]).unwrap();
+    let head=test_git(&dir,&["rev-parse","HEAD"]).unwrap();
+    test_git(&dir,&["update-ref",&format!("refs/factory/inputs/{head}"),&head]).unwrap();
+    std::fs::write(&file,b"pending").unwrap();
+    assert!(project_git::ensure_shared(&repo,&dir,"factory/example",&mut test_git).is_err());
+    assert_eq!(std::fs::read(&file).unwrap(),b"pending");
+    std::fs::write(&file,b"local").unwrap();
+    let before=std::fs::metadata(&file).unwrap().modified().unwrap();
+    for _ in 0..2 {
+        project_git::ensure_shared(&repo,&dir,"factory/example",&mut test_git).unwrap();
+    }
+    assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(),before);
+    assert!(dir.join(".git").is_file());
+    assert_eq!(test_git(&repo,&["rev-parse","factory/example"]).unwrap(),head);
+    assert_eq!(test_git(&repo,&["worktree","list","--porcelain"]).unwrap().lines()
+        .filter(|l|l.starts_with("worktree ")).count(),2);
+    test_git(&dir,&["commit","--allow-empty","-m","repair"]).unwrap();
+    assert_eq!(test_git(&repo,&["rev-parse","factory/example"]).unwrap(),
+        test_git(&dir,&["rev-parse","HEAD"]).unwrap());
 }
 
 #[test]

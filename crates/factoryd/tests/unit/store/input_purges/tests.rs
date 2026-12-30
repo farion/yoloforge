@@ -57,7 +57,9 @@ fn stateless_preparation_rejects_an_input_change_during_its_snapshot() {
     assert!(!worker.contains("background_work"));
     assert!(worker.find("WHERE ticket_id=$1 FOR UPDATE").unwrap()<worker.find("apply_preparation(").unwrap());
     assert!(worker.contains("current!=Some((prepared,false,revision))"));
-    let migration=include_str!("../../../../postgres/196_purge_inputs.sql");
+    let migration=include_str!("../../../../postgres/current/scoped_owners.sql");
+    assert!(migration.contains("e.sequence=ANY(ARRAY(SELECT h.sequence FROM event_input_hashes h WHERE h.digest=d.digest))"));
+    assert!(migration.contains("SELECT unnest(ARRAY(SELECT id FROM related))"));
     assert!(migration.contains("input_version=input_version+1"));
     assert!(migration.contains("p.ticket_id IN (SELECT ticket_id FROM affected)"));
     for input in ["continuation_root","target_command_id","requested_session_id","event_input_hashes","intent_input_commands"] {

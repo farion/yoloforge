@@ -93,7 +93,7 @@ pub(super) async fn connect(State(app):State<App>,Path(runner):Path<RunnerId>,
     app.store.signal_sync_event();
     let events=transport_events(connected,async move {
         loop {
-            if changes.changed().await.is_err() {break;}
+            if app.stopping.load(std::sync::atomic::Ordering::Acquire) || changes.changed().await.is_err() {break;}
             let current={
                 let registry=app.registry.read().await;
                 registry.entries.get(&runner).is_some_and(|entry|!entry.departed

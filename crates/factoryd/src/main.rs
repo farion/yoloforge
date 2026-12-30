@@ -158,6 +158,7 @@ async fn main() -> Result<()> {
     let scheduler=tokio::spawn(factoryd::background::run(store.clone(),"scheduler",stopping.clone()));
     let capacity_worker=tokio::spawn(factoryd::background::run(store.clone(),"capacity",stopping.clone()));
     let background_shutdown=store.clone();
+    let subscriptions=store.clone();
     let stopping_on_signal = stopping.clone();
     let router = factoryd::router_with_model_gateway(&token, store, stopping.clone(), Some(gateway))
         .layer(axum::Extension(mcp_gateway));
@@ -171,22 +172,29 @@ async fn main() -> Result<()> {
     )
     .with_graceful_shutdown(async move {
         shutdown.await;
-        stopping_on_signal.store(true, std::sync::atomic::Ordering::Relaxed);
+        stopping_on_signal.store(true, std::sync::atomic::Ordering::Release);
+        subscriptions.shutdown_subscriptions();
     });
+    let serving=std::future::IntoFuture::into_future(serving);
+    tokio::pin!(serving);
     let result = tokio::select! {
-        result = std::future::IntoFuture::into_future(serving) => result,
+        result = &mut serving => result,
         _ = &mut gui_shutdown => {
             stopping.store(true, std::sync::atomic::Ordering::Relaxed);
             Ok(())
         },
         _ = opencode.supervise() => unreachable!("OpenCode supervisor never returns"),
         result = &mut merger => {
-            eprintln!("Factory Merger execution stopped: {result:?}");
-            Err(std::io::Error::other("Factory Merger execution stopped"))
+            if stopping.load(std::sync::atomic::Ordering::Acquire) && result.is_ok() {
+                serving.await
+            } else {
+                eprintln!("Factory Merger execution stopped: {result:?}");
+                Err(std::io::Error::other("Factory Merger execution stopped"))
+            }
         },
     };
     stopping.store(true, std::sync::atomic::Ordering::Relaxed);
-    background_shutdown.wake_background_all();
+    background_shutdown.shutdown_subscriptions();
     opencode.shutdown().await;
     // Let an in-flight blocking store operation finish before dropping its pool.
     // Aborting only the async wrapper would leave a database-owning worker alive.

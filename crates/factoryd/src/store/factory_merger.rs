@@ -160,6 +160,26 @@ pub(super) fn track(db: &Transaction<'_>, project: ProjectId, command: CommandId
 }
 
 impl Store {
+    /// Only migrate the Factory's own registered directories. A historical
+    /// runner path or a workspace with a live agent must never be adopted.
+    pub fn idle_merger_directories(&self)->Result<Vec<(PathBuf,PathBuf,String)>> {
+        let mut lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=lease.read_transaction()?;
+        let rows=db.prepare("SELECT m.project_id,c.stream_id,e.workspace_path,w.branch
+            FROM project_mergers m JOIN commands c ON c.id=m.prepare_id
+            JOIN command_workspaces w ON w.command_id=c.id
+            JOIN factory_merger_executions e ON e.command_id=c.id
+            WHERE c.state='succeeded' AND NOT EXISTS (SELECT 1 FROM commands active
+                WHERE active.stream_id=c.stream_id AND active.state IN ('pending','accepted'))")?
+            .query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,
+                r.get::<_,String>(2)?,r.get::<_,String>(3)?)))?.collect::<pg::Result<Vec<_>>>()?;
+        Ok(rows.into_iter().filter_map(|(project,stream,path,branch)|{
+            let directory=self.2.join("factory-merger-workspaces").join(&project).join(&stream);
+            (directory==PathBuf::from(path) && branch==format!("factory/{stream}"))
+                .then(||(self.2.join(project),directory,branch))
+        }).collect())
+    }
+
     pub(crate) fn adopt_empty_merger(&self, project: ProjectId,
         receipt: factory_protocol::project_sync::AdoptEmptyMerger) -> Result<()> {
         self.mutate(receipt.request_id,&format!("project.merger.adopt/{project}"),&receipt,|db| {

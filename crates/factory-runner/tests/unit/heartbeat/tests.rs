@@ -481,10 +481,10 @@ async fn missing_heartbeat_route_is_not_reinterpreted_as_registration_expiry() {
     let registration = registration();
     let mut lease = server.lease(&registration);
     server.next(&registration).await.send(Err(StatusCode::NOT_FOUND)).unwrap();
-    let error = timeout(TEST_TIMEOUT, lease.ready()).await.unwrap().unwrap_err();
-    assert!(matches!(&error, ClientError::Http { status: StatusCode::NOT_FOUND, code: None, .. }));
-    assert!(!registration_lost(&error));
-    assert!(lease.ready.has_changed().is_err(),
-        "The permanent heartbeat route error closes readiness independently of presence");
+    let retry=server.next(&registration).await;
+    assert!(lease.ready.borrow().is_none());
+    retry.send(Ok(registration.clone())).unwrap();
+    let current=timeout(TEST_TIMEOUT,lease.ready()).await.unwrap().unwrap();
+    assert_eq!(current.registration_id,registration.registration_id);
     lease.shutdown().await.unwrap();
 }

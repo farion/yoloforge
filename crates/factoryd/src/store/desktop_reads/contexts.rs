@@ -55,10 +55,7 @@ impl Store {
     }
 
     pub fn intent_document(&self, ticket: TicketId) -> Result<IntentDocument> {
-        let mut context=self.intent_context_read(ticket,None,true)?;
-        for command in &mut context.commands {
-            *command=self.command_payload(command.id)?;
-        }
+        let context=self.intent_context_read(ticket,None,true)?;
         let ids=context.commands.iter().filter(|c|c.kind==CommandKind::RunAgent && c.state!=CommandState::Pending)
             .map(|c|c.id).collect::<Vec<_>>();
         let archives=self.complete_intent_conversations(&ids)?;
@@ -91,18 +88,23 @@ impl Store {
         } else { None };
         let selected=records.into_iter().map(|(_,id)|id.parse().map_err(|_|StoreError::Internal))
             .collect::<Result<Vec<_>>>()?;
-        let mut commands=super::super::command_storage::list_for_ids(&tx,&selected)?;
+        let load=|ids:&[CommandId]| if complete {
+            super::super::command_storage::for_ids(&tx,ids)
+        } else {
+            super::super::command_storage::list_for_ids(&tx,ids)
+        };
+        let mut commands=load(&selected)?;
         // Legacy tasks may predate the durable ownership table. Fetch only
         // their pinned execution, never every command from the project.
         if before.is_none() {
             if let Some(id) = ticket.execution_command {
                 if !commands.iter().any(|c| c.id==id) {
-                    commands.extend(super::super::command_storage::list_for_ids(&tx,&[id])?);
+                    commands.extend(load(&[id])?);
                 }
             }
         }
         append_publication_sources(&mut commands, |id|
-            Ok(super::super::command_storage::list_for_ids(&tx, &[id])?.pop()))?;
+            Ok(load(&[id])?.pop()))?;
         let (integration,integration_pending) = if before.is_none() {
             match intent_integration_source(&tx,&ticket)? {
                 Some((sequence,paused,revision))=>self.observed_intent_integration(&tx,ticket.project_id,sequence,paused,revision)?,
@@ -112,7 +114,7 @@ impl Store {
         if let Some(timeline)=integration.as_ref().and_then(|i|i.timeline.as_ref()) {
             let missing=timeline.tasks.iter().flat_map(|task|&task.commands)
                 .filter(|id|!commands.iter().any(|c|c.id==**id)).copied().collect::<Vec<_>>();
-            commands.extend(super::super::command_storage::list_for_ids(&tx,&missing)?);
+            commands.extend(load(&missing)?);
         }
         commands.sort_by_key(|c| (c.created_unix_ms,c.id));
         // A successful OpenCode turn can still request rework. Read the actual

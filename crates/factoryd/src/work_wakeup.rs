@@ -88,6 +88,7 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/work_wakeup/support/st
 /// A hint, not a second queue: commands and ownership live in the Store.
 #[derive(Default)]
 pub(crate) struct Wakeups {
+    pub(crate) shutdown:tokio_util::sync::CancellationToken,
     pub(crate) auth:crate::device_auth_cache::Cache,
     runners: RunnerSignals,
     pub(crate) interrupts: RunnerSignals,

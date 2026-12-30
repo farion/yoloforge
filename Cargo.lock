@@ -1339,6 +1339,7 @@ dependencies = [
  "fs2",
  "futures-executor",
  "futures-util",
+ "http-body",
  "moka",
  "native-tls",
  "pg_bigdecimal",

@@ -157,6 +157,9 @@ class ReadBoundaries(unittest.TestCase):
     def test_complete_intent_reuses_one_current_message_query_across_all_runs(self):
         context = function("crates/factoryd/src/store/desktop_reads.rs", "intent_document")
         self.assertIn("complete_intent_conversations(&ids)", context)
+        self.assertNotIn("self.command_payload(", context)
+        read = function("crates/factoryd/src/store/desktop_reads.rs", "intent_context_read")
+        self.assertIn("command_storage::for_ids(&tx,ids)", read)
         self.assertNotIn("conversation_window(", context)
         body = function("crates/factoryd/src/store/desktop.rs", "complete_intent_conversations")
         self.assertEqual(body.count("conversation_order::headers("), 1)
@@ -471,7 +474,8 @@ class ReadBoundaries(unittest.TestCase):
             for forbidden in ("mpsc::", "type Job =", "sender.send(", "receive.recv(", "row_channel("):
                 self.assertNotIn(forbidden, text)
         pool = source("crates/factoryd/src/database/pool.rs")
-        self.assertIn("ROLLBACK; SELECT pg_advisory_unlock_all()", pool)
+        self.assertNotIn("ROLLBACK;", pool)
+        self.assertNotIn("pg_advisory_unlock_all()", pool)
         self.assertIn("Object::take(client)", source("crates/factoryd/src/database.rs"))
         self.assertNotIn("r2d2", pool)
 
@@ -512,7 +516,7 @@ class ReadBoundaries(unittest.TestCase):
     def test_current_schema_has_current_background_projections_without_old_upgrade_steps(self):
         store = source("crates/factoryd/src/store.rs")
         version = int(re.search(r"pub const SCHEMA_VERSION: u32 = (\d+);", store)[1])
-        self.assertEqual(version, 198)
+        self.assertEqual(version, 200)
         fresh = source("crates/factoryd/src/store/bootstrap/current.rs")
         for declaration in ("statistics", "token_projection", "background", "capacity", "integration_reads", "model_reasoning"):
             self.assertIn(f"/current/{declaration}.sql", fresh)
@@ -529,7 +533,7 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("/postgres/189_session_navigation.sql", reconciliation)
         migration = source("crates/factoryd/postgres/189_session_navigation.sql")
         core = source("crates/factoryd/postgres/current/core.sql")
-        self.assertIn("INSERT INTO factory_schema VALUES(198)", core)
+        self.assertIn("INSERT INTO factory_schema VALUES(200)", core)
         for column in ("native_status", "started_ms", "ended_ms", "observed_ms"):
             self.assertIn(f"ADD COLUMN IF NOT EXISTS {column}", migration)
             self.assertIn(column, core.split("CREATE TABLE archive_subagents(", 1)[1]
@@ -552,7 +556,7 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("/current/purge_events.sql", reconciliation)
         self.assertLess(reconciliation.index("/current/model_reasoning.sql"),
                         reconciliation.index("migrate_event_replay_contracts"))
-        self.assertIn("pub(super) const CURRENT_SCHEMA: u32 = 198;",
+        self.assertIn("pub(super) const CURRENT_SCHEMA: u32 = 200;",
                       source("crates/factoryd/src/store/bootstrap.rs"))
 
     def test_schema_195_keeps_release_deferral_scoped_to_a_command(self):
@@ -748,10 +752,10 @@ class ReadBoundaries(unittest.TestCase):
         self.assertNotIn("message_positions(", source("crates/factory-opencode/src/conversation_order.rs"))
 
     def test_integration_preview_index_matches_job_scoped_query(self):
-        migration = source("crates/factoryd/postgres/current/indexes.sql")
-        self.assertIn("ON project_merger_git_operations(project_id,integration_sequence,sequence DESC)",
+        migration = source("crates/factoryd/postgres/current/integration_lookup.sql")
+        self.assertIn("ON project_merger_git_operations(project_id,integration_sequence,sequence DESC);",
                       migration)
-        self.assertIn("WHERE integration_step IS NULL", migration)
+        self.assertIn("/current/integration_lookup.sql", source("crates/factoryd/src/store/bootstrap/bridge.rs"))
         reads = source("crates/factoryd/src/store/desktop_reads.rs")
         self.assertIn(
             "WHERE project_id=i.project_id AND integration_sequence=i.sequence AND integration_step IS NULL",
@@ -770,9 +774,9 @@ class ReadBoundaries(unittest.TestCase):
             self.assertIn(expected, body)
         for forbidden in ("git::", "sync_repo(", "integration_progress(", "opencode"):
             self.assertNotIn(forbidden, body)
-        migration = source("crates/factoryd/postgres/current/indexes.sql")
-        self.assertIn("project_merger_git_operations(project_id,integration_sequence,sequence DESC)", migration)
-        self.assertIn("WHERE integration_step IS NULL", migration)
+        migration = source("crates/factoryd/postgres/current/integration_lookup.sql")
+        self.assertIn("project_merger_git_operations(project_id,integration_sequence,sequence DESC);", migration)
+        self.assertIn("ON project_validation_runs(integration,sequence DESC)", migration)
 
     def test_release_history_is_bounded_and_does_not_transfer_logs(self):
         body = function("crates/factoryd/src/store/releases.rs", "release_overview_page")

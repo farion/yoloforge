@@ -479,8 +479,9 @@ impl Store {
         if !matches!(format,"sha1"|"sha256") {return Err(StoreError::Invalid("Ungültiges Git-Objektformat"));}
         let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
         let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
-        project(&db,id)?;
-        let head=state(&db,id)?.and_then(|state|state.head)
+        let head=db.query_row("SELECT s.head FROM active_projects p LEFT JOIN project_sync s ON s.project_id=p.id
+            WHERE p.id=$1",[id.to_string()],|r|r.get::<_,Option<String>>(0))
+            .optional()?.ok_or(StoreError::NotFound)?
             .unwrap_or_else(||"0".repeat(if format=="sha256" {64} else {40}));
         drop(db);
         drop(db_lease);
@@ -513,7 +514,7 @@ impl Store {
              OR EXISTS(SELECT 1 FROM project_runner_bindings b WHERE b.project_id=p.id AND b.runner_id=$1)
              OR EXISTS(SELECT 1 FROM project_mirrors m WHERE m.project_id=p.id AND m.runner_id=$1)) ORDER BY p.rowid",
              [runner.to_string()])?;
-        let mut current_states=super::project_sync_storage::query(&db,"WHERE p.project_id=ANY($1::text[])",
+        let mut current_states=super::project_sync_storage::query_base(&db,"WHERE p.project_id=ANY($1::text[])",
             [projects.iter().map(|project|project.id.to_string()).collect::<Vec<_>>()])?;
         let mut result = Vec::new();
         for p in projects {
@@ -538,7 +539,12 @@ impl Store {
         let input = {
             let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
             let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
+            // A confirmed managed repository has no bootstrap work. In
+            // particular checkout receipts cannot change this decision.
             let projects=super::relational::query_projects(&db,"WHERE NOT p.deleted
+                AND NOT (p.repository='factory:managed' AND EXISTS(
+                    SELECT 1 FROM project_sync s WHERE s.project_id=p.id AND s.head IS NOT NULL
+                    AND NOT EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=p.id)))
                 AND p.id=$1 AND (
                     EXISTS(SELECT 1 FROM project_setups s WHERE s.project_id=p.id)
                     OR p.repository='factory:managed' OR p.repository LIKE 'https://%'
@@ -639,19 +645,29 @@ impl Store {
         }
         let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
         let db = connection.transaction()?;
-        project(&db, id)?;
-        let mut s = state(&db, id)?.ok_or(StoreError::NotFound)?;
-        if s.head.as_deref().unwrap_or_default() != oid { return Err(StoreError::WorkConflict); }
-        if error.is_none() && !s.conflict.is_empty() { return Err(StoreError::WorkConflict); }
-        let before = s.blocked.clone();
-        match error {
-            Some(error) => { s.blocked.insert(runner.to_string(), error.into()); }
-            None => { s.blocked.remove(&runner.to_string()); }
-        }
-        if s.blocked != before {
-            s.revision=s.revision.checked_add(1).ok_or(StoreError::Internal)?;
-            super::project_sync_storage::save(&db,id,&s)?;
-            append_event(&db, "project.sync", &id.to_string(), &s.revision)?;
+        // Serialize the acknowledgement with head changes. Never rewrite
+        // other runners, bootstrap sources or conflicts to record a receipt.
+        let (head,conflict)=db.query_row("SELECT COALESCE(s.head,''),EXISTS(
+            SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=s.project_id)
+            FROM project_sync s JOIN active_projects p ON p.id=s.project_id
+            WHERE s.project_id=$1 FOR NO KEY UPDATE OF s",[id.to_string()],
+            |r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?))).optional()?.ok_or(StoreError::NotFound)?;
+        if head!=oid || error.is_none() && conflict {return Err(StoreError::WorkConflict);}
+        let changed=if let Some(reason)=error {
+            db.execute("INSERT INTO project_sync_runner_state AS r(project_id,runner_key,blocked_reason)
+                VALUES($1,$2,$3) ON CONFLICT(project_id,runner_key) DO UPDATE SET blocked_reason=excluded.blocked_reason
+                WHERE r.blocked_reason IS DISTINCT FROM excluded.blocked_reason",
+                params![id.to_string(),runner.to_string(),reason])?>0
+        } else {
+            db.query_row("WITH cleared AS (DELETE FROM project_sync_runner_state
+                WHERE project_id=$1 AND runner_key=$2 AND repair_request IS NULL RETURNING 1),
+                retained AS (UPDATE project_sync_runner_state SET blocked_reason=NULL
+                WHERE project_id=$1 AND runner_key=$2 AND repair_request IS NOT NULL AND blocked_reason IS NOT NULL RETURNING 1)
+                SELECT EXISTS(SELECT 1 FROM cleared) OR EXISTS(SELECT 1 FROM retained)",
+                params![id.to_string(),runner.to_string()],|r|r.get::<_,bool>(0))?
+        };
+        if changed {
+            super::sync_targets::changed(&db,id)?;
         }
         if error.is_some() {
             db.execute("DELETE FROM project_sync_ready WHERE project_id=$1 AND runner_id=$2",
@@ -661,14 +677,10 @@ impl Store {
         }
         if !valid_git_oid(oid) { return Err(StoreError::WorkConflict); }
         let now = super::super::unix_ms();
-        let was_ready: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM project_sync_ready
-             WHERE project_id=$1 AND runner_id=$2 AND oid=$3 AND seen_ms>0)",
-            params![id.to_string(), runner.to_string(), oid],
-            |r| r.get(0),
-        )?;
-        db.execute("INSERT INTO project_sync_ready VALUES($1,$2,$3,$4) ON CONFLICT(project_id,runner_id) DO UPDATE SET oid=excluded.oid,seen_ms=excluded.seen_ms",
-            params![id.to_string(), runner.to_string(), oid, now])?;
+        let was_ready=db.execute("INSERT INTO project_sync_ready AS r VALUES($1,$2,$3,$4)
+            ON CONFLICT(project_id,runner_id) DO UPDATE SET oid=excluded.oid,seen_ms=excluded.seen_ms
+            WHERE r.oid IS DISTINCT FROM excluded.oid OR r.seen_ms=0",
+            params![id.to_string(),runner.to_string(),oid,now])?==0;
         if !was_ready {
             db.sync_project_on_commit(id);
             db.query_row("SELECT factory_background_project($1)",[id.to_string()],|_|Ok(()))?;
