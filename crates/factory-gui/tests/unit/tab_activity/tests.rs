@@ -36,7 +36,7 @@ fn prompt_waits_and_work_have_short_labels_and_matching_colors() {
     }
 }
 
-fn ready_read(app: &mut App) -> u64 {
+pub(super) fn ready_read(app: &mut App) -> u64 {
     std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
         .server_capabilities.push(TAB_STATUS_CAPABILITY.into());
     let ctx = app.backend.context().clone();
@@ -44,7 +44,7 @@ fn ready_read(app: &mut App) -> u64 {
     app.tab_activity.request
 }
 
-fn icon(app: &App, index: usize) -> (&'static str, egui::Color32, bool, Option<String>) {
+pub(super) fn icon(app: &App, index: usize) -> (&'static str, egui::Color32, bool, Option<String>) {
     let status = app.top_tab_status(index);
     (status.glyph, status.color, status.working, status.label.map(|label| label.into_owned()))
 }

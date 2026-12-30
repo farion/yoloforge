@@ -165,7 +165,9 @@ internal fun IntentFlow.projectHeaderActivity(
     turnEnded: Predicate<JSONObject>
 ): PhaseStatus {
     var run = currentRun(ticket)
-    if (run == null || !online) return PhaseStatus.IDLE
+    if (!online) return PhaseStatus.IDLE
+    val workflowActive = state(ticket).pillStatus == "working"
+    if (run == null) return if (workflowActive) PhaseStatus.WORKING else PhaseStatus.IDLE
     // A finished routing run is not the current agent once execution is assigned.
     if (orchestratorRole(role(run)) && !live(run)) {
         val assigned = find("commands", field(ticket, "execution_command"))
@@ -173,7 +175,7 @@ internal fun IntentFlow.projectHeaderActivity(
     }
     val phase: RunPhase = RunPhase.Companion.of(run)
     val current = run
-    return phaseTabs(ticket).stream()
+    val activity = phaseTabs(ticket).stream()
         .filter { tab: dev.yoloforge.mobile.IntentFlow.PhaseTab -> tab.phase == phase }
         .findFirst()
         .map<dev.yoloforge.mobile.IntentFlow.PhaseStatus?>(java.util.function.Function { tab: dev.yoloforge.mobile.IntentFlow.PhaseTab ->
@@ -181,6 +183,10 @@ internal fun IntentFlow.projectHeaderActivity(
             phaseStatus(ticket, tab, if (shown == null) null else shown.run, online, turnEnded)
         })
         .orElse(dev.yoloforge.mobile.IntentFlow.PhaseStatus.IDLE)!!
+    // Completing one phase cannot complete the owning Intent workflow.
+    return if (workflowActive && activity in listOf(
+            PhaseStatus.FINISHED, PhaseStatus.APPROVED, PhaseStatus.IDLE
+        )) PhaseStatus.WORKING else activity
 }
 
 internal fun IntentFlow.projectPhaseStatus(
