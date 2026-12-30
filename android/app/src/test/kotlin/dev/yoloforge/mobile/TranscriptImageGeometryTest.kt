@@ -6,6 +6,9 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.hasProgressBarRangeInfo
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -19,6 +22,16 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class TranscriptImageGeometryTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun loadingBarIsInsideTheImageAndDisappearsWhenLoadingFinishes() {
+        val loading = mutableStateOf(true)
+        compose.setContent {
+            YoloTheme { ImageThumbnailScreen("Screenshot", null, loading = loading.value) {} }
+        }
+        compose.onAllNodes(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate), useUnmergedTree = true).assertCountEquals(1)
+        compose.runOnIdle { loading.value = false }
+        compose.onAllNodes(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate), useUnmergedTree = true).assertCountEquals(0)
+    }
 
     @Test fun transcriptBoundsFitWideTallAndSquareImagesAndRemainClickable() {
         val bitmap = mutableStateOf<Bitmap?>(null)

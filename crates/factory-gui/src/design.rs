@@ -653,6 +653,7 @@ pub use attachments::file_thumbnail;
 #[cfg(test)]
 use attachments::attachment_text;
 pub use attachments::attachment_details;
+pub(crate) use attachments::image_loading_bar;
 pub use attachments::number;
 pub(crate) use navigation::row_dropdown;
 pub(crate) use navigation::row_dropdown_with_popup_width;

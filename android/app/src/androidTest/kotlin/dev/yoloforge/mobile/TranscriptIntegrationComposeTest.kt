@@ -165,13 +165,13 @@ class TranscriptIntegrationComposeTest {
         }
         compose.onNodeWithText("Original", substring = true).assertExists()
         compose.onNodeWithText("Sichtbarer Anhang", substring = true).assertExists()
-        compose.onNodeWithContentDescription("Factory Prompt · ausklappen").performClick()
+        compose.onNodeWithContentDescription("${rows.context.getString(R.string.prompt_additional_instructions)} · ausklappen").performClick()
         compose.onNodeWithText(instructions).assertExists()
         compose.runOnIdle {
             assertTrue(factory.factoryOpen())
             assertTrue(rows.getChildAt(0).height > collapsedHeight)
         }
-        compose.onNodeWithContentDescription("Factory Prompt · einklappen").performClick()
+        compose.onNodeWithContentDescription("${rows.context.getString(R.string.prompt_additional_instructions)} · einklappen").performClick()
         compose.onNodeWithText(instructions).assertIsNotDisplayed()
         compose.runOnIdle { assertEquals(collapsedHeight, rows.getChildAt(0).height); width.value = 600 }
         compose.runOnIdle {

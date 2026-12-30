@@ -125,8 +125,20 @@ impl TaskDialog {
         let submit_from_prompt = ui.add_enabled_ui(!locked, |ui| {
             let mut remove_image = None;
             let mut remove_file = None;
-            if !self.draft.images.is_empty() || !self.draft.files.is_empty() {
+            if !self.draft.images.is_empty() || !self.draft.files.is_empty() || !self.preparing_attachments.is_empty() {
                 ui.horizontal_wrapped(|ui| {
+                    for (import, name) in &self.preparing_attachments {
+                        ui.push_id(import, |ui| {
+                            design::attachment_preview_tile(ui, name, crate::tr!("Anhänge werden vorbereitet …"), |ui| {
+                                let (_, response) = ui.allocate_exact_size(
+                                    design::ATTACHMENT_SIZE - egui::vec2(8.0, 8.0), egui::Sense::hover());
+                                design::image_loading_bar(ui, response.rect);
+                                #[cfg(test)]
+                                ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-attachment-preparing", import)), response.rect));
+                                response
+                            });
+                        });
+                    }
                     for (i, image) in self.draft.images.iter().enumerate() {
                         if design::attachment_tile(
                             ui,

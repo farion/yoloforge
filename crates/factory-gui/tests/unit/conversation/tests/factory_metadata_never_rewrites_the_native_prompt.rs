@@ -179,7 +179,7 @@ fn archived_handoff_parts_fold_only_factory_text_at_both_window_sizes() {
             egui::Shape::Text(text) => Some(text.galley.job.text.as_str()), _ => None,
         }).collect::<Vec<_>>().join("\n");
         assert!(text.contains("Bitte prüfen"), "{text}");
-        assert!(text.contains(crate::tr!("Factory Prompt")),"{text}");
+        assert!(text.contains(crate::tr!("Zusätzliche Anweisungen")),"{text}");
         assert!(!text.contains("Historical internal instructions"), "{text}");
     }
 }

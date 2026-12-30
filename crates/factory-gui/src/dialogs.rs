@@ -136,6 +136,7 @@ pub struct TaskDialog {
     pub payloads_complete: bool,
     pub id: RequestId,
     image_keys: Vec<String>,
+    pub(crate) preparing_attachments: BTreeMap<RequestId, String>,
     focused: bool,
     pub draft: TaskDraft,
     pub(crate) restoring_draft: bool,

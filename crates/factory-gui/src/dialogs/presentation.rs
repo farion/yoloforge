@@ -35,6 +35,7 @@ impl Dialog {
             payloads_complete: true,
             id: RequestId::new(),
             image_keys: vec![],
+            preparing_attachments: BTreeMap::new(),
             focused: false,
             draft: TaskDraft {
                 reasoning: Default::default(),

@@ -83,7 +83,7 @@ pub(crate) fn changed(app:&mut App,event:Option<&factory_protocol::FactoryEvent>
 
 enum Row {
     Order(Ticket), Settings(Ticket), Section(RunnerCommand,usize), Native(conversation::TranscriptRow),
-    Event(TaskHistoryEntry), Input(Input,bool), Pending(RequestId,conversation::SubmittedPrompt),
+    Event(TaskHistoryEntry), Input(Input,bool), Pending(u64,conversation::SubmittedPrompt,egui::Color32),
     Result(CommandId,CommandOutput,u64),
 }
 impl Row {
@@ -98,7 +98,11 @@ impl Row {
             Self::Event(e)=>egui::Id::new(("intent-event",e.sequence)),
             Self::Input(i,false)=>egui::Id::new(("intent-receipt",i.request_id)),
             Self::Input(i,true)=>egui::Id::new(("intent-input",i.request_id)),
-            Self::Pending(id,_)=>egui::Id::new(("intent-input",id)),
+            Self::Pending(id,prompt,_)=>prompt.native_message_id.as_deref()
+                .and_then(|message|message.strip_prefix("msg_factory_queue_"))
+                .and_then(|request|request.parse::<RequestId>().ok())
+                .map(|request|egui::Id::new(("intent-input",request)))
+                .unwrap_or_else(||egui::Id::new(("intent-submitted",id))),
             Self::Result(id,_,_)=>egui::Id::new(("intent-result",id)),
         }
     }
@@ -136,7 +140,7 @@ impl Row {
                     else if i.delivered_unix_ms.is_some(){crate::tr!("Zugestellt")}else{crate::tr!("Vorgemerkt")};
                 input_receipt(ui,status);
             }
-            Self::Pending(_,prompt)=>{prompt.show(ui,app,conversation::PENDING_PROMPT_MARKER);}
+            Self::Pending(_,prompt,color)=>{prompt.show(ui,app,*color);}
             Self::Result(_,result,_)=>{
                 factory_action(ui,&serde_json::to_string_pretty(result).unwrap_or_default(),None);
             }
@@ -268,7 +272,7 @@ fn merge_rows(mut native:Vec<conversation::TranscriptRow>,mut facts:Vec<Row>)->V
             Row::Event(e)=>(e.created_unix_ms,2,e.sequence,e.command_id),
             Row::Input(i,_)=>(i.delivered_unix_ms.unwrap_or(i.accepted_unix_ms),3,i.sequence,i.command_id),
             Row::Result(id,_,at)=>(*at,4,0,Some(*id)),
-            Row::Pending(_,_) =>(u64::MAX,5,0,None),
+            Row::Pending(_,_,_) =>(u64::MAX,5,0,None),
             Row::Native(_)=>unreachable!(),
         };
         let scope=command.and_then(bounds).unwrap_or(0..native.len());
@@ -470,6 +474,9 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
             composer.show_session_prompt(ui,app,blocked,&mut footer);
             app.session_prompts.insert(stable,composer);
         }
+        if app.session_prompt_transferring(index) {
+            footer.status = Some((crate::tr!("Nachricht wird übertragen …").into(), crate::app::BLUE));
+        }
         footer.ensure_visible(ui);
         let active=app.online && app.session_working_for(index,snapshot.questions.iter()
             .filter(|q|question_blocks_prompt(q) && current.is_some_and(|c|q.command_id==c.id)),current);
@@ -480,6 +487,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     #[cfg(test)]
     ui.data_mut(|d|d.insert_temp(egui::Id::new("test-intent-composer-panel"),panel.response.rect));
     let _=panel;
+    let submitted = app.submitted_session_prompts(index);
     let tab=&app.tabs[index];
     let archives=tab.archives.iter()
         .filter(|(cmd,_)|state.commands.contains_key(cmd))
@@ -528,13 +536,11 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
         let show_body=!native_positions.contains_key(&factory_protocol::queued_prompt_message_id(input.request_id));
         rows.push(Row::Input(input.clone(),show_body));
     }
-    for request in app.settings.pending.iter().filter(|r|r.server==app.server && r.path==format!("/v1/tasks/{id}/inputs")) {
-        if let Ok(request_id)=serde_json::from_value::<RequestId>(request.body["request_id"].clone()) {
-            if !state.inputs.values().any(|i|i.request_id==request_id)
-                && !native_positions.contains_key(&factory_protocol::queued_prompt_message_id(request_id)) {
-                if let Some(prompt)=conversation::SubmittedPrompt::from_request(&request.body) {rows.push(Row::Pending(request_id,prompt));}
-            }
-        }
+    for (request, (prompt, color)) in submitted {
+        if prompt.native_message_id.as_ref().is_some_and(|message|
+            native_positions.contains_key(message) || state.inputs.values().any(|input|
+                factory_protocol::queued_prompt_message_id(input.request_id) == *message)) { continue; }
+        rows.push(Row::Pending(request, prompt, color));
     }
     let mut native=prepared.as_ref().clone();
     // Open questions use the shared controls below the history, not a second

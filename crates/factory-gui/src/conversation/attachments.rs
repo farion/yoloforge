@@ -176,8 +176,8 @@ pub(super) fn attachments(ui: &mut egui::Ui, app: &mut App, command: CommandId, 
     }
 }
 
-pub(super) fn transcript_thumbnail(ui: &mut egui::Ui, app: &mut App, key: String, image: &PromptImage) {
+pub(super) fn transcript_thumbnail(ui: &mut egui::Ui, app: &mut App, key: String, image: &PromptImage) -> egui::Response {
     let bounds = egui::vec2(ui.available_width().clamp(1.0, 240.0), 180.0);
     let size = app.transcript_image_size(&key, image, bounds);
-    app.image_thumbnail(ui, key, image, size).on_hover_text(&image.name);
+    app.image_thumbnail(ui, key, image, size).on_hover_text(&image.name)
 }

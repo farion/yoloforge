@@ -123,7 +123,7 @@ class TranscriptPromptComposeTest {
             })
         }
         compose.onNodeWithText("Original").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Factory Prompt · ausklappen").performClick()
+        compose.onNodeWithContentDescription("${context.getString(R.string.prompt_additional_instructions)} · ausklappen").performClick()
         compose.onNodeWithText("Factory instructions", substring = true).assertIsDisplayed()
         compose.runOnIdle {
             assertEquals("message/native-user/0", prompt.tag)
@@ -131,7 +131,7 @@ class TranscriptPromptComposeTest {
             assertTrue(prompt.factoryOpen())
             assertEquals("Original", OpenCodeTranscript.previewLines(prompt).last().text().toString())
         }
-        compose.onNodeWithContentDescription("Factory Prompt · einklappen").performClick()
+        compose.onNodeWithContentDescription("${context.getString(R.string.prompt_additional_instructions)} · einklappen").performClick()
         compose.runOnIdle { assertEquals(setOf("unrelated"), saved) }
         compose.onNodeWithText("Factory instructions", substring = true).assertDoesNotExist()
     }

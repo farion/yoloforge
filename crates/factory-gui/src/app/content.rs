@@ -208,6 +208,11 @@ impl App {
                 egui::Image::new(texture).paint_at(ui, egui::Rect::from_center_size(rect.center(), fit * scale));
             }
             state => {
+                if state.is_none() {
+                    let _bar = design::image_loading_bar(ui, rect);
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-image-loading", &key)), _bar));
+                }
                 let label = if state.is_some() {
                     crate::tr!("Bildvorschau nicht verfügbar")
                 } else { crate::tr!("Bild lädt …") };

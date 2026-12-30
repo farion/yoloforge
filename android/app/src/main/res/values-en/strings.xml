@@ -187,6 +187,9 @@
     <string name="open_code_tool_truncated">The captured tool output is truncated.</string>
     <string name="factory_order_prompt">Factory order · Prompt</string>
     <string name="factory_full_request">Full Factory request</string>
+    <string name="prompt_additional_instructions">Additional instructions</string>
+    <string name="prompt_transferring">Transferring message …</string>
+    <string name="image_loading">Loading image …</string>
     <string name="factory_purpose_conflict">Resolve merge conflicts and check the result</string>
     <string name="factory_purpose_repair">Repair a failing project check</string>
     <string name="factory_purpose_merge">Integrate and check changes</string>

@@ -30,7 +30,8 @@ import androidx.compose.ui.unit.sp
 @Composable
 internal fun SubmittedPromptScreen(content: SubmittedPromptContent, preview: (Int) -> Unit, delivery: (String) -> Unit) {
     Column(Modifier.fillMaxWidth()) {
-        ComposerAttachments(content.images, emptyList(), false, preview, {})
+        ComposerAttachments(content.images, emptyList(), false, preview, {}, content.transferring)
+        if (content.transferring) SubmittedPromptText(stringResource(R.string.prompt_transferring), FactoryStyle.MUTED, 13)
         SelectionContainer {
             Column {
                 for (file in content.files) SubmittedPromptText(file, FactoryStyle.MUTED, 13)

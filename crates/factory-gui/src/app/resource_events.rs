@@ -53,6 +53,14 @@ impl App {
 
 }
 
+    pub(super) fn attachment_task(&mut self, target: RequestId) -> Option<&mut crate::dialogs::TaskDialog> {
+        match &mut self.dialog {
+            Some(Dialog::Task(task)) if !task.read_only && task.id == target && task.request.is_none() => Some(task.as_mut()),
+            _ => self.session_prompts.values_mut().find(|task| task.id == target && task.request.is_none())
+                .map(|task| task.as_mut()),
+        }
+    }
+
     pub(super) fn receive_attachment(&mut self, target: RequestId, result: Result<InputAttachment, String>) { match result {
                     Ok(attachment) => {
                         let dialog_task = match &mut self.dialog {

@@ -200,7 +200,9 @@ impl TaskDialog {
                     && r.body["request_id"] == json!(self.id)).map(|r| r.id);
         }
         let mcp_submitted = self.poll_mcp_prompt(app);
-        let blocked = design::offline(app.online).or(design::incompatible(incompatible)).or(design::pending(self.request.is_some() || self.mcp_prompt_check.is_some()))
+        let blocked = design::offline(app.online).or(design::incompatible(incompatible))
+            .or((!self.preparing_attachments.is_empty()).then_some(crate::tr!("Anhänge werden vorbereitet …")))
+            .or(design::pending(self.request.is_some() || self.mcp_prompt_check.is_some()))
             .or(direct.as_ref().map_or(session_blocked, |(blocked, _)| *blocked));
         if blocked.is_none() && ui.is_enabled() && ui.is_visible() && app.dialog.is_none() && app.image_preview.is_none() {
             app.session_attachment_target = Some((root, self.id));

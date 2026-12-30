@@ -9,7 +9,10 @@ impl Backend {
                 .pick_files()
             {
                 for path in paths {
-                    s.send(Event::Attachment(target, load_attachment(&path)));
+                    let import = RequestId::new();
+                    let name = path.file_name().unwrap_or_default().to_string_lossy().into();
+                    s.send(Event::AttachmentPreparing(target, import, name));
+                    s.send(Event::AttachmentPrepared(target, import, load_attachment(&path)));
                 }
             }
         });
@@ -38,17 +41,26 @@ impl Backend {
 
     pub(crate) fn load_native_attachments(&self, server: String, target: AttachmentTarget, paths: Vec<PathBuf>) {
         let s = self.sender();
+        let paths: Vec<_> = paths.into_iter().map(|path| {
+            let import = RequestId::new();
+            if let Some(event) = target.preparing(import, path.file_name().unwrap_or_default().to_string_lossy().into()) {
+                s.send(event);
+            }
+            (import, path)
+        }).collect();
         self.runtime.spawn_blocking(move || {
-            for path in paths {
-                s.send(target.event(server.clone(), load_attachment(&path)));
+            for (import, path) in paths {
+                s.send(target.prepared(server.clone(), import, load_attachment(&path)));
             }
         });
     }
 
     pub(crate) fn attach_clipboard_image(&self, server: String, target: AttachmentTarget, name: &'static str, bytes: Vec<u8>) {
         let s = self.sender();
+        let import = RequestId::new();
+        if let Some(event) = target.preparing(import, name.into()) { s.send(event); }
         self.runtime.spawn_blocking(move || {
-            s.send(target.event(server, clipboard_attachment(name, &bytes)));
+            s.send(target.prepared(server, import, clipboard_attachment(name, &bytes)));
         });
     }
 

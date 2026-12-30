@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TooltipBox
@@ -23,6 +24,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -56,6 +59,7 @@ internal class ImageThumbnailView(
     private val request = ThumbnailLoadOnce()
     internal var bitmap by mutableStateOf<Bitmap?>(null)
         private set
+    private var loading by mutableStateOf(true)
 
     init { setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool) }
 
@@ -79,17 +83,19 @@ internal class ImageThumbnailView(
                 // The named preview action remains available after a decode/read failure.
             } finally {
                 decoded?.recycle()
+                loading = false
             }
         }
     }
 
     @Composable
-    override fun Content() { YoloTheme { ImageThumbnailScreen(name, bitmap, fitContent, open::run) } }
+    override fun Content() { YoloTheme { ImageThumbnailScreen(name, bitmap, fitContent, loading, open::run) } }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ImageThumbnailScreen(name: String, bitmap: Bitmap?, fitContent: Boolean = false, open: () -> Unit) {
+internal fun ImageThumbnailScreen(name: String, bitmap: Bitmap?, fitContent: Boolean = false,
+    loading: Boolean = false, open: () -> Unit) {
     val surface = if (fitContent) {
         Modifier.sizeIn(maxWidth = 80.dp, maxHeight = 80.dp)
             .aspectRatio(bitmap?.let { it.width.toFloat() / it.height } ?: 1f)
@@ -107,6 +113,8 @@ internal fun ImageThumbnailScreen(name: String, bitmap: Bitmap?, fitContent: Boo
             } else {
                 Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             }
+            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.BottomCenter),
+                color = Color(FactoryStyle.BLUE))
         }
     }
 }
