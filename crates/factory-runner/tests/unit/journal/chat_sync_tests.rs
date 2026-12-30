@@ -29,7 +29,8 @@ impl Fixture {
             "agent_spec":{"role":"direct","prompt":"Work","profile":ExecutionProfile::default()}
         })).unwrap()).unwrap();
         record.agent=Some(serde_json::from_value(json!({
-            "workspace":{"path":self.path,"branch":"chat-existing-checkout","base_commit":""},
+            "workspace":{"path":factory_platform::git_path(Path::new(&self.path)).unwrap(),
+                "branch":"chat-existing-checkout","base_commit":""},
             "endpoint":"http://test","session_attempted":true,"prompt_attempted":true
         })).unwrap());
         self.journal.save(&record).unwrap();
@@ -107,6 +108,30 @@ fn failed_work_does_not_force_and_registration_respects_checkout_lock() {
     let lock=git::lock(&f.path).unwrap();
     assert!(!f.journal.begin_chat_checkout(&turn).unwrap());
     drop(lock);
+}
+
+#[test]
+fn legacy_chat_without_baseline_fences_only_its_own_checkout() {
+    let f=Fixture::new();
+    let turn=f.turn();
+    let id=turn.command.id.to_string();
+    f.journal.db.execute("DELETE FROM chat_checkout_turns WHERE command_id=?1",[&id]).unwrap();
+    let lock=git::lock(&f.path).unwrap();
+    // Only the journal lookup needs these paths; no network share is required.
+    for (stored,native) in [
+        ("/srv/Runner/.project-main/Projekt","/srv/Runner/.project-main/Projekt"),
+        #[cfg(windows)]
+        ("C:/Runner/.project-main/Projekt",r"\\?\C:\Runner\.project-main\Projekt"),
+        #[cfg(windows)]
+        ("//server/share/Projekt",r"\\?\UNC\server\share\Projekt"),
+        #[cfg(unix)]
+        (r"/srv/Runner/Projekt\A",r"/srv/Runner/Projekt\A"),
+    ] {
+        f.journal.db.execute("UPDATE agent_executions SET workspace_path=?1 WHERE command_id=?2",
+            params![stored,id]).unwrap();
+        assert!(checkout_turns(f.journal.path(),native,&lock).unwrap().active);
+        assert!(!checkout_turns(f.journal.path(),"/srv/Runner/Projekt/A",&lock).unwrap().active);
+    }
 }
 
 #[test]
