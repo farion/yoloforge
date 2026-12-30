@@ -444,12 +444,16 @@ impl Store {
         let revision = tx.query_row("SELECT revision FROM tickets t WHERE id=$1
             AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
             [id.to_string()], |row| row.get::<_, u64>(0)).optional()?.ok_or(StoreError::NotFound)?;
+        Self::intent_settings_in(&tx,id,Revision(revision))
+    }
+
+    pub(super) fn intent_settings_in(tx:&Transaction<'_>,id:TicketId,revision:Revision)->Result<IntentSettings> {
         Ok(IntentSettings {
-            revision: Revision(revision),
-            include_project_knowledge: super::intent_knowledge::enabled(&tx, id)?,
-            grill_me: interview_enabled(&tx, id)?,
-            local_mcps: super::mcp::task_optional(&tx, id)?,
-            models: super::catalog_storage::load_task_models(&tx, id)?,
+            revision,
+            include_project_knowledge: super::intent_knowledge::enabled(tx, id)?,
+            grill_me: interview_enabled(tx, id)?,
+            local_mcps: super::mcp::task_optional(tx, id)?,
+            models: super::catalog_storage::load_task_models(tx, id)?,
         })
     }
 

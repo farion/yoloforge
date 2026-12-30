@@ -227,6 +227,13 @@ impl Store {
 
     pub fn sync_runner_questions(&self, runner: RunnerId, id: CommandId, body: QuestionSnapshot,
         supports_images: bool) -> Result<Vec<RunnerQuestion>> {
+        if body.family && body.questions.is_empty() {
+            let db=self.0.read().map_err(|_|StoreError::Internal)?;
+            let (command,present)=super::work::inventory_access(&db,id,runner,body.ownership_epoch,super::work::Inventory::Questions)?;
+            if !present && command.kind==CommandKind::RunAgent && command.state!=CommandState::Pending {
+                return Ok(Vec::new());
+            }
+        }
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let command = super::work::command_access(&tx, id, runner, body.ownership_epoch,true)?;

@@ -1,6 +1,26 @@
 use super::*;
 
 #[test]
+fn stateless_integration_backfill_keeps_deadline_across_unrelated_desktop_events() {
+    let project=ProjectId::new();
+    let changed=BTreeSet::from([project]);
+    let mut backlog=Backfill::default();
+    let mut rows=(1..=3*BATCH as u64).map(|id|(project,id,1,false)).collect::<Vec<_>>();
+    let (first,remaining,due)=backlog.select(&changed,rows.clone(),100);
+    assert_eq!(first,rows[..BATCH]);
+    assert_eq!(remaining,changed);
+    rows.drain(..BATCH);
+    for now in [101,200,due-1] {
+        assert_eq!(backlog.select(&changed,rows.clone(),now),(vec![],changed.clone(),due));
+    }
+    rows[3].2+=1;
+    let (edited,_,next)=backlog.select(&changed,rows.clone(),due-1);
+    assert_eq!(edited,[rows.remove(3)]);
+    assert_eq!(next,due);
+    assert_eq!(backlog.select(&changed,rows.clone(),due).0,rows[..BATCH]);
+}
+
+#[test]
 fn stateless_integration_projection_only_rebuilds_missing_or_changed_revisions() {
     let project=ProjectId::new();
     let rows=vec![(project,10,3,false),(project,11,8,false),(project,12,4,false)];

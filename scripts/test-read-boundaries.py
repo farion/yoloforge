@@ -156,14 +156,22 @@ class ReadBoundaries(unittest.TestCase):
 
     def test_complete_intent_reuses_one_current_message_query_across_all_runs(self):
         context = function("crates/factoryd/src/store/desktop_reads.rs", "intent_document")
-        self.assertIn("complete_intent_conversations(&ids)", context)
+        self.assertEqual(context.count("read_transaction()"), 1)
+        for section in ("intent_context_read", "complete_intent_conversations", "task_payload_in",
+                        "intent_inputs_read", "history_in", "intent_settings_in"):
+            self.assertIn(f"{section}(&tx,", context)
+        self.assertIn("complete_intent_conversations(&tx,&ids)", context)
         self.assertNotIn("self.command_payload(", context)
         read = function("crates/factoryd/src/store/desktop_reads.rs", "intent_context_read")
         self.assertIn("command_storage::for_ids(&tx,ids)", read)
         self.assertNotIn("conversation_window(", context)
         body = function("crates/factoryd/src/store/desktop.rs", "complete_intent_conversations")
         self.assertEqual(body.count("conversation_order::headers("), 1)
-        self.assertEqual(body.count("archive_messages_by_sequences("), 1)
+        self.assertEqual(body.count("cache.load(&tx,"), 1)
+        self.assertIn("SELECT sequence,command_id,fingerprint FROM archive_messages", body)
+        self.assertLess(body.index("cache.load(&tx,"), body.index("answer_provenance::attach"))
+        loader = function("crates/factoryd/src/store/archive_observations.rs", "load")
+        self.assertEqual(loader.count("archive_messages_by_sequences("), 1)
         self.assertIn("headers(&tx,&sources,None,None,None,latest,true)", body)
         self.assertIn("window.positions.insert(sequence,position)", body)
         self.assertNotIn("INSERT ", body)

@@ -385,7 +385,10 @@ impl Store {
     pub fn task_payload(&self, id: TicketId) -> Result<Ticket> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
         let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
-        let mut ticket = super::relational::load_visible_ticket(&db,id)?;
+        Self::task_payload_in(&db,id)
+    }
+    pub(super) fn task_payload_in(db:&Transaction<'_>,id:TicketId)->Result<Ticket> {
+        let mut ticket = super::relational::load_visible_ticket(db,id)?;
         if super::routing::visible_note(&ticket.routing_note).is_none() {
             ticket.routing_note.clear();
         }

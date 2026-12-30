@@ -581,6 +581,7 @@ mod skills;
 mod factory_skills;
 
 mod archive;
+mod archive_observations;
 mod archive_stream;
 mod session_navigation;
 mod conversation_order;

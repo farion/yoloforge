@@ -25,21 +25,21 @@ const HISTORY_REPEATED_ACCEPTANCE: &str = "CASE
 
 impl Store {
     pub fn task_history(&self, id: TicketId, before: Option<u64>) -> Result<TaskHistoryPage> {
-        self.history(id, before, "", false)
-    }
-
-    pub(super) fn complete_task_history(&self,id:TicketId)->Result<TaskHistoryPage> {
-        self.history(id,None,"",true)
+        self.history(id, before, "")
     }
 
     pub fn intent_agent_log(&self, id: TicketId, role: &str, before: Option<u64>) -> Result<TaskHistoryPage> {
         if !matches!(role, "orchestrator" | "integrator") { return Err(StoreError::NotFound); }
-        self.history(id, before, role, false)
+        self.history(id, before, role)
     }
 
-    fn history(&self, id: TicketId, before: Option<u64>, role: &str, complete:bool) -> Result<TaskHistoryPage> {
+    fn history(&self, id: TicketId, before: Option<u64>, role: &str) -> Result<TaskHistoryPage> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
         let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
+        Self::history_in(&db,id,before,role,false)
+    }
+
+    pub(super) fn history_in(db:&Transaction<'_>, id: TicketId, before: Option<u64>, role: &str, complete:bool) -> Result<TaskHistoryPage> {
         let id = id.to_string();
         let exists: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM tickets WHERE id=$1)", [&id], |r| r.get(0),

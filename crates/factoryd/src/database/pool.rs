@@ -29,7 +29,9 @@ fn pool_config(capacity: usize, timeout: Duration) -> deadpool_postgres::PoolCon
     deadpool_postgres::PoolConfig {
         max_size: capacity,
         timeouts: Timeouts { wait: Some(timeout), create: None, recycle: None },
-        ..Default::default()
+        // Prepared statements and PostgreSQL plans belong to one physical
+        // connection. Reuse the warmest idle client first.
+        queue_mode: deadpool_postgres::QueueMode::Lifo,
     }
 }
 

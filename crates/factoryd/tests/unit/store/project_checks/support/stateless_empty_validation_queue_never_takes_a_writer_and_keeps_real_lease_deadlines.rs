@@ -1,4 +1,16 @@
 #[test]
+fn stateless_validation_prefers_fast_runner_without_stranding_a_candidate() {
+    let queued=10000;
+    let due=queued+PREFERENCE_MS;
+    assert_eq!(validation_ready(queued,queued,None,Some(4000),Some(4000)),(true,None));
+    assert_eq!(validation_ready(queued,queued,None,None,None),(true,None));
+    assert_eq!(validation_ready(queued,queued,None,Some(82000),Some(4000)),(false,Some(due)));
+    assert_eq!(validation_ready(queued+20,queued,Some(10100),None,Some(4000)),(false,Some(10100)));
+    assert_eq!(validation_ready(due,queued,None,Some(82000),Some(4000)),(true,None));
+    assert_eq!(validation_ready(due,queued,None,None,Some(4000)),(true,None));
+}
+
+#[test]
 fn stateless_empty_validation_queue_never_takes_a_writer_and_keeps_real_lease_deadlines() {
     let result=claim_ready_check::<()>(false,Some(1234),||panic!("An empty queue must not acquire a writer")).unwrap();
     assert_eq!(result,(None,Some(1234)));

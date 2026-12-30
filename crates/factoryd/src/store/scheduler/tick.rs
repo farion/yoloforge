@@ -15,16 +15,18 @@ impl Store {
         super::directs::advance_queued_in(&tx,project)?;
         super::agent_handoff::advance(&tx,project)?;
         super::manual_sessions::advance_recovered_implementations(&tx,project)?;
-        let policies=super::scheduler_policy::query(&tx,
-            "WHERE p.enabled AND ($1::text IS NULL OR p.project_id=$1) ORDER BY p.rowid NULLS FIRST",
-            [project.map(|id|id.to_string())])?;
+        let policies=tx.prepare("SELECT p.project_id FROM scheduler_policies p
+            WHERE p.enabled AND ($1::text IS NULL OR p.project_id=$1) ORDER BY p.rowid NULLS FIRST")?
+            .query_map([project.map(|id|id.to_string())],|row|
+                row.get::<_,String>(0)?.parse::<ProjectId>().map_err(|_|pg::Error::Conversion))?
+            .collect::<pg::Result<Vec<_>>>()?;
         tx.commit()?;
         drop(db);
         // Each policy is reloaded in its own transaction before admission.
         for policy in policies {
             let mut db = self.0.background("scheduler")?;
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let Some(mut p) = super::scheduler_policy::load(&tx,policy.project_id)? else { continue; };
+            let Some(mut p) = super::scheduler_policy::load(&tx,policy)? else { continue; };
             let since = crate::unix_ms().saturating_sub(RUNNER_LEASE_MS);
             if !p.enabled {
                 continue;
@@ -40,7 +42,10 @@ impl Store {
             // Control-plane metadata is independent of Runner availability,
             // synchronization, workspace preparation and implementation slots.
             super::routing::advance_queued_titles(&tx, &p)?;
-            let sync = super::project_sync::state(&tx, p.project_id)?;
+            // Admission needs head, conflicts and runner blockers, not desktop
+            // validation, integrator and checkout activity.
+            let sync = super::project_sync_storage::query_base(&tx,"WHERE p.project_id=$1",
+                [p.project_id.to_string()])?.remove(&p.project_id);
             let automatic = sync.is_none();
             if let Some(sync) = &sync {
                 p.runner_ids = if let Some(head) = &sync.head {

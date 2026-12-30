@@ -24,9 +24,7 @@ impl Store {
     /// One current native identity across the selected Intent, using the same
     /// relational ordering query as session windows. Never transfer each
     /// continuation's duplicate copy of the same native message.
-    pub fn complete_intent_conversations(&self,ids:&[CommandId])->Result<BTreeMap<CommandId,ArchiveWindow>> {
-        let mut db=self.0.read().map_err(|_|StoreError::Internal)?;
-        let tx=db.read_transaction()?;
+    pub(in crate::store) fn complete_intent_conversations(&self,tx:&Transaction<'_>,ids:&[CommandId])->Result<BTreeMap<CommandId,ArchiveWindow>> {
         let mut owners=BTreeMap::new();
         let mut windows=BTreeMap::new();
         if ids.is_empty() {return Ok(windows);}
@@ -56,13 +54,14 @@ impl Store {
         let latest=latest_archive_sequence(&tx,&sources,None)?;
         let (rows,latest)=super::super::conversation_order::headers(&tx,&sources,None,None,None,latest,true)?;
         let seqs=rows.iter().map(|row|row.0).collect::<Vec<_>>();
-        let mut bodies=super::super::structured_storage::archive_messages_by_sequences(&tx,&seqs)?;
-        super::answer_provenance::attach(&tx,&sources,&mut bodies)?;
-        let physical=tx.prepare("SELECT sequence,command_id FROM archive_messages WHERE sequence=ANY($1::text[]::bigint[])")?
+        let physical=tx.prepare("SELECT sequence,command_id,fingerprint FROM archive_messages WHERE sequence=ANY($1::text[]::bigint[])")?
             .query_map([seqs.iter().map(ToString::to_string).collect::<Vec<_>>()],
-                |r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?)))?.collect::<pg::Result<BTreeMap<_,_>>>()?;
+                |r|Ok((r.get::<_,u64>(0)?,(r.get::<_,String>(1)?,r.get::<_,String>(2)?))))?.collect::<pg::Result<BTreeMap<_,_>>>()?;
+        let cache=self.4.lock().map_err(|_|StoreError::Internal)?.archive_bodies.clone();
+        let mut bodies=cache.load(&tx,physical.iter().map(|(&seq,(_,hash))|(seq,hash.clone())))?;
+        super::answer_provenance::attach(&tx,&sources,&mut bodies)?;
         for (sequence,sample_revision,captured_unix_ms,_,position,_) in rows.into_iter().rev() {
-            let source=physical.get(&sequence).and_then(|id|owners.get(id)).ok_or(StoreError::Internal)?;
+            let source=physical.get(&sequence).and_then(|(id,_)|owners.get(id)).ok_or(StoreError::Internal)?;
             let window=windows.get_mut(source).ok_or(StoreError::Internal)?;
             window.positions.insert(sequence,position);
             window.entries.push(ArchivedMessage {sequence,sample_revision,captured_unix_ms,

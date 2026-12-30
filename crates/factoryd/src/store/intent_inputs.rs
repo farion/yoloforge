@@ -68,13 +68,13 @@ impl Store {
     }
 
     pub fn intent_inputs(&self, id: TicketId, before: Option<u64>) -> Result<InputPage> {
-        self.intent_inputs_read(id,before,false)
-    }
-
-    pub(super) fn intent_inputs_read(&self, id: TicketId, before: Option<u64>, complete: bool) -> Result<InputPage> {
         if before.is_some_and(|v|v>i64::MAX as u64) {return Err(StoreError::Invalid("Invalid input cursor"));}
         let mut db=self.0.read().map_err(|_|StoreError::Internal)?;
         let db=db.read_transaction()?;
+        Self::intent_inputs_read(&db,id,before,false)
+    }
+
+    pub(super) fn intent_inputs_read(db:&Transaction<'_>, id: TicketId, before: Option<u64>, complete: bool) -> Result<InputPage> {
         let mut query=db.prepare("SELECT i.sequence,q.request_id,q.command_id,i.accepted_ms,i.delivered_ms,i.processed_ms,q.prompt_utf8
             FROM intent_inputs i JOIN session_prompt_queue q ON q.sequence=i.sequence
             WHERE i.ticket_id=$1 AND i.sequence<$2 ORDER BY i.sequence DESC LIMIT $3")?;
@@ -101,7 +101,6 @@ impl Store {
             }
         }
         drop(query);
-        db.commit()?;
         Ok(InputPage {entries,next_before})
     }
 }

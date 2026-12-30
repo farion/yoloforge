@@ -6,8 +6,31 @@ use std::collections::{BTreeMap,BTreeSet};
 
 // Amortize the shared desktop snapshot across historical timelines. Use the
 // outbox deadline for backfill only: real edits remain immediately eligible.
-const BATCH:usize=24;
-const BACKFILL_INTERVAL_MS:u64=500;
+const BATCH:usize=16;
+const BACKFILL_INTERVAL_MS:u64=1000;
+type RevisionKey=(ProjectId,u64,u64,bool);
+
+#[derive(Default)]
+pub(super) struct Backfill {
+    pending:BTreeSet<RevisionKey>,
+    due:u64,
+}
+
+impl Backfill {
+    // A real desktop event can preempt an outbox deadline. Only new/changed
+    // revisions bypass that deadline, never the entire historical backlog.
+    fn select(&mut self,changed:&BTreeSet<ProjectId>,mut work:Vec<RevisionKey>,now:u64)
+        ->(Vec<RevisionKey>,BTreeSet<ProjectId>,u64) {
+        work.sort_by_key(|row|self.pending.contains(row));
+        let fresh=work.iter().take_while(|row|!self.pending.contains(row)).count();
+        let count=if now>=self.due {BATCH.min(work.len())} else {fresh.min(BATCH)};
+        let rest=work.split_off(count);
+        self.pending.retain(|row|!changed.contains(&row.0));
+        self.pending.extend(rest.iter().copied());
+        if now>=self.due && !rest.is_empty() {self.due=now.saturating_add(BACKFILL_INTERVAL_MS);}
+        (work,rest.iter().map(|row|row.0).collect(),self.due)
+    }
+}
 pub(super) struct Sample {
     project:ProjectId,
     revision:u64,
@@ -23,7 +46,7 @@ fn pending<'a>(rows:impl Iterator<Item=&'a (ProjectId,u64,u64,bool)>,
 
 impl Store {
     pub(super) fn refresh_integration_observations(&self,db:&Transaction<'_>,changed:&BTreeSet<ProjectId>)
-        ->Result<BTreeSet<ProjectId>> {
+        ->Result<(BTreeSet<ProjectId>,u64)> {
         let rows=db.prepare("SELECT DISTINCT i.project_id,i.sequence,r.revision,p.paused
             FROM tickets t JOIN active_projects p ON p.id=t.project_id
             JOIN commands c ON c.id=t.execution_command
@@ -38,24 +61,24 @@ impl Store {
                 row.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
                 row.get(1)?,row.get(2)?,row.get(3)?
             )))?.collect::<pg::Result<Vec<_>>>()?;
-        let work={
+        let (work,remaining,deadline)={
             let mut cache=self.4.lock().map_err(|_|StoreError::Internal)?;
             let ids=rows.iter().map(|row|row.1).collect::<BTreeSet<_>>();
             cache.integrations.retain(|id,sample|!changed.contains(&sample.project) || ids.contains(id));
-            pending(rows.iter(),&cache.integrations)
+            let work=pending(rows.iter(),&cache.integrations);
+            cache.integration_backfill.select(changed,work,crate::unix_ms())
         };
         let mut built=Vec::new();
-        for (project,id,revision,paused) in work.iter().take(BATCH) {
+        for (project,id,revision,paused) in &work {
             let value=Self::integration_projection(db,*project,*id,*paused)?;
             built.push((*id,Arc::new(Sample {project:*project,revision:*revision,value})));
         }
-        let remaining=work.iter().skip(BATCH).map(|row|row.0).collect();
         if !built.is_empty() {
             let mut cache=self.4.lock().map_err(|_|StoreError::Internal)?;
             cache.integrations.extend(built);
             cache.desktop_generation=cache.desktop_generation.checked_add(1).ok_or(StoreError::Internal)?;
         }
-        Ok(remaining)
+        Ok((remaining,deadline))
     }
 
     pub(super) fn observed_intent_integration(&self,db:&Transaction<'_>,project:ProjectId,id:u64,paused:bool,revision:u64)
@@ -78,13 +101,12 @@ impl Store {
         Ok((Some(value),pending))
     }
 
-    pub(super) fn continue_integration_observations(&self,projects:BTreeSet<ProjectId>)->Result<()> {
+    pub(super) fn continue_integration_observations(&self,(projects,deadline):(BTreeSet<ProjectId>,u64))->Result<()> {
         if projects.is_empty() {return Ok(());}
         // Reuse the native outbox revision fence: the current worker cannot
         // acknowledge these newer revisions when finishing its previous batch.
         let mut db=self.0.background("desktop")?;
         let tx=db.transaction()?;
-        let deadline=crate::unix_ms()+BACKFILL_INTERVAL_MS;
         tx.prepare("SELECT factory_background_enqueue('desktop',id,$2) FROM unnest($1::text[]) AS p(id)")?
             .query_map(params![projects.iter().map(ToString::to_string).collect::<Vec<_>>(),deadline],|_|Ok(()))?
             .collect::<pg::Result<Vec<_>>>()?;

@@ -3,19 +3,46 @@ use factory_protocol::project_checks as wire;
 
 const LEASE: u64=30_000;
 
-// Validation downloads the immutable candidate into its own temporary checkout.
-// Any connected, capable Runner may pull it, even without a local project binding.
+// Any connected, capable Runner may pull the pinned candidate.
 const CLAIM_CHECK: &str = "SELECT v.id,i.project_id,v.commit_oid,p.base_branch FROM project_validation_runs v
     JOIN project_integrations i ON i.sequence=v.integration JOIN active_projects p ON p.id=i.project_id
     WHERE v.state='queued' AND NOT p.paused AND i.status='proposed' AND i.resolution_oid=v.commit_oid
-    ORDER BY v.started_ms LIMIT 1 FOR UPDATE OF v SKIP LOCKED";
+    ORDER BY v.started_ms,v.sequence LIMIT 1 FOR UPDATE OF v SKIP LOCKED";
 
 fn check_readiness_sql()->String {
     let candidate=CLAIM_CHECK.strip_suffix(" FOR UPDATE OF v SKIP LOCKED").expect("Validation claim locking clause");
-    format!("SELECT (EXISTS({candidate}) OR EXISTS(SELECT 1 FROM project_validation_runs
-        WHERE state='running' AND lease_until<$1)),
-        (SELECT min(lease_until+1) FROM project_validation_runs WHERE state='running' AND lease_until>=$1)")
+    format!("WITH candidate AS ({candidate}) SELECT
+        EXISTS(SELECT 1 FROM project_validation_runs WHERE state='running' AND lease_until<$1),
+        (SELECT min(lease_until+1) FROM project_validation_runs WHERE state='running' AND lease_until>=$1),
+        c.project_id,v.queued_ms FROM (SELECT 1) anchor LEFT JOIN candidate c ON true
+        LEFT JOIN project_validation_runs v ON v.id=c.id")
 }
+
+// Prefer a free, demonstrably faster validator during the initial queue wake.
+// The absolute deadline also covers a missed wake or a stale presence lease.
+const PREFERENCE_MS:u64=750;
+fn validation_ready(now:u64,queued:u64,deadline:Option<u64>,own:Option<u64>,best:Option<u64>)
+    ->(bool,Option<u64>) {
+    let until=queued.saturating_add(PREFERENCE_MS);
+    if now<until && best.is_some_and(|fast|own.is_none_or(|ms|ms>fast.saturating_add(PREFERENCE_MS))) {
+        return (false,Some(deadline.map_or(until,|due|due.min(until))));
+    }
+    (true,deadline)
+}
+
+const VALIDATOR_TIMES:&str="WITH speeds AS (
+    SELECT live.runner_id,percentile_disc(0.5) WITHIN GROUP (ORDER BY recent.duration) AS duration
+    FROM live_automatic_runners live CROSS JOIN LATERAL (
+        SELECT v.finished_ms-v.started_ms AS duration FROM project_validation_runs v
+        JOIN project_integrations i ON i.sequence=v.integration
+        WHERE v.runner_id=live.runner_id AND i.project_id=$1 AND v.state='succeeded'
+            AND v.finished_ms>=v.started_ms ORDER BY v.sequence DESC LIMIT 3
+    ) recent WHERE live.seen_ms>=$2 AND NOT EXISTS(
+        SELECT 1 FROM runner_identities r WHERE r.id=live.runner_id AND (r.removed OR r.no_intents))
+        AND NOT EXISTS(
+        SELECT 1 FROM project_validation_runs busy WHERE busy.runner_id=live.runner_id AND busy.state='running')
+    GROUP BY live.runner_id
+) SELECT min(duration) FILTER(WHERE runner_id=$3),min(duration) FROM speeds";
 
 fn claim_ready_check<T>(ready:bool,deadline:Option<u64>,claim:impl FnOnce()->Result<Option<T>>)
     ->Result<(Option<T>,Option<u64>)> {
@@ -313,7 +340,18 @@ impl Store {
             let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
             let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
             if !super::runner_identities::accepts_intents(&db,runner)? {return Ok((None,None));}
-            db.query_row(&check_readiness_sql(),[crate::unix_ms()],|r|Ok((r.get(0)?,r.get(1)?)))?
+            let now=crate::unix_ms();
+            let (expired,deadline,project,queued)=db.query_row(&check_readiness_sql(),[now],|r|Ok((
+                r.get::<_,bool>(0)?,r.get(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<u64>>(3)?)))?;
+            match (project,queued) {
+                (Some(project),Some(at)) if !expired && now<at.saturating_add(PREFERENCE_MS)=>{
+                    let (own,best)=db.query_row(VALIDATOR_TIMES,
+                        params![project,now.saturating_sub(factory_core::RUNNER_LEASE_MS),runner.to_string()],
+                        |r|Ok((r.get(0)?,r.get(1)?)))?;
+                    validation_ready(now,at,deadline,own,best)
+                }
+                (project,_)=>(expired || project.is_some(),deadline),
+            }
         };
         // Keep the original transactional claim/epoch fences after the cheap
         // read-only eligibility check. A lost race claims nothing.

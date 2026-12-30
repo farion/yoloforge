@@ -2,7 +2,7 @@ use super::*;
 
 #[path = "work/access.rs"]
 mod access;
-pub(super) use access::command_access;
+pub(super) use access::{command_access,inventory_access,Inventory};
 
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/work/support/stateless_runner_inbox_pages_only_new_work_not_already_accepted_commands.rs"));

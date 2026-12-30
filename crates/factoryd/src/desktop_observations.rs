@@ -2,6 +2,12 @@
 use super::*;
 
 pub(super) fn start(app: App) {
+    let archives=app.store.clone();
+    tokio::task::spawn_blocking(move || {
+        if let Err(error)=archives.prepare_recent_archives() {
+            eprintln!("Recent Intent archive preparation failed: {error:?}");
+        }
+    });
     tokio::spawn(async move {
         while let Some(work)=app.store.next_background("desktop",&app.stopping).await {
             let (runners,online)={

@@ -1,6 +1,25 @@
 use super::*;
 
 #[test]
+fn stateless_navigation_empty_inventory_checks_family_and_ownership_before_loading_details() {
+    let access=include_str!("../../../../src/store/work/access.rs");
+    let navigation=include_str!("../../../../src/store/session_navigation.rs");
+    let questions=include_str!("../../../../src/store/questions.rs");
+    assert!(access.contains("authorized(db,id,runner,epoch,true,&probe)"));
+    assert!(access.contains("SELECT {root} UNION ALL SELECT child.command_id"));
+    assert!(access.contains("n.status='running' OR n.output_cursor<n.output_size"));
+    for (source,method,inventory,full) in [
+        (navigation,"navigation_cache","Navigation","db.read_transaction()"),
+        (navigation,"report_navigation","Deleting","self.0.get()"),
+        (questions,"sync_runner_questions","Questions","self.0.get()"),
+    ] {
+        let body=source.split_once(&format!("fn {method}(")).unwrap().1;
+        let before=body.split_once(full).unwrap().0;
+        assert!(before.contains("inventory_access(") && before.contains(&format!("Inventory::{inventory}")));
+    }
+}
+
+#[test]
 fn stateless_command_admission_locks_member_tickets_before_the_stream() {
     let access=include_str!("../../../../src/store/work/access.rs");
     let (before,_)=access.split_once("FOR NO KEY UPDATE OF s,c").unwrap();

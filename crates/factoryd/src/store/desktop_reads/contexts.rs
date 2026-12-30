@@ -51,23 +51,28 @@ impl Store {
     }
 
     pub fn intent_context(&self, ticket: TicketId, before: Option<u64>) -> Result<IntentContext> {
-        self.intent_context_read(ticket,before,false)
+        let mut db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let tx=db.read_transaction()?;
+        self.intent_context_read(&tx,ticket,before,false)
     }
 
     pub fn intent_document(&self, ticket: TicketId) -> Result<IntentDocument> {
-        let context=self.intent_context_read(ticket,None,true)?;
+        // All sections must see the same command ownership, visibility and
+        // ticket revision even if the runner publishes during this read.
+        let mut db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let tx=db.read_transaction()?;
+        let context=self.intent_context_read(&tx,ticket,None,true)?;
         let ids=context.commands.iter().filter(|c|c.kind==CommandKind::RunAgent && c.state!=CommandState::Pending)
             .map(|c|c.id).collect::<Vec<_>>();
-        let archives=self.complete_intent_conversations(&ids)?;
-        Ok(IntentDocument {context,archives,payload:self.task_payload(ticket)?,
-            inputs:self.intent_inputs_read(ticket,None,true)?,
-            history:self.complete_task_history(ticket)?,settings:self.intent_settings(ticket)?})
+        let archives=self.complete_intent_conversations(&tx,&ids)?;
+        let settings=Self::intent_settings_in(&tx,ticket,context.intent.revision)?;
+        Ok(IntentDocument {context,archives,payload:Self::task_payload_in(&tx,ticket)?,
+            inputs:Self::intent_inputs_read(&tx,ticket,None,true)?,
+            history:Self::history_in(&tx,ticket,None,"",true)?,settings})
     }
 
-    fn intent_context_read(&self, ticket: TicketId, before: Option<u64>, complete: bool) -> Result<IntentContext> {
+    fn intent_context_read(&self, tx:&Transaction<'_>,ticket: TicketId, before: Option<u64>, complete: bool) -> Result<IntentContext> {
         if before.is_some_and(|id|id>i64::MAX as u64) { return Err(StoreError::Invalid("Invalid intent cursor")); }
-        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
-        let tx = db.read_transaction()?;
         let ticket=intent_rows(&tx,"SELECT t.id FROM tickets t
             JOIN active_projects p ON p.id=t.project_id
             WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
@@ -153,7 +158,6 @@ impl Store {
         let problem = super::super::desktop::intent_problems_for(&tx,Some(ticket.id))?.into_iter().next();
         let runner_offline = super::super::scheduler::offline_restart_available(&tx,&ticket)?;
         let workspaces=execution_workspaces(&tx,&commands)?;
-        tx.commit()?;
         Ok(IntentContext { workspaces,intent:ticket,streams,commands,questions,next_before,problem,runner_offline,integration,integration_pending,review_outcomes })
     }
 

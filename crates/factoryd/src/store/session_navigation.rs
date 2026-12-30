@@ -27,6 +27,12 @@ pub(super) fn sources_for_root(tx:&Transaction<'_>,root:CommandId)->Result<Vec<S
 impl Store {
     pub fn navigation_cache(&self,runner:RunnerId,id:CommandId,epoch:u64)->Result<SubagentPage> {
         let mut db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let (command,present)=super::work::inventory_access(&db,id,runner,epoch,super::work::Inventory::Navigation)?;
+        if !present {
+            return Ok(SubagentPage {main_session_id:command.session_id(),count:0,working:0,
+                entries:vec![],next_after:None,shells:vec![]});
+        }
+        // A nonempty read spans multiple statements. Reauthorize in its own snapshot.
         let tx=db.read_transaction()?;
         let root=super::work::command_access(&tx,id,runner,epoch,true)?.session_root();
         let sources=tx.prepare("SELECT $1::text UNION SELECT command_id FROM command_agents WHERE continuation_root=$1")?
@@ -44,6 +50,12 @@ impl Store {
 
     pub fn report_navigation(&self,runner:RunnerId,id:CommandId,body:NavigationReport)->Result<bool> {
         validate(&body)?;
+        if body.sessions.is_empty() && body.shells.is_empty() {
+            let db=self.0.read().map_err(|_|StoreError::Internal)?;
+            let (command,deleting)=super::work::inventory_access(&db,id,runner,body.ownership_epoch,super::work::Inventory::Deleting)?;
+            if command.kind!=CommandKind::RunAgent || deleting {return Err(StoreError::WorkConflict);}
+            return Ok(true);
+        }
         let mut db=self.0.get().map_err(|_|StoreError::Internal)?;
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let command=super::work::command_access(&tx,id,runner,body.ownership_epoch,true)?;

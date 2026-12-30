@@ -119,7 +119,8 @@ impl State {
             anyhow::ensure!(children.is_empty(),"Native navigation roster has a missing parent");
             observed.sessions=ordered;
             let now=crate::startup::unix_ms();
-            if family.command!=Some(id) || family.sessions!=observed.sessions || family.shells!=observed.shells {
+            if (!observed.sessions.is_empty() || !observed.shells.is_empty())
+                && (family.command!=Some(id) || family.sessions!=observed.sessions || family.shells!=observed.shells) {
                 factory.report_navigation(&record.command,registration,&NavigationReport {
                     ownership_epoch:record.command.ownership_epoch,observed_unix_ms:now,
                     sessions:if family.command!=Some(id) || family.sessions!=observed.sessions {observed.sessions.clone()}else{vec![]},
