@@ -68,7 +68,7 @@ pub enum Event {
     SnapshotPeer(Option<std::net::IpAddr>),
     Presence(DesktopPresence),
     PresenceFailure(String),
-    DesktopViewFailed(String),
+    DesktopViewFailed(desktop_reads::ViewQuery, ClientError),
     Instances(Result<Vec<OpenCodeInstance>, String>),
     Clients(Result<Vec<ClientPresence>, String>),
     Notifications(Result<NotificationPage, String>, bool),
@@ -609,7 +609,7 @@ use snapshot_reads::desktop_event_relevant;
 use snapshot_reads::decode_thumbnail;
 use snapshot_reads::snapshot_retry_delay;
 use snapshot_reads::wait_for_snapshot;
-use snapshot_reads::snapshot_error;
+pub(crate) use snapshot_reads::{missing_chat, snapshot_error};
 use request_transport::wait_for_settings_write;
 use request_transport::sync_local_copy;
 #[cfg(test)]

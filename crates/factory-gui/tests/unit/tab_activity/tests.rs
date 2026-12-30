@@ -495,6 +495,43 @@ fn accepted_chat_prompt_stays_active_across_receipt_and_stale_idle_summaries() {
 }
 
 #[test]
+fn confirmed_chat_retry_retires_only_the_matching_failed_placeholder() {
+    use factory_core::{CommandState, SessionContinuation};
+    use factory_protocol::directs::{Direct, DirectState};
+    use crate::conversation::SubmittedPrompt;
+    let mut app = crate::tests::fixture();
+    let s = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let failed = &mut s.commands[0];
+    failed.state = CommandState::Failed;
+    failed.agent_spec.as_mut().unwrap().role = factory_protocol::directs::ROLE.into();
+    let root = failed.id;
+    let mut retry = failed.clone();
+    retry.id = CommandId::new();
+    retry.state = CommandState::Pending;
+    retry.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
+        root_command_id: root, previous_command_id: root,
+    });
+    let direct = Direct { deferred_release_command_id: None, follow_ups: Default::default(), checkout_sync: None,
+        queue_wait: None, decision_pending: false, id: CommandId::new(), project_id: s.projects[0].id,
+        state: DirectState::Open, stream_id: Some(retry.stream_id), created_unix_ms: 1,
+        root_command_id: Some(root), current_command_id: Some(retry.id), reference: None,
+        selection: None, preparation_failed: false, release_agent: false };
+    s.directs.push(direct.clone());
+    s.commands.push(retry.clone());
+    app.open_direct(&direct);
+    for (n, id, text) in [(1,root,"alt"),(2,root,"nochmal"),(3,retry.id,"nochmal")] {
+        app.queued_session_prompts.insert((direct.id,n),(None,Some(id),SubmittedPrompt::new(text,std::iter::empty())));
+    }
+    assert_eq!(app.submitted_session_prompts(0)[&2].1, crate::app::RED);
+    app.tabs[0].archives.entry(root).or_default().push(std::sync::Arc::new(factory_core::ArchivedMessage {
+        sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+        message: serde_json::json!({"id":factory_core::agent_message_id(retry.id),"type":"user","text":"nochmal"}),
+    }));
+    assert_eq!(app.submitted_session_prompts(0).into_keys().collect::<Vec<_>>(), [1]);
+    assert_eq!(app.queued_session_prompts.len(), 1);
+}
+
+#[test]
 fn direct_tab_list_composer_and_prompt_follow_the_same_turn() {
     use factory_core::{AgentPhase, CommandState};
     use factory_protocol::directs::{Direct, DirectState};

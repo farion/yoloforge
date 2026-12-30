@@ -266,6 +266,22 @@ impl App {
             }
             let run = command.and_then(|id| self.snapshot.as_ref().and_then(|s|
                 s.commands.iter().chain(&s.deferred_manual_turns).find(|c| c.id == id)));
+            // An unsent turn never gets its own native archive ID. Retire its
+            // local placeholder with the confirmed retry, before removing that
+            // retry's queue entry during this same pass.
+            if direct.is_some() && prompt.native_message_id.is_none()
+                && run.is_some_and(|c| c.state == CommandState::Failed)
+                && queue(key.0).any(|(&(session, later), (_, retry, input))| {
+                    if session != key.0 || later <= key.1 || input.native_message_id.is_some()
+                        || !prompt.same_chat_input(input) { return false; }
+                    retry.is_some_and(|id| Some(id) != command && (
+                        archived_messages.contains(agent_message_id(id).as_str())
+                        || self.snapshot.as_ref().is_some_and(|s| s.commands.iter().any(|c|
+                            c.id == id && c.session_root() == tab.root && crate::directs::prompt_received(c)))))
+                }) {
+                archived.push(key);
+                continue;
+            }
             let color = if ticket.is_some_and(|t| t.status == TicketState::Cancelled)
                 || preparing_direct.is_some_and(|d| d.preparation_failed)
                 || run.is_some_and(|c| c.state == CommandState::Failed) {

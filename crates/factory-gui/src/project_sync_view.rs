@@ -45,7 +45,8 @@ fn personal_copy_status(app: &App, copy: &crate::persistence::LocalCopy) -> (cra
         wire::TargetPhase::LocalChanges if report.auto_submit_at_ms.is_some() =>
             (SyncBar::AutoSubmit,crate::tr!("Lokale Änderungen – warte auf automatische Übernahme")),
         wire::TargetPhase::LocalChanges=>(SyncBar::Action,crate::tr!("Lokale Änderungen einreichen")),
-        wire::TargetPhase::Waiting => (SyncBar::Technical,crate::tr!("Warte auf Sync")),
+        wire::TargetPhase::Waiting if report.commit.is_some() => (SyncBar::Technical,crate::tr!("Warte auf Bestätigung des Commits durch die Factory.")),
+        wire::TargetPhase::Waiting => (SyncBar::Technical,crate::tr!("Warte auf Git-Rückmeldung der GUI.")),
         wire::TargetPhase::Current if report.commit.is_some()
             && report.commit.as_ref()==state.and_then(|state|state.head.as_ref())=>(SyncBar::Current,crate::tr!("Synchron")),
         wire::TargetPhase::Current if state.and_then(|state|state.head.as_ref()).is_none() =>
@@ -97,12 +98,12 @@ fn integrator_activity_status(activity: &wire::IntegrationActivity, requires_inp
         return (crate::tr!("Synchronisieren"), BLUE);
     }
     if activity.blocked || activity.waiting > 0 {
-        return (crate::tr!("Warte auf Sync"), AMBER);
+        return (crate::tr!("Warte auf Integration"), AMBER);
     }
     (crate::tr!("Bereit"), GREEN)
 }
 
-fn show_factory_head(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, state: &wire::State) {
+fn show_factory_head(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, state: &wire::State, confirmations: Option<&str>) {
     let supports_integration = server_supports(snapshot, wire::INTEGRATION_CAPABILITY);
     // Candidates, preparation and validation do not change the current reference.
     let waiting = !state.conflict.is_empty();
@@ -111,9 +112,9 @@ fn show_factory_head(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, stat
     let status = if !app.online {Status::Offline.label()}
         else if waiting {Status::Retrying.label()}
         else if state.head.is_some() {crate::tr!("Im Factory-Stand bestätigt")}
-        else {crate::tr!("Warte auf Sync")};
+        else {crate::tr!("Wartet auf den ersten Factory-Referenzstand.")};
     design::sync_status_tile(ui, design::SyncTile {
-        title: crate::tr!("Projektstand"), subtitle: None, status,
+        title: crate::tr!("Projektstand"), subtitle: confirmations, status,
         icon: if app.online {design::status_icon(color)} else {Status::Offline.icon()}, color, working: false,
         clickable: false, commit: state.head.as_deref(), distance: Some(crate::tr!("Referenzstand")),
     }, |ui| {
@@ -172,7 +173,7 @@ impl Status {
             Self::Retrying => crate::tr!("Synchronisation blockiert"),
             Self::CheckFailed => crate::tr!("Integrationsprüfung fehlgeschlagen"),
             Self::IntegrationWaiting => crate::tr!("Warte auf Integration"),
-            Self::CheckoutWaiting => crate::tr!("Warte auf Sync"),
+            Self::CheckoutWaiting => crate::tr!("Warte auf Git-Rückmeldung"),
             Self::ConnectionWaiting => crate::tr!("Warte auf Verbindung"),
             Self::LocalChanges | Self::AutoSubmit => crate::tr!("Lokale Änderungen vorhanden"),
             Self::LocalBehind => crate::tr!("Lokale Kopie nicht synchron"),
@@ -275,7 +276,7 @@ fn rows(app: &App, project: ProjectId) -> Vec<Row> {
         }
     }
     let mut result: Vec<_> = result.into_values().collect();
-    result.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+    result.sort_by_cached_key(|r| (r.name.to_lowercase().encode_utf16().collect::<Vec<_>>(), r.id));
     result
 }
 
@@ -343,6 +344,13 @@ fn checkout_wait_reason(checkout: &wire::RunnerCheckout, connected: bool, head: 
     }
     if checkout.report.phase == wire::TargetPhase::Waiting && head.is_none() {
         return Some(crate::tr!("Wartet auf den ersten Factory-Referenzstand."));
+    }
+    if checkout.report.phase == wire::TargetPhase::Waiting {
+        return Some(if checkout.report.commit.is_some() {
+            crate::tr!("Warte auf Bestätigung des Commits durch die Factory.")
+        } else {
+            crate::tr!("Warte auf Git-Rückmeldung des Runners.")
+        });
     }
     None
 }
@@ -628,7 +636,8 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
     egui::ScrollArea::vertical().id_salt(("project-sync-runners", project)).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = design::SYNC_ITEM_GAP;
         sync_heading(ui, crate::tr!("Factory"));
-        show_factory_head(ui, app, snapshot, state);
+        let confirmations = confirmation_progress(app, project, state, &rows);
+        show_factory_head(ui, app, snapshot, state, confirmations.as_deref());
         if server_supports(snapshot, wire::TARGETS_CAPABILITY) {
             ui.add_space(design::SYNC_SECTION_GAP - design::SYNC_ITEM_GAP);
             sync_heading(ui, crate::tr!("Lokale Kopien"));
@@ -665,6 +674,10 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
                         .or_else(|| checkout_wait_reason(checkout, row.connected, state.head.as_deref()));
                     if let Some(reason) = reason {
                         ui.label(RichText::new(reason).size(design::LIST_CARD_DETAIL_SIZE));
+                    }
+                    if checkout.seen_ms > 0 && matches!(status, Status::CheckoutWaiting | Status::Syncing | Status::Queued) {
+                        ui.label(RichText::new(crate::tr!("Letzte Git-Meldung: {}",crate::model::timestamp(checkout.seen_ms)))
+                            .size(design::LIST_CARD_DETAIL_SIZE).color(MUTED));
                     }
                     if let Some(due) = checkout.report.auto_submit_at_ms.filter(|_| status == Status::AutoSubmit) {
                         ui.label(RichText::new(local_countdown(due, crate::overview::now_ms()))

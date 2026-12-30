@@ -55,6 +55,9 @@ internal class ApiHttp(private val base: String, private val token: String?) {
             }
             val status = connection.responseCode
             if (status !in 200..299) {
+                if (status == 404 && path == Api.VIEW_PATH && body is JSONObject) {
+                    throw connection.errorStream?.use { viewNotFound(body, it) } ?: Api.HttpFailure(status)
+                }
                 val projectUsage = method == "GET" && path.matches(Regex("/v1/projects/[^/?]+/usage"))
                 if (showServerDetail(method, path, status, projectUsage)) {
                     var detail = ""
@@ -89,6 +92,19 @@ internal class ApiHttp(private val base: String, private val token: String?) {
                 ProjectEngineer.openRequest(method, path))
 
     companion object {
+        fun viewNotFound(query: JSONObject, input: InputStream): Api.HttpFailure {
+            val id = query.opt("direct") as? String
+            if (query.optString("view") == "intent" && query.isNull("intent") &&
+                query.isNull("session") && !id.isNullOrBlank()) {
+                val error = runCatching { JSONObject(String(read(input, 4096), Charsets.UTF_8)) }.getOrNull()
+                if (error?.optString("code") == "not_found" && error.opt("message") is String &&
+                    !(error.opt("request_id") as? String).isNullOrBlank()) {
+                    return Api.MissingChat(id)
+                }
+            }
+            return Api.HttpFailure(404)
+        }
+
         internal fun responseLimit(path: String, body: Any?): Int? =
             if (path.matches(Regex("/v1/desktop/intents/[^/?]+/context\\?complete=true"))) null
             else if (path != Api.VIEW_PATH) 16 * 1024 * 1024

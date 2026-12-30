@@ -66,7 +66,7 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
                     if (readSnapshot || cached == null) try {
                         refreshed = loadSnapshot(client)
                     } catch (failure: Exception) {
-                        if (failure is IncompatibleServer || cached == null || manual) throw failure
+                        if (failure is Api.MissingChat || failure is IncompatibleServer || cached == null || manual) throw failure
                         Log.w(
                             "YoloForge",
                             "OpenCode snapshot refresh failed; using cached state",
@@ -340,6 +340,14 @@ internal fun ActivityConversation.request(force: Boolean, cachedFirst: Boolean =
                             archiveCommand,
                             children
                         )
+                        completeHistoryRead()
+                    })
+                } catch (failure: Api.MissingChat) {
+                    ui(Runnable {
+                        if (liveConversation == this && foreground && directId == failure.id) {
+                            showSection()
+                            toast(getString(R.string.project_agent_direct_gone))
+                        }
                         completeHistoryRead()
                     })
                 } catch (failure: Exception) {

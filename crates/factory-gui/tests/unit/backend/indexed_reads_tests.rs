@@ -354,3 +354,65 @@ async fn indexed_runner_status_never_uses_snapshot_when_endpoint_is_missing() {
         Err(ClientError::Http {status,..}) if status.as_u16()==404));
     server.join().unwrap();
 }
+fn failed_chat_view(query: desktop_reads::ViewQuery, code: Option<ErrorCode>) -> Event {
+    Event::DesktopViewFailed(query, ClientError::Http {
+        status: 404u16.try_into().unwrap(), code, current_revision: None,
+        detail: Some("/v1/desktop/view: not found".into()),
+    })
+}
+
+#[test]
+fn restored_missing_chat_returns_to_previous_page_without_retrying_or_deleting_other_tabs() {
+    let mut app = crate::tests::fixture();
+    let project = app.settings.project.unwrap();
+    let id = CommandId::new();
+    let other = CommandId::new();
+    app.open_direct_tab(project, other, None, "Other".into());
+    app.open_direct_tab(project, id, None, "Missing".into());
+    app.remember_workspace(true);
+    app.restore_workspace();
+    let query = desktop_reads::ViewQuery {
+        view: "intent".into(), direct: Some(id), project: Some(project), ..Default::default()
+    };
+    app.backend.set_desktop_scope(query.clone());
+    app.backend.emit_for_test(failed_chat_view(query.clone(), Some(ErrorCode::NotFound)));
+    app.receive();
+    assert_eq!(app.active_tab, 0);
+    assert!(app.settings.pending.is_empty());
+    app.remember_workspace(true);
+    app.restore_workspace();
+    assert_eq!(app.tabs.len(), 1);
+    assert_eq!(app.tabs[0].direct_id, Some(other));
+    app.active_tab = 1;
+    app.backend.set_desktop_scope(desktop_reads::ViewQuery { direct: Some(other), ..query.clone() });
+    app.backend.emit_for_test(failed_chat_view(query, Some(ErrorCode::NotFound)));
+    app.receive();
+    assert_eq!(app.active_tab, 1);
+    assert!(app.backend.desktop_pending);
+}
+
+#[test]
+fn routing_404_preserves_chat_and_presence_cannot_clear_a_view_failure() {
+    let mut app = crate::tests::fixture();
+    app.online = true;
+    let id = CommandId::new();
+    app.open_direct_tab(app.settings.project.unwrap(), id, None, "Chat".into());
+    let query = desktop_reads::ViewQuery { view: "intent".into(), direct: Some(id), ..Default::default() };
+    app.backend.set_desktop_scope(query.clone());
+    let before = app.notices.len();
+    app.backend.emit_for_test(failed_chat_view(query.clone(), None));
+    app.backend.emit_for_test(Event::Presence(DesktopPresence {
+        connected_desktops:None, runners:vec![], server_resources:None, runner_activity:None,
+        runner_work:None, instances:vec![], clients:vec![], project_sync:None,
+    }));
+    app.backend.emit_for_test(failed_chat_view(query, None));
+    app.receive();
+    assert_eq!(app.active_tab, 1);
+    assert_eq!(app.notices.len(), before + 1);
+    assert!(app.error.is_none());
+    assert!(app.desktop_view_error.as_ref().unwrap().1.contains("/v1/desktop/view"));
+    let response = crate::scroll_window::tests::page(app.snapshot.as_ref().unwrap(), 100);
+    app.backend.emit_for_test(Event::DesktopView(app.backend.desktop_scope.borrow().clone(), response, vec![]));
+    app.receive();
+    assert!(app.desktop_view_error.is_none());
+}

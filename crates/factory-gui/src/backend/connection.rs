@@ -287,13 +287,12 @@ impl Backend {
                     }
                     Err(error) if snapshots.report_failure(&error) => {
                         view_loaded = false;
-                        let message = snapshot_error(&error);
-                         if matches!(&error, ClientError::Http { status, .. } if matches!(status.as_u16(), 401 | 403)) {
-                             sender.send(Event::SnapshotAuthRejected(message));
-                         } else if common.has_presence() {
-                             sender.send(Event::DesktopViewFailed(message));
-                         } else {
-                            sender.send(Event::Snapshot(Err(message)));
+                          if matches!(&error, ClientError::Http { status, .. } if matches!(status.as_u16(), 401 | 403)) {
+                              sender.send(Event::SnapshotAuthRejected(snapshot_error(&error)));
+                          } else if common.has_presence() {
+                              sender.send(Event::DesktopViewFailed(query, error));
+                          } else {
+                             sender.send(Event::Snapshot(Err(snapshot_error(&error))));
                         }
                     }
                     Err(_) => {

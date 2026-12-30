@@ -86,12 +86,25 @@ pub(super) async fn wait_for_snapshot(
     }
 }
 
-pub(super) fn snapshot_error(error: &ClientError) -> String {
+pub(crate) fn missing_chat(query: &desktop_reads::ViewQuery, error: &ClientError) -> Option<CommandId> {
+    // The view endpoint also resolves Intents. A bare HTTP 404 from a proxy
+    // or a missing different aggregate must never invalidate a chat tab.
+    match error {
+        ClientError::Http { status, code: Some(ErrorCode::NotFound), .. }
+            if status.as_u16() == 404 && query.view == "intent" && query.intent.is_none()
+                && query.session.is_none() => query.direct,
+        _ => None,
+    }
+}
+
+pub(crate) fn snapshot_error(error: &ClientError) -> String {
     match error {
         ClientError::UnsupportedIntentState =>
             crate::tr!("Factory und Desktop-GUI für eindeutige Intent-Zustände gemeinsam aktualisieren.").into(),
-        ClientError::Http { status, .. } if status.as_u16() == 404 =>
-            crate::tr!("Desktop-API antwortet mit HTTP 404 (/v1/desktop/snapshot). Bei einer zuvor funktionierenden Verbindung das Proxy-Routing und den Factory-Healthcheck prüfen. Bei einer neuen Verbindung auch die Serveradresse und Factory-Version prüfen.").into(),
+        ClientError::Http { status, code: None, detail: Some(detail), .. } if status.as_u16() == 404 => {
+            let path = detail.split_once(':').map_or(detail.as_str(), |(path, _)| path);
+            crate::tr!("HTTP 404 für {path}. Serveradresse und Proxy-Routing prüfen.", path = path)
+        }
         ClientError::Http { status, .. } if matches!(status.as_u16(), 401 | 403) =>
             crate::tr!("Zugang zum Server abgelehnt. Unter „Verbindung …“ Serveradresse und Zugangstoken prüfen; ein Projekt muss dafür noch nicht eingerichtet sein.").into(),
         _ => error.to_string(),

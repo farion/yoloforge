@@ -1,6 +1,24 @@
 use super::*;
 use std::sync::Arc;
 
+impl CommonReadCache {
+    // The event stream can reconnect beyond a head change. Reconcile against
+    // the existing presence snapshot without polling Git or resetting quiet time.
+    pub(super) fn observe_heads(&self, state: &DesktopPresence, sync: &local_copies::SyncWake) {
+        let Some(projects) = &state.project_sync else { return };
+        let previous = self.presence.as_ref().and_then(|p| p.project_sync.as_ref());
+        for (project, report) in &self.local_targets {
+            let Some(target) = projects.get(project) else { continue };
+            if target.conflicted || target.head.is_none() || target.head == report.commit { continue; }
+            if previous.and_then(|p| p.get(project))
+                .is_some_and(|old| !old.conflicted && old.head == target.head) { continue; }
+            if matches!(report.phase, project_sync::TargetPhase::Current | project_sync::TargetPhase::Waiting) {
+                sync.project(*project);
+            }
+        }
+    }
+}
+
 impl CommonReads {
     // One authenticated connection probe for the entire desktop. It must
     // outlive the boot-specific readers that it suspends on connection loss.
@@ -23,6 +41,7 @@ impl CommonReads {
                                 || state.runner_activity.as_ref().and_then(|a| a.get(&runner.id))
                                     .is_some_and(|counts| counts.running > 0 || counts.queued > 0)));
                         let mut cache = common.cached.lock().unwrap();
+                        cache.observe_heads(&state, &common.sync);
                         cache.presence = Some(state.clone());
                         cache.presence_error = None;
                         common.online.send_if_modified(|online| !std::mem::replace(online, true));

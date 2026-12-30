@@ -1,4 +1,26 @@
 use super::*;
+
+#[tokio::test]
+async fn stateless_presence_recovers_a_missed_project_head_without_repeated_git_work() {
+    let common = CommonReads::default();
+    let project = ProjectId::new();
+    let wake = common.sync.register(project, "/checkout".into());
+    let mut cache = CommonReadCache::default();
+    cache.local_targets.insert(project, project_sync::TargetReport {
+        name:"Desktop".into(),path:"/checkout".into(),commit:Some("old".into()),
+        phase:project_sync::TargetPhase::Current,auto_submit_at_ms:None,
+    });
+    let state = DesktopPresence { connected_desktops:None, runners:vec![],server_resources:None,
+        runner_activity:None,runner_work:None,instances:vec![],clients:vec![],
+        project_sync:Some(BTreeMap::from([(project,project_sync::HeaderProject {
+            head:Some("new".into()),..Default::default()
+        })])) };
+    cache.observe_heads(&state,&common.sync);
+    tokio::time::timeout(Duration::from_millis(100),wake.notified()).await.unwrap();
+    cache.presence=Some(state.clone());
+    cache.observe_heads(&state,&common.sync);
+    assert!(tokio::time::timeout(Duration::from_millis(10),wake.notified()).await.is_err());
+}
 use factory_protocol::provider_usage::ProviderUsage;
 
 fn subscribe(common: &CommonReads, backend: &Backend) -> std::sync::Arc<ReadSubscriber> {
@@ -207,7 +229,7 @@ fn provider_configuration_invalidates_all_windows_even_after_a_read_error() {
 fn view_errors_do_not_change_factory_reachability_but_shared_presence_does() {
     let mut app = crate::tests::fixture();
     app.online = true;
-    app.backend.emit_for_test(Event::DesktopViewFailed("view HTTP 500".into()));
+    app.backend.emit_for_test(Event::DesktopViewFailed(Default::default(), ClientError::InvalidResponse));
     app.receive();
     assert!(app.online, "A failed project query does not mean the Factory is offline");
     app.backend.emit_for_test(Event::PresenceFailure("Factory HTTP 503".into()));

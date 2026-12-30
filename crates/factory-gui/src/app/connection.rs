@@ -118,6 +118,7 @@ impl App {
             intent_archive: Default::default(),
             intent_archive_refs: BTreeSet::new(),
             desktop_window: None,
+            desktop_view_error: None,
             activity_counts: None,
             direct_counts: None,
             desktop_cached_pages: 0,
@@ -338,6 +339,7 @@ impl App {
         self.intent_archive = Default::default();
         self.intent_archive_refs.clear();
         self.desktop_window=None;
+        self.desktop_view_error=None;
         self.activity_counts=None;
         self.direct_counts=None;
         self.desktop_cached_pages=0;

@@ -49,6 +49,11 @@ internal fun MainActivity.loadDirectSession(
             } catch (failure: Exception) {
                 ui(Runnable ui@{
                     if (generation == started) {
+                        if (failure is Api.MissingChat && failure.id == id) {
+                            showSection()
+                            toast(getString(R.string.project_agent_direct_gone))
+                            return@ui
+                        }
                         loading(false)
                         toast("Chat konnte nicht geladen werden.")
                         button(

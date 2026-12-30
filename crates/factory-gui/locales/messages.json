@@ -671,6 +671,13 @@
   "Der Projekt-Merger wartet auf seinen Arbeitsbereich oder einen freien Merge-Slot.": ["Der Integrator wartet auf seinen Arbeitsbereich oder einen freien Merge-Slot.", "The Integrator is waiting for its workspace or an available merge slot."],
   "Wartet auf Integration": ["Wartet auf Integration", "Waiting for integration"],
   "Synchronisieren": ["Synchronisieren", "Synchronizing"],
+  "Factory-Stand bestätigt: {} von {} Zielen": ["Factory-Stand bestätigt: {} von {} Zielen", "Factory revision confirmed by {} of {} targets"],
+  "Letzte Git-Meldung: {}": ["Letzte Git-Meldung: {}", "Last Git report: {}"],
+  "Die GUI hat den neuen Factory-Stand noch nicht bestätigt.": ["Die GUI hat den neuen Factory-Stand noch nicht bestätigt.", "The GUI has not yet confirmed the new Factory revision."],
+  "Warte auf Git-Rückmeldung der GUI.": ["Warte auf Git-Rückmeldung der GUI.", "Waiting for the GUI’s Git report."],
+  "Warte auf Bestätigung des Commits durch die Factory.": ["Warte auf Bestätigung des Commits durch die Factory.", "Waiting for the Factory to confirm the commit."],
+  "Warte auf Git-Rückmeldung des Runners.": ["Warte auf Git-Rückmeldung des Runners.", "Waiting for the Runner’s Git report."],
+  "Warte auf Git-Rückmeldung": ["Warte auf Git-Rückmeldung", "Waiting for a Git report"],
   "Warte auf Sync": ["Warte auf Sync", "Waiting for sync"],
   "Warte auf Sync · GUI offline": ["Warte auf Sync · GUI offline", "Waiting for sync · GUI offline"],
   "Warte auf Sync · lokale Änderungen": ["Warte auf Sync · lokale Änderungen", "Waiting for sync · local changes"],
@@ -4900,9 +4907,9 @@
     "Desktop-Benachrichtigungen nicht verfügbar; alle Meldungen bleiben in der App.",
     "Desktop notifications unavailable; all notifications remain in the app."
   ],
-  "Desktop-API antwortet mit HTTP 404 (/v1/desktop/snapshot). Bei einer zuvor funktionierenden Verbindung das Proxy-Routing und den Factory-Healthcheck prüfen. Bei einer neuen Verbindung auch die Serveradresse und Factory-Version prüfen.": [
-    "Desktop-API antwortet mit HTTP 404 (/v1/desktop/snapshot). Bei einer zuvor funktionierenden Verbindung das Proxy-Routing und den Factory-Healthcheck prüfen. Bei einer neuen Verbindung auch die Serveradresse und Factory-Version prüfen.",
-    "The desktop API returned HTTP 404 (/v1/desktop/snapshot). If the connection worked before, check proxy routing and the Factory health check. For a new connection, also check the server address and Factory version."
+  "HTTP 404 für {path}. Serveradresse und Proxy-Routing prüfen.": [
+    "HTTP 404 für {path}. Serveradresse und Proxy-Routing prüfen.",
+    "HTTP 404 for {path}. Check the server address and proxy routing."
   ],
   "Zugang zum Server abgelehnt. Unter „Verbindung …“ Serveradresse und Zugangstoken prüfen; ein Projekt muss dafür noch nicht eingerichtet sein.": [
     "Zugang zum Server abgelehnt. Unter „Verbindung …“ Serveradresse und Zugangstoken prüfen; ein Projekt muss dafür noch nicht eingerichtet sein.",

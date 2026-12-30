@@ -195,10 +195,10 @@ fn integrator_header_distinguishes_automatic_repair_from_user_input() {
     assert_eq!(integrator_activity_status(&activity, false), (crate::tr!("Synchronisieren"), BLUE));
     activity.check = None;
     activity.blocked = true;
-    assert_eq!(integrator_activity_status(&activity, false), (crate::tr!("Warte auf Sync"), AMBER));
+    assert_eq!(integrator_activity_status(&activity, false), (crate::tr!("Warte auf Integration"), AMBER));
     activity.blocked = false;
     activity.waiting = 1;
-    assert_eq!(integrator_activity_status(&activity, false), (crate::tr!("Warte auf Sync"), AMBER));
+    assert_eq!(integrator_activity_status(&activity, false), (crate::tr!("Warte auf Integration"), AMBER));
     activity.waiting = 0;
     assert_eq!(integrator_activity_status(&activity, false), (crate::tr!("Bereit"), GREEN));
 }
@@ -255,7 +255,7 @@ fn sync_read_failures_are_inline_preserve_data_and_clear_after_retry() {
         project: Some(project), generation: app.backend.generation, boot: Some(snapshot.boot_id),
         request: 1, loading: true, targets_loading: true, head: Some("a".repeat(40)),
         page: Some(serde_json::from_value(serde_json::json!({"entries": [], "next_before": 42})).unwrap()),
-        targets: Some(wire::TargetPage { entries: vec![wire::LocalTarget {connected:None,auto_submit_at_ms:None,
+        targets: Some(wire::TargetPage { entries: vec![wire::LocalTarget {error:None,connected:None,auto_submit_at_ms:None,
             desktop: RequestId::new(), name: "My PC".into(), path: r"C:\work\repo".into(),
             commit: None, phase: wire::TargetPhase::Waiting, seen_ms: 0, operating_system: Some("Windows".into()),
         }], next: None, comparison: None }),
@@ -355,9 +355,9 @@ fn local_copy_details_remove_only_the_selected_registration_after_confirmation()
             app.sync_details=Details {project:Some(project),generation:app.backend.generation,
                 boot:Some(app.snapshot.as_ref().unwrap().boot_id),
                 targets:Some(wire::TargetPage {entries:vec![
-                    wire::LocalTarget {connected:None,auto_submit_at_ms:None,desktop:old,name:"Old desktop".into(),path:"/old/checkout".into(),
+                    wire::LocalTarget {error:None,connected:None,auto_submit_at_ms:None,desktop:old,name:"Old desktop".into(),path:"/old/checkout".into(),
                         commit:Some("b".repeat(40)),phase:wire::TargetPhase::Current,seen_ms:0,operating_system:None},
-                    wire::LocalTarget {connected:None,auto_submit_at_ms:None,desktop:current,name:"Current desktop".into(),path:"/current/checkout".into(),
+                    wire::LocalTarget {error:None,connected:None,auto_submit_at_ms:None,desktop:current,name:"Current desktop".into(),path:"/current/checkout".into(),
                         commit:Some("a".repeat(40)),phase:wire::TargetPhase::Current,seen_ms:0,operating_system:Some("Linux".into())},
                 ],next:None,comparison:None}),..Default::default()};
             for _ in 0..3 {frame(&mut app,size,vec![]);}
@@ -443,7 +443,7 @@ fn factory_then_local_copy_then_runner_with_ip_and_normal_runner_click() {
         project: Some(project), generation: app.backend.generation,
         boot: Some(app.snapshot.as_ref().unwrap().boot_id),
         targets: Some(wire::TargetPage {
-            entries: vec![wire::LocalTarget {connected:None,auto_submit_at_ms:None,
+            entries: vec![wire::LocalTarget {error:None,connected:None,auto_submit_at_ms:None,
                 desktop: RequestId::new(), name: "Other PC".into(), path: "/other/checkout".into(),
                 commit: None, phase: wire::TargetPhase::Waiting, seen_ms: 0, operating_system: Some("Linux".into()),
             }], next: None, comparison: None,
@@ -747,7 +747,7 @@ fn local_copy_is_one_target_with_one_submit_action_in_small_and_large_windows() 
                 assert!(!shows(&output,egui_phosphor::regular::BOX_ARROW_UP));
             }
             assert!(shows(&output,if phase==wire::TargetPhase::Waiting {
-                crate::tr!("Warte auf Sync")
+                crate::tr!("Warte auf Bestätigung des Commits durch die Factory.")
             } else {crate::tr!("Synchronisieren")}));
             assert!(!shows(&output,crate::tr!("Lokale Änderungen einreichen")));
             assert!(!shows(&output,crate::tr!("Jetzt direkt übernehmen")));
