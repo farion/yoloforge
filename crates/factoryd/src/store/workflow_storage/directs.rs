@@ -8,7 +8,7 @@ pub(super) fn direct_state_str(state: DirectState) -> &'static str {
     }
 }
 
-pub(super) fn read_direct_state(raw: &str) -> pg::Result<DirectState> {
+pub(in super::super) fn read_direct_state(raw: &str) -> pg::Result<DirectState> {
     match raw {
         "open" => Ok(DirectState::Open),
         "archiving" => Ok(DirectState::Archiving),
@@ -105,13 +105,21 @@ fn with_follow_ups(db: &Connection, mut chats: Vec<Direct>) -> Result<Vec<Direct
     if chats.is_empty() { return Ok(chats); }
     let mut by_id = chats.iter_mut().map(|chat| (chat.id.to_string(), chat)).collect::<BTreeMap<_,_>>();
     let ids = by_id.keys().cloned().collect::<Vec<_>>();
-    let mut stmt = db.prepare("SELECT r.direct_id,r.message_id,r.ticket_id,COALESCE(NULLIF(t.intent_title,''),t.title)
+    let mut stmt = db.prepare("SELECT r.direct_id,r.message_id,r.ticket_id,COALESCE(NULLIF(t.intent_title,''),t.title),f.request_id
         FROM direct_result_intents r JOIN tickets t ON t.id=r.ticket_id
-        WHERE r.direct_id=ANY($1::text[]) AND r.message_id IS NOT NULL")?;
-    for row in stmt.query_map([ids], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,
+        LEFT JOIN direct_feedback f ON f.ticket_id=r.ticket_id AND f.request_id IS NOT NULL
+        WHERE r.direct_id=ANY($1::text[]) AND (r.message_id IS NOT NULL OR f.request_id IS NOT NULL)")?;
+    for row in stmt.query_map([ids], |r| Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,
+        opt_id::<RequestId>(r,"request_id")?,
         factory_protocol::directs::FollowUpIntent { ticket_id: id(r,"ticket_id")?, title: r.get(3)? })))? {
-        let (chat, message, intent) = row?;
-        if let Some(direct) = by_id.get_mut(&chat) { direct.follow_ups.insert(message, intent); }
+        let (chat, message, request, intent) = row?;
+        if let Some(direct) = by_id.get_mut(&chat) {
+            if let Some(request) = request {
+                let id = agent_message_id(factory_protocol::directs::prompt_command_id(request));
+                direct.follow_ups.insert(format!("factory-result:{id}"), intent.clone());
+            }
+            if let Some(message) = message { direct.follow_ups.insert(message, intent); }
+        }
     }
     Ok(chats)
 }

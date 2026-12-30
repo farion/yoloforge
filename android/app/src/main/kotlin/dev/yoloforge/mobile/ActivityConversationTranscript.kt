@@ -461,9 +461,9 @@ internal fun ActivityConversation.renderMessages() {
                                     else selectedContext(created.ticket, null, Runnable {
                                         find("tickets", created.ticket)?.let { openIntentCard(it) }
                                     })
-                                }, false, true)
+                                }, false, !offer.key.startsWith("factory-result:"))
                         }
-                        if (!manualDirectActions(direct)) return@link null
+                        if (offer.key.startsWith("factory-result:") || !manualDirectActions(direct)) return@link null
                         val actionKey = "direct-action/$activeApiBase/${IntentFlow.field(direct, "id")}/${offer.key}"
                         val open = if (localPreferences?.getBoolean(actionKey, false) != false) null else Runnable {
                             if (!manualDirectActions(direct)) return@Runnable

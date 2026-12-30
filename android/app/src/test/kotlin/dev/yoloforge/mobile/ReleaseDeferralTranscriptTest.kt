@@ -15,6 +15,25 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class ReleaseDeferralTranscriptTest {
+    @Test fun resultUsesSavedMessageIdentityNotPromptText() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val rows = LinearLayout(context)
+        val renderer = OpenCodeTranscript(rows)
+        val chat = JSONObject().put("follow_ups", JSONObject().put("factory-result:msg_factory_1",
+            JSONObject().put("ticket_id", "one").put("title", "Fix")))
+        for (id in listOf("msg_factory_1", "msg_factory_2")) {
+            val message = JSONObject().put("id", id).put("type", "user")
+                .put("text", "Factory · Folge-Intent abgeschlossen\n\nÄnderung")
+            renderer.append(message, followUp = { offer ->
+                DirectAction.created(chat, offer.key)?.let { TranscriptActionView(context, it.title, Runnable {}, false) }
+            })
+        }
+        renderer.finish()
+        assertEquals(listOf("Fix"), actions(rows).map { it.text() })
+        val prompts = (0 until rows.childCount).map(rows::getChildAt).filterIsInstance<TranscriptPromptView>()
+        assertEquals(listOf(true, false), prompts.map { it.state().factoryOrder })
+    }
+
     private fun actions(view: View): List<TranscriptActionView> {
         if (view is TranscriptActionView) return listOf(view)
         if (view !is ViewGroup) return emptyList()

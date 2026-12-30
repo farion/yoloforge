@@ -802,6 +802,7 @@ pub(super) use evaluations::save_workspace_recovery;
 #[path = "workflow_storage/directs.rs"]
 mod directs;
 pub(super) use directs::list_directs;
+pub(super) use directs::read_direct_state;
 pub(super) use directs::directs_for_ids;
 pub(super) use directs::load_direct;
 pub(super) use directs::direct_by_root;

@@ -236,7 +236,7 @@ pub struct FollowUpIntent {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Direct {
-    /// Snapshot projection keyed by follow_up_key, scoped to this chat.
+    /// Snapshot projection keyed by follow_up_key or factory-result:<native message id>.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub follow_ups: std::collections::BTreeMap<String, FollowUpIntent>,
     /// Explicit user decision, scoped to one completed turn.

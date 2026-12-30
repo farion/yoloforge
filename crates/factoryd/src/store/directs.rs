@@ -3,6 +3,7 @@ use factory_protocol::{directs::*, models::ModelSelection};
 use factory_protocol::releases as release_protocol;
 use std::collections::{BTreeMap, BTreeSet};
 pub(super) mod logic;
+pub(super) mod feedback;
 use factory_core::direct_recovery::{terminal_agent_progress, terminal_command_state, terminal_stream_state, NextPrompt};
 
 // Project a title from the root turn, not from the latest prompt. The same
@@ -290,7 +291,7 @@ fn valid_proposal_key(key: &str) -> bool {
     let answer = key.rsplit_once("#follow-up:").and_then(|(answer, index)| {
         index.parse::<u64>().ok().filter(|n| n.to_string() == index).map(|_| answer)
     }).unwrap_or(key);
-    !answer.trim().is_empty() && answer.len() <= 512 && !key.contains('\0')
+    !answer.trim().is_empty() && answer.len() <= 512 && !key.contains('\0') && !key.starts_with("factory-result:")
 }
 
 pub(super) fn finish_conversion(tx: &Transaction<'_>, direct: Direct, ticket: &Ticket, message: Option<&str>) -> Result<()> {

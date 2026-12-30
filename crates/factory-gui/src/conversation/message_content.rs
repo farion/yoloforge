@@ -30,7 +30,7 @@ pub(super) fn message_content(
         .unwrap_or("unknown");
     let user = role == "user";
     let content = parts(value);
-    let chat = (!preview && !versions && !user).then(|| {
+    let chat = (!preview && !versions).then(|| {
         let index = app.active_tab.checked_sub(1)?;
         let tab = app.tabs.get(index)?;
         if !tab.archives.contains_key(&command) { return None; }
@@ -77,7 +77,11 @@ pub(super) fn message_content(
     });
     let agent_spec=owner.or_else(||snapshot.as_ref().and_then(|s|s.commands.iter().find(|c|c.id==command)))
         .and_then(|c|c.agent_spec.as_ref());
-    let factory_prompt = user && owner.is_some_and(|c| c.agent_spec.as_ref().is_some_and(|spec| {
+    let feedback = direct.and_then(|chat| {
+        let key = format!("factory-result:{}", value["id"].as_str()?);
+        user.then(|| chat.follow_ups.get(&key)).flatten().map(|intent| (chat.project_id, intent))
+    });
+    let factory_prompt = feedback.is_some() || user && owner.is_some_and(|c| c.agent_spec.as_ref().is_some_and(|spec| {
         let user_input = if !spec.files.is_empty() || !spec.images.is_empty() {
             Some(true)
         } else {
@@ -127,7 +131,9 @@ pub(super) fn message_content(
                 let height = line_height(ui);
                 ui.add_space(height);
             }
-            if factory_prompt {
+            if let Some((project, intent)) = feedback {
+                crate::directs::intent_link(ui, app, project, intent);
+            } else if factory_prompt {
                 let text = content.iter().find_map(|part| match part {
                     Part::Text(text) => Some(*text), _ => None,
                 }).or_else(|| value["text"].as_str()).unwrap_or("");
