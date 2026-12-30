@@ -73,3 +73,15 @@ fn stateless_statistics_outbox_generations_do_not_reuse_deleted_work_identifiers
     assert!(source.contains("ORDER BY queued_ms,scope_kind,scope_id"));
     assert!(!source.contains("structured_storage::query_events"));
 }
+#[test]
+fn stateless_interval_corrections_preserve_unchanged_coverage_and_duplicate_counts() {
+    use super::{intervals::changes,Interval};
+    let a=Interval {kind:"agent".into(),start:10,end:20};
+    let b=Interval {kind:"agent".into(),start:15,end:30};
+    let c=Interval {kind:"user_wait".into(),..b.clone()};
+    let old=[a.clone(),b.clone(),a.clone()];
+    assert!(changes(&old,&[b.clone(),a.clone(),a.clone()]).is_empty());
+    assert_eq!(changes(&old,&[a.clone(),c.clone(),b.clone()]),vec![(&a,-1),(&c,1)]);
+    assert_eq!(changes(&old,&[]),vec![(&a,-2),(&b,-1)]);
+    assert_eq!(changes(&[],&old),vec![(&a,2),(&b,1)]);
+}

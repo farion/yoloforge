@@ -1,14 +1,40 @@
 use super::*;
 
-pub(super) fn replace(tx:&Transaction<'_>,scope:&(String,String),source:u64,new:&[Interval])->Result<()> {
-    let old=tx.prepare("SELECT kind,start_ms,end_ms FROM statistics_intervals WHERE source_id=$1 ORDER BY position")?
-        .query_map([source],|r|Ok(Interval {kind:r.get(0)?,start:r.get(1)?,end:r.get(2)?}))?
-        .collect::<pg::Result<Vec<_>>>()?;
-    if old==new {return Ok(());}
+// A growing observation normally retains all its completed intervals.
+// Positions matter for storage; coverage only depends on multiplicity.
+pub(super) fn changes<'a>(old:&'a [Interval],new:&'a [Interval])->Vec<(&'a Interval,i64)> {
+    let mut counts=BTreeMap::new();
     for (interval,delta) in old.iter().map(|i|(i,-1i64)).chain(new.iter().map(|i|(i,1))) {
-        adjust(tx,scope,interval,delta)?;
+        counts.entry((&interval.kind,interval.start,interval.end)).or_insert((interval,0i64)).1+=delta;
     }
-    Ok(())
+    counts.into_values().filter(|(_,count)|*count!=0).collect()
+}
+
+pub(super) fn replace(tx:&Transaction<'_>,scope:&(String,String),source:u64,existing:bool,new:&[Interval])->Result<bool> {
+    let old=if existing {tx.prepare("SELECT kind,start_ms,end_ms FROM statistics_intervals WHERE source_id=$1 ORDER BY position")?
+        .query_map([source],|r|Ok(Interval {kind:r.get(0)?,start:r.get(1)?,end:r.get(2)?}))?
+        .collect::<pg::Result<Vec<_>>>()?} else {Vec::new()};
+    if old==new {return Ok(false);}
+    let prefix=old.iter().zip(new).take_while(|(a,b)|a==b).count();
+    let tail=&new[prefix..];
+    for (interval,delta) in changes(&old[prefix..],tail) {
+        for _ in 0..delta.unsigned_abs() {adjust(tx,scope,interval,delta.signum())?;}
+    }
+    if old.len()>new.len() {
+        tx.execute("DELETE FROM statistics_intervals WHERE source_id=$1 AND position>=$2",params![source,new.len()])?;
+    }
+    if !tail.is_empty() {
+        let kinds=tail.iter().map(|i|i.kind.clone()).collect::<Vec<_>>();
+        let starts=tail.iter().map(|i|i.start.to_string()).collect::<Vec<_>>();
+        let ends=tail.iter().map(|i|i.end.to_string()).collect::<Vec<_>>();
+        tx.execute("INSERT INTO statistics_intervals AS s(source_id,position,kind,start_ms,end_ms)
+            SELECT $1,$2::integer+ord::integer-1,kind,start_ms::bigint,end_ms::bigint
+            FROM unnest($3::text[],$4::text[],$5::text[]) WITH ORDINALITY AS u(kind,start_ms,end_ms,ord)
+            ON CONFLICT(source_id,position) DO UPDATE SET kind=excluded.kind,start_ms=excluded.start_ms,end_ms=excluded.end_ms
+            WHERE (s.kind,s.start_ms,s.end_ms) IS DISTINCT FROM (excluded.kind,excluded.start_ms,excluded.end_ms)",
+            params![source,prefix,kinds,starts,ends])?;
+    }
+    Ok(true)
 }
 
 fn adjust(tx:&Transaction<'_>,scope:&(String,String),interval:&Interval,delta:i64)->Result<()> {

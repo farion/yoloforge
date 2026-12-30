@@ -45,14 +45,14 @@ pub(super) fn replace(tx: &Transaction<'_>, scope: &(String,String), source: &st
         params![scope.0,scope.1,source], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
     // A continuation can archive old conversation data after a newer turn.
     if !accepts_source(previous.map(|(_,o,r)|(o,r)),(order,revision)) { return Ok(false); }
-    tx.execute("INSERT INTO statistics_scopes VALUES($1,$2,$3,$4) ON CONFLICT(kind,id) DO NOTHING",
-        params![scope.0,scope.1,STATISTICS_VERSION,super::super::unix_ms()])?;
     let id = if let Some((id,_,_)) = previous {
         tx.execute("UPDATE statistics_sources SET source_order=$2,source_revision=$3,version=$4
             WHERE id=$1 AND (source_order,source_revision,version) IS DISTINCT FROM ($2,$3,$4)",
             params![id,order,revision,STATISTICS_VERSION])?;
         id
     } else {
+        tx.execute("INSERT INTO statistics_scopes VALUES($1,$2,$3,$4) ON CONFLICT(kind,id) DO NOTHING",
+            params![scope.0,scope.1,STATISTICS_VERSION,super::super::unix_ms()])?;
         tx.query_row("INSERT INTO statistics_sources(scope_kind,scope_id,source,source_order,source_revision,version)
             VALUES($1,$2,$3,$4,$5,$6) RETURNING id",
             params![scope.0,scope.1,source,order,revision,STATISTICS_VERSION], |r|r.get(0))?
@@ -67,13 +67,10 @@ pub(super) fn replace(tx: &Transaction<'_>, scope: &(String,String), source: &st
     // Workflow/open-interval sources carry no file material. Their identical
     // observations must not rewrite segments or publish statistics.updated.
     // Message/native fact sources may contain corrected files at equal counts.
+    let intervals_changed=intervals::replace(tx,scope,id,previous.is_some(),&observation.intervals)?;
     if source.starts_with("execution/") || source.starts_with("workflow/")
         || source.starts_with("activity/open/") || source.starts_with("native/open/") {
-        let intervals=tx.prepare("SELECT kind,start_ms,end_ms FROM statistics_intervals
-            WHERE source_id=$1 ORDER BY position")?
-            .query_map([id],|r|Ok(Interval {kind:r.get(0)?,start:r.get(1)?,end:r.get(2)?}))?
-            .collect::<pg::Result<Vec<_>>>()?;
-        if old==new && intervals==observation.intervals {return Ok(false);}
+        if old==new && !intervals_changed {return Ok(false);}
     }
     let changes=metric_changes(&old,&new);
     if !changes.is_empty() {
@@ -111,12 +108,6 @@ pub(super) fn replace(tx: &Transaction<'_>, scope: &(String,String), source: &st
                 observations=statistics_totals.observations+excluded.observations",
             params![scope.0,scope.1,id,sections,metrics,dimensions,previous,current])?;
         tx.execute("DELETE FROM statistics_totals WHERE scope_kind=$1 AND scope_id=$2 AND observations=0",params![scope.0,scope.1])?;
-    }
-    intervals::replace(tx,scope,id,&observation.intervals)?;
-    tx.execute("DELETE FROM statistics_intervals WHERE source_id=$1", [id])?;
-    for (position, interval) in observation.intervals.iter().enumerate() {
-        tx.execute("INSERT INTO statistics_intervals VALUES($1,$2,$3,$4,$5)",
-            params![id,position,interval.kind,interval.start,interval.end])?;
     }
     Ok(true)
 }

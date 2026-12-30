@@ -372,6 +372,7 @@ pub(super) async fn process_command(client: &FactoryClient, journal: &Journal, a
             }
         }
         if command_control::reconcile(client, journal, &mut record, args, registration, live_output).await? {
+            if let Some(live)=live_output.get(&record.command.id) {live.watch_catalog(false);}
             return Ok(true);
         }
         if publication::is_approved_publication(&record.command) && record.result.is_none() {
@@ -397,6 +398,9 @@ pub(super) async fn process_command(client: &FactoryClient, journal: &Journal, a
             return Ok(true);
         }
         if record.command.kind == CommandKind::RunAgent && record.result.is_none() {
+            if let Some(live)=live_output.get(&record.command.id) {
+                live.watch_catalog(record.agent.as_ref().is_none_or(|agent|!agent.prompt_attempted));
+            }
             if containment::ready(&record, args).await.is_err() {
                 disposition=dispatch::PassState::Retry;
                 client.observe_agent(args.id,registration,record.command.id,&ObserveAgent {ownership_epoch:record.command.ownership_epoch,progress:AgentProgress {session_id:record.command.session_id(),message_id:agent_message_id(record.command.id),phase:AgentPhase::Unknown,summary:"Contained runtime unavailable, changed or frozen; no external write attempted".into()}}).await?;
@@ -455,6 +459,10 @@ pub(super) async fn process_command(client: &FactoryClient, journal: &Journal, a
                 }
                 break progress;
             };
+            if let Some(live)=live_output.get(&record.command.id) {
+                live.watch_catalog(matches!(progress.phase,AgentPhase::Starting|AgentPhase::Unknown)
+                    && record.agent.as_ref().is_none_or(|agent|!agent.prompt_attempted));
+            }
             if startup.enabled() && progress.phase == AgentPhase::Starting
                 && !progress.summary.starts_with("MCP-Verbindung wird erneut versucht:")
                 && record.agent.as_ref().is_some_and(|a| !a.prompt_attempted) {

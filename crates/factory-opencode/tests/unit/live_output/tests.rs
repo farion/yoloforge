@@ -82,6 +82,33 @@ async fn text_fragments_wake_delivery_without_restarting_execution() {
 }
 
 #[tokio::test]
+async fn catalog_updates_only_wake_admission_and_step_progress_only_wakes_output() {
+    let state=Arc::new(Mutex::new(Fragments::default()));
+    let live=LiveOutput {endpoint:String::new(),session:"root".into(),state:state.clone(),
+        task:tokio::spawn(std::future::pending())};
+    for kind in ["config.updated","provider.updated","model.updated","mcp.status.changed"] {
+        state.lock().unwrap().apply("root",&json!({"type":kind}));
+    }
+    state.lock().unwrap().apply("root",&event("shell.exited","other","msg",0,""));
+    assert_eq!(live.revisions(),(0,0));
+    live.watch_catalog(true);
+    for kind in ["session.step.started","session.step.first-token","session.usage.updated",
+        "session.step.streamed","session.step.ended"] {
+        state.lock().unwrap().apply("root",&event(kind,"root","msg",0,""));
+    }
+    assert_eq!(live.revisions(),(5,0));
+    state.lock().unwrap().apply("root",&json!({"type":"skill.updated"}));
+    live.watch_catalog(false);
+    state.lock().unwrap().apply("root",&json!({"type":"provider.updated"}));
+    assert_eq!(live.revisions(),(6,1));
+    for kind in ["session.execution.started","session.execution.succeeded","session.execution.failed",
+        "session.inbox.delivered","shell.exited"] {
+        state.lock().unwrap().apply("root",&event(kind,"root","msg",0,""));
+    }
+    assert_eq!(live.revisions(),(11,6));
+}
+
+#[tokio::test]
 async fn native_changes_are_session_scoped_include_children_and_preserve_processing_revisions() {
     let state=Arc::new(Mutex::new(Fragments::default()));
     let live=LiveOutput {endpoint:String::new(),session:"root".into(),state:state.clone(),

@@ -91,6 +91,11 @@ impl OpenCodeClient {
 }
 
 impl LiveOutput {
+    /// Only admission depends on the service catalog. Running and held
+    /// sessions receive their own execution events on the same connection.
+    pub fn watch_catalog(&self, enabled:bool) {
+        self.state.lock().unwrap().watch_catalog=enabled;
+    }
     pub fn take_activity_sessions(&self)->std::collections::BTreeSet<String> {
         self.state.lock().unwrap().activity_dirty.as_mut().map(std::mem::take).unwrap_or_default()
     }
@@ -284,6 +289,7 @@ async fn session_family(client:&OpenCodeClient,root:&str)->Result<std::collectio
 
 #[derive(Clone, Default)]
 struct Fragments {
+    watch_catalog:bool,
     message: String,
     connected: bool,
     text: Part,
@@ -331,8 +337,10 @@ impl Fragments {
             .is_some_and(|parent|parent==session || self.family.contains(parent)) {
             if let Some(id)=target {self.family.insert(id.to_owned());}
         }
-        let global=matches!(kind,"shell.exited"|"shell.deleted"|"location.shutdown"|"config.updated"|"model.updated"|"provider.updated"|
-            "credential.updated"|"credential.switched"|"integration.updated"|"mcp.status.changed");
+        let global=kind=="location.shutdown"
+            || target.is_none() && matches!(kind,"shell.exited"|"shell.deleted")
+            || self.watch_catalog && matches!(kind,"config.updated"|"model.updated"|"provider.updated"|
+                "credential.updated"|"credential.switched"|"integration.updated"|"skill.updated");
         if global || (kind!="session.viewed" && target.is_some_and(|id|id==session || self.family.contains(id))) {
             if !text_delta(kind) {
                 self.projection_revision=self.projection_revision.wrapping_add(1);
@@ -345,6 +353,8 @@ impl Fragments {
                 }
             }
             if target==Some(session) && !session.is_empty() && matches!(kind,
+                "session.step.started"|"session.step.first-token"|"session.step.streamed"|"session.step.ended"|
+                "session.usage.updated"|"session.instructions.updated"|"session.renamed"|
                 "session.text.started"|"session.text.delta"|"session.text.ended"|
                 "session.reasoning.started"|"session.reasoning.delta"|"session.reasoning.ended") {
                 self.changes.output_changed();
@@ -365,6 +375,7 @@ impl Fragments {
             if self.message != id {
                 *self = Self {
                     message: id.to_owned(),
+                    watch_catalog:self.watch_catalog,
                     changes:self.changes.clone(),
                     family:self.family.clone(),
                     projection_revision:self.projection_revision,
