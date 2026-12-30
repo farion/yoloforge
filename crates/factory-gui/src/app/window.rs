@@ -99,11 +99,32 @@ impl App {
                 |project| Cow::Owned(format!("{} — {caption}", project.name)))
     }
 
+    pub(crate) fn schedule_tick(&mut self, at: Instant) {
+        self.next_tick = Some(self.next_tick.map_or(at, |old| old.min(at)));
+    }
+
+    pub(crate) fn next_update(&self, visible: bool) -> Option<Instant> {
+        let exit = self.exit_after_ms.and_then(|ms| self.started.checked_add(Duration::from_millis(ms)));
+        let screenshot = (visible && self.screenshot.is_some() && !self.screenshot_requested)
+            .then(|| self.started + Duration::from_secs(3));
+        let diagnostics = (self.online && self.active_tab == 0 && self.page() == Page::Diagnostics
+            && !self.events_loading).then_some(self.next_events_poll);
+        let retry = self.tabs.iter().filter(|tab| self.online && self.snapshot.is_some() && !tab.awaiting_session)
+            .filter_map(|tab| tab.archive_retry).min();
+        let delivery = self.settings.pending.iter()
+            .filter(|r| self.online && r.server == self.server && !self.in_flight.contains(&r.id)
+                && crate::backend::journal_reconcilable(&r.method, &r.path, &r.body))
+            .filter_map(|r| self.delivery_retry_after.get(&r.id).copied()).min();
+        let toast = self.notices.iter().filter(|_| visible).map(|t| t.1 + Duration::from_secs(12)).min();
+        [self.next_tick, self.settings_dirty.then_some(self.next_save), exit, screenshot,
+            diagnostics, retry, delivery, toast].into_iter().flatten().min()
+    }
+
     /// State progression is independent of native visibility. In particular,
     /// receiving live data and persisting drafts never require a GPU frame.
     fn tick(&mut self) {
+        self.next_tick = None;
         crate::directs::leave_unused_chat(self);
-        self.poll_language_save();
         crate::i18n::set_language(self.settings.language);
         if self.local_copy_generation!=self.backend.generation {
             self.local_copy_generation=self.backend.generation;
@@ -116,6 +137,9 @@ impl App {
             let _span = crate::render_profile::Span::new("app.receive");
             self.receive();
         }
+        // The confirmation channel shares the mailbox wake. Read it after
+        // receive has rearmed notifications, so a concurrent ack cannot be lost.
+        self.poll_language_save();
         crate::mcp_settings::tick(self);
         crate::project_merger_view::tick(self);
         self.load_active_workspace_context();
@@ -223,10 +247,9 @@ impl App {
         );
         self.persist_view_state();
         self.draw_toasts(ctx);
-        ctx.request_repaint_after(Duration::from_millis(500));
         if self.screenshot.is_some()
             && !self.screenshot_requested
-            && self.started.elapsed() > Duration::from_secs(3)
+            && self.started.elapsed() >= Duration::from_secs(3)
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
             self.screenshot_requested = true;
@@ -240,7 +263,7 @@ impl App {
         }
         if self
             .exit_after_ms
-            .is_some_and(|ms| self.started.elapsed() > Duration::from_millis(ms))
+            .is_some_and(|ms| self.started.elapsed() >= Duration::from_millis(ms))
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }

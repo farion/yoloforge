@@ -229,6 +229,11 @@ pub(crate) fn load_intent_validation_log(ctx:&egui::Context,app:&mut App) {
         if let Some(run)=ctx.data(|d|d.get_temp::<factory_protocol::project_checks::Run>(script_dialog_id())) {
             let last=ctx.data(|d|d.get_temp::<(RequestId,std::time::Instant)>(sampled));
             let due=last.is_none_or(|(id,at)|id!=run.id || at.elapsed().as_secs()>=3);
+            if app.online && !due {
+                if let Some((_, at)) = last {
+                    ctx.request_repaint_after(std::time::Duration::from_secs(3).saturating_sub(at.elapsed()));
+                }
+            }
             if due && app.online {
                 let id=app.next_request;app.next_request+=1;
                 app.backend.request(id,"GET".into(),format!("/v1/projects/{}/validations?run={}",run.project,run.id),serde_json::Value::Null);

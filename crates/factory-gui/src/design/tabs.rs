@@ -326,7 +326,8 @@ pub(super) fn tab_control(
         Some(TabIcon::Status(status, animate)) => {
             let center = egui::pos2(rect.left() + TAB_PADDING_X + 10.0, rect.center().y);
             match status {
-                RunTabStatus::Working(color) => paint_gear(ui, center, 18.0, color, gear_angle(ui, animate)),
+                RunTabStatus::Working(color) => paint_gear(ui, center, 18.0, color, gear_angle(ui, animate &&
+                    ui.is_rect_visible(egui::Rect::from_center_size(center, egui::Vec2::splat(18.0))))),
                 RunTabStatus::Promptable => paint_opencode_mark(ui, center),
                 status => {
                     let (glyph, color) = match status {

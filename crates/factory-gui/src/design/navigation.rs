@@ -176,7 +176,7 @@ pub(crate) fn picker_row_with_logo(
     indicator: Option<RowIndicator>, motion: bool,
 ) -> egui::Response {
     let (activity, status, hint) = match indicator {
-        Some(RowIndicator::Activity(color, hint)) => (Some((gear_angle(ui, motion), color, hint)), None, Some(hint)),
+        Some(RowIndicator::Activity(color, hint)) => (Some((motion, color, hint)), None, Some(hint)),
         Some(RowIndicator::Status(icon, color, hint)) => (None, Some((icon, color, hint)), Some(hint)),
         None => (None, None, None),
     };
@@ -203,8 +203,7 @@ pub fn navigation_row_with_badges(
 pub fn navigation_row_with_activity(
     ui: &mut egui::Ui, icon: &str, title: &str, selected: bool, animate: bool, color: Color32, activity_label: &str,
 ) -> egui::Response {
-    let angle = gear_angle(ui, animate);
-    navigation_row_content(ui, Some(RowIcon::Glyph(icon)), title, selected, &[], Some((angle, color, activity_label)), None, LIST_ROW_HEIGHT, 0.0)
+    navigation_row_content(ui, Some(RowIcon::Glyph(icon)), title, selected, &[], Some((animate, color, activity_label)), None, LIST_ROW_HEIGHT, 0.0)
         .on_hover_text(activity_label)
 }
 
@@ -245,7 +244,7 @@ pub(crate) fn navigation_row_with_trailing_action(
     counts: &[(usize, Color32)], indicator: Option<RowIndicator>, animate: bool,
 ) -> (egui::Response, egui::Rect) {
     let (activity, status, hint) = match indicator {
-        Some(RowIndicator::Activity(color, hint)) => (Some((gear_angle(ui, animate), color, hint)), None, Some(hint)),
+        Some(RowIndicator::Activity(color, hint)) => (Some((animate, color, hint)), None, Some(hint)),
         Some(RowIndicator::Status(icon, color, hint)) => (None, Some((icon, color, hint)), Some(hint)),
         None => (None, None, None),
     };
@@ -259,7 +258,7 @@ pub(crate) fn navigation_row_with_trailing_action(
 
 pub(super) fn navigation_row_content(
     ui: &mut egui::Ui, icon: Option<RowIcon<'_>>, title: &str, selected: bool,
-    counts: &[(usize, Color32)], activity: Option<(f32, Color32, &str)>,
+    counts: &[(usize, Color32)], activity: Option<(bool, Color32, &str)>,
     status_icon: Option<(&str, Color32, &str)>,
     height: f32, trailing_width: f32,
 ) -> egui::Response {
@@ -277,6 +276,7 @@ pub(super) fn navigation_row_content(
                 .map_or_else(|| title.to_owned(), |text| format!("{title} · {text}")),
         )
     });
+    if !ui.is_rect_visible(rect) { return response; }
     let hovered = ui.is_enabled() && ui.rect_contains_pointer(rect);
     if selected || hovered || response.has_focus() {
         let fill = if selected {
@@ -342,9 +342,11 @@ pub(super) fn navigation_row_content(
         ui.painter().galley(center - text.mesh_bounds.center().to_vec2(), text, Color32::WHITE);
         right -= size.x + 6.0;
     }
-    if let Some((angle, color, _)) = activity {
-        paint_gear(ui, egui::pos2(right - BADGE_MIN_WIDTH / 2.0, rect.center().y),
-            18.0, color, angle);
+    if let Some((animate, color, _)) = activity {
+        let center = egui::pos2(right - BADGE_MIN_WIDTH / 2.0, rect.center().y);
+        if ui.is_rect_visible(egui::Rect::from_center_size(center, egui::Vec2::splat(18.0))) {
+            paint_gear(ui, center, 18.0, color, gear_angle(ui, animate));
+        }
     } else if let Some((icon, color, _)) = status_icon {
         ui.painter().text(
             egui::pos2(right - BADGE_MIN_WIDTH / 2.0, rect.center().y),

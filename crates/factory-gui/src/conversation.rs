@@ -175,6 +175,26 @@ pub(crate) struct TranscriptCache {
     questions: BTreeMap<QuestionId, Question>,
     context: Option<(CommandId, Option<CommandId>, Option<TicketId>, bool)>,
     rows: Arc<Vec<TranscriptRow>>,
+    projection: Option<Arc<Projection>>,
+}
+
+// Keep borrowed tool JSON and activity groups tied to their immutable source
+// without cloning tool outputs or extending any references by hand.
+#[derive(yoke::Yokeable)]
+struct Projected<'a>(Vec<DisplayRow<'a>>);
+
+pub(crate) struct Projection {
+    display: yoke::Yoke<Projected<'static>, Arc<Vec<TranscriptRow>>>,
+    pub revision: u64,
+}
+
+impl Projection {
+    pub fn display(&self) -> &[DisplayRow<'_>] { &self.display.get().0 }
+
+    pub fn live_tail<'a>(&self, rows: &'a Arc<Vec<TranscriptRow>>) -> Option<DisplayRow<'a>> {
+        // Only update_tail can retain a projection while replacing its source.
+        (!Arc::ptr_eq(self.display.backing_cart(), rows)).then(|| DisplayRow::Original(rows.last().unwrap()))
+    }
 }
 
 pub(crate) enum DisplayRow<'a> {
@@ -328,6 +348,10 @@ type AttachmentCache = egui::cache::FrameCache<Arc<PreparedArchiveAttachments>, 
 #[cfg(test)]
 #[path = "../tests/unit/conversation/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/conversation/render_cache.rs"]
+mod render_cache;
 
 #[path = "conversation/submitted_prompts.rs"]
 mod submitted_prompts;

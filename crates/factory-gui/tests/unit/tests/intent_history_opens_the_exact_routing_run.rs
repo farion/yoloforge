@@ -578,7 +578,7 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
                 d.get_temp::<egui::Rect>(egui::Id::new(("test-project-navigation", Page::Sessions))).unwrap(),
                 d.get_temp::<egui::Rect>(egui::Id::new(("test-navigation-action", crate::tr!("+ Chat")))).unwrap(),
             ));
-            let glyph = if attention == DirectsAttention::NeedsInput { egui_phosphor::regular::QUESTION } else { egui_phosphor::regular::GEAR_SIX };
+            let glyph = if attention == DirectsAttention::NeedsInput { egui_phosphor::regular::CHAT_CIRCLE_TEXT } else { egui_phosphor::regular::GEAR_SIX };
             let color = if needs_input { crate::app::PURPLE } else { BLUE };
             let indicator_angle = |output: &egui::FullOutput| output.shapes.iter().find_map(|shape| match &shape.shape {
                 egui::Shape::Text(text)

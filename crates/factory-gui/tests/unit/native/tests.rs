@@ -52,8 +52,8 @@ fn repaint_deadlines_do_not_redraw_unrelated_project_windows() {
         assert!(!b.due(frame), "events for A must not redraw B");
         a.painted(frame, Duration::MAX);
     }
-    assert!(b.due(now + Duration::from_millis(500)),
-        "background housekeeping must continue without events");
+    assert_eq!(b.delay(now + Duration::from_secs(3600)), Duration::MAX,
+        "a settled peer without deadlines stays asleep");
 }
 
 #[test]

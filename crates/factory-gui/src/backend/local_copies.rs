@@ -102,6 +102,7 @@ pub(super) async fn copy_worker(client: FactoryClient, copy: crate::persistence:
     let mut quiet=crate::personal_checkout::QuietPeriod::default();
     let mut retry=factory_platform::sync_retry::Retry::default();
     let mut pending_report: Option<project_sync::LocalTargetReport>=None;
+    let mut sync_required=true;
     let mut force=false;
     loop {
         force |= immediate.lock().unwrap().remove(&copy.project);
@@ -120,14 +121,23 @@ pub(super) async fn copy_worker(client: FactoryClient, copy: crate::persistence:
             let _slot=permits.acquire().await?;
             // Retry telemetry without replaying successful Git work.
             if let Some(saved)=pending_report.as_ref() {
+                let fresh=std::mem::replace(&mut report,saved.report.clone());
                 perform_request(&client,"PUT",&format!("/v1/projects/{}/local-targets",copy.project),
                     &serde_json::json!(saved)).await.map_err(|error|anyhow::anyhow!(error.message))?;
                 pending_report=None;
+                if !sync_required && !force && !quiet.wake_at().is_some_and(|at|at<=std::time::Instant::now()) {
+                    return Ok(true);
+                }
+                report=fresh;
             }
+            sync_required=true;
             let started=std::time::Instant::now();
             let complete=sync_local_copy(&client,&copy,&mut report,&sender,desktop,&mut quiet,force).await?;
             eprintln!("Sync {}/{}: {} ms",copy.project,copy.path,started.elapsed().as_millis());
             if complete {
+                // The checkout has finished even if its receipt needs retries.
+                force=false;
+                sync_required=false;
                 pending_report=Some(project_sync::LocalTargetReport {report:report.clone(),error:None});
                 perform_request(&client,"PUT",&format!("/v1/projects/{}/local-targets",copy.project),
                     &serde_json::json!(pending_report.as_ref().expect("report saved"))).await
@@ -161,7 +171,7 @@ pub(super) async fn copy_worker(client: FactoryClient, copy: crate::persistence:
         };
         sender.send(Event::LocalTarget(copy.project,report));
         tokio::select! {
-            _=changed.notified()=>{},
+            _=changed.notified()=>{sync_required=true;},
             _=async {
                 if let Some(due)=deadline {tokio::time::sleep_until(due.into()).await;}
                 else {std::future::pending::<()>().await;}

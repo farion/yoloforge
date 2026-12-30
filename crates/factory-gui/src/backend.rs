@@ -210,6 +210,7 @@ where
 mod archive_tests;
 
 pub struct Backend {
+    wake: std::sync::Arc<WindowWake>,
     external_files: std::sync::Arc<std::sync::Mutex<Vec<tempfile::TempDir>>>,
     sender_id: RequestId,
     runtime: std::sync::Arc<RuntimeGuard>,
@@ -483,8 +484,39 @@ impl Drop for Backend {
         }
     }
 }
+/// egui coalesces requests until the next pass. A hidden window deliberately
+/// runs no passes, so mailbox delivery must have its own SDL notification.
+#[derive(Default)]
+struct WindowWake {
+    notify: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
+    pending: std::sync::atomic::AtomicBool,
+}
+
+impl WindowWake {
+    fn send(&self, ctx: &egui::Context) {
+        if let Some(notify) = self.notify.get() {
+            if !self.pending.swap(true, std::sync::atomic::Ordering::AcqRel) { notify(); }
+        } else {
+            ctx.request_repaint();
+        }
+    }
+}
+
+impl Backend {
+    pub(crate) fn set_window_wake(&self, notify: impl Fn() + Send + Sync + 'static) {
+        let _ = self.wake.notify.set(Box::new(notify));
+    }
+
+    pub(crate) fn begin_receive(&self) {
+        self.wake.pending.store(false, std::sync::atomic::Ordering::Release);
+    }
+
+    pub(crate) fn continue_receive(&self) { self.wake.send(&self.ctx); }
+}
+
 #[derive(Clone)]
 struct Sender {
+    wake: std::sync::Arc<WindowWake>,
     id: RequestId,
     tx: mpsc::Sender<Envelope>,
     ctx: egui::Context,
@@ -516,7 +548,7 @@ impl Sender {
             generation: self.generation,
             event,
         });
-        self.ctx.request_repaint();
+        self.wake.send(&self.ctx);
     }
 }
 struct StorageWrite {

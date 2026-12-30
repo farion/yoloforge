@@ -1,6 +1,24 @@
 use super::*;
 
 #[test]
+fn hidden_mailbox_coalesces_bursts_and_wakes_again_after_drain() {
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    let mut app = crate::tests::fixture();
+    let count = Arc::new(AtomicUsize::new(0));
+    let observed = count.clone();
+    app.backend.set_window_wake(move || { observed.fetch_add(1, Ordering::Relaxed); });
+    let sender = app.backend.sender();
+    for _ in 0..140 { sender.send(Event::Saved(Ok(String::new()))); }
+    assert_eq!(count.load(Ordering::Relaxed), 1);
+    app.update_hidden();
+    assert_eq!(count.load(Ordering::Relaxed), 2, "bounded receive must resume");
+    app.update_hidden();
+    sender.send(Event::Saved(Ok(String::new())));
+    assert_eq!(count.load(Ordering::Relaxed), 3);
+    assert_eq!(app.backend.context().cumulative_pass_nr(), 0);
+}
+
+#[test]
 fn settings_write_preserves_the_io_error() {
     let (tx, rx) = mpsc::channel();
     let io_error = std::io::Error::from(std::io::ErrorKind::PermissionDenied);

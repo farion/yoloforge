@@ -236,27 +236,19 @@ pub(crate) fn poll(app: &mut App) {
     // Only the explicitly opened live output still follows a running release.
     let Some((project, id)) = app.releases.output else { return; };
     if foreground_project(app) != Some(project) { return; }
+    if app.releases.details.get(&(project, id)).is_some_and(|d| d.release.status != Status::Running) {
+        return;
+    }
     let now = Instant::now();
     if app.releases.next.is_some_and(|(last_project, was_foreground, next)| {
         last_project == project && was_foreground && now < next
     }) {
+        app.schedule_tick(app.releases.next.unwrap().2);
         return;
     }
     app.releases.next = Some((project, true, now + Duration::from_secs(1)));
-            let needs_read = app
-                .releases
-                .details
-                .get(&(project, id))
-                .is_none_or(|d| d.release.status == Status::Running);
-            if needs_read {
-                request(
-                    app,
-                    Operation::Detail(project, id),
-                    "GET",
-                    detail_path(project, id),
-                    Value::Null,
-                );
-            }
+    app.schedule_tick(now + Duration::from_secs(1));
+    request(app, Operation::Detail(project, id), "GET", detail_path(project, id), Value::Null);
 }
 
 pub(crate) fn refresh_engineer_timeline(app: &mut App) {

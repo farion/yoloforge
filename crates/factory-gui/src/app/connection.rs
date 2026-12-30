@@ -211,6 +211,7 @@ impl App {
             settings_dirty: false,
             language_save: None,
             next_save: Instant::now(),
+            next_tick: None,
             previews: hashlink::LruCache::new(128),
             preview_dimensions: hashlink::LruCache::new(128),
             started: Instant::now(),
@@ -452,7 +453,7 @@ impl App {
         }
         let Some(at) = self.restore_local_runners_at else { return false; };
         if at > now {
-            self.backend.context().request_repaint_after(at - now);
+            self.schedule_tick(at);
             return false;
         }
         self.restore_local_runners_at = None;

@@ -276,7 +276,11 @@ impl App {
             if self.indexed_contexts.contains(&id) {self.backend.refresh_intent_phases(id);}
             else {self.backend.intent_context(id,None);}
         }
-        if integration { self.backend.context().request_repaint_after(Duration::from_secs(5)); }
+        if integration && !self.intent_context_pending.contains(&id) {
+            if let Some((_, at)) = self.intent_phase_poll.get(&id) {
+                self.schedule_tick(*at + Duration::from_secs(5));
+            }
+        }
     }
 
     pub(crate) fn retain_indexed_contexts(&mut self) {

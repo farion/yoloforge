@@ -20,11 +20,12 @@ struct Wake {
     at: Instant,
     pass: u64,
 }
+struct Mailbox(u32);
 
 /// Repaint deadlines belong to a window, not to the desktop event loop.
 /// A queued callback can outlive the frame that already satisfied it.
 struct RepaintSchedule {
-    at: Instant,
+    at: Option<Instant>,
 }
 
 fn predicted_frame_seconds(refresh_rate: Option<f32>) -> f32 {
@@ -54,9 +55,9 @@ fn drawable(flags: sdl3::video::WindowFlags, pixels: (u32, u32)) -> bool {
 }
 
 impl RepaintSchedule {
-    fn new(now: Instant) -> Self { Self { at: now } }
+    fn new(now: Instant) -> Self { Self { at: Some(now) } }
 
-    fn request(&mut self, at: Instant) { self.at = self.at.min(at); }
+    fn request(&mut self, at: Instant) { self.at = Some(self.at.map_or(at, |old| old.min(at))); }
 
     fn wake(&mut self, at: Instant, requested_pass: u64, completed_pass: u64) {
         // Requests made in a completed pass are already represented by its
@@ -64,17 +65,26 @@ impl RepaintSchedule {
         if completed_pass <= requested_pass { self.request(at); }
     }
 
-    fn due(&self, now: Instant) -> bool { self.at <= now }
+    fn due(&self, now: Instant) -> bool { self.at.is_some_and(|at| at <= now) }
 
     fn painted(&mut self, presented: Instant, delay: Duration) {
-        // App housekeeping and exit timers must still progress without input.
         // egui already subtracts predicted_dt from delayed repaint requests.
         // Starting this delay before the blocking swap subtracts that budget
         // twice and turns 33/50-ms animations into refresh-rate redraw loops.
-        self.at = presented + delay.min(Duration::from_millis(500));
+        self.at = presented.checked_add(delay);
     }
 
-    fn delay(&self, now: Instant) -> Duration { self.at.saturating_duration_since(now) }
+    fn presented(&mut self, start: Instant, end: Instant, predicted: f32, delay: Duration) {
+        // VSync can return immediately (compositors, buffered swaps). Don't
+        // subtract a display interval that the frame didn't actually spend.
+        let base = if delay.is_zero() { end }
+            else { end.max(start + Duration::from_secs_f32(predicted)) };
+        self.painted(base, delay);
+    }
+
+    fn delay(&self, now: Instant) -> Duration {
+        self.at.map_or(Duration::MAX, |at| at.saturating_duration_since(now))
+    }
 }
 
 /// SDL IDs, rather than iteration order or the currently focused window, own
@@ -88,6 +98,7 @@ struct ProjectWindow {
     gl_context: sdl3::video::GLContext,
     window: sdl3::video::Window,
     repaint: RepaintSchedule,
+    in_pass: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl ProjectWindow {
@@ -123,7 +134,15 @@ impl ProjectWindow {
         });
         ctx.data_mut(|data| data.insert_temp(crate::glb_preview::context_id(), model_gl));
         let window_id = window.id();
+        let in_pass = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let drawing = in_pass.clone();
+        let owner = std::thread::current().id();
         ctx.set_request_repaint_callback(move |info| {
+            // FullOutput already includes requests from this pass. Never
+            // suppress a worker notification racing the end of the pass.
+            if std::thread::current().id() == owner && drawing.load(std::sync::atomic::Ordering::Relaxed) {
+                return;
+            }
             if let Some(at) = Instant::now().checked_add(info.delay) {
                 let _ = sender.push_custom_event(Wake {
                     window: window_id, at, pass: info.current_cumulative_pass_nr,
@@ -131,12 +150,16 @@ impl ProjectWindow {
             }
         });
         let mut app = app(&ctx);
+        let sender = events.event_sender();
+        app.backend.set_window_wake(move || {
+            let _ = sender.push_custom_event(Mailbox(window_id));
+        });
         app.native_project_windows = true;
         let _ = window.set_title(&app.window_title());
         let mut input = NativeInput::default();
         input.raw.predicted_dt = display_frame_seconds(&window);
         input.raw.focused = window.has_input_focus();
-        Ok(Self { app, ctx, input, gl, painter, gl_context, window,
+        Ok(Self { app, ctx, input, gl, painter, gl_context, window, in_pass,
             repaint: RepaintSchedule::new(Instant::now()) })
     }
 
@@ -290,6 +313,8 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
     events.register_custom_event::<ProfileReady>()
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    events.register_custom_event::<Mailbox>()
+        .map_err(|e| anyhow::anyhow!(e.to_string()))?;
     let first = ProjectWindow::new(&video, &events,
         |ctx| App::new(ctx, server, screenshot, exit_after_ms))?;
     let mut data = DesktopData::new(&first.app, first.window.id());
@@ -328,6 +353,13 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
                 event
             };
             let Some(event) = event else { break; };
+            if let Some(Mailbox(id)) = event.as_user_event_type::<Mailbox>() {
+                if let Some(state) = windows.get_mut(&id) {
+                    if let Some(profiler) = &mut profiler { profiler.event(id, "mailbox"); }
+                    state.repaint.request(Instant::now());
+                }
+                continue;
+            }
             if event.as_user_event_type::<ProfileReady>().is_some() {
                 while let Ok(mut requested) = profile_requests.ready.try_recv() {
                     let now = Instant::now();
@@ -399,9 +431,10 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
             if !drawable(state.window.window_flags().into(), state.window.size_in_pixels()) {
                 state.app.update_hidden();
                 state.repaint.painted(Instant::now(), Duration::MAX);
+                if let Some(at) = state.app.next_update(false) { state.repaint.request(at); }
                 data.leave(&state.app, id);
                 if state.app.exit_after_ms.is_some_and(|ms|
-                    state.app.started.elapsed() > Duration::from_millis(ms)) {
+                    state.app.started.elapsed() >= Duration::from_millis(ms)) {
                     closing.insert(id);
                 }
                 if let Some(profile) = profile {
@@ -412,7 +445,7 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
                 continue;
             }
             let factor = state.factor();
-            let ProjectWindow { app, ctx, window, input, gl, painter, gl_context, repaint } = state;
+            let ProjectWindow { app, ctx, window, input, gl, painter, gl_context, repaint, in_pass } = state;
             {
                 let _span = crate::render_profile::Span::new("gl.make_current");
                 window.gl_make_current(gl_context).map_err(|e| anyhow::anyhow!(e.to_string()))?;
@@ -435,7 +468,8 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
             input.raw.screen_rect = Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO, egui::vec2(w as f32, h as f32) / ppp,
             ));
-            input.raw.time = Some(started.elapsed().as_secs_f64());
+            let frame_start = Instant::now();
+            input.raw.time = Some(frame_start.duration_since(started).as_secs_f64());
             // Focus events may predate the first pump, especially when restoring
             // several windows. Do not leave every egui context focused by default.
             input.raw.focused = window.has_input_focus();
@@ -445,7 +479,10 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
             viewport.minimized = Some(false);
             let output = {
                 let _span = crate::render_profile::Span::new("egui.total");
-                ctx.run(input.raw.take(), |ctx| app.update(ctx))
+                in_pass.store(true, std::sync::atomic::Ordering::Relaxed);
+                let output = ctx.run(input.raw.take(), |ctx| app.update(ctx));
+                in_pass.store(false, std::sync::atomic::Ordering::Relaxed);
+                output
             };
             let platform_profile = crate::render_profile::Span::new("native.platform");
             let mut repaint_delay = Duration::MAX;
@@ -533,7 +570,8 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
                 let _span = crate::render_profile::Span::new("gl.swap");
                 window.gl_swap_window();
             }
-            repaint.painted(Instant::now(), repaint_delay);
+            repaint.presented(frame_start, Instant::now(), input.raw.predicted_dt, repaint_delay);
+            if let Some(at) = app.next_update(true) { repaint.request(at); }
             if let Some(project) = app.project_window_request.take() {
                 selections.push((id, project));
             }
@@ -585,11 +623,21 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
         }
         let now = Instant::now();
         if let Some(profiler) = &mut profiler { profiler.flush(now); }
+        for state in windows.values_mut() {
+            let settings = &state.app.settings;
+            if state.app.backend.connection_changed() || settings.language != data.settings.language
+                || settings.sidebar_collapsed != data.settings.sidebar_collapsed
+                || settings.hide_overview_session_activity != data.settings.hide_overview_session_activity {
+                state.repaint.request(now);
+            }
+        }
         let delay = windows.values().map(|state| state.repaint.delay(now))
+            .chain(profiler.as_ref().and_then(|p| p.next_flush()).map(|at| at.saturating_duration_since(now)))
             .min().unwrap_or_default();
         if !windows.is_empty() && !delay.is_zero() {
             let wait_profile = profiler.as_ref().and_then(|profiler| profiler.begin());
-            pending = pump.wait_event_timeout(event_wait_duration(delay));
+            pending = if delay == Duration::MAX { Some(pump.wait_event()) }
+                else { pump.wait_event_timeout(event_wait_duration(delay)) };
             if let Some(wait_profile) = wait_profile {
                 profiler.as_mut().unwrap().record_input(0, wait_profile.finish_as("event.wait"));
             }

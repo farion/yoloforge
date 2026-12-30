@@ -16,7 +16,16 @@ impl App {
             }
         }
         if let Some(snapshot) = &self.snapshot {
-            self.factory_flow.observe(&self.server, snapshot, self.online, crate::overview::now_ms());
+            let now = crate::overview::now_ms();
+            self.factory_flow.observe(&self.server, snapshot, self.online, now);
+            let indexed = self.navigation_counts.iter().filter_map(|c| c.overview_wait_yellow_at_ms)
+                .chain(self.project_picker.values().filter_map(|p| p.overview_wait_yellow_at_ms));
+            let tickets = snapshot.tickets.iter().filter_map(|t| {
+                t.state_changed_unix_ms.checked_add(t.status.wait_yellow_after_ms()?)
+            });
+            if let Some(next) = tickets.chain(indexed).filter(|at| *at > now).min() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(next - now));
+            }
         }
         // Migrate the former settings page from saved desktop navigation.
         if self.settings.page == Page::Settings {

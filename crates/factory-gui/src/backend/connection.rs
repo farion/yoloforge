@@ -7,6 +7,7 @@ impl Backend {
             project: Some(project), navigation_project: Some(project), ..Default::default()
         });
         let mut backend = Self {
+            wake: Default::default(),
             external_files: self.external_files.clone(),
             sender_id: RequestId::new(),
             runtime: self.runtime.clone(), shared: self.shared.clone(), connection_revision: 0,
@@ -20,6 +21,10 @@ impl Backend {
         };
         backend.sync_connection();
         backend
+    }
+
+    pub(crate) fn connection_changed(&self) -> bool {
+        self.connection_revision != self.shared.borrow().revision
     }
 
     pub(crate) fn sync_connection(&mut self) -> bool {
@@ -59,7 +64,7 @@ impl Backend {
                     .await.context(crate::tr!("Schreibaufgabe für desktop.json wurde abgebrochen"))
                     .and_then(|result| result.context(crate::tr!("desktop.json konnte nicht gespeichert werden")));
                 if let Some(ack) = write.ack {
-                    let _ = ack.send(result);
+                    if ack.send(result).is_ok() { write.sender.wake.send(&write.sender.ctx); }
                     continue;
                 }
                 if let Some(request) = write.request {
@@ -74,6 +79,7 @@ impl Backend {
             }
         });
         Self {
+            wake: Default::default(),
             sender_id: RequestId::new(),
             runtime: std::sync::Arc::new(RuntimeGuard(Some(runtime))),
             external_files: Default::default(),

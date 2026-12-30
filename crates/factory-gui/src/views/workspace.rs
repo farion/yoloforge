@@ -121,9 +121,13 @@ pub(super) fn button(ui:&mut egui::Ui,path:Option<&str>)->Option<String> {
     }
     let enabled=probe.exists;
     let checking=probe.pending && probe.checked.is_none();
+    let check_at=probe.checked.filter(|_| !probe.pending);
     let error=probe.error.take();
     drop(probe);
     let response=control(ui,path.as_deref(),enabled,checking);
+    if let Some(at) = check_at.filter(|_| ui.is_rect_visible(response.rect)) {
+        ui.ctx().request_repaint_after(Duration::from_secs(2).saturating_sub(at.elapsed()));
+    }
     if let Some(terminal)=requested_terminal(ui,&response) {
         let path=path.expect("enabled directory");
         let ctx=ui.ctx().clone();
@@ -135,7 +139,6 @@ pub(super) fn button(ui:&mut egui::Ui,path:Option<&str>)->Option<String> {
             ctx.request_repaint();
         });
     }
-    ui.ctx().request_repaint_after(Duration::from_secs(2));
     error
 }
 

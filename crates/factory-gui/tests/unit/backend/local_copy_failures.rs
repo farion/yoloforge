@@ -35,7 +35,7 @@ async fn damaged_watcher_target_does_not_block_another_copy_and_recovers_automat
     let server=tokio::spawn(async move {axum::serve(listener,app).await.unwrap();});
     let client=FactoryClient::new(&url,&"x".repeat(32)).unwrap();
     let (tx,rx)=mpsc::channel();
-    let sender=Sender {id:RequestId::new(),tx,ctx:egui::Context::default(),generation:0,local_readers:None};
+    let sender=Sender {wake:Default::default(),id:RequestId::new(),tx,ctx:egui::Context::default(),generation:0,local_readers:None};
     let permits=Arc::new(tokio::sync::Semaphore::new(2));
     let mut jobs=tokio::task::JoinSet::new();
     for (project,path) in [(bad,broken.clone()),(healthy,good)] {
