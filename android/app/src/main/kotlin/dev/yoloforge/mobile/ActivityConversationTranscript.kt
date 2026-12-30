@@ -414,7 +414,7 @@ internal fun ActivityConversation.renderMessages() {
                         engineer,
                         toolLinks(source),
                         fileLinks(source),
-                        owner.snapshot?.optJSONArray("_model_accesses")
+                        owner.snapshot?.optJSONArray("_model_accesses"), intentMcpChoices
                     ).execution(find("commands", source))
                 }
                 val anchored: List<OpenCodeQuestion> =

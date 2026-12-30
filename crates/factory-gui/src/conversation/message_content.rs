@@ -163,7 +163,8 @@ pub(super) fn message_content(
                             }
                         } else {
                             log_line(ui, LOG_INSET, |ui| {
-                                if orchestrator_reply && orchestrator_title::render(ui,text) {return;}
+                                if orchestrator_reply && orchestrator_title::render(ui,app,text,
+                                    agent_spec.map_or("", |spec| spec.prompt.as_str())) {return;}
                                 if orchestrator_reply && is_json_document(text) {
                                     // Render the original bytes, including key order and escapes.
                                     code_block(ui, text, Some("json"));

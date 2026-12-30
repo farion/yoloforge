@@ -33,6 +33,7 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
     private val toolDialog: BiConsumer<ToolKey, Activity>? = null,
     private val fileDialog: Consumer<String>? = null,
     private val modelAccesses: JSONArray? = null,
+    private val mcpChoices: JSONArray? = null,
 ) {
     private val context = rows.context
     private var messageKey = ""
@@ -523,7 +524,7 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
         }
         flushTools()
         if (orchestratorReply) {
-            TranscriptOrchestratorTitle.parse(body)?.let {
+            TranscriptOrchestratorTitle.parse(body, spec?.optString("prompt").orEmpty(), mcpChoices)?.let {
                 addLogBlock(TranscriptPanelView.orchestratorTitle(context, it))
                 return
             }

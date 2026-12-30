@@ -9,6 +9,23 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class TranscriptOrchestratorTitleTest {
+    @Test fun requiredIdsUseNamesFromTheRunOrTheCatalogForCompactCommands() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val body = """{"intent_title":"Test","required_mcps":["mcp-b","mcp-a","unknown"]}"""
+        val message = org.json.JSONObject().put("type", "assistant").put("finish", "stop").put("text", body)
+        val choices = org.json.JSONArray("""[{"id":"mcp-b","name":"New name"},{"id":"mcp-a","name":"Docs"}]""")
+        val prompt = """Optional MCPs (ID → display name): {"mcp-a":"Docs","mcp-b":"OpenArt"}"""
+        for ((text, expected) in listOf(prompt to "OpenArt", "" to "New name")) {
+            val rows = android.widget.LinearLayout(context)
+            val spec = org.json.JSONObject().put("role", "orchestrator").put("prompt", text)
+            OpenCodeTranscript(rows, spec, mcpChoices = choices).append(message)
+            val panel = rows.getChildAt(0) as TranscriptPanelView
+            assertEquals(context.getString(R.string.orchestrator_required_mcps) + ": $expected, Docs, unknown",
+                panel.textBlocks().last())
+            assertEquals(body, message.getString("text"))
+        }
+    }
+
     @Test fun nativeOrchestratorReplyRendersTitleAndMcpsInsteadOfCompactJson() {
         val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
         val rows = android.widget.LinearLayout(context)

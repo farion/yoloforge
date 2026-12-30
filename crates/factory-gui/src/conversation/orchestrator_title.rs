@@ -12,11 +12,22 @@ fn parse(text:&str)->Option<(String,Vec<String>)> {
     Some((title,mcps))
 }
 
-pub(super) fn render(ui:&mut egui::Ui,text:&str)->bool {
+// The title prompt records the choices for this run, even after a rename.
+fn names(ui:&mut egui::Ui,app:&mut App,prompt:&str,ids:&[String])->Vec<String> {
+    let choices=prompt.lines().find_map(|line|line.strip_prefix("Optional MCPs (ID → display name): "))
+        .and_then(|json|serde_json::from_str::<Value>(json).ok());
+    let Some(choices)=choices.as_ref().and_then(Value::as_object) else {
+        return crate::mcp_settings::intent_names(ui,app,ids);
+    };
+    ids.iter().map(|id|choices.get(id).and_then(Value::as_str)
+        .filter(|name|!name.trim().is_empty()).unwrap_or(id).to_owned()).collect()
+}
+
+pub(super) fn render(ui:&mut egui::Ui,app:&mut App,text:&str,prompt:&str)->bool {
     let Some((title,mcps))=parse(text) else{return false;};
     let response=ui.scope(|ui|{
         read_text(ui,&format!("{}: {title}",crate::tr!("Titel")),true);
-        let value=if mcps.is_empty(){crate::tr!("Keine").to_owned()}else{mcps.join(", ")};
+        let value=if mcps.is_empty(){crate::tr!("Keine").to_owned()}else{names(ui,app,prompt,&mcps).join(", ")};
         read_text(ui,&format!("{}: {value}",crate::tr!("Benötigte MCPs")),true);
     }).response;
     copy_block(ui,&response,||text.to_owned());
