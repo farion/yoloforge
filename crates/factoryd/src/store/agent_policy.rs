@@ -220,7 +220,7 @@ pub(super) fn stop_with_reason(tx: &Transaction<'_>, command: &RunnerCommand, re
     } else {
         super::tasks::stop_closed_command(tx,command.clone())?;
     }
-    tx.wake_runner_on_commit(command.runner_id);
+    tx.wake_command_on_commit(command.runner_id,command.id);
     Ok(())
 }
 

@@ -381,6 +381,14 @@ pub(super) async fn instances(State(app): State<App>) -> Response {
     .into_response()
 }
 
+fn valid_instances(runner:RunnerId,body:&ReportInstances)->bool {
+    // A single shared OpenCode service can host the entire runner inventory.
+    body.instances.len()<=256
+        && body.instances.iter().map(|i|i.commands.len()).sum::<usize>()<=8192
+        && body.instances.iter().all(|i|i.runner_id==runner && i.id.len()==64
+            && i.id.bytes().all(|b|b.is_ascii_hexdigit()))
+}
+
 pub(super) async fn report_instances(
     State(app): State<App>,
     Path(runner): Path<RunnerId>,
@@ -398,20 +406,7 @@ pub(super) async fn report_instances(
         Ok(g) => g,
         Err(e) => return *e,
     };
-    if body.instances.len() > 256
-        || body
-            .instances
-            .iter()
-            .map(|i| i.commands.len())
-            .sum::<usize>()
-            > 8192
-        || body.instances.iter().any(|i| {
-            i.runner_id != runner
-                || i.id.len() != 64
-                || !i.id.bytes().all(|b| b.is_ascii_hexdigit())
-                || i.commands.len() > 1024
-        })
-    {
+    if !valid_instances(runner,&body) {
         return error(
             StatusCode::BAD_REQUEST,
             ErrorCode::InvalidRequest,

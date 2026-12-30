@@ -236,11 +236,11 @@ async fn admit_form_images(api: &OpenCodeClient, session: &str, id: &str, images
 
 pub async fn process(
     client:&FactoryClient,journal:&Journal,record:&mut Record,args:&Args,registration:RegistrationId,
-) -> Result<()> {process_scoped(client,journal,record,args,registration,false).await}
+) -> Result<()> {process_scoped(client,journal,record,args,registration,false).await.map(|_|())}
 
 pub(crate) async fn process_family(
     client:&FactoryClient,journal:&Journal,record:&mut Record,args:&Args,registration:RegistrationId,
-) -> Result<()> {process_scoped(client,journal,record,args,registration,true).await}
+) -> Result<bool> {process_scoped(client,journal,record,args,registration,true).await}
 
 async fn process_scoped(
     client: &FactoryClient,
@@ -249,7 +249,7 @@ async fn process_scoped(
     args: &Args,
     registration: RegistrationId,
     family: bool,
-) -> Result<()> {
+) -> Result<bool> {
     crate::containment::ready(record, args).await?;
     let mut questions = Vec::new();
     if let Some(snapshot) = &record.question_snapshot {
@@ -266,18 +266,20 @@ async fn process_scoped(
             )
             .await?;
     }
+    let delivery_pending=questions.iter().any(|q|q.question.state==QuestionState::AnswerQueued)
+        || record.replies.values().any(|r|!r.reported);
     let Some(path) = args.opencode_registration.as_ref() else {
-        return Ok(());
+        return Ok(delivery_pending);
     };
     let Ok(api) = OpenCodeClient::from_registration(path) else {
-        return Ok(());
+        return Ok(delivery_pending);
     };
     if record
         .agent
         .as_ref()
         .is_none_or(|e| e.endpoint != api.endpoint())
     {
-        return Ok(());
+        return Ok(delivery_pending);
     }
     // First flush known outcomes even if the question disappeared after reply.
     let mut selected = record
@@ -331,18 +333,18 @@ async fn process_scoped(
         }
     }
     let Some(answer_id) = selected else {
-        return Ok(());
+        return Ok(delivery_pending);
     };
     if let std::collections::btree_map::Entry::Vacant(entry) = record.replies.entry(answer_id) {
         let Some(delivery) = questions
             .iter()
             .find(|q| q.question.answer_request == Some(answer_id))
         else {
-            return Ok(());
+            return Ok(true);
         };
         let question = &delivery.question;
         let Some(answer) = question.answer.as_ref() else {
-            return Ok(());
+            return Ok(true);
         };
         // Confirm the exact pending request before replying. A vanished native
         // form can only be continued from the durable question and an explicit
@@ -353,7 +355,7 @@ async fn process_scoped(
         };
         let pending = match api.session_items(&question.session_id, resource).await {
             Ok(value) => value,
-            Err(_) => return Ok(()), // no external write attempted; retry the read later
+            Err(_) => return Ok(true), // no external write attempted; retry the read later
         };
         let current = Some(pending).and_then(|v| {
             v.as_array().and_then(|v| {
@@ -364,7 +366,7 @@ async fn process_scoped(
         });
         let active = match api.active(&question.session_id).await {
             Ok(active) => active,
-            Err(_) => return Ok(()),
+            Err(_) => return Ok(true),
         };
         let valid = current.as_ref() == Some(&question.external.payload) && active;
         let confirmed = !valid && confirmed_answer(&api, question).await;
@@ -375,7 +377,7 @@ async fn process_scoped(
         // recording an uncertain delivery which can only be reconciled, never
         // retried. Activity and native waiter registration are separate reads.
         if !valid && !recover_form && !confirmed {
-            return Ok(());
+            return Ok(true);
         }
         if valid && !delivery.answer_images.is_empty() {
             // Steer schedules the images before the next model call, without
@@ -450,7 +452,8 @@ async fn process_scoped(
         record.replies.get_mut(&answer_id).unwrap().reported = true;
         tokio::task::block_in_place(|| journal.save(record))?;
     }
-    Ok(())
+    Ok(questions.iter().any(|q|q.question.state==QuestionState::AnswerQueued
+        && q.question.answer_request!=Some(answer_id)) || record.replies.values().any(|r|!r.reported))
 }
 
 #[cfg(test)]

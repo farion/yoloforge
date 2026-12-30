@@ -229,7 +229,7 @@ pub(super) async fn commands(
     };
     if let Some(update)=update {
         match update {
-            Ok((commands,revision))=>lanes.received(commands,revision),
+            Ok((commands,revision,changed))=>lanes.received(commands,revision,changed),
             Err(error)=>{lanes.receive_failed();return Err(error.into());},
         }
     }
@@ -331,22 +331,24 @@ pub(super) async fn process_command(client: &FactoryClient, journal: &Journal, a
             }
             return Ok(true);
         }
-        let ack = client
-            .acknowledge(
-                args.id,
-                registration,
-                record.command.id,
-                &AckCommand {
-                    request_id: record.ack_request,
-                    ownership_epoch: record.command.ownership_epoch,
-                },
-            )
-            .await?;
-        if command_control::terminal_ack(&mut record,&ack) {
-            tokio::task::block_in_place(|| journal.save(&record))?;
-            return Ok(true);
+        // A running native turn already has both the durable local ACK and
+        // the accepted inbox assignment. Restart/recovery still reconciles
+        // the current server state before touching the session.
+        let continuing=fresh_progress.is_some() && record.command.state==CommandState::Accepted
+            && record.result.is_none() && !record.reported
+            && record.agent.as_ref().is_some_and(|agent|agent.prompt_attempted)
+            && live_output.contains_key(&record.command.id);
+        if !continuing {
+            let ack = client.acknowledge(args.id, registration, record.command.id, &AckCommand {
+                request_id: record.ack_request,
+                ownership_epoch: record.command.ownership_epoch,
+            }).await?;
+            if command_control::terminal_ack(&mut record,&ack) {
+                tokio::task::block_in_place(|| journal.save(&record))?;
+                return Ok(true);
+            }
+            record.command = ack;
         }
-        record.command = ack;
         // An idempotent ACK replay can contain older progress than the inbox.
         if let Some(progress) = fresh_progress { record.command.agent_progress = progress; }
         let startup = startup::Updates::new(client, registration, &record.command);

@@ -173,6 +173,7 @@ impl Store {
                     tx.execute("INSERT INTO session_selection_delivery(root_id,request_id,command_id) VALUES($1,$2,$3)
                         ON CONFLICT(root_id) DO UPDATE SET request_id=EXCLUDED.request_id,command_id=EXCLUDED.command_id,settled=false",
                         params![root.to_string(),body.request_id.to_string(),command.id.to_string()])?;
+                    tx.wake_command_on_commit(command.runner_id,command.id);
                 }
                 SessionOptionChange::OptionalMcps(ids) => {
                     if !options(tx,&command,owner.project_id)?.mcp_editable {

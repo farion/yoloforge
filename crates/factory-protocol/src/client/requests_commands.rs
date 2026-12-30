@@ -68,6 +68,13 @@ impl FactoryClient {
         &self,runner:RunnerId,registration:RegistrationId,seconds:u8,
         known:&[CommandId],after:Option<u64>,
     )->Result<(Vec<RunnerCommand>,Option<u64>),ClientError> {
+        self.pending_scoped(runner,registration,seconds,known,after).await.map(|(commands,revision,_)|(commands,revision))
+    }
+
+    pub async fn pending_scoped(
+        &self,runner:RunnerId,registration:RegistrationId,seconds:u8,
+        known:&[CommandId],after:Option<u64>,
+    )->Result<(Vec<RunnerCommand>,Option<u64>,Option<Vec<CommandId>>),ClientError> {
         let ids = known.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
         let http=if seconds>0 {&self.streams} else {&self.http};
         let request = http
@@ -76,7 +83,8 @@ impl FactoryClient {
                 .query(&[("wait_seconds", seconds)])
                 .query(&[("known", ids)])
                 .timeout(Duration::from_secs(if seconds>0 {3605} else {5}));
-        let request=if seconds>0 {request.header(reqwest::header::ACCEPT,"text/event-stream")} else {request};
+        let request=if seconds>0 {request.header(reqwest::header::ACCEPT,"text/event-stream")
+            .header("x-factory-command-scope","1")} else {request};
         let request=if let Some(after)=after {request.query(&[("after_revision",after)])} else {request};
         let response=request.send().await;
         let revision=response.as_ref().ok().and_then(|response|
@@ -85,16 +93,23 @@ impl FactoryClient {
             && r.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v|v.to_str().ok())
                 .is_some_and(|v|v.split(';').next()==Some("text/event-stream"))) {
             self.command_changes.publish(runner,registration,revision);
-            let (commands,revision):(Vec<RunnerCommand>,u64)=live::queue_value(response.map_err(ClientError::request)?).await?;
+            let response=response.map_err(ClientError::request)?;
+            let (commands,revision,changed):(Vec<RunnerCommand>,u64,Option<Vec<CommandId>>)=
+                if response.headers().get("x-factory-command-scope").is_some_and(|value|value=="1") {
+                    live::queue_value(response).await?
+                } else {
+                    let (commands,revision)=live::queue_value(response).await?;
+                    (commands,revision,None)
+                };
             self.command_changes.publish(runner,registration,Some(revision));
-            return Ok((commands,Some(revision)));
+            return Ok((commands,Some(revision),changed));
         }
         if seconds>0 && response.as_ref().is_ok_and(|response|response.status().is_success()) {
             return Err(ClientError::InvalidResponse);
         }
         let commands: Vec<RunnerCommand> = Self::decode(response).await?;
         let revision=revision.ok_or(ClientError::InvalidResponse)?;
-        Ok((commands,Some(revision)))
+        Ok((commands,Some(revision),None))
     }
 
     pub async fn acknowledge(

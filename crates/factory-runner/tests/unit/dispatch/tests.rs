@@ -1,14 +1,49 @@
 use super::*;
 #[test]
+fn streaming_bursts_have_one_fixed_deadline_and_never_delay_stop_or_completion() {
+    let mut lanes=Lanes::default();
+    let id=CommandId::new();
+    let now=std::time::Instant::now();
+    assert!(!lanes.defer_output(id,true,now));
+    lanes.last_output.insert(id,now);
+    for ms in 1..1000 {
+        assert!(lanes.defer_output(id,true,now+Duration::from_millis(ms)));
+        assert_eq!(lanes.retry_deadline(),Some(now+Duration::from_secs(1)));
+    }
+    assert!(!lanes.defer_output(id,true,now+Duration::from_secs(1)));
+    assert_eq!(lanes.retry_deadline(),None);
+    lanes.last_output.insert(id,now+Duration::from_secs(1));
+    assert!(lanes.defer_output(id,true,now+Duration::from_millis(1001)));
+    assert!(!lanes.defer_output(id,false,now+Duration::from_millis(1002)));
+    assert_eq!(lanes.retry_deadline(),None);
+}
+#[test]
+fn text_only_delivery_never_consumes_a_command_input_or_native_transition() {
+    let mut command=scope(ProjectId::new(),"worktrees/live").command;
+    command.state=CommandState::Accepted;
+    let mut lanes=Lanes::default();
+    lanes.received(vec![command.clone()],Some(2),None);
+    lanes.observed.insert(command.id,(command.clone(),Some((10,3))));
+    assert!(lanes.output_only(&command,Some((105,3))));
+    assert!(!lanes.output_only(&command,Some((106,4))));
+    let mut changed=command.clone();
+    changed.ownership_epoch+=1;
+    assert!(!lanes.output_only(&changed,Some((105,3))));
+    lanes.received(vec![command.clone()],Some(3),Some(vec![CommandId::new()]));
+    assert!(lanes.output_only(&command,Some((105,3))));
+    lanes.received(vec![command.clone()],Some(4),Some(vec![command.id]));
+    assert!(!lanes.output_only(&command,Some((105,3))));
+}
+#[test]
 fn factory_revision_changes_preserve_concrete_publication_retry_deadlines() {
     let command=scope(ProjectId::new(),"worktrees/retry").command;
     let mut lanes=Lanes::default();
-    lanes.received(vec![command.clone()],Some(1));
+    lanes.received(vec![command.clone()],Some(1),None);
     let due=std::time::Instant::now()+Duration::from_secs(15);
     lanes.publication_retry_after.insert(command.id,due);
-    for revision in 2..100 {lanes.received(vec![command.clone()],Some(revision));}
+    for revision in 2..100 {lanes.received(vec![command.clone()],Some(revision),None);}
     assert_eq!(lanes.publication_retry_after.get(&command.id),Some(&due));
-    lanes.received(vec![command.clone()],None);
+    lanes.received(vec![command.clone()],None,None);
     assert_eq!(lanes.publication_retry_after.get(&command.id),Some(&due));
 }
 
@@ -17,19 +52,19 @@ fn unchanged_accepted_commands_sleep_until_a_factory_input_or_command_change() {
     let mut command=scope(ProjectId::new(),"worktrees/paused").command;
     command.state=CommandState::Accepted;
     let mut lanes=Lanes::default();
-    lanes.received(vec![command.clone()],Some(7));
+    lanes.received(vec![command.clone()],Some(7),None);
     lanes.observed.insert(command.id,(command.clone(),None));
     for _ in 0..100 {assert!(lanes.unchanged(&command));}
     // A transport timeout re-reading the same revision is not new work.
-    lanes.received(vec![command.clone()],Some(7));
+    lanes.received(vec![command.clone()],Some(7),None);
     assert!(lanes.unchanged(&command));
     // A resume/answer can change an input without changing RunnerCommand.
-    lanes.received(vec![command.clone()],Some(8));
+    lanes.received(vec![command.clone()],Some(8),None);
     assert!(!lanes.unchanged(&command));
     lanes.observed.insert(command.id,(command.clone(),None));
     let mut reassigned=command.clone();reassigned.ownership_epoch+=1;
     assert!(!lanes.unchanged(&reassigned));
-    lanes.received(vec![command.clone()],None);
+    lanes.received(vec![command.clone()],None,None);
     assert!(!lanes.unchanged(&command),"Older servers keep their reconciliation semantics");
 }
 
@@ -90,7 +125,8 @@ async fn native_wakeups_do_not_cancel_and_recreate_the_factory_long_poll() {
     }
     assert_eq!(calls.load(Ordering::SeqCst),1);
     release.notify_one();
-    let (_,revision)=lanes.receive(&client,runner,registration,&[]).await.unwrap();
+    let (_,revision,scope)=lanes.receive(&client,runner,registration,&[]).await.unwrap();
+    assert!(scope.is_none());
     assert_eq!(revision,Some(2));
     server.abort();
 }

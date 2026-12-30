@@ -65,6 +65,23 @@ fn every_text_update_is_published_without_a_timer_or_execution_boundary() {
 }
 
 #[tokio::test]
+async fn text_fragments_wake_delivery_without_restarting_execution() {
+    let state=Arc::new(Mutex::new(Fragments::default()));
+    let live=LiveOutput {endpoint:String::new(),session:"root".into(),state:state.clone(),
+        task:tokio::spawn(std::future::pending())};
+    for kind in ["session.text.started","session.text.delta","session.text.ended",
+        "session.reasoning.started","session.reasoning.delta","session.reasoning.ended"] {
+        state.lock().unwrap().apply("root",&event(kind,"root","msg",1,"abc"));
+    }
+    assert_eq!(live.revisions(),(6,0));
+    for kind in ["form.created","permission.asked","session.status","session.idle"] {
+        state.lock().unwrap().apply("root",&event(kind,"root","msg",1,""));
+    }
+    state.lock().unwrap().apply("root",&event("session.text.delta","root","msg",1,"xyz"));
+    assert_eq!(live.revisions(),(11,4));
+}
+
+#[tokio::test]
 async fn native_changes_are_session_scoped_include_children_and_preserve_processing_revisions() {
     let state=Arc::new(Mutex::new(Fragments::default()));
     let live=LiveOutput {endpoint:String::new(),session:"root".into(),state:state.clone(),

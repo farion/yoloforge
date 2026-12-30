@@ -135,7 +135,7 @@ impl Store {
                 params![body.request_id.to_string(), command.id.to_string()])?>0 {
                 notify_interrupt(tx,command.runner_id)?;
             }
-            tx.wake_runner_on_commit(command.runner_id);
+            tx.wake_command_on_commit(command.runner_id,command.id);
             Ok(body.clone())
     }
 
@@ -301,6 +301,7 @@ impl Store {
                     params![command.id.to_string(),body.request_id.to_string(),body.request_id.to_string(),delivery_key(delivery)])?;
             }
             append_event(tx,"command.updated",&command.id.to_string(),&command)?;
+            tx.wake_command_on_commit(command.runner_id,command.id);
             Ok(QueuedPromptReceipt { request_id: body.request_id, command_id: command.id, root, continuation: false })
         };
         // Preserve the original wire fingerprint for Queue receipts created by
@@ -348,6 +349,7 @@ impl Store {
                 return Err(StoreError::WorkConflict);
             }
             append_event(tx,"command.updated",&command.id.to_string(),&command)?;
+            tx.wake_command_on_commit(command.runner_id,command.id);
             Ok(true)
         })
     }
@@ -438,6 +440,7 @@ impl Store {
                 params![command.id.to_string(), body.prompt_request_id.to_string()])? != 1 {
                 return Err(StoreError::WorkConflict);
             }
+            tx.wake_command_on_commit(command.runner_id,command.id);
             Ok(body.clone())
         })
     }

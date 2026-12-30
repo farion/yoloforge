@@ -10,12 +10,18 @@ use tokio::{sync::{oneshot, Notify}, task::JoinHandle};
 #[derive(Default)]
 struct Changes {
     revision: AtomicU64,
+    execution: AtomicU64,
     published: AtomicU64,
     wakeup: Mutex<Option<Weak<Notify>>>,
 }
 
 impl Changes {
     fn changed(&self) {
+        self.execution.fetch_add(1,Ordering::Release);
+        self.output_changed();
+    }
+
+    fn output_changed(&self) {
         self.revision.fetch_add(1,Ordering::Release);
         self.publish();
     }
@@ -93,6 +99,13 @@ impl LiveOutput {
     }
     pub fn revision(&self)->u64 {
         self.state.lock().unwrap().changes.published.load(Ordering::Acquire)
+    }
+
+    /// Sample both counters under the feed lock so a concurrent stop, form or
+    /// reconnect can never be acknowledged by a text-only delivery.
+    pub fn revisions(&self)->(u64,u64) {
+        let state=self.state.lock().unwrap();
+        (state.changes.published.load(Ordering::Acquire),state.changes.execution.load(Ordering::Acquire))
     }
 
     pub fn wake_on_change(&self,wakeup:&Arc<Notify>) {
@@ -331,7 +344,13 @@ impl Fragments {
                     if let Some(parent)=data["parentID"].as_str() {dirty.insert(parent.to_owned());}
                 }
             }
-            self.changes.changed();
+            if target==Some(session) && !session.is_empty() && matches!(kind,
+                "session.text.started"|"session.text.delta"|"session.text.ended"|
+                "session.reasoning.started"|"session.reasoning.delta"|"session.reasoning.ended") {
+                self.changes.output_changed();
+            } else {
+                self.changes.changed();
+            }
         }
         if data["sessionID"] != session {
             return;

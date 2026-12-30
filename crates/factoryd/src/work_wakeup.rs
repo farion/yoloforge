@@ -115,6 +115,7 @@ mod catalog_tests;
 struct RunnerWakeup {
     channel: Weak<Notify>,
     revision: u64,
+    scoped: std::collections::VecDeque<Vec<factory_core::CommandId>>,
 }
 
 /// Independent revisions on the existing notification transport.
@@ -153,6 +154,20 @@ impl Wakeups {
 
     pub(crate) fn revision(&self,runner:RunnerId)->u64 {self.runners.revision(runner)}
     pub(crate) fn wake(&self,runner:RunnerId) {self.runners.wake(runner);}
+    pub(crate) fn wake_commands(&self,runner:RunnerId,ids:Vec<factory_core::CommandId>) {
+        self.runners.publish(runner,Some(ids));
+    }
+
+    // Only contiguous, command-scoped commits may leave other lanes asleep.
+    // A broad wake, listener gap or concurrent newer commit means reconcile all.
+    pub(crate) fn changed_commands(&self,runner:RunnerId,after:u64,revision:u64)
+        ->Option<Vec<factory_core::CommandId>> {
+        let channels=self.runners.channels.lock().unwrap();
+        let entry=channels.get(&runner)?;
+        let count=usize::try_from(revision.checked_sub(after)?).ok()?;
+        if entry.revision!=revision || count>entry.scoped.len() {return None;}
+        Some(entry.scoped.iter().rev().take(count).flatten().copied().collect())
+    }
     pub(crate) fn wake_all(&self) {self.runners.wake_all();}
 }
 
@@ -173,9 +188,17 @@ impl RunnerSignals {
     }
 
     pub(crate) fn wake(&self, runner: RunnerId) {
+        self.publish(runner,None);
+    }
+
+    fn publish(&self,runner:RunnerId,commands:Option<Vec<factory_core::CommandId>>) {
         let mut channels=self.channels.lock().unwrap();
         let entry=channels.entry(runner).or_default();
         entry.revision=entry.revision.wrapping_add(1);
+        if let Some(ids)=commands.filter(|ids|ids.len()<=128) {
+            if entry.scoped.len()==64 {entry.scoped.pop_front();}
+            entry.scoped.push_back(ids);
+        } else {entry.scoped.clear();}
         if let Some(channel) = entry.channel.upgrade() {
             channel.notify_waiters();
         }
@@ -183,6 +206,7 @@ impl RunnerSignals {
 
     pub(crate) fn wake_all(&self) {
         for entry in self.channels.lock().unwrap().values_mut() {
+            entry.scoped.clear();
             entry.revision=entry.revision.wrapping_add(1);
             if let Some(channel)=entry.channel.upgrade() {channel.notify_waiters();}
         }

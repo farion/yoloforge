@@ -15,6 +15,7 @@ struct Family {
     sessions:Vec<Subagent>,
     next:Option<Instant>,
     purging:bool,
+    waiting_for_answer:bool,
 }
 impl Family {
     fn needs_refresh(&self,id:CommandId,session:&str,dirty:&BTreeSet<String>,now:Instant)->bool {
@@ -46,6 +47,12 @@ const FAMILIES_PER_STEP:usize=4;
 #[derive(Default)]
 pub(crate) struct State {families:BTreeMap<CommandId,Family>,last:Option<CommandId>}
 impl State {
+    pub(crate) fn factory_changed(&mut self,now:Instant) {
+        for family in self.families.values_mut().filter(|family|family.waiting_for_answer && !family.purging) {
+            family.next=Some(now);
+        }
+    }
+
     pub(crate) fn deadline(&self)->Option<Instant> {self.families.values().filter_map(|f|f.next).min()}
 
     fn select(&mut self,mut ids:Vec<(CommandId,CommandId)>,dirty:&BTreeSet<String>,now:Instant)
@@ -128,6 +135,7 @@ impl State {
                 }).await?;
             }
             let waiting=!observed.questions.is_empty();
+            let mut retry_delivery=false;
             if observed.native.is_empty() {
                 factory.sync_questions(record.command.runner_id,registration,id,&factory_protocol::QuestionSnapshot {
                     ownership_epoch:record.command.ownership_epoch,family:true,questions:vec![],
@@ -138,9 +146,9 @@ impl State {
                     // existing reply-delivery transaction needs its current state.
                     let mut latest=journal.record(id)?.context("Native question command disappeared")?;
                     latest.question_snapshot=Some(observed.questions);
-                    crate::questions::process_family(factory,journal,&mut latest,&effective,registration).await?;
+                    retry_delivery=crate::questions::process_family(factory,journal,&mut latest,&effective,registration).await?;
                     journal.save(&latest)?;
-                }
+                } else {retry_delivery=true;}
             }
             for child in &observed.sessions {
                 let Some(info)=observed.native.get(&child.session_id) else {continue;};
@@ -164,7 +172,8 @@ impl State {
             family.shells=observed.shells;
             for shell in &mut family.shells {shell.output.clear();shell.output_start=shell.output_cursor;}
             family.sessions=observed.sessions.clone();
-            family.next=follow_deadline(&family.shells,waiting,Instant::now());
+            family.waiting_for_answer=waiting;
+            family.next=follow_deadline(&family.shells,retry_delivery,Instant::now());
             Ok::<_,anyhow::Error>(())
             }.await;
             if let Err(error)=attempt {

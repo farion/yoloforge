@@ -109,5 +109,6 @@ fn stateless_projection_consumers_have_independent_reserved_capacity() {
     let tokens = include_str!("../../../../src/store/usage_totals.rs");
     assert!(tokens.find("drop(db)").unwrap() < tokens.find(".replace(changed_ids,fresh").unwrap());
     assert!(tokens.contains("command_id=$1 AND revision=$2"));
-    assert!(decisions.contains("command_id=$1 AND revision=$2"));
+    assert!(decisions.contains("USING unnest($1::text[],$2::text[]) batch(id,rev)"));
+    assert!(decisions.contains("w.command_id=batch.id AND w.revision=batch.rev::bigint RETURNING"));
 }

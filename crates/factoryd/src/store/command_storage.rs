@@ -213,7 +213,7 @@ pub(super) fn progress(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()>
 /// Progress/acknowledgement never rewrite the immutable execution inputs.
 /// The explicit callers only change state/progress; other mutations use save.
 pub(super) fn save_observation(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
-    if update_observation_row(tx,value)? {tx.wake_runner_on_commit(value.runner_id);}
+    if update_observation_row(tx,value)? {tx.wake_command_on_commit(value.runner_id,value.id);}
     progress(tx,value)?;
     super::intent_state::observe(tx,value.id)
 }
@@ -232,7 +232,7 @@ fn update_observation_row(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<
 }
 
 pub(super) fn save_result(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
-    tx.wake_runner_on_commit(value.runner_id);
+    tx.wake_command_on_commit(value.runner_id,value.id);
     update_observation_row(tx,value)?;
     outputs::write(tx,value.id,value.result.as_ref())?;
     progress(tx,value)?;
@@ -245,7 +245,7 @@ pub(super) fn insert(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
         VALUES($1,$2,$3,$4,$5,$6,$7,$8)",values(value))?;
     children(tx,value)?;
     if value.state == CommandState::Pending {
-        tx.wake_runner_on_commit(value.runner_id);
+        tx.wake_command_on_commit(value.runner_id,value.id);
         if factory_protocol::directs::reports_agent_startup(value)
             || (value.kind == CommandKind::PrepareWorkspace && factory_protocol::directs::startup_step(value.agent_progress.as_ref()).is_some()) {
             tx.log_work_on_commit(value);
@@ -256,7 +256,7 @@ pub(super) fn insert(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
 
 pub(super) fn save(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
     save_record(tx,value)?;
-    if value.state == CommandState::Pending { tx.wake_runner_on_commit(value.runner_id); }
+    if value.state == CommandState::Pending { tx.wake_command_on_commit(value.runner_id,value.id); }
     super::intent_state::observe(tx,value.id)
 }
 

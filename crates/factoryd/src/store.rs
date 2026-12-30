@@ -688,12 +688,16 @@ fn event(tx: &Transaction<'_>, kind: &str, id: String, payload: &impl Serialize)
     if matches!(kind,"stream.control.retry"|"question.updated")
         || kind=="session.compaction" && payload["state"]=="requested" {
         if let Some(runner)=payload["runner_id"].as_str().and_then(|id|id.parse().ok()) {
-            tx.wake_runner_on_commit(runner);
+            if let Some(command)=payload["command_id"].as_str().and_then(|id|id.parse().ok()) {
+                tx.wake_command_on_commit(runner,command);
+            } else {tx.wake_runner_on_commit(runner);}
         } else if let Some(command)=payload["command_id"].as_str() {
-            let runner:Option<String>=tx.query_row("SELECT runner_id FROM commands WHERE id=$1",
-                [command],|row|row.get(0)).optional()?;
-            if let Some(runner)=runner {
-                tx.wake_runner_on_commit(runner.parse().map_err(|_|StoreError::Internal)?);
+            let owner:Option<(String,String)>=tx.query_row("SELECT c.runner_id,COALESCE(a.continuation_root,c.id)
+                FROM commands c LEFT JOIN command_agents a ON a.command_id=c.id WHERE c.id=$1",
+                [command],|row|Ok((row.get(0)?,row.get(1)?))).optional()?;
+            if let Some((runner,root))=owner {
+                tx.wake_command_on_commit(runner.parse().map_err(|_|StoreError::Internal)?,
+                    root.parse().map_err(|_|StoreError::Internal)?);
             }
         }
     }

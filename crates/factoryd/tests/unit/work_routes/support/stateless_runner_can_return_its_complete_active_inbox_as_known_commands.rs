@@ -32,7 +32,7 @@ fn stateless_revision_is_captured_before_the_snapshot_not_after_it() {
         <read.find("tokio::task::spawn_blocking(").unwrap());
     assert!(read.contains("Ok(((commands,revision),None))"));
     let storage=include_str!("../../../../src/store/command_storage.rs");
-    assert!(storage.contains("if update_observation_row(tx,value)? {tx.wake_runner_on_commit(value.runner_id);}"));
+    assert!(storage.contains("if update_observation_row(tx,value)? {tx.wake_command_on_commit(value.runner_id,value.id);}"));
     assert!(storage.contains("RETURNING p.state IS DISTINCT FROM c.state"));
     let closures=include_str!("../../../../src/store/sessions.rs");
     assert!(closures.contains("wake_presence(tx,closure.root_command_id)?"));

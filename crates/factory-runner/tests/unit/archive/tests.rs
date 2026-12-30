@@ -340,12 +340,23 @@ async fn implementer_archives_latest_prompt_and_partial_reply_before_turn_finish
         "endpoint":endpoint,"session_attempted":true,"prompt_attempted":true
     })).unwrap());
     record.archive.next = Some("stale-live-cursor".into());
+    record.recovery_required=false;
+    journal.save(&record).unwrap();
     let (mut old,mut prompt,mut partial,mut complete)=(old,prompt,partial,complete);
     for (message,position) in [(&mut old,0),(&mut prompt,47),(&mut partial,49),(&mut complete,49)] {
         factory_core::conversation_order::wrap(message,position);
     }
     let registration = RegistrationId::new();
-    assert!(step(&client, &journal, &mut record, &args, registration).await.unwrap());
+    // The test Factory exposes just the archive endpoint. A full command
+    // pass would attempt an ACK or a control request and fail here.
+    let live=factory_opencode::OpenCodeClient::from_registration(&service).unwrap()
+        .observe_live_output_in_background(&record.command.session_id());
+    for _ in 0..2 {
+        assert_eq!(crate::dispatch::deliver_output(&client,&journal,&args,registration,record.command.clone(),&live)
+            .await.unwrap(),crate::dispatch::PassState::Waiting);
+    }
+    record=journal.record(id).unwrap().unwrap();
+    assert_eq!(seen.lock().unwrap().len(),1);
     assert!(!record.archive.finished);
     assert!(record.archive.next.is_none());
     assert_eq!(seen.lock().unwrap()[0].batch.messages, vec![prompt.clone(), partial]);

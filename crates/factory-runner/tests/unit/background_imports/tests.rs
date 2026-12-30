@@ -62,11 +62,16 @@ fn caught_up_statistics_park_until_an_input_changes_without_retiring_their_curso
     journal.wake_statistics_finalizations().unwrap();
     assert!(journal.statistics_session(1000).unwrap().is_none(),
         "Factory revisions must not rescan sources without a pending publication finalization");
-    journal.wake_statistics_sources(&std::collections::BTreeSet::from(["session".into()])).unwrap();
-    let session=journal.statistics_session(1000).unwrap().unwrap();
+    let active=std::collections::BTreeSet::from(["session".into()]);
+    for now in [1000,1200,1800,2999] {
+        journal.wake_statistics_sources(&active,now).unwrap();
+        assert!(journal.statistics_session(now).unwrap().is_none());
+        assert_eq!(journal.statistics_deadline().unwrap(),Some(3000));
+    }
+    let session=journal.statistics_session(3000).unwrap().unwrap();
     assert_eq!(session.after,7);
     journal.statistics_retired("session").unwrap();
-    journal.wake_statistics_sources(&std::collections::BTreeSet::from(["session".into()])).unwrap();
+    journal.wake_statistics_sources(&active,4000).unwrap();
     assert!(journal.statistics_session(u64::MAX-2).unwrap().is_none(),
         "Retired sources stay retired and another session's native event leaves unrelated history parked");
     let mut published=record.clone();
