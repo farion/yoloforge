@@ -287,13 +287,18 @@ fn occupied_path_and_unjournaled_branch_are_never_overwritten() {
     assert!(!expected_paths(&other, &fixture.root).unwrap()[0].clone().exists());
 }
 #[test]
-fn restart_reconciles_completed_git_operation_but_refuses_ambiguous_dirty_checkout() {
+fn restart_reconciles_completed_git_operation_and_preserves_local_changes() {
     let mut fixture = Fixture::new();
     let command = fixture.command();
     let workspace = fixture.prepare(&command).unwrap();
     let mut plan = fixture.plan(&command);
     plan.ready = false;
     save(&fixture.journal, command.stream_id, &plan).unwrap();
+    let path = Path::new(&workspace.path);
+    fs::write(path.join("file.txt"), "staged").unwrap();
+    git(path, &["add", "file.txt"]).unwrap();
+    fs::write(path.join("file.txt"), "edited").unwrap();
+    fs::write(path.join("new.txt"), "untracked").unwrap();
     drop(fixture.journal);
     fixture.journal = Journal::open(
         &fixture.journal_path,
@@ -302,17 +307,56 @@ fn restart_reconciles_completed_git_operation_but_refuses_ambiguous_dirty_checko
     )
     .unwrap();
     assert_eq!(fixture.prepare(&command).unwrap(), workspace);
+    assert!(fixture.plan(&command).ready);
+    assert_eq!(git(path, &["show", ":file.txt"]).unwrap(), "staged");
+    assert_eq!(fs::read(path.join("file.txt")).unwrap(), b"edited");
+    assert_eq!(fs::read(path.join("new.txt")).unwrap(), b"untracked");
+    fs::remove_file(path.join("file.txt")).unwrap();
     save(&fixture.journal, command.stream_id, &plan).unwrap();
-    fs::write(
-        Path::new(&workspace.path).join("file.txt"),
-        "ambiguous edits",
-    )
-    .unwrap();
+    assert_eq!(fixture.prepare(&command).unwrap(), workspace);
+    assert!(!path.join("file.txt").exists());
+}
+
+#[test]
+fn restart_completes_partial_checkout_without_overwriting_existing_files() {
+    let fixture = Fixture::new();
+    let command = fixture.command();
+    fs::write(fixture.repository.join("second file"), "second").unwrap();
+    git(&fixture.repository, &["add", "second file"]).unwrap();
+    git(&fixture.repository, &["commit", "-m", "second"]).unwrap();
+    let workspace = fixture.prepare(&command).unwrap();
+    let mut plan = fixture.plan(&command);
+    plan.ready = false;
+    save(&fixture.journal, command.stream_id, &plan).unwrap();
+    let path = &plan.path;
+    let index = git(path, &["rev-parse", "--path-format=absolute", "--git-path", "index"]).unwrap();
+    fs::remove_file(index).unwrap();
+    fs::remove_file(path.join("second file")).unwrap();
+    fs::write(path.join("file.txt"), "existing").unwrap();
+    assert_eq!(fixture.prepare(&command).unwrap(), workspace);
+    assert_eq!(fs::read(path.join("second file")).unwrap(), b"second");
+    assert_eq!(fs::read(path.join("file.txt")).unwrap(), b"existing");
+    assert_eq!(git(path, &["write-tree"]).unwrap(), git(path, &["rev-parse", "HEAD^{tree}"]).unwrap());
+    assert!(fixture.plan(&command).ready);
+}
+
+#[test]
+fn restart_preserves_descendant_commits_and_rejects_diverged_branch() {
+    let fixture = Fixture::new();
+    let command = fixture.command();
+    git(&fixture.repository, &["commit", "--allow-empty", "-m", "base"]).unwrap();
+    let workspace = fixture.prepare(&command).unwrap();
+    let mut plan = fixture.plan(&command);
+    plan.ready = false;
+    save(&fixture.journal, command.stream_id, &plan).unwrap();
+    git(&plan.path, &["commit", "--allow-empty", "-m", "local"]).unwrap();
+    let head = git(&plan.path, &["rev-parse", "HEAD"]).unwrap();
+    assert_eq!(fixture.prepare(&command).unwrap(), workspace);
+    assert_eq!(git(&plan.path, &["rev-parse", "HEAD"]).unwrap(), head);
+    save(&fixture.journal, command.stream_id, &plan).unwrap();
+    git(&plan.path, &["update-ref", "HEAD", "HEAD~2"]).unwrap();
     assert!(fixture.prepare(&command).is_err());
-    assert_eq!(
-        fs::read_to_string(Path::new(&workspace.path).join("file.txt")).unwrap(),
-        "ambiguous edits"
-    );
+    assert!(!fixture.plan(&command).ready);
 }
 #[test]
 fn branch_only_interruption_uses_pinned_commit_and_missing_ready_worktree_is_not_recreated() {

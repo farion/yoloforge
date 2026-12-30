@@ -1,5 +1,6 @@
 //! Local Git worktrees with a durable pre-operation plan. Preparation never resets, cleans or deletes.
 use crate::journal::Journal;
+mod recovery;
 use anyhow::{bail, ensure, Context, Result};
 use factory_core::*;
 use serde::{Deserialize, Serialize};
@@ -681,11 +682,7 @@ fn prepare_inner(
             ensure!(head == reference, "Existing worktree branch differs from plan");
         }
         if !plan.ready {
-            ensure!(
-                git(&path, &["rev-parse", "HEAD"])? == plan.commit
-                    && git(&path, &["status", "--porcelain", "--untracked-files=all"])?.is_empty(),
-                "Interrupted workspace creation has changes; inspect manually before retrying"
-            );
+            recovery::resume_checkout(&plan)?;
         }
     } else {
         ensure!(
@@ -714,12 +711,7 @@ fn prepare_inner(
                 "Planned branch changed; refusing to reset it"
             );
         }
-        let checkout = if spec.setup.as_ref().is_some_and(|s| sync_commit(&s.repository_source).is_some()) {
-            git_bulk
-        } else {
-            git
-        };
-        checkout(
+        git_bulk(
             &repository,
             &[
                 "worktree",
