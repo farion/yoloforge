@@ -4,6 +4,15 @@ use serde::{Deserialize, Serialize};
 
 pub const CAPABILITY: &str = "intent-history-input-v1";
 
+/// Keep the original result as a fallback whenever the visible history
+/// lacks the full diagnostic for this particular command.
+pub fn workspace_error_shown<'a>(mut events: impl Iterator<Item=&'a crate::TaskHistoryEntry>,
+    command: CommandId, result: &factory_core::CommandOutput) -> bool {
+    let factory_core::CommandOutput::WorkspaceError { workspace_error } = result else { return false; };
+    !workspace_error.is_empty() && events.any(|event| event.command_id == Some(command)
+        && event.level == crate::TaskHistoryLevel::Error && event.message.ends_with(workspace_error))
+}
+
 /// Insert external facts into an authoritative native sequence. Clocks select
 /// gaps only; they must never sort the native messages themselves. A command
 /// scope prevents a delayed receipt from attaching to an earlier execution.

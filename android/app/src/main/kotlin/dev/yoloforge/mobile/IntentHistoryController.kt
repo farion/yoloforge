@@ -284,18 +284,20 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
         ticket?.let { renderIntentSettings(messages, it, state.details.settings, state.details.settingsUnavailable, state.details.mcps) }
         val nativeIds = page.messages().map { it.value().optString("id") }.toSet()
         val blocks = IntentHistoryProjection.sections(commands).toMutableList()
+        val oldest = commands.filter { it.optString("id") in state.loadedSources || it.optString("id") in visible }
+            .minOfOrNull { it.optLong("created_unix_ms") } ?: Long.MAX_VALUE
+        val eventStart = if (commands.isEmpty() || (!page.hasOlder() && state.nextSection == 0L)) 0L else oldest
+        val visibleEvents = state.events.values.filter { it.optLong("created_unix_ms") >= eventStart }
         commands.forEachIndexed { n, c ->
-            if (c.optString("kind") != "run_agent" && !c.isNull("result")) {
+            if (c.optString("kind") != "run_agent" && !c.isNull("result") &&
+                !IntentHistoryProjection.workspaceErrorShown(visibleEvents, c)) {
                 val at = IntentHistoryProjection.completionTime(state.events.values, c)
                     ?: commands.getOrNull(n + 1)?.optLong("created_unix_ms") ?: Long.MAX_VALUE
                 blocks += IntentHistoryProjection.Fact(at, 3, n.toLong(), "intent-result/${c.optString("id")}",
                     entry = c.getJSONObject("result"), source = c.optString("id"))
             }
         }
-        val oldest = commands.filter { it.optString("id") in state.loadedSources || it.optString("id") in visible }
-            .minOfOrNull { it.optLong("created_unix_ms") } ?: Long.MAX_VALUE
-        val eventStart = if (commands.isEmpty() || (!page.hasOlder() && state.nextSection == 0L)) 0L else oldest
-        state.events.values.filter { it.optLong("created_unix_ms") >= eventStart }.forEach {
+        visibleEvents.forEach {
             blocks += IntentHistoryProjection.Fact(it.optLong("created_unix_ms"), 1, it.optLong("sequence"), "intent-event/${it.optLong("sequence")}", entry = it,
                 source = it.optString("command_id").takeIf(String::isNotEmpty))
         }

@@ -31,6 +31,14 @@ internal object IntentHistoryProjection {
         return commands.values.filter { it.optString("kind") == assigned.optString("kind") && IntentFlow.root(it) == root }
             .maxWithOrNull(compareBy({ it.optLong("created_unix_ms") }, { it.optString("id") })) ?: assigned
     }
+    fun workspaceErrorShown(events: Collection<JSONObject>, command: JSONObject): Boolean {
+        val result = command.optJSONObject("result") ?: return false
+        val error = result.optString("workspace_error")
+        return result.length() == 1 && error.isNotEmpty() && events.any {
+            it.optString("command_id") == command.optString("id") &&
+                it.optString("level") == "error" && it.optString("message").endsWith(error)
+        }
+    }
     fun completionTime(events: Collection<JSONObject>, command: JSONObject): Long? {
         val level = when (command.optString("state")) { "succeeded" -> "success"; "failed" -> "error"; else -> return null }
         return events.filter { it.optString("command_id") == command.optString("id") &&

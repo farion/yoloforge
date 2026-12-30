@@ -183,6 +183,16 @@ class IntentHistoryProjectionTest {
             IntentHistoryProjection.merge(archived, emptyList()).map { it.native!!.value().optString("id") })
     }
 
+    @Test fun workspaceErrorRequiresMatchingVisibleCause() {
+        val run = command("run").put("result", JSONObject().put("workspace_error", "disk full"))
+        val event = JSONObject().put("command_id", "run").put("level", "error").put("message", "Fehler: disk full")
+        assertEquals(true, IntentHistoryProjection.workspaceErrorShown(listOf(event), run))
+        assertEquals(false, IntentHistoryProjection.workspaceErrorShown(emptyList(), run))
+        assertEquals(false, IntentHistoryProjection.workspaceErrorShown(listOf(event.put("command_id", "other")), run))
+        event.put("command_id", "run").put("message", "Fehler")
+        assertEquals(false, IntentHistoryProjection.workspaceErrorShown(listOf(event), run))
+    }
+
     @Test fun deterministicResultUsesTerminalEventNotDispatchOrLaterValidation() {
         val run = command("run").put("created_unix_ms", 100)
         fun event(sequence: Int, at: Int, level: String) = JSONObject().put("command_id", "run")

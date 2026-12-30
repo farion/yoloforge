@@ -2,6 +2,9 @@ use super::*;
 
 mod missing_session;
 
+const MCP_RESTART_NOTE: &str =
+    "Die Factory bereitet einen neuen Arbeitsbereich ohne das ausgefallene MCP vor.";
+
 pub(super) fn recover_missing_worktree(tx: &Transaction<'_>, owner: &Workstream, command: &RunnerCommand) -> Result<()> {
     const REASON: &str = "Der Runner konnte den Worktree nicht verifizieren. Der Prompt wurde nicht an OpenCode gesendet.";
     for id in &owner.ticket_ids {
@@ -27,7 +30,7 @@ pub(super) fn recover_missing_worktree(tx: &Transaction<'_>, owner: &Workstream,
 
 pub(super) fn queue_fresh_worktree(tx: &Transaction<'_>, ticket: &mut Ticket, failed: CommandId, prompt: &str) -> Result<()> {
     queue_fresh_worktree_with_reason(tx, ticket, failed, prompt,
-        "Der Prompt wurde nicht an OpenCode gesendet. Factory startet den Intent in einer neuen Session.")
+        "Der Runner konnte den Arbeitsbereich nicht verifizieren. Die Factory bereitet einen neuen Arbeitsbereich vor.")
 }
 
 pub(super) fn queue_fresh_worktree_with_reason(
@@ -432,7 +435,7 @@ impl Store {
             let prompt: String = tx.query_row("SELECT prompt FROM scheduler_runs WHERE ticket_id=$1 AND agent_id=$2",
                 params![id.to_string(), failed.id.to_string()], |r| r.get(0))?;
             tx.execute("DELETE FROM task_routing WHERE ticket_id=$1", [id.to_string()])?;
-            queue_fresh_worktree(tx, &mut ticket, failed.id, &prompt)?;
+            queue_fresh_worktree_with_reason(tx, &mut ticket, failed.id, &prompt, MCP_RESTART_NOTE)?;
             Ok(ticket)
         });
         if result.is_ok() { self.wake_scheduler(); }

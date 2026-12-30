@@ -45,7 +45,7 @@ pub(super) fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &Retr
             let prompt: String = tx.query_row("SELECT prompt FROM scheduler_runs WHERE ticket_id=$1 AND agent_id=$2",
                 params![id.to_string(), failed.id.to_string()], |r| r.get(0))?;
             tx.execute("DELETE FROM task_routing WHERE ticket_id=$1", [id.to_string()])?;
-            queue_fresh_worktree(tx, &mut ticket, failed.id, &prompt)?;
+            queue_fresh_worktree_with_reason(tx, &mut ticket, failed.id, &prompt, MCP_RESTART_NOTE)?;
             return Ok(ticket);
         }
     }

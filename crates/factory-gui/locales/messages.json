@@ -1,6 +1,9 @@
 {
   "{} (offline)": ["{} (offline)", "{} (offline)"],
   "Synchronisierung läuft": ["Synchronisierung läuft", "Synchronizing"],
+  "Die Factory versucht die Vorbereitung nach frühestens 60 Sekunden erneut, sobald der Runner verfügbar ist.": ["Die Factory versucht die Vorbereitung nach frühestens 60 Sekunden erneut, sobald der Runner verfügbar ist.", "The Factory will retry preparation after at least 60 seconds, once the runner is available."],
+  "Der Runner konnte den Arbeitsbereich nicht verifizieren. Die Factory bereitet einen neuen Arbeitsbereich vor.": ["Der Runner konnte den Arbeitsbereich nicht verifizieren. Die Factory bereitet einen neuen Arbeitsbereich vor.", "The runner could not verify the workspace. The Factory is preparing a new workspace."],
+  "Die Factory bereitet einen neuen Arbeitsbereich ohne das ausgefallene MCP vor.": ["Die Factory bereitet einen neuen Arbeitsbereich ohne das ausgefallene MCP vor.", "The Factory is preparing a new workspace without the unavailable MCP."],
   "Lokal verfügbar": ["Lokal verfügbar", "Available locally"],
   "Synchronisierung fehlgeschlagen – {}": ["Synchronisierung fehlgeschlagen – {}", "Synchronization failed – {}"],
   "Arbeitsverzeichnis wird lokal geprüft.": ["Arbeitsverzeichnis wird lokal geprüft.", "Checking the local working directory."],

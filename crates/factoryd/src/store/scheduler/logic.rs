@@ -2,6 +2,16 @@
 //! The Store supplies facts; this module owns the decision used in production.
 use super::*;
 
+/// A prepared stream keeps its assigned Git base through the first turn.
+/// Only new assignments use the latest project head.
+pub(super) fn preparation_complete(assigned: bool, state: CommandState, baseline: bool) -> bool {
+    match state {
+        CommandState::Succeeded => assigned || baseline,
+        CommandState::Failed => baseline,
+        _ => false,
+    }
+}
+
 /// Reevaluate transient waits before attempting runner/source selection.
 /// Concrete errors and queued modes with their own continuation context survive.
 pub(super) fn capacity_wait(status: TicketState) -> bool {

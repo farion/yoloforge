@@ -36,6 +36,8 @@ fn valid_workspace_result(command: &RunnerCommand, workspace: &Workspace) -> boo
     } else {
         matches!(workspace.base_commit.len(), 40 | 64)
             && workspace.base_commit.bytes().all(|b| b.is_ascii_hexdigit())
+            && spec.setup.as_ref().and_then(|setup| sync_commit(&setup.repository_source))
+                .is_none_or(|pin| pin == workspace.base_commit)
     };
     spec.branch == workspace.branch && absolute_runner_path(&workspace.path)
         && workspace.path.len() <= 4096 && !workspace.path.chars().any(char::is_control)
@@ -60,9 +62,8 @@ fn uses_factory_session_slot(kind: CommandKind, agent: Option<(&str, bool)>) -> 
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/work/support/stateless_directs_do_not_need_a_factory_session_slot.rs"));
 
-/// Only an unstarted, fresh workspace/implementation can follow a newer sync
-/// head by starting over. Continuations and delivery jobs own an existing
-/// worktree (and possibly a reviewed snapshot), not the latest project checkout.
+/// Apply sync conflict and runner admission checks to the first turn.
+/// The workspace itself stays pinned to its assigned commit.
 pub(super) fn sync_first_turn(command: &RunnerCommand) -> bool {
     if command.requires_target_git() || factory_protocol::directs::uses_checkout(command)
         || factory_protocol::project_sync::is_checkout_repair(command)

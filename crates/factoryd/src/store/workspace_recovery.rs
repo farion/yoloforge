@@ -57,13 +57,8 @@ fn reason(text: &str) -> bool {
 
 /// Preparation is journalled and idempotent on the owning runner. Never create
 /// another intent (and therefore another worktree) to repair this prerequisite.
-fn workspace_retry_note(failed: &RunnerCommand) -> String {
-    let cause = match &failed.result {
-        Some(CommandOutput::WorkspaceError { workspace_error }) => workspace_error.as_str(),
-        _ => "Workspace preparation failed",
-    };
-    format!("Arbeitsbereich auf Runner {} nicht verfügbar: {cause}. Automatische Wiederholung im selben Intent nach Runner-Freigabe.", failed.runner_id)
-}
+const WORKSPACE_RETRY_NOTE: &str =
+    "Die Factory versucht die Vorbereitung nach frühestens 60 Sekunden erneut, sobald der Runner verfügbar ist.";
 
 fn workspace_retry_due(now: u64, updated: u64, ready: bool) -> bool {
     ready && now.saturating_sub(updated) >= 60_000
@@ -306,10 +301,9 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
             continue;
         }
         if failed.kind == CommandKind::PrepareWorkspace {
-            let note = workspace_retry_note(&failed);
-            if t.status != TicketState::RecoveryQueued || t.routing_note != note {
+            if t.status != TicketState::RecoveryQueued || t.routing_note != WORKSPACE_RETRY_NOTE {
                 t.status = TicketState::RecoveryQueued;
-                super::routing::note(tx, &mut t, &note)?;
+                super::routing::note(tx, &mut t, WORKSPACE_RETRY_NOTE)?;
                 continue;
             }
             let ready: bool = tx.query_row(

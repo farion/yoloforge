@@ -1,5 +1,20 @@
 use super::*;
 #[test]
+fn workspace_error_requires_visible_matching_command_and_full_cause() {
+    let command = CommandId::new();
+    let result = factory_core::CommandOutput::WorkspaceError { workspace_error: "disk full".into() };
+    let mut events = [crate::TaskHistoryEntry {
+        sequence: 1, created_unix_ms: 10, level: crate::TaskHistoryLevel::Error,
+        command_id: Some(command), message: "Fehler: disk full".into(),
+        factory_order: None, command_state: None, log: None,
+    }];
+    assert!(workspace_error_shown(events.iter(), command, &result));
+    assert!(!workspace_error_shown(events.iter(), CommandId::new(), &result));
+    assert!(!workspace_error_shown(std::iter::empty(), command, &result));
+    events[0].message = "Fehler".into();
+    assert!(!workspace_error_shown(events.iter(), command, &result));
+}
+#[test]
 fn command_history_state_is_typed_and_legacy_entries_still_load() {
     let legacy=serde_json::json!({"sequence":1,"created_unix_ms":1,"message":"Original event","level":"info"});
     let mut entry:crate::TaskHistoryEntry=serde_json::from_value(legacy).unwrap();

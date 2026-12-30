@@ -146,13 +146,13 @@ impl Store {
                WHERE sequence<$2
                   AND sequence >= (SELECT sequence FROM history_start)
                AND (($3='' AND kind IN ('chat.admin.mutated','ticket.created','ticket.updated','task.saved','task.edit_started',
-                    'task.routing','task.retried','task.session_recovered','task.merger_recovered','scheduler.blocked','command.created','command.updated',
+                     'task.routing','task.workspace_requeued','task.retried','task.session_recovered','task.merger_recovered','scheduler.blocked','command.created','command.updated',
                       'question.created','question.updated','validation.snapshot_recovered','validation.rework_queued','validation.approved',
                       'validation.failed','validation.uncertain','validation.limit','validation.retry_queued',
                          'publication.recovered','publication.retry_queued','publication.recovery_failed','intent.action','implementation.restart','publication.manually_approved',
                       'supervisor.evaluation','memory.evaluation','intent.draft_reset_requested','intent.returned_to_draft'))
                  OR ($3='orchestrator' AND (
-                     (aggregate_id=$1 AND kind IN ('task.routing','task.routing_run','task.title_run','scheduler.assigned','scheduler.started'))
+                     (aggregate_id=$1 AND kind IN ('task.routing','task.workspace_requeued','task.routing_run','task.title_run','scheduler.assigned','scheduler.started'))
                       OR ts.title_sequence IS NOT NULL
                       OR (kind IN ('command.updated','command.created') AND (agent_role IN ('orchestrator','orchestrator-question') OR command_kind='prepare_workspace')
                          AND aggregate_id IN (SELECT id FROM assigned_commands))))
@@ -362,6 +362,7 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
         "memory.evaluation" if row.outcome.as_deref() == Some("stored_branch_observation") => line("Memorizer hat Wissen für den Branch gespeichert", Success),
         "memory.evaluation" if row.outcome.as_deref() == Some("pending") => line("Memorizer prüft den abgeschlossenen Lauf", Info),
         "memory.evaluation" => line("Memorizer-Auswertung abgeschlossen", Info),
+        "task.workspace_requeued" => line(row.reason.as_deref()?, Info),
         "task.routing" => {
             let note = super::routing::visible_note(row.reason.as_deref()?)?;
             line(note, task_routing_level(note))

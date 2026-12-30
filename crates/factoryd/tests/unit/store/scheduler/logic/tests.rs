@@ -1,5 +1,17 @@
 use super::*;
 
+#[test]
+fn stateless_prepared_stream_advances_on_its_own_receipt_including_retries() {
+    assert!(preparation_complete(true, CommandState::Succeeded, false));
+    assert!(!preparation_complete(false, CommandState::Succeeded, false));
+    for state in [CommandState::Pending, CommandState::Accepted, CommandState::Failed] {
+        assert!(!preparation_complete(true, state, false));
+    }
+    assert!(preparation_complete(false, CommandState::Succeeded, true));
+    assert!(preparation_complete(false, CommandState::Failed, true));
+    assert!(!preparation_complete(false, CommandState::Accepted, true));
+}
+
 fn strongest(runners: impl IntoIterator<Item = (RunnerId, Hardware, usize, u64)>) -> Option<RunnerId> {
     super::strongest(runners.into_iter().map(|(id, hardware, intents, cpu)|
         (id, hardware, Load { intents, chats: 0 }, cpu)))

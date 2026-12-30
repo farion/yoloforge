@@ -510,6 +510,8 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     let mut rows=Vec::new();
     if let Some(payload)=&state.payload.value {rows.push(Row::Order(payload.clone()));}
     rows.push(Row::Settings(ticket.clone()));
+    let event_start=if commands.is_empty() || (app.intent_context_next.get(&id).is_none() && tab.older_archive(&snapshot).is_none()) {0}else{oldest};
+    let visible_events=state.events.values().filter(|e|e.created_unix_ms>=event_start);
     // Archive identity/position is authoritative within a native execution.
     // Only the execution envelopes and Factory events are ordered by time.
     for c in &commands {
@@ -519,6 +521,9 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
         rows.push(Row::Section(c.clone(),0));
         if c.kind!=CommandKind::RunAgent {
             if let Some(result)=tab.execution_details.get(&c.id).and_then(|c|c.result.clone()).or_else(||c.result.clone()) {
+                if factory_protocol::intent_history::workspace_error_shown(visible_events.clone(), c.id, &result) {
+                    continue;
+                }
                 let at=factory_protocol::intent_history::completion_time(state.events.values(),c.id,c.state)
                     .or_else(||commands.iter().skip_while(|next|next.id!=c.id).nth(1).map(|next|next.created_unix_ms))
                     .unwrap_or(u64::MAX);
@@ -527,8 +532,7 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
         }
     }
     // Add complete Factory facts, not another native-session projection.
-    let event_start=if commands.is_empty() || (app.intent_context_next.get(&id).is_none() && tab.older_archive(&snapshot).is_none()) {0}else{oldest};
-    for e in state.events.values().filter(|e|e.created_unix_ms>=event_start) {
+    for e in visible_events {
         let mut event=e.clone();
         event.message=sections::event_message(e,&state.commands);
         rows.push(Row::Event(event));

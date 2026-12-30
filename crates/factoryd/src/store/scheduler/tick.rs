@@ -145,30 +145,16 @@ impl Store {
                     continue;
                 }
                 let latest = latest_command(&tx, sid)?;
-                if let Some(sync) = &sync {
-                    if let Some(pinned) = latest.workspace_spec.as_ref().and_then(|spec| spec.setup.as_ref())
-                        .and_then(|setup| sync_commit(&setup.repository_source)) {
-                        if sync.head.as_deref() != Some(pinned) && latest.state == CommandState::Succeeded
-                            && checkpoint_runner_ready(&tx, owner.runner_id, since)? {
-                            let mut ticket = t.clone();
-                            super::tasks::queue_fresh_worktree(&tx, &mut ticket, latest.id, &prompt)?;
-                            continue;
-                        }
-                    }
-                }
-                let target_git = super::routing::assigned_git(&tx, tid)?;
                 let baseline = if latest.kind == CommandKind::Checkpoint {
                     super::checkpoints::load(&tx, latest.id)?.is_some_and(|spec| spec.committed_only)
                 } else {
                     false
                 };
-                if latest.id.to_string() != cid && !baseline
-                    || !matches!(latest.state, CommandState::Succeeded | CommandState::Failed)
-                    || (latest.state == CommandState::Failed && !baseline)
-                {
+                if !logic::preparation_complete(latest.id.to_string() == cid, latest.state, baseline) {
                     continue;
                 }
-                let source_ready = checkpoint_runner_ready(&tx, owner.runner_id, since)?;
+                let target_git = super::routing::assigned_git(&tx, tid)?;
+                let source_ready = automatic && checkpoint_runner_ready(&tx, owner.runner_id, since)?;
                 if automatic && baseline && !source_ready {
                     continue;
                 }

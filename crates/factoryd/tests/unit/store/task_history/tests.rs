@@ -294,6 +294,14 @@ fn stateless_integrator_command_keeps_failure_detail_and_output_out_of_the_headi
 }
 
 #[test]
+fn stateless_workspace_requeue_history_explains_new_preparation() {
+    let mut row = history_row();
+    row.kind = "task.workspace_requeued".into();
+    row.reason = Some("Der Runner konnte den Arbeitsbereich nicht verifizieren.".into());
+    assert_eq!(summarize(&row), Some((row.reason.unwrap(), TaskHistoryLevel::Info)));
+}
+
+#[test]
 fn stateless_workspace_failure_history_keeps_the_storage_cause() {
     let mut row = history_row();
     row.command_kind = Some("prepare_workspace".into());
