@@ -1,5 +1,7 @@
 use super::*;
 
+include!("support/stateless_terminal_merger_turns_resume_only_without_input_or_technical_blockers.rs");
+
 #[test]
 fn stateless_only_original_reviewed_intent_can_publish_without_a_second_validation() {
     let id=CommandId::new();

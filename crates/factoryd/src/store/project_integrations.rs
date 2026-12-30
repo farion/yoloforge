@@ -1,6 +1,5 @@
 use super::{project_sync as git, *};
-use factory_protocol::project_sync::{self as wire, IntegrationStatus as Status};
-use wire::MergerIntegrationStep;
+use factory_protocol::project_sync::{self as wire, IntegrationStatus as Status, MergerIntegrationStep};
 use std::path::Path;
 
 const FIELDS: &str = "sequence,source,command_id,oid,status,base_oid,resolution_oid,result_oid";
@@ -40,8 +39,6 @@ fn automatic_merger_retry(state: &str, blocker: Option<&str>, waiting_input: boo
         && blocker.is_none_or(|code|!super::factory_merger::blocker_requires_input(code))
 }
 
-#[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/project_integrations/support/stateless_terminal_merger_turns_resume_only_without_input_or_technical_blockers.rs"));
 pub(super) const FACTORY_INTEGRATED_SQL: &str = "i.status='integrated' AND i.result_oid IS NOT NULL";
 
 // Pick one ready batch per project, then rotate by submission sequence.
