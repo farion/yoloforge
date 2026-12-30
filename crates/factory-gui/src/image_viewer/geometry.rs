@@ -75,14 +75,13 @@ impl ImageInfo {
     pub fn size(self) -> Vec2 { egui::vec2(self.width as f32, self.height as f32) }
 
     pub fn disk_bytes(self, source_bytes: u64) -> u64 {
-        // Conservative PNG bound: RGBA16 plus per-file compression/directory
-        // overhead. Include native decoded storage and the encoded source.
-        let mut bytes = u64::from(self.width).saturating_mul(u64::from(self.height))
-            .saturating_mul(8).saturating_add(source_bytes);
+        // Raw RGBA8 tiles are padded at the edges. Reserve space for the
+        // source, manifest, and per-file metadata even for tiny device tiles.
+        let mut bytes = source_bytes.saturating_add(8192);
         let (mut width, mut height) = (self.width, self.height);
         loop {
             let count = u64::from(width.div_ceil(self.side)) * u64::from(height.div_ceil(self.side));
-            let per_tile = u64::from(self.side).pow(2) * 8 + 8192;
+            let per_tile = u64::from(self.side).pow(2) * 4 + 8192;
             bytes = bytes.saturating_add(count.saturating_mul(per_tile));
             if width.max(height) <= self.side { return bytes; }
             width = width.div_ceil(2);

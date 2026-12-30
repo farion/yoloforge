@@ -23,6 +23,23 @@ fn publish_revision(db:&Transaction<'_>,project:ProjectId,kind:&str)->Result<()>
     Ok(())
 }
 
+pub(super) fn runner_removed(db: &Transaction<'_>, runner: RunnerId) -> Result<()> {
+    // Read durable associations after revocation: the active views already
+    // exclude this runner. Notify each affected project once, without a Git job.
+    let projects = db.prepare("SELECT project_id FROM project_sync WHERE project_id IN (
+        SELECT project_id FROM project_runner_checkouts WHERE runner_id=$1
+        UNION ALL SELECT project_id FROM project_sync_sources WHERE split_part(source_key,'/',1)=$1
+        UNION ALL SELECT project_id FROM project_sync_runner_state WHERE runner_key=$1
+        UNION ALL SELECT project_id FROM project_sync_ready WHERE runner_id=$1)
+        ORDER BY project_id")?.query_map([runner.to_string()], |row| row.get::<_,String>(0))?
+        .collect::<pg::Result<Vec<_>>>()?;
+    db.execute("DELETE FROM project_sync_ready WHERE runner_id=$1", [runner.to_string()])?;
+    for project in projects {
+        publish_revision(db, project.parse().map_err(|_|StoreError::Internal)?, "project.checkout")?;
+    }
+    Ok(())
+}
+
 pub(super) fn decode_revision(row: &pg::Row) -> pg::Result<u64> {
     parse_revision(&row.get::<_,String>(0)?)
 }
@@ -35,7 +52,7 @@ impl Store {
     pub(crate) fn checkout_sources(&self, project: ProjectId) -> Result<Vec<String>> {
         let mut connection=self.0.read().map_err(|_|StoreError::Internal)?;
         let db=connection.read_transaction()?;
-        Ok(db.prepare("SELECT path FROM project_runner_checkouts WHERE project_id=$1
+        Ok(db.prepare("SELECT path FROM active_runner_checkouts WHERE project_id=$1
             UNION SELECT path FROM project_local_targets WHERE project_id=$1")?
             .query_map([project.to_string()],|r|r.get(0))?.collect::<pg::Result<Vec<_>>>()?)
     }
@@ -50,7 +67,7 @@ impl Store {
                    WHEN repair.state='accepted' THEN 'Integrator repariert den Runner-Git-Bestand: ' || t.error
                    ELSE t.error END,
              repair.command_id
-             FROM project_runner_checkouts t LEFT JOIN LATERAL (
+             FROM active_runner_checkouts t LEFT JOIN LATERAL (
                   SELECT c.id AS command_id,c.state FROM runner_checkout_repair_commands attempt
                  JOIN commands c ON c.id=attempt.command_id
                  WHERE attempt.project_id=t.project_id AND attempt.runner_id=t.runner_id
@@ -126,7 +143,7 @@ impl Store {
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
         let db=connection.transaction()?;
         super::relational::load_project(&db,project)?;
-        let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM project_runner_checkouts WHERE project_id=$1 AND runner_id=$2)",
+        let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM active_runner_checkouts WHERE project_id=$1 AND runner_id=$2)",
             params![project.to_string(),runner.to_string()],|r|r.get(0))?;
         if !exists {return Err(StoreError::NotFound);}
         let count=db.execute("INSERT INTO runner_checkout_requests(request_id,project_id,runner_id) VALUES($1,$2,$3)

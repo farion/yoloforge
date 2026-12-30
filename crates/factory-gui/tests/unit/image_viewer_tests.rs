@@ -1,6 +1,37 @@
 use super::{geometry::*, worker::Pyramid};
 use egui::{vec2, Pos2, Rect};
-use std::sync::atomic::AtomicBool;
+use libviprs::CancelToken;
+
+fn attachment(bytes: &[u8]) -> super::Source {
+    super::Source::Attachment(factory_core::PromptImage::from_bytes("Zwischenablage.png".into(), bytes).unwrap())
+}
+
+#[test]
+fn image_viewer_small_clipboard_and_first_frame_formats_keep_edge_pixels() {
+    use image::ImageFormat::{Gif, Png, WebP};
+    let original = image::RgbaImage::from_pixel(17, 9, image::Rgba([255, 0, 0, 255]));
+    for format in [Png, Gif, WebP] {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        original.write_to(&mut bytes, format).unwrap();
+        let source = attachment(bytes.get_ref());
+        let pyramid = Pyramid::prepare(&source, 512, &CancelToken::new()).unwrap();
+        let tile = pyramid.read(Tile { level: 0, x: 0, y: 0 }).unwrap();
+        assert_eq!(tile[(16, 8)], egui::Color32::RED, "{format:?}");
+    }
+}
+
+#[test]
+fn image_viewer_rotates_jpeg_before_planning_tiles() {
+    use image::ImageEncoder;
+    let mut bytes = Vec::new();
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new(&mut bytes);
+    // TIFF little-endian IFD with a single orientation entry, rotate 90° clockwise.
+    encoder.set_exif_metadata(b"II\x2a\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0".to_vec()).unwrap();
+    encoder.encode_image(&image::RgbImage::new(73, 11)).unwrap();
+    let pyramid = Pyramid::prepare(&attachment(&bytes), 64, &CancelToken::new()).unwrap();
+    assert_eq!((pyramid.info.width, pyramid.info.height), (11, 73));
+    assert_eq!(pyramid.read(Tile { level: 1, x: 0, y: 1 }).unwrap()[(10, 8)], egui::Color32::BLACK);
+}
 
 #[test]
 fn image_viewer_dark_original_tiles_preserve_single_pixel_contrast() {
@@ -10,7 +41,7 @@ fn image_viewer_dark_original_tiles_preserve_single_pixel_contrast() {
     original.write_to(&mut png, image::ImageFormat::Png).unwrap();
     let source = super::Source::Attachment(
         factory_core::PromptImage::from_bytes("dark.png".into(), png.get_ref()).unwrap());
-    let pyramid = Pyramid::prepare(&source, 512, &AtomicBool::new(false)).unwrap();
+    let pyramid = Pyramid::prepare(&source, 512, &CancelToken::new()).unwrap();
     let tile = pyramid.read(Tile { level: pyramid.info.levels, x: 3, y: 0 }).unwrap();
     assert_eq!(tile[(1888 % 512, 50)], egui::Color32::from_rgb(1, 2, 3));
     assert_eq!(tile[(1889 % 512, 50)], egui::Color32::BLACK);
@@ -201,7 +232,7 @@ fn image_viewer_disk_budget_accounts_for_pyramid_files_and_overflow() {
 }
 
 #[test]
-fn image_viewer_libvips_preserves_far_original_pixels_losslessly() {
+fn image_viewer_preserves_far_original_pixels_losslessly() {
     use base64::Engine;
     let mut source = image::RgbaImage::from_pixel(10001, 7, image::Rgba([1, 2, 3, 255]));
     source.put_pixel(9999, 3, image::Rgba([219, 17, 91, 123]));
@@ -211,7 +242,7 @@ fn image_viewer_libvips_preserves_far_original_pixels_losslessly() {
         name: "original.png".into(), mime: "image/png".into(),
         data: base64::engine::general_purpose::STANDARD.encode(bytes.into_inner()),
     };
-    let pyramid = Pyramid::prepare(&super::Source::Attachment(image), 64, &AtomicBool::new(false)).unwrap();
+    let pyramid = Pyramid::prepare(&super::Source::Attachment(image), 64, &CancelToken::new()).unwrap();
     assert_eq!(pyramid.info.width, 10001);
     assert_eq!(pyramid.info.height, 7);
     let tile = Tile { level: pyramid.info.levels, x: 9999 / 64, y: 0 };

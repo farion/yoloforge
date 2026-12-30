@@ -23,7 +23,7 @@ pub(super) fn query_base(db: &Connection,suffix: &str,values: impl pg::Params) -
     if states.is_empty() {return Ok(states);}
     let ids=params![states.keys().map(ToString::to_string).collect::<Vec<_>>()];
     let mut statement=db.prepare("SELECT project_id,source_key,observed_oid,replaced_oid
-        FROM project_sync_sources WHERE project_id=ANY($1::text[]) ORDER BY project_id,source_key")?;
+        FROM active_sync_sources WHERE project_id=ANY($1::text[]) ORDER BY project_id,source_key")?;
     for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,
         row.get::<_,Option<String>>(2)?,row.get::<_,Option<String>>(3)?)))? {
         let (project,key,observed,replaced)=row?;
@@ -38,7 +38,7 @@ pub(super) fn query_base(db: &Connection,suffix: &str,values: impl pg::Params) -
         selected(&mut states,&project)?.conflict.push(oid);
     }
     let mut statement=db.prepare("SELECT project_id,runner_key,blocked_reason,repair_request
-        FROM project_sync_runner_state WHERE project_id=ANY($1::text[]) ORDER BY project_id,runner_key")?;
+        FROM active_sync_runner_state WHERE project_id=ANY($1::text[]) ORDER BY project_id,runner_key")?;
     for row in statement.query_map(ids,|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,
         row.get::<_,Option<String>>(2)?,row.get::<_,Option<String>>(3)?)))? {
         let (project,key,blocked,repair)=row?;
@@ -159,7 +159,7 @@ fn activity(db: &Connection,states: &mut BTreeMap<ProjectId,wire::State>) -> Res
             bool_or(t.phase='unavailable'),bool_or(t.phase='local_changes')
             FROM (SELECT project_id,commit_oid,phase FROM project_local_targets
                 WHERE desktop_id=ANY($2::text[])
-                UNION ALL SELECT t.project_id,t.commit_oid,t.phase FROM project_runner_checkouts t
+                UNION ALL SELECT t.project_id,t.commit_oid,t.phase FROM active_runner_checkouts t
                     JOIN automatic_runner_contacts r ON r.runner_id=t.runner_id
                     WHERE r.seen_ms >= $3) t
             JOIN project_sync s ON s.project_id=t.project_id

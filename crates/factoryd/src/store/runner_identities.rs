@@ -181,6 +181,7 @@ impl Store {
         tx.execute("DELETE FROM automatic_runner_contacts WHERE runner_id=$1", [&key])?;
         tx.execute("DELETE FROM factory_merger_workers WHERE runner_id=$1", [&key])?;
         super::scheduler::runner_inputs_changed(&tx,id)?;
+        super::sync_targets::runner_removed(&tx,id)?;
         super::runner_work::cancel_all(&tx,id)?;
         event(&tx,"runner.connection",key,&false)?;
         tx.commit()?;

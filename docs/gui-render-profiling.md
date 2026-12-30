@@ -133,6 +133,6 @@ model / reasoning default / provider and runner label. The MCP dialog test
 checks that egui requests a repaint after its invisible sizing pass and that
 the next frame contains the complete tool identity.
 
-With `vips` and `vipsheader` on `PATH`, `cargo test --locked -p factory-gui
+`cargo test --locked -p factory-gui
 --bin yoloforge-gui -- --test-threads=4` passed 1,284 tests, with 4 ignored
 and 0 failures. `python3 scripts/preflight.py` passed all 23 quick checks.

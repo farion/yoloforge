@@ -5,6 +5,22 @@ SELECT id,rowid,revision,key,name,repository,base_branch,created_ms,deleted,
     paused,max_sessions,mapping_kind,mapping_runner
 FROM projects WHERE NOT deleted;
 
+-- A checkout can still be referenced by historical requests and repair
+-- commands. Removal ends its participation, not the command history.
+-- Legacy sources without an identity and merely offline runners stay active.
+CREATE VIEW active_runner_checkouts AS
+SELECT t.* FROM project_runner_checkouts t
+WHERE NOT EXISTS (SELECT 1 FROM runner_identities i WHERE i.id=t.runner_id AND i.removed);
+
+CREATE VIEW active_sync_sources AS
+SELECT s.* FROM project_sync_sources s
+WHERE NOT EXISTS (SELECT 1 FROM runner_identities i
+    WHERE i.id=split_part(s.source_key,'/',1) AND i.removed);
+
+CREATE VIEW active_sync_runner_state AS
+SELECT s.* FROM project_sync_runner_state s
+WHERE NOT EXISTS (SELECT 1 FROM runner_identities i WHERE i.id=s.runner_key AND i.removed);
+
 CREATE UNLOGGED TABLE live_automatic_runners(
     runner_id TEXT COLLATE "C" PRIMARY KEY, seen_ms BIGINT NOT NULL,
     local_source BIGINT NOT NULL, checkpoint BIGINT NOT NULL, server_runner BIGINT NOT NULL,

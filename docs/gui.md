@@ -18,9 +18,8 @@ Zoom und Verschieben. 100 % entspricht einem Bildpixel pro physischem
 Displaypixel. Ziehen oder Scrollen verschiebt das Bild; Strg/Cmd+Mausrad zoomt.
 Speichern verwendet weiterhin die Originaldatei. Schließen verändert keine Entwürfe.
 
-Für den Desktop-Betrachter wird **libvips** benötigt: Windows-Pakete enthalten
-die Laufzeit, unter Linux `libvips-tools` installieren, unter macOS `brew install vips`.
-Build-, Ressourcen- und Lizenzdetails stehen in [image-viewer.md](image-viewer.md)
+Die Bildvorschau ist in der Desktop-GUI enthalten. Eine Zusatzinstallation ist nicht nötig.
+Details zu Speichergrenzen und Tests stehen in [image-viewer.md](image-viewer.md)
 (im Release-Paket: `IMAGE-VIEWER.md`).
 
 ## Projektlogo

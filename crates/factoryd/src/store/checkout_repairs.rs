@@ -5,7 +5,7 @@ use factory_protocol::project_sync as wire;
 pub(super) fn permitted(db: &Connection, command: &RunnerCommand) -> Result<bool> {
     if !wire::is_checkout_repair(command) { return Ok(false); }
     Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM runner_checkout_repair_commands repair
-        JOIN project_runner_checkouts checkout USING(project_id,runner_id)
+        JOIN active_runner_checkouts checkout USING(project_id,runner_id)
         JOIN streams s ON s.id=$2
         WHERE repair.command_id=$1 AND repair.project_id=s.project_id AND repair.runner_id=$3
           AND ((checkout.repair_required AND checkout.repair_generation=repair.generation) OR $4))",
@@ -24,7 +24,7 @@ impl Store {
         let scope=crate::background::project_scope(project,"t.project_id");
         let rows=db.prepare(&format!("SELECT t.project_id,t.runner_id,t.path,t.error,t.repair_generation,
                 latest.state,latest.generation,latest.agent_summary_utf8
-            FROM project_runner_checkouts t JOIN active_projects p ON p.id=t.project_id
+            FROM active_runner_checkouts t JOIN active_projects p ON p.id=t.project_id
             LEFT JOIN LATERAL (
                 SELECT c.state,repair.generation,result.agent_summary_utf8 FROM runner_checkout_repair_commands repair
                 JOIN commands c ON c.id=repair.command_id

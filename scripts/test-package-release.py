@@ -29,10 +29,6 @@ class Packages(unittest.TestCase):
             root = Path(directory)
             binaries = root / "binaries"
             binaries.mkdir()
-            (binaries / "vips/bin").mkdir(parents=True)
-            (binaries / "vips/bin/vips.exe").write_bytes(b"dynamic libvips fixture")
-            (binaries / "vips/bin/vipsheader.exe").write_bytes(b"libvips header fixture")
-            (binaries / "vips/LICENSE").write_text("upstream license fixture")
             for name in ("factoryd", "factory-runner", "yoloforge-gui", "opencode"):
                 for suffix in ("", ".exe"):
                     path = binaries / (name + suffix)
@@ -82,10 +78,7 @@ class Packages(unittest.TestCase):
                             self.assertNotIn(prefix + filename + suffix, names)
                         self.assertIn("OPENCODE-LICENSE", names)
                         self.assertIn("IMAGE-VIEWER.md", names)
-                        if os == "windows":
-                            self.assertIn("vips/bin/vips.exe", names)
-                            self.assertIn("vips/bin/vipsheader.exe", names)
-                            self.assertIn("vips/LICENSE", names)
+                        self.assertFalse(any(name.startswith("vips/") for name in names))
                         self.assertEqual("yoloforge.desktop" in names, os == "linux")
                         self.assertEqual("yoloforge.png" in names, os == "linux")
                         self.assertEqual("yoloforge.svg" in names, os == "linux")
@@ -106,12 +99,8 @@ class Packages(unittest.TestCase):
                     self.assertEqual(icon_check.call_count, 1 if os == "windows" else 0)
                     expected_binaries = 2 if kind == "gui" else 1
                     if kind == "gui" and os == "windows":
-                        expected_binaries += 2
-                        self.assertEqual([Path(c.args[0][0]).name for c in startup.call_args_list[1:3]],
-                                         ["vips.exe", "vipsheader.exe"])
                         isolated = startup.call_args_list[-1]
                         self.assertEqual(Path(isolated.args[0][0]).parent, isolated.kwargs["cwd"])
-                        self.assertNotIn("YOLOFORGE_VIPS_HOME", isolated.kwargs["env"])
                     self.assertEqual(startup.call_count, expected_binaries)
                     for index, call in enumerate(startup.call_args_list):
                         runtime_check = kind == "gui" and index == expected_binaries - 1

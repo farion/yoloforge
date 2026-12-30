@@ -113,7 +113,7 @@ impl Store {
                          SELECT q.retry_after_ms AS due FROM direct_queue_retries q
                             JOIN directs d ON d.current_command_id=q.command_id
                             WHERE d.project_id=$1 AND q.retry_after_ms>$2
-                         UNION ALL SELECT t.repair_retry_ms FROM project_runner_checkouts t
+                         UNION ALL SELECT t.repair_retry_ms FROM active_runner_checkouts t
                              WHERE t.project_id=$1 AND t.repair_required
                                AND NOT EXISTS(SELECT 1 FROM runner_checkout_repair_commands repair
                                  JOIN commands c ON c.id=repair.command_id

@@ -523,9 +523,8 @@ fn unpack_runtime(runtime: &[(&str, &[u8])], cache: &Path) -> Result<PathBuf> {
     lock.lock()?;
     for (name, payload, digest) in entries {
         let size = payload.len() as u64;
-        let path = if Path::new(name).extension().is_some() { destination.join(name) }
-            else { destination.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)) };
-        let present = if name.ends_with(".dll") { path.is_file() } else { factory_platform::is_executable(&path) };
+        let path = destination.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        let present = factory_platform::is_executable(&path);
         if present && factory_platform::ensure_private(&path).is_ok() {
             let mut existing = fs::File::open(&path)?;
             let mut hash = Sha256::new();
@@ -544,31 +543,12 @@ fn unpack_runtime(runtime: &[(&str, &[u8])], cache: &Path) -> Result<PathBuf> {
     Ok(destination)
 }
 
-pub(crate) fn embedded_image_bin() -> Result<Option<PathBuf>> {
-    if EMBEDDED_VIPS.is_empty() { return Ok(None); }
-    static BIN: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
-    let mut bin = BIN.lock().unwrap_or_else(|p| p.into_inner());
-    if bin.is_none() {
-        *bin = Some(unpack_runtime(EMBEDDED_VIPS, &data_dir()?.join("image-runtime"))?);
-    }
-    Ok(bin.clone())
-}
-
 pub(crate) fn verify_local_runtime(cache: &Path) -> Result<()> {
     ensure!(EMBEDDED_RUNTIME.len() == 3, "Keine eingebettete Factory-Laufzeit");
     let directory = unpack_runtime(EMBEDDED_RUNTIME, cache)?;
     for (name, _) in EMBEDDED_RUNTIME {
         ensure!(std::process::Command::new(directory.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)))
             .arg("--version").status()?.success(), "{name} --version fehlgeschlagen");
-    }
-    #[cfg(windows)]
-    {
-        ensure!(!EMBEDDED_VIPS.is_empty(), "Missing embedded libvips");
-        let bin = unpack_runtime(EMBEDDED_VIPS, &cache.join("image-runtime"))?;
-        for name in ["vips.exe", "vipsheader.exe"] {
-            ensure!(std::process::Command::new(bin.join(name)).arg("--version")
-                .status()?.success(), "{name} --version failed");
-        }
     }
     Ok(())
 }

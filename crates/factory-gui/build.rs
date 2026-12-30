@@ -2,8 +2,6 @@
 use std::{collections::BTreeMap, env, fs, path::PathBuf};
 #[path = "../windows-icon.rs"]
 mod windows_icon;
-#[path = "build/image_runtime.rs"]
-mod image_runtime;
 
 fn main() {
     windows_icon::embed();
@@ -59,32 +57,14 @@ fn embed_factory_runtime() {
     println!("cargo:rerun-if-env-changed=YOLOFORGE_BUNDLE_DIR");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("factory_runtime.rs");
     let mut source = String::from("const EMBEDDED_RUNTIME: &[(&str, &[u8])] = &[\n");
-    let mut image_bin = None;
     if let Some(directory) = env::var_os("YOLOFORGE_BUNDLE_DIR") {
         let directory = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap())
             .join("../..").join(directory);
         let suffix = if env::var("CARGO_CFG_TARGET_OS").unwrap() == "windows" { ".exe" } else { "" };
-        if suffix == ".exe" { image_bin = Some(directory.join("vips/bin")); }
         for name in ["factoryd", "factory-runner", "opencode"] {
             let path = directory.join(format!("{name}{suffix}")).canonicalize()
                 .unwrap_or_else(|error| panic!("Missing runtime binary {name}: {error}"));
             println!("cargo:rerun-if-changed={}", path.display());
-            source.push_str(&format!("    ({name:?}, include_bytes!({:?})),\n", path.to_str().unwrap()));
-        }
-    }
-    source.push_str("];\nconst EMBEDDED_VIPS: &[(&str, &[u8])] = &[\n");
-    println!("cargo:rerun-if-env-changed=YOLOFORGE_VIPS_HOME");
-    if env::var("CARGO_CFG_TARGET_OS").unwrap() == "windows" {
-        println!("cargo:rerun-if-env-changed=LOCALAPPDATA");
-        let bin = image_runtime::windows_bin(
-            image_bin,
-            env::var_os("YOLOFORGE_VIPS_HOME").map(PathBuf::from),
-            env::var_os("LOCALAPPDATA").map(PathBuf::from),
-        );
-        let files = image_runtime::windows_files(bin.as_deref()).unwrap_or_else(|error| panic!("{error}"));
-        println!("cargo:rerun-if-changed={}", bin.unwrap().display());
-        for path in files {
-            let name = path.file_name().unwrap().to_str().unwrap();
             source.push_str(&format!("    ({name:?}, include_bytes!({:?})),\n", path.to_str().unwrap()));
         }
     }
