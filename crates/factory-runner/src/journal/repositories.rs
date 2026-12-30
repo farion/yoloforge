@@ -77,29 +77,26 @@ fn directory(record: &Record, plan: &Plan) -> Result<PathBuf> {
         && !plan.path.components().any(|c| matches!(c, std::path::Component::ParentDir)),
         "Repository path has ambiguous components; resolve the original path identity before retrying");
     let parent = plan.path.parent().context("Repository parent missing")?;
-    let project = spec.project_id.to_string();
+    let root = parent.ancestors().find(|p| crate::paths::compact(p)).unwrap_or(parent);
+    let project = crate::paths::name(root,spec.project_id)?;
     let checkpoint = if plan.source == CHECKPOINT_REPOSITORY {
         Some(
-            spec.checkpoint
+            crate::paths::name(root,spec.checkpoint
                 .as_ref()
                 .context("Checkpoint repository import missing")?
                 .command_id
-                .to_string(),
+                .to_string())?,
         )
     } else {
         None
     };
-    if checkpoint.is_some()
-        && matches!(
-            parent.file_name().and_then(|n| n.to_str()),
-            Some(".r" | ".checkpoint-repositories")
-        )
+    if checkpoint.is_some() && parent.parent().is_some_and(|base|
+        parent==crate::paths::group(base,".r") || parent==crate::paths::group(base,".checkpoint-repositories"))
     {
         let root = parent
             .parent()
             .context("Checkpoint repository root missing")?;
-        return Ok(root
-            .join(".repositories")
+        return Ok(crate::paths::group(root,".repositories")
             .join(project)
             .join("imports")
             .join(checkpoint.unwrap()));
@@ -124,11 +121,8 @@ fn directory(record: &Record, plan: &Plan) -> Result<PathBuf> {
     };
     ensure!(
         project_dir.file_name().and_then(|n| n.to_str()) == Some(project.as_str())
-            && project_dir
-                .parent()
-                .and_then(|p| p.file_name())
-                .and_then(|n| n.to_str())
-                == Some(".repositories"),
+            && project_dir.parent().is_some_and(|dir|
+                dir.parent().is_some_and(|base|dir==crate::paths::group(base,".repositories"))),
         "Unrecognized managed repository layout; add a lossless layout adapter before retrying"
     );
     Ok(parent.to_owned())
@@ -176,10 +170,10 @@ pub(super) fn save(tx: &Transaction<'_>, record: &Record) -> Result<()> {
             .file_name()
             .and_then(|n| n.to_str())
             .context("Repository filename missing")?;
-        ensure!(
-            name == id || name == id.replace('-', ""),
-            "Unowned repository creation plan"
-        );
+        let owned=if let Some(root)=plan.path.ancestors().find(|p|crate::paths::compact(p)) {
+            name==crate::paths::name(root,&id)?
+        } else {name==id || name==id.replace('-', "")};
+        ensure!(owned,"Unowned repository creation plan");
         tx.execute(
             "INSERT INTO repositories(path,binding_directory,source,branch,create_local,attempted,ready,bound)
              VALUES(?1,?2,?3,?4,?5,?6,?7,0)",

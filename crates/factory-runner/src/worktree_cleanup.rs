@@ -37,10 +37,8 @@ fn identity(branch: &str) -> Option<(StreamId,u64,String)> {
     Some((stream,epoch,key.to_owned()))
 }
 
-fn managed_path(root: &Path, path: &Path, stream: StreamId, epoch: u64, key: &str) -> bool {
-    let compact=stream.to_string().replace('-',"");
-    let name=if epoch==1 {compact} else {format!("{compact}e{epoch}")};
-    path==root.join(name) || path==root.join(key)
+fn managed_path(root: &Path, path: &Path, key: &str) -> Result<bool> {
+    Ok(path==crate::paths::intent(root,key)? || (!crate::paths::compact(root) && path==root.join(key)))
 }
 
 fn add_repository(repositories: &mut BTreeMap<PathBuf,ProjectId>, root: &Path,
@@ -65,14 +63,14 @@ fn directories(path: &Path) -> Result<Vec<PathBuf>> {
 
 fn discover(journal: &Journal, root: &Path) -> Result<VecDeque<Worktree>> {
     let mut repositories=BTreeMap::new();
-    for path in directories(&root.join(".project-sync"))? {
-        if let Some(project)=path.file_name().and_then(|s|s.to_str()).and_then(|s|s.parse().ok()) {
+    for path in directories(&crate::paths::group(root,".project-sync"))? {
+        if let Some(project)=crate::paths::project(root,&path)? {
             add_repository(&mut repositories,root,path,project)?;
         }
     }
     // Historical managed repositories, without recursively scanning work files.
-    for directory in directories(&root.join(".repositories"))? {
-        let Some(project)=directory.file_name().and_then(|s|s.to_str()).and_then(|s|s.parse().ok()) else {continue};
+    for directory in directories(&crate::paths::group(root,".repositories"))? {
+        let Some(project)=crate::paths::project(root,&directory)? else {continue};
         for path in directories(&directory)? {
             add_repository(&mut repositories,root,path,project)?;
         }
@@ -88,7 +86,7 @@ fn discover(journal: &Journal, root: &Path) -> Result<VecDeque<Worktree>> {
         let Some((stream,epoch,parsed))=identity(&branch) else {continue};
         let path=PathBuf::from(path);
         let Some(recorded_root)=path.parent() else {continue};
-        if key!=parsed || !managed_path(recorded_root,&path,stream,epoch,&key) {continue;}
+        if key!=parsed || !managed_path(recorded_root,&path,&key)? {continue;}
         let project=project.parse()?;
         let repository=PathBuf::from(repository);
         // A journaled Intent can use a linked worktree of a user-mapped
@@ -110,11 +108,13 @@ fn discover(journal: &Journal, root: &Path) -> Result<VecDeque<Worktree>> {
             let Some((stream,epoch,key))=identity(branch) else {continue};
             let gitdir=fs::read_to_string(metadata.join("gitdir"))?;
             let gitdir=Path::new(gitdir.trim());
-            let Some(path)=gitdir.parent() else {continue};
+            let Some(recorded)=gitdir.parent() else {continue};
+            let Some(name)=recorded.file_name() else {continue};
+            let path=root.join(name);
             if gitdir.file_name()!=Some(std::ffi::OsStr::new(".git"))
-                || !managed_path(root,path,stream,epoch,&key) {continue;}
-            worktrees.insert(path.to_owned(),Worktree {candidate:Candidate {project,stream,epoch},
-                repository:repository.clone(),path:path.to_owned(),key});
+                || git_path(recorded)?!=git_path(&path)? || !managed_path(root,&path,&key)? {continue;}
+            worktrees.insert(path.clone(),Worktree {candidate:Candidate {project,stream,epoch},
+                repository:repository.clone(),path,key});
         }
     }
     Ok(worktrees.into_values().collect())

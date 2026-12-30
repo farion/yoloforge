@@ -56,9 +56,16 @@ test("shell reuses compatible cache paths without exposing them to other project
   assert.deepEqual(await run(tmp), {})
 
   if (process.env.FACTORY_CACHE_REAL_TOOLS === "1") {
-    const exec = (command, args, cwd, env = {}) => execFileSync(command, args, {
-      cwd, env: { ...process.env, ...env }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
-    }).trim()
+    const exec = (command, args, cwd, env = {}) => {
+      // On Windows npm is a .cmd shim, not an executable for execFileSync.
+      if (process.platform === "win32" && command === "npm") {
+        command = process.execPath
+        args = [path.join(path.dirname(command), "node_modules/npm/bin/npm-cli.js"), ...args]
+      }
+      return execFileSync(command, args, {
+        cwd, env: { ...process.env, ...env }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+      }).trim()
+    }
     // Both worktrees get the same lockfile but different Cargo output paths:
     // without worktree isolation the second run can execute the first binary.
     await rm(path.join(b, "rust-toolchain.toml"))

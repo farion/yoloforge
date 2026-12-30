@@ -24,31 +24,31 @@ pub struct Plan {
     pub(crate) create_local: bool,
 }
 fn directory(root: &Path, spec: &WorkspaceSpec) -> Result<PathBuf> {
-    let project = root.join(".repositories").join(spec.project_id.to_string());
+    let project = crate::paths::repositories(root,spec.project_id)?;
     if spec.setup.as_ref().is_some_and(|setup| setup.repository_source == CHECKPOINT_REPOSITORY) {
         let checkpoint = spec.checkpoint.as_ref().context("Checkpoint repository requires an import")?;
-        Ok(project.join("imports").join(checkpoint.command_id.to_string()))
+        Ok(project.join("imports").join(crate::paths::name(root,checkpoint.command_id)?))
     } else {
         Ok(project)
     }
 }
-fn repository_path(root: &Path, dir: &Path, spec: &WorkspaceSpec, command: CommandId) -> PathBuf {
+fn repository_path(root: &Path, dir: &Path, spec: &WorkspaceSpec, command: CommandId) -> Result<PathBuf> {
+    let name = crate::paths::name(root,command)?;
     if spec
         .setup
         .as_ref()
         .is_some_and(|setup| setup.repository_source == CHECKPOINT_REPOSITORY)
     {
-        root.join(".r")
-            .join(command.to_string().replace('-', ""))
+        Ok(crate::paths::group(root,".r").join(if crate::paths::compact(root) { name } else { name.replace('-', "") }))
     } else {
-        dir.join(command.to_string())
+        Ok(dir.join(name))
     }
 }
 pub fn resolve(db: &rusqlite::Connection, spec: &WorkspaceSpec, root: &Path) -> Result<PathBuf> {
     let setup = spec.setup.as_ref().context("Setup missing")?;
     let root = fs::canonicalize(root)?;
     if let Some(oid) = sync_commit(&setup.repository_source) {
-        let path = crate::project_sync::repo(&root, spec.project_id);
+        let path = crate::project_sync::repo(&root, spec.project_id)?;
         ensure!(fs::canonicalize(&path)? == path && git(&path, &["rev-parse", "--is-bare-repository"])? == "true", "Factory sync repository missing");
         ensure!(git(&path, &["rev-parse", "--verify", &format!("refs/factory/commits/{oid}^{{commit}}")])? == oid, "Confirmed project commit missing");
         return Ok(path);
@@ -64,8 +64,8 @@ pub fn resolve(db: &rusqlite::Connection, spec: &WorkspaceSpec, root: &Path) -> 
         plan.ready && plan.source == setup.repository_source && plan.branch == spec.base_branch,
         "Managed repository binding differs"
     );
-    let legacy_checkpoint_parent = root.join(".checkpoint-repositories");
-    let checkpoint_parent = root.join(".r");
+    let legacy_checkpoint_parent = crate::paths::group(&root,".checkpoint-repositories");
+    let checkpoint_parent = crate::paths::group(&root,".r");
     ensure!(
         (plan.path.parent() == Some(dir.as_path())
             || (setup.repository_source == CHECKPOINT_REPOSITORY
@@ -174,16 +174,15 @@ pub async fn ensure_repository_with_startup(j: &Journal, r: &mut Record, args: &
     // A valid older journal imports its binding during its schema migration.
     require_no_legacy_binding(&dir)?;
     let mut plan = if let Some(plan) = &r.repository {
-        let expected = repository_path(&root, &dir, &spec, r.command.id);
-        let previous_checkpoint = root
-            .join(".checkpoint-repositories")
-            .join(r.command.id.to_string());
+        let expected = repository_path(&root, &dir, &spec, r.command.id)?;
+        let previous_checkpoint = crate::paths::group(&root,".checkpoint-repositories")
+            .join(crate::paths::name(&root,r.command.id)?);
         ensure!(
             plan.source == setup.repository_source
                 && plan.branch == spec.base_branch
                 && (plan.path == expected
                     || plan.path == previous_checkpoint
-                    || plan.path == dir.join(r.command.id.to_string())),
+                    || plan.path == dir.join(crate::paths::name(&root,r.command.id)?)),
             "Repository plan changed"
         );
         plan.clone()
@@ -191,7 +190,7 @@ pub async fn ensure_repository_with_startup(j: &Journal, r: &mut Record, args: &
         let plan = Plan {
             source: setup.repository_source.clone(),
             branch: spec.base_branch.clone(),
-            path: repository_path(&root, &dir, &spec, r.command.id),
+            path: repository_path(&root, &dir, &spec, r.command.id)?,
             attempted: false,
             ready: false,
             create_local: Path::new(&setup.repository_source).is_absolute()

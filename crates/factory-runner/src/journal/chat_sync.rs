@@ -53,12 +53,14 @@ pub(crate) fn checkout_turns(journal: &Path, path: &str, lock: &git::CheckoutLoc
     let db=Connection::open(journal)?;
     db.busy_timeout(Duration::from_secs(3))?;
     capture_completed(&db,path)?;
+    // Chat sessions use Git spelling; the watcher has a canonical OS path.
+    let git_path=crate::workspace::git_path(Path::new(path))?;
     let mut statement=db.prepare("SELECT t.command_id,t.changed,r.phase,c.state
         FROM chat_checkout_turns t JOIN commands c ON c.id=t.command_id
         JOIN agent_executions a ON a.command_id=t.command_id
         LEFT JOIN command_agent_results r ON r.command_id=t.command_id AND r.source='local'
-        WHERE a.workspace_path=?1 AND t.settled=0")?;
-    let rows=statement.query_map([path],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<bool>>(1)?,
+        WHERE a.workspace_path IN (?1,?2) AND t.settled=0")?;
+    let rows=statement.query_map([path,git_path.as_ref()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<bool>>(1)?,
         r.get::<_,Option<String>>(2)?,r.get::<_,String>(3)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut turns=CheckoutTurns::default();
@@ -75,19 +77,20 @@ pub(crate) fn checkout_turns(journal: &Path, path: &str, lock: &git::CheckoutLoc
     turns.active |= db.query_row("SELECT EXISTS(SELECT 1 FROM agent_executions a
         JOIN commands c ON c.id=a.command_id JOIN command_inputs i ON i.command_id=c.id
         LEFT JOIN command_agent_results r ON r.command_id=c.id AND r.source='local'
-        WHERE a.workspace_path=?1 AND i.agent_role='direct' AND a.prompt_attempted=1
+        WHERE a.workspace_path IN (?1,?2) AND i.agent_role='direct' AND a.prompt_attempted=1
         AND c.state NOT IN ('succeeded','failed') AND COALESCE(r.phase,'') NOT IN ('succeeded','failed','interrupted'))",
-        [path],|r|r.get::<_,bool>(0))?;
+        [path,git_path.as_ref()],|r|r.get::<_,bool>(0))?;
     turns.active=factory_platform::checkout_claims::reconcile(lock,&journal.to_string_lossy(),turns.active)?;
     Ok(turns)
 }
 
 fn capture_completed(db: &Connection, path: &str) -> Result<()> {
+    let git_path=crate::workspace::git_path(Path::new(path))?;
     let rows=db.prepare("SELECT t.command_id,t.before_head,t.before_contents,r.phase='succeeded' FROM chat_checkout_turns t
         JOIN agent_executions a ON a.command_id=t.command_id
         JOIN command_agent_results r ON r.command_id=t.command_id AND r.source='local'
-        WHERE a.workspace_path=?1 AND t.changed IS NULL AND r.phase IN ('succeeded','failed','interrupted')")?
-        .query_map([path],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,
+        WHERE a.workspace_path IN (?1,?2) AND t.changed IS NULL AND r.phase IN ('succeeded','failed','interrupted')")?
+        .query_map([path,git_path.as_ref()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,
             r.get::<_,Option<String>>(2)?,r.get::<_,bool>(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     if rows.is_empty() {return Ok(());}
     let head=git::current(path)?;

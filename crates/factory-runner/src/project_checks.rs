@@ -8,9 +8,9 @@ use tokio::{io::{AsyncRead,AsyncReadExt},process::Command,sync::mpsc};
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/project_checks/support/engineer_history_uses_the_runner_scoped_route_and_registration.rs"));
 
 pub(crate) fn cache(root:&Path,project:ProjectId) -> Result<std::path::PathBuf> {
-    let base=root.join("project-automation");
+    let base=crate::paths::group(root,"project-automation");
     factory_platform::private_dir(&base)?;
-    let path=base.join(project.to_string());
+    let path=base.join(crate::paths::name(root,project)?);
     factory_platform::private_dir(&path)?;
     Ok(path)
 }
@@ -136,7 +136,7 @@ fn validation_command(root:&Path) -> Command {
 async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire::Job,
     offset:&AtomicU64,cache_root:&Path) -> Result<()> {
     let directory=tempfile::Builder::new().prefix("factory-validation-").tempdir()?;
-    let repository=crate::project_sync::repo(cache_root,job.project);
+    let repository=crate::project_sync::repo(cache_root,job.project)?;
     crate::project_sync::init(&repository,&job.commit)?;
     if crate::project_sync::tip(&repository,&job.commit).is_none() {
         client.fetch_git_commit(job.project,Some((runner,reg)),&repository,&job.commit).await?;

@@ -1,6 +1,10 @@
 use super::*;
 
 pub(super) fn parse_jsonc(source: &[u8]) -> Result<Value> {
+    scan_jsonc(source, |_| {})
+}
+
+pub(crate) fn scan_jsonc(source: &[u8], mut literal: impl FnMut(std::ops::Range<usize>)) -> Result<Value> {
     // Mask comments and trailing commas, keeping quoted literals intact.
     let mut bytes = source.to_vec();
     let mut i = 0;
@@ -8,6 +12,7 @@ pub(super) fn parse_jsonc(source: &[u8]) -> Result<Value> {
     while i < bytes.len() {
         match (bytes[i], bytes.get(i + 1).copied()) {
             (b'"', _) => {
+                let start = i;
                 comma = None;
                 i += 1;
                 while i < bytes.len() {
@@ -15,6 +20,7 @@ pub(super) fn parse_jsonc(source: &[u8]) -> Result<Value> {
                         b'\\' => i += 2,
                         b'"' => {
                             i += 1;
+                            literal(start..i);
                             break;
                         }
                         _ => i += 1,

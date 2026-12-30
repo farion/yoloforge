@@ -190,8 +190,8 @@ fn compact(journal: &Journal) -> Result<()> {
 fn purge_spool(args: &Args, command: CommandId) -> Result<()> {
     let journal = args.journal.clone().unwrap_or_else(|| PathBuf::from(format!(".factory-data/runner-{}.sqlite3", args.id)));
     let parent = journal.parent().unwrap_or(Path::new(".")).canonicalize()?;
-    let root = parent.join("archive-blobs");
-    let directory = root.join(command.to_string());
+    let root = crate::paths::group(&parent,"archive-blobs");
+    let directory = root.join(crate::paths::name(&parent,command)?);
     if !directory.try_exists()? { return Ok(()); }
     require_identity(fs::symlink_metadata(&root)?.is_dir() && root.canonicalize()? == root
         && fs::symlink_metadata(&directory)?.is_dir() && directory.canonicalize()? == directory,

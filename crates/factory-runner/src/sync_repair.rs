@@ -10,7 +10,7 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/sync_repair/support/re
 pub(super) async fn apply(client: &FactoryClient, runner: RunnerId, root: &Path, reg: RegistrationId,
     project: &wire::Project, request: RequestId, head: &str, _journal: &Path,
 ) -> Result<()> {
-    let cache = repo(root, project.id);
+    let cache = repo(root, project.id)?;
     let present = tokio::task::block_in_place(|| -> Result<bool> {
         init(&cache, head)?;
         Ok(tip(&cache, head).is_some())

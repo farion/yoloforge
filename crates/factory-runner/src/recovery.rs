@@ -106,7 +106,7 @@ async fn inspect(record: &Record, args: &Args) -> Result<String> {
         .workspace_root
         .as_ref()
         .context("Workspace root missing")?;
-    let expected = crate::workspace::expected_paths(command, root);
+    let expected = crate::workspace::expected_paths(command, root)?;
     ensure!(
         session["id"] == id
             && session["metadata"]["factory_command"] == command.session_root().to_string()

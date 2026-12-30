@@ -23,7 +23,7 @@ async fn completed_chat_wakes_existing_worker_and_submits_new_files_without_a_ma
         "agent_spec":{"role":"direct","prompt":"Implement","profile":ExecutionProfile::default()}
     })).unwrap()).unwrap();
     record.agent=Some(serde_json::from_value(serde_json::json!({
-        "workspace":{"path":main,"branch":"chat-existing-checkout","base_commit":""},
+        "workspace":{"path":git_path(&main).unwrap(),"branch":"chat-existing-checkout","base_commit":""},
         "endpoint":"http://test","session_attempted":true,"prompt_attempted":true
     })).unwrap());
     journal.save(&record).unwrap();
