@@ -357,6 +357,41 @@ fn sidebar_rail_project_logo_and_wrapped_names_stay_inside_short_popover() {
 }
 
 #[test]
+fn sidebar_rail_gears_rotate_on_existing_frames_only() {
+    let ctx = egui::Context::default();
+    let frame = |time, focused| {
+        let input = egui::RawInput { time: Some(time), focused, ..Default::default() };
+        let output = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                design::navigation_icon(ui, Page::Overview.icon(), "Overview", true, &[],
+                    Some(design::RowIndicator::Activity(crate::app::BLUE, "Working")), "");
+                design::navigation_icon(ui, Page::ProjectActivity.icon(), "Activity", false,
+                    &[(1, crate::app::BLUE)], None, "");
+                design::navigation_icon(ui, Page::Tasks.icon(), "Waiting", false, &[],
+                    Some(design::RowIndicator::Status(egui_phosphor::regular::CLOCK, crate::app::BLUE, "Waiting")), "");
+            });
+        });
+        let angles = output.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == egui_phosphor::regular::GEAR_SIX => Some(text.angle),
+            egui::Shape::Text(text) => { assert_eq!(text.angle, 0.0); None }
+            _ => None,
+        }).collect::<Vec<_>>();
+        (angles, output.viewport_output[&egui::ViewportId::ROOT].repaint_delay)
+    };
+    frame(0.0, true);
+    frame(0.1, true);
+    let (first, _) = frame(0.2, true);
+    let (second, delay) = frame(0.3, true);
+    assert_eq!(first.len(), 2);
+    assert_eq!(second.len(), 2);
+    assert!(first.iter().zip(second).all(|(a, b)| *a != b));
+    assert_eq!(delay, std::time::Duration::MAX);
+    assert_eq!(frame(0.4, false).0, [0.0, 0.0]);
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    assert_eq!(frame(0.5, true).0, [0.0, 0.0]);
+}
+
+#[test]
 fn sidebar_rail_badges_keep_counts_status_priority_selection_and_glyph_clear() {
     let ctx = egui::Context::default();
     let title = "Navigation";

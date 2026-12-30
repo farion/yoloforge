@@ -131,8 +131,20 @@ pub(crate) fn navigation_icon(
         (count, None) => count,
     };
     if let Some((icon, color, _)) = shown {
-        ui.painter().text(rect.right_bottom() - egui::vec2(1.0, 2.0), egui::Align2::RIGHT_BOTTOM,
-            icon, egui::FontId::proportional(13.0), color);
+        let anchor = rect.right_bottom() - egui::vec2(1.0, 2.0);
+        if icon == egui_phosphor::regular::GEAR_SIX {
+            let bounds = egui::Rect::from_min_max(anchor - egui::Vec2::splat(13.0), anchor);
+            if ui.is_rect_visible(bounds) {
+                // The rail only samples existing frames; it must never schedule a repaint.
+                let angle = if ui.is_enabled() && super::animations_enabled(ui.ctx()) {
+                    current_gear_angle(ui)
+                } else { 0.0 };
+                paint_gear(ui, bounds.center(), bounds.width(), color, angle);
+            }
+        } else {
+            ui.painter().text(anchor, egui::Align2::RIGHT_BOTTOM,
+                icon, egui::FontId::proportional(13.0), color);
+        }
     }
     let mut details = title.to_owned();
     if !hint.is_empty() { details.push_str(&format!("\n{hint}")); }
@@ -207,10 +219,14 @@ pub fn navigation_row_with_activity(
         .on_hover_text(activity_label)
 }
 
+fn current_gear_angle(ui: &egui::Ui) -> f32 {
+    (ui.input(|i| i.time) % 2.4 / 2.4) as f32 * std::f32::consts::TAU
+}
+
 pub(crate) fn gear_angle(ui: &egui::Ui, animate: bool) -> f32 {
     if animate && super::animations_enabled(ui.ctx()) {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
-        (ui.input(|i| i.time) % 2.4 / 2.4) as f32 * std::f32::consts::TAU
+        current_gear_angle(ui)
     } else {
         0.0
     }
