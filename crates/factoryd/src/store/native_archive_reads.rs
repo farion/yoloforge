@@ -38,7 +38,7 @@ fn attachment_predicate()->String {
                     AND mime.text_utf8 IS NOT NULL))",table.name));
         }
         if !terms.is_empty() {
-            relations.push(format!("EXISTS(SELECT 1 FROM {} f WHERE f.sequence=h.sequence AND ({}))",table.name,terms.join(" OR ")));
+            relations.push(format!("EXISTS(SELECT 1 FROM {} f WHERE f.sequence=n.sequence AND ({}))",table.name,terms.join(" OR ")));
         }
     }
     relations.join(" OR ")
@@ -57,7 +57,7 @@ pub(super) fn purge_page_query() -> String {
     let projected=query_relation(
         "SELECT sequence,estimated_bytes,has_inline_attachment FROM bounded_page AS page", "bounded_page");
     format!("WITH purge_page AS MATERIALIZED (
-        SELECT sequence,command_id,message_id,fingerprint,sample_revision,captured_unix_ms,estimated_bytes
+        SELECT sequence,command_id,message_id,fingerprint,sample_revision,captured_unix_ms,estimated_bytes,body_sequence
         FROM archive_messages WHERE command_id=$1 AND sequence>$2 ORDER BY sequence LIMIT 32),
         bounded_page AS MATERIALIZED (
             SELECT * FROM (SELECT p.*,sum(estimated_bytes) OVER (ORDER BY sequence) AS bytes
@@ -85,7 +85,7 @@ fn query_relation(sql: &str, relation: &str) -> String {
         (n.type_utf8=convert_to('location-switched','UTF8') AND n.previous_location_directory_utf8 IS NOT NULL
           AND n.location_directory_utf8 IS DISTINCT FROM n.previous_location_directory_utf8) AS location_switched,
         ({attachments}) AS has_inline_attachment
-        FROM {relation} h JOIN archive_native n ON n.sequence=h.sequence)");
+        FROM {relation} h JOIN archive_native n ON n.sequence=COALESCE(h.body_sequence,h.sequence))");
     sql.replace(relation,&source)
 }
 

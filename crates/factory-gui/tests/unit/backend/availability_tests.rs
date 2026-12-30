@@ -74,12 +74,13 @@ fn offline_start_loss_and_reconnect_gate_all_windows_and_checkout_wakes() {
     for pass in 0..2 {
         common.sync.project(project);
         second.project_sync_status(project, pass, false);
-        common.models_changed.notify_one();
-        common.usage_changed.notify_one();
+        common.models_changed.send_replace(());
+        common.usage_changed.send_replace(());
         each_reader(&common.subscribers, |reader| reader.dirty.send_modify(|n| *n += 1));
-        assert!(matches!(requests.recv_timeout(Duration::from_millis(350)), Err(mpsc::RecvTimeoutError::Timeout)));
+        let unexpected=requests.recv_timeout(Duration::from_millis(350));
+        assert!(matches!(unexpected, Err(mpsc::RecvTimeoutError::Timeout)),"Offline pass {pass}: {unexpected:?}");
         reachable.store(true, Ordering::SeqCst);
-        common.presence_changed.notify_one();
+        common.presence_changed.send_replace(());
         assert_eq!(requests.recv_timeout(Duration::from_secs(3)).unwrap(), "/v1/desktop/presence");
         let mut expected = vec!["/desktop/view", "/desktop/view", "/local-sync", "/local-targets",
             "/models/usage", "/model-settings/setup", "/sync-status"];
@@ -93,7 +94,7 @@ fn offline_start_loss_and_reconnect_gate_all_windows_and_checkout_wakes() {
         }
         if pass == 0 {
             reachable.store(false, Ordering::SeqCst);
-            common.presence_changed.notify_one();
+            common.presence_changed.send_replace(());
             offline();
             requests.try_iter().for_each(drop);
         }

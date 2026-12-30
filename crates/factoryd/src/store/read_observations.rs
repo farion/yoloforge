@@ -7,6 +7,7 @@ use std::{collections::BTreeMap, time::{Duration, Instant}};
 #[derive(Default)]
 pub(super) struct Observations {
     pub(super) archive_bodies: super::archive_observations::Bodies,
+    pub(super) documents:super::prepared_intents::Documents,
     pub(super) question_bodies: super::questions::Bodies,
     pub(super) integrations: BTreeMap<u64,Arc<super::integration_observations::Sample>>,
     pub(super) integration_backfill: super::integration_observations::Backfill,

@@ -46,6 +46,8 @@ pub struct FactoryClient {
     snapshot_uploads: snapshot_upload::Uploads,
     git_headers: std::sync::Arc<Vec<String>>,
     command_changes:command_changes::Changes,
+    last_intent:std::sync::Arc<std::sync::Mutex<Option<(reqwest::header::HeaderValue,
+        std::sync::Arc<crate::desktop_reads::IntentDocument>)>>>,
     queue_observer:Option<std::sync::Arc<dyn Fn(QueueObservation)+Send+Sync>>,
 }
 
@@ -368,6 +370,7 @@ impl FactoryClient {
         Ok(Self {
             queue_wait_seconds:0,
             command_changes:Default::default(),
+            last_intent:Default::default(),
             queue_observer:None,
             http: builder().timeout(Duration::from_secs(5)).build()?,
             // Presence sends keepalives every 30 s, queues every 10 s.

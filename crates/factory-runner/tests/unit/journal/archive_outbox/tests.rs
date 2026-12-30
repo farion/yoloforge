@@ -285,6 +285,34 @@ fn full_record(id: CommandId) -> Record {
 }
 
 #[test]
+fn shared_chat_body_replays_exactly_and_corrections_never_reuse_the_old_content() {
+    use factory_core::conversation_order::{reference,wrap,unwrap,BodyInventory,BODY_REFERENCE};
+    use sha2::{Digest,Sha256};
+    let mut db=database();
+    let id=CommandId::new();
+    insert_command(&db,id);
+    let mut stored=full_record(id);
+    let mut original=native_message("msg_1");
+    let hash=format!("{:x}",Sha256::digest(serde_json::to_vec(&original).unwrap()));
+    let inventory=BodyInventory::from([("msg_1".into(),(78,hash.clone()))]);
+    wrap(&mut original,42);
+    let link=reference(&original,&inventory).unwrap();
+    original["time"]["created"]=json!(0.0);
+    assert!(reference(&original,&inventory).is_none());
+    original["id"]=json!("msg_2");
+    assert!(reference(&original,&inventory).is_none());
+    stored.archive.pending.as_mut().unwrap().messages=vec![link.clone(),original.clone()];
+    let tx=db.transaction().unwrap();
+    save(&tx,&stored).unwrap();
+    tx.commit().unwrap();
+    let mut messages=load(&db,id).unwrap().pending.unwrap().messages;
+    assert_eq!(messages,vec![link,original]);
+    assert_eq!(unwrap(&mut messages[0]).unwrap(),Some(42));
+    assert_eq!(messages[0],json!({"id":"msg_1","type":BODY_REFERENCE,
+        "metadata":{"sequence":78,"fingerprint":hash}}));
+}
+
+#[test]
 fn cursor_messages_and_blobs_round_trip_exactly() {
     let mut db = database();
     let id = CommandId::new();

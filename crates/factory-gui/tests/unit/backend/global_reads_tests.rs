@@ -163,7 +163,7 @@ fn global_workers_are_single_per_connection_and_survive_the_originating_window()
     assert_eq!(counts.lock().unwrap().values().copied().sum::<usize>(), 4);
     drop(a);
     drop(first);
-    common.usage_changed.notify_one();
+    common.usage_changed.send_replace(());
     match second.rx.recv_timeout(Duration::from_secs(5)).unwrap().event {
         Event::ProviderUsage(_, Ok(_)) => {},
         Event::ProviderUsage(_, Err(error)) => panic!("Quota read after closing the first window: {}", error.message),

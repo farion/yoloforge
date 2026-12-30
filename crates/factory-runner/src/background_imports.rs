@@ -57,18 +57,24 @@ async fn run(client:&FactoryClient,journal:&Journal,args:&Args,
         let journal_changed=version!=Some(current);
         let revision=*factory.borrow_and_update();
         let factory_changed=revision!=factory_revision;
-        factory_revision=revision;
         let mut native_changed=false;
         let mut native_sessions=BTreeSet::new();
+        let mut statistics_sessions=BTreeSet::new();
         for source in sources_state.values_mut() {
             let revision=source.output.revision();
             native_changed|=revision!=source.revision;
-            if revision!=source.revision {native_sessions.extend(source.output.take_activity_sessions());}
+            if revision!=source.revision {
+                native_sessions.extend(source.output.take_activity_sessions());
+                statistics_sessions.extend(source.output.take_statistics_sessions());
+            }
             source.revision=revision;
         }
-        journal.wake_statistics_sources(&native_sessions,crate::startup::unix_ms())?;
+        statistics_sessions.extend(native_sessions.iter().cloned());
+        journal.wake_statistics_sources(&statistics_sessions,crate::startup::unix_ms())?;
         if factory_changed {
-            navigation.factory_changed(std::time::Instant::now());
+            let scope=client.command_change_scope(args.id,registration,factory_revision,revision);
+            navigation.factory_changed(std::time::Instant::now(),scope.as_deref());
+            factory_revision=revision;
             journal.wake_statistics_finalizations()?;
         }
         if journal_changed || source_retry.is_some_and(|due|due<=Instant::now()) {

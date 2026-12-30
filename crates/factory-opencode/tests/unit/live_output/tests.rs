@@ -41,6 +41,44 @@ async fn service_activity_reads_only_the_existing_feed_without_discovering_sessi
 }
 
 #[test]
+fn native_shell_exit_wakes_its_owner_only_even_across_message_changes() {
+    let mut root=Fragments::default();
+    let mut other=Fragments::default();
+    let mut service=Fragments {family:["root".to_owned(),"other".to_owned()].into(),
+        activity_dirty:Some(Default::default()),..Fragments::default()};
+    let created=json!({"type":"shell.created","data":{"info":{"id":"sh1","metadata":{"sessionID":"root"}}}});
+    let exited=json!({"type":"shell.exited","data":{"id":"sh1","status":"exited"}});
+    for frame in [&created,&exited] {
+        assert!(activity_event(frame));
+        root.apply("root",frame);
+        other.apply("other",frame);
+        service.apply("",frame);
+        assert_eq!(service.activity_dirty.as_mut().unwrap().pop_first().as_deref(),Some("root"));
+        assert!(service.activity_dirty.as_ref().unwrap().is_empty());
+        if frame==&created {root.apply("root",&event("session.step.started","root","m",0,""));}
+    }
+    assert_eq!(root.changes.execution.load(Ordering::Acquire),0);
+    assert_eq!(other.changes.published.load(Ordering::Acquire),0);
+    assert!(root.running_shells.is_empty());
+}
+
+#[test]
+fn durable_statistics_wake_only_the_measurement_cursor() {
+    let mut service=Fragments {family:["root".to_owned()].into(),activity_dirty:Some(Default::default()),..Fragments::default()};
+    let mut turn=Fragments::default();
+    for kind in ["rpc.yoloforge.statistics","session.usage.recorded","statistics.updated"] {
+        let frame=json!({"type":kind,"data":{"sessionID":"root"}});
+        assert!(activity_event(&frame));
+        service.apply("",&frame);
+        turn.apply("root",&frame);
+    }
+    assert_eq!(turn.changes.published.load(Ordering::Acquire),0);
+    assert!(service.activity_dirty.unwrap().is_empty());
+    assert_eq!(service.statistics_dirty,["root".to_owned()].into());
+    assert!(service.changes.published.load(Ordering::Acquire)>0);
+}
+
+#[test]
 fn activity_marks_only_changed_sessions_and_the_parent_of_a_new_child() {
     let mut state=Fragments {family:std::collections::BTreeSet::from(["root".into(),"other".into()]),
         activity_dirty:Some(Default::default()),..Fragments::default()};
@@ -82,6 +120,24 @@ async fn text_fragments_wake_delivery_without_restarting_execution() {
 }
 
 #[tokio::test]
+async fn tool_stream_and_child_tokens_do_not_repeat_parent_control_reads() {
+    let state=Arc::new(Mutex::new(Fragments::default()));
+    let live=LiveOutput {endpoint:String::new(),session:"root".into(),state:state.clone(),
+        task:tokio::spawn(std::future::pending())};
+    state.lock().unwrap().family.insert("child".into());
+    for kind in ["session.tool.input.started","session.tool.input.ended","session.tool.called",
+        "session.tool.progress","session.tool.success","session.tool.failed","session.text.delta"] {
+        state.lock().unwrap().apply("root",&event(kind,"child","m",1,"abc"));
+        state.lock().unwrap().apply("root",&event(kind,"root","m",1,"abc"));
+    }
+    assert_eq!(live.revisions(),(7,0));
+    for kind in ["permission.asked","form.created","session.execution.succeeded"] {
+        state.lock().unwrap().apply("root",&event(kind,"child","m",1,""));
+    }
+    assert_eq!(live.revisions(),(10,3));
+}
+
+#[tokio::test]
 async fn catalog_updates_only_wake_admission_and_step_progress_only_wakes_output() {
     let state=Arc::new(Mutex::new(Fragments::default()));
     let live=LiveOutput {endpoint:String::new(),session:"root".into(),state:state.clone(),
@@ -102,7 +158,7 @@ async fn catalog_updates_only_wake_admission_and_step_progress_only_wakes_output
     state.lock().unwrap().apply("root",&json!({"type":"provider.updated"}));
     assert_eq!(live.revisions(),(6,1));
     for kind in ["session.execution.started","session.execution.succeeded","session.execution.failed",
-        "session.inbox.delivered","shell.exited"] {
+        "session.inbox.delivered","session.execution.interrupted"] {
         state.lock().unwrap().apply("root",&event(kind,"root","msg",0,""));
     }
     assert_eq!(live.revisions(),(11,6));

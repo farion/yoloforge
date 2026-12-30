@@ -36,7 +36,7 @@ pub(super) fn dispatch(tx:&Transaction<'_>,command:&str,sequence:u64,message:&se
     }
     if facts.measurement || facts.prompt {
         tx.execute("INSERT INTO token_projection_work(command_id)
-            SELECT $1 WHERE $2 OR EXISTS(SELECT 1 FROM archive_messages m JOIN archive_native n USING(sequence)
+            SELECT $1 WHERE $2 OR EXISTS(SELECT 1 FROM archive_messages m JOIN archive_native n ON n.sequence=COALESCE(m.body_sequence,m.sequence)
                 WHERE m.command_id=$1 AND n.tokens_input_state<>0)
             ON CONFLICT(command_id) DO UPDATE SET revision=excluded.revision",
             params![command,facts.measurement])?;

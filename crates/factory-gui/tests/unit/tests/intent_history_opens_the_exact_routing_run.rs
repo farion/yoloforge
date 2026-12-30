@@ -537,6 +537,7 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
         s.server_capabilities.push(factory_protocol::desktop_reads::CAPABILITY.into());
         let project=app.settings.project.unwrap();
         app.navigation_counts=Some(factory_protocol::desktop_reads::NavigationCounts {
+            sync_revision:None,
             overview_attention: Some(factory_protocol::desktop_reads::OverviewAttention::Blocked),
             overview_waiting_acceptance: false,
             overview_wait_yellow_at_ms: None,

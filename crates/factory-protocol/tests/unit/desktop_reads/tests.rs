@@ -181,6 +181,7 @@ fn normal_response_guard_rejects_accidental_original_bodies() {
         activity_counts: Some(ActivityCounts { active: 0, archive: 1_000_000 }),
         direct_counts: Some(ActivityCounts { active: 32, archive: 67 }),
         navigation: Some(NavigationCounts {
+            sync_revision:Some(9),
             overview_attention: Some(OverviewAttention::Blocked),
             overview_waiting_acceptance: false,
             overview_wait_yellow_at_ms: None,

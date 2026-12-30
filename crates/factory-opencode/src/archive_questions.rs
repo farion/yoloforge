@@ -131,6 +131,8 @@ impl OpenCodeClient {
             .context("Archive messages missing")?
             .clone();
         ensure!(messages.len() <= 16, "Archive page limit exceeded");
+        ensure!(messages.iter().all(|m|m["type"]!=factory_core::conversation_order::BODY_REFERENCE),
+            "Reserved archive transport reference in native message");
         let cursors = value["cursor"]
             .as_object()
             .context("Archive cursor missing")?;

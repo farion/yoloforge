@@ -25,5 +25,6 @@ fn stateless_usage_headers_read_all_native_number_slots_without_rounding() {
         assert!(expression.contains(&format!("trunc(n.{name}_real::numeric,0)")));
     }
     assert!(sql.contains("BETWEEN 0 AND 18446744073709551615"));
-    assert!(sql.contains("JOIN archive_native n ON n.sequence=h.sequence"));
+    assert!(sql.contains("JOIN archive_native n ON n.sequence=COALESCE(h.body_sequence,h.sequence)"));
+    assert!(sql.contains("SELECT h.sequence,h.command_id,h.message_id"),"A shared body must not change its turn's cursor");
 }

@@ -214,6 +214,25 @@ fn completed_chats_with_only_a_live_prefix_are_repaired_before_history_backlogs(
 }
 
 #[test]
+fn chat_files_never_schedule_terminal_intent_probes() {
+    let dir=tempfile::tempdir().unwrap();
+    let runner=RunnerId::new();
+    let journal=Journal::open(&dir.path().join("journal.db"),"http://test",runner).unwrap();
+    let mut chat=command(runner);
+    chat.agent_spec.as_mut().unwrap().role="direct".into();
+    chat.intent_key=None;
+    let mut record=journal.receive(chat).unwrap();
+    record.agent=Some(execution(record.command.stream_id));
+    record.result=Some(OpenCodeStatus::NotConfigured.into());
+    record.reported=true;
+    record.archive.finished=true;
+    journal.save(&record).unwrap();
+    assert_eq!(journal.input_cleanup_deadline().unwrap(),None);
+    assert!(journal.input_cleanup_candidate(u64::MAX).unwrap().is_none());
+    assert!(!journal.record(record.command.id).unwrap().unwrap().agent.unwrap().inputs_cleaned);
+}
+
+#[test]
 fn execution_roundtrip_reopen_and_full_unsigned_sql_boundaries() {
     let dir=tempfile::tempdir().unwrap();
     let path=dir.path().join("journal.db");

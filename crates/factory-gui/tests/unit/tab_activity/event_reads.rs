@@ -44,6 +44,29 @@ fn idle_tabs_do_not_poll_and_only_relevant_events_refresh_status() {
 }
 
 #[test]
+fn tab_events_ignore_other_projects_and_keep_one_trailing_refresh_per_burst() {
+    let (mut app,target,first)=setup();
+    receive(&mut app,first,vec![(target,idle())]);
+    let ctx=app.backend.context().clone();
+    let mut event=update("command.updated");
+    event.payload=serde_json::json!({"project_id":factory_core::ProjectId::new()});
+    changed(&mut app,Some(&event));
+    assert!(!app.tab_activity.dirty);
+    event.payload=serde_json::json!({"project_id":target.project});
+    changed(&mut app,Some(&event));
+    poll(&mut app,&ctx);
+    assert_eq!(app.tab_activity.request,first+1);
+    receive(&mut app,first+1,vec![(target,idle())]);
+    let deadline=app.tab_activity.event_window;
+    for _ in 0..50 {changed(&mut app,Some(&event));poll(&mut app,&ctx);}
+    assert_eq!(app.tab_activity.request,first+1);
+    assert_eq!(app.tab_activity.event_window,deadline);
+    app.tab_activity.event_window=Some(Instant::now());
+    poll(&mut app,&ctx);
+    assert_eq!(app.tab_activity.request,first+2);
+}
+
+#[test]
 fn tab_changes_during_a_read_survive_and_reconnect_reconciles_once() {
     let (mut app,target,first)=setup();
     changed(&mut app,Some(&update("question.updated")));

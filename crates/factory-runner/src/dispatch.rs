@@ -20,24 +20,44 @@ impl PassState {
             return Self::Waiting;
         }
         let now = std::time::Instant::now();
-        if let Some(since) = execution.and_then(|a| a.idle_without_result_since_ms) {
-            let elapsed = startup::unix_ms().saturating_sub(since);
-            if elapsed < agent::INACTIVE_RESULT_GRACE_MS {
-                return Self::RecheckAt(now + Duration::from_millis(agent::INACTIVE_RESULT_GRACE_MS - elapsed));
-            }
+        let idle = Self::idle_recheck(phase, recovery,
+            execution.and_then(|a| a.idle_without_result_since_ms), startup::unix_ms(), now);
+        if idle != Self::Waiting {
+            return idle;
         }
         if phase == AgentPhase::Starting
             || phase == AgentPhase::Unknown && execution.is_none()
             || matches!(recovery, Some(Action::DeliverPrompt | Action::DeliverFollowup
                 | Action::WaitForPromptReceipt | Action::ReconnectOpenCode | Action::RestoreSession))
-            || execution.is_some_and(|a| a.idle_without_result_since_ms.is_some())
         {
             return Self::RecheckAt(now + Duration::from_secs(3));
         }
         Self::Waiting
     }
+
+    pub(super) fn idle_recheck(phase:AgentPhase,recovery:Option<AgentRecoveryAction>,since:Option<u64>,now_ms:u64,now:std::time::Instant)->Self {
+        if phase==AgentPhase::Starting && matches!(recovery,Some(AgentRecoveryAction::DeliverPrompt)) {
+            return Self::RecheckAt(now+Duration::from_secs(3));
+        }
+        if !matches!(phase,AgentPhase::Starting|AgentPhase::Unknown|AgentPhase::Finalizing) {
+            return Self::Waiting;
+        }
+        let Some(since)=since else {return Self::Waiting;};
+        let due=since.min(now_ms).saturating_add(agent::INACTIVE_RESULT_GRACE_MS);
+        if due <= now_ms {
+            if phase == AgentPhase::Finalizing { return Self::Retry; }
+            return Self::RecheckAt(now + Duration::from_secs(3));
+        }
+        Self::RecheckAt(now + Duration::from_millis(due - now_ms))
+    }
 }
 type Pass = (Result<PassState>, Output);
+
+fn confirmed_assignment(inbox:&RunnerCommand,local:&RunnerCommand,reported:bool)->bool {
+    reported && inbox.id==local.id && inbox.runner_id==local.runner_id &&
+        inbox.stream_id==local.stream_id && inbox.ownership_epoch==local.ownership_epoch &&
+        inbox.kind==local.kind && inbox.created_unix_ms==local.created_unix_ms
+}
 
 pub(super) async fn deliver_output(client:&FactoryClient,journal:&Journal,args:&Args,
     registration:RegistrationId,command:RunnerCommand,live:&factory_opencode::LiveOutput)->Result<PassState> {
@@ -326,11 +346,17 @@ impl Lanes {
         let revisions=self.output.get(&command.id).map(|live|live.revisions());
         let output_only=self.output_only(command,revisions);
         if self.defer_output(command.id,output_only,std::time::Instant::now()) {return Ok(());}
+        // The inbox may still contain the assignment while the long poll is
+        // in flight. Never start another lane for a locally confirmed result.
+        let record=journal.record(command.id)?;
+        if record.as_ref().is_some_and(|r|confirmed_assignment(command,&r.command,r.reported)) {
+            return Ok(());
+        }
         let scope = Scope { command: command.clone(),
             plan: if factory_protocol::directs::is_chat(command)
                 || factory_protocol::directs::uses_checkout(command) { None }
                 else { journal.workspace_plan(&workspace::key(command))? },
-            observation_only: journal.record(command.id)?.is_some_and(|r| r.recovery_required) };
+            observation_only: record.is_some_and(|r| r.recovery_required) };
         if let Some(reason) = self.blocker(&scope) {
             let detail = reason.detail();
             if scope.reports_startup() && command.state == CommandState::Pending {

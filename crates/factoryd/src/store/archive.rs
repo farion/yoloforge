@@ -1,4 +1,6 @@
 use super::*;
+#[path="archive_references.rs"]
+mod references;
 
 fn archive_prefix(sizes:impl Iterator<Item=u64>)->usize {
     let mut total=0u64;
@@ -56,7 +58,8 @@ impl Store {
             let mid = message["id"].as_str().ok_or(StoreError::Invalid("Missing subagent message ID"))?;
             line(mid,200)?;
             if !seen.insert(mid.to_owned()) || message.get("sessionID").is_some_and(|v|v != &child.session_id)
-                || message["type"] == PUBLICATION_ARCHIVE_TYPE { return Err(StoreError::Invalid("Foreign subagent message")); }
+                || message["type"] == PUBLICATION_ARCHIVE_TYPE
+                || message["type"] == factory_core::conversation_order::BODY_REFERENCE { return Err(StoreError::Invalid("Foreign subagent message")); }
             let data = serde_json::to_vec(message)?;
             let hash = format!("{:x}", Sha256::digest(&data));
             let previous: Option<(u64,String)> = tx.query_row("SELECT sequence,fingerprint FROM archive_messages WHERE command_id=$1 AND child_session_id=$2
@@ -115,7 +118,8 @@ impl Store {
     ) -> Result<ArchiveStatus> {
         let encoded = serde_json::to_vec(&body.batch)?;
         if encoded.len() > 8 * 1024 * 1024
-            || body.batch.messages.len() > 16
+            || body.batch.messages.len() > 128
+            || body.batch.messages.iter().filter(|m|m["type"]!=factory_core::conversation_order::BODY_REFERENCE).count()>16
             || body.batch.revision == 0
             || body.batch.revision > i64::MAX as u64
             || body.batch.captured_unix_ms > i64::MAX as u64
@@ -167,9 +171,16 @@ impl Store {
             }
         }
         let (mut content_changed,fingerprints)=super::conversation_order::capture_batch(&tx,id,&mut messages)?;
+        let references=references::resolve(&tx,command.session_root(),id,&messages)?;
         let mut changed=Vec::new();
         for message in &messages {
             let message_id=message["id"].as_str().ok_or(StoreError::Invalid("Archive message ID missing"))?;
+            if let Some((_,hash,size))=references.get(message_id) {
+                if fingerprints.get(message_id)!=Some(hash) {
+                    changed.push((message_id,hash.clone(),message,*size));
+                }
+                continue;
+            }
             let data = serde_json::to_string(message)?;
             let hash = format!("{:x}", Sha256::digest(data.as_bytes()));
             if fingerprints.get(message_id) != Some(&hash) {
@@ -177,7 +188,7 @@ impl Store {
             }
         }
         if !changed.is_empty() {
-            let sequences=super::structured_storage::insert_archive_batch(&tx,id,batch.revision,batch.captured_unix_ms,&changed)?;
+            let sequences=super::structured_storage::insert_archive_batch(&tx,id,batch.revision,batch.captured_unix_ms,&changed,&references)?;
             tx.execute("INSERT INTO archive_conversation_messages(command_id,child_id,message_id,identity_sequence,content_sequence)
                 SELECT command_id,'',message_id,sequence,sequence FROM archive_messages WHERE sequence=ANY($1::text[]::bigint[])
                 ON CONFLICT(command_id,child_id,message_id) DO UPDATE SET content_sequence=excluded.content_sequence",
@@ -204,11 +215,11 @@ impl Store {
         Ok(status)
     }
     pub fn archive(&self, id: CommandId, after: u64, through: Option<u64>) -> Result<ArchivePage> {
-        self.archive_page(id,after,through,None)
+        self.archive_page(id,after,through,None,false)
     }
 
     pub(crate) fn archive_page(&self,id:CommandId,after:u64,through:Option<u64>,
-        owner:Option<(RunnerId,u64)>)->Result<ArchivePage> {
+        owner:Option<(RunnerId,u64)>,supplement_only:bool)->Result<ArchivePage> {
         if after > i64::MAX as u64 {
             return Err(StoreError::Invalid("Invalid archive cursor"));
         }
@@ -230,9 +241,10 @@ impl Store {
         }
         let mut stmt=tx.prepare("SELECT sequence,sample_revision,captured_unix_ms,fingerprint,estimated_bytes
             FROM archive_messages WHERE command_id=$1 AND child_session_id IS NULL AND sequence>$2
-            AND sample_revision<=$3 ORDER BY sequence NULLS FIRST LIMIT $4")?;
+            AND sample_revision<=$3 AND (NOT $5 OR body_sequence IS NULL)
+            ORDER BY sequence NULLS FIRST LIMIT $4")?;
         let limit=if owner.is_some() {128i64} else {1};
-        let mut headers = stmt.query_map(params![id.to_string(), after, ceiling,limit], |r| {
+        let mut headers = stmt.query_map(params![id.to_string(), after, ceiling,limit,supplement_only], |r| {
             Ok((
                 r.get::<_, u64>(0)?,
                 r.get::<_, u64>(1)?,

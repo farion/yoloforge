@@ -10,10 +10,37 @@ use tokio::sync::oneshot;
 
 // Retirement is housekeeping, never command admission or prompt delivery.
 #[derive(Debug)]
-enum CleanupStep { Empty, Completed, Busy(StreamId), Deferred(String) }
+enum CleanupStep { Empty, Completed, Busy(StreamId), Deferred(String,Option<LocalBlock>) }
+
+#[derive(Clone,Debug)]
+enum LocalBlock { Ignored(PathBuf,String), TrackedInputs(PathBuf) }
+
+impl std::fmt::Display for LocalBlock {
+    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {
+        match self {
+            Self::Ignored(_,names)=>write!(f,"Ignorierte Dateien prüfen und aus dem Arbeitsverzeichnis verschieben: {}",
+                names.split('\0').filter(|name|!name.is_empty()).take(5).collect::<Vec<_>>().join(", ")),
+            Self::TrackedInputs(_)=>f.write_str(".factory-inputs ist in Git erfasst. Lokale Änderungen außerhalb des Arbeitsverzeichnisses sichern und Index und Arbeitsverzeichnis auf den letzten Commit zurückführen."),
+        }
+    }
+}
+impl std::error::Error for LocalBlock {}
+
+impl LocalBlock {
+    // Only re-enter Factory authorization when the local obstacle changes.
+    // This probe cannot remove files or grant permission to retire anything.
+    fn unchanged(&self)->Result<bool> {
+        let path=match self {Self::Ignored(path,_)|Self::TrackedInputs(path)=>path};
+        if !path.try_exists()? || path.canonicalize()?!=*path {return Ok(false);}
+        match self {
+            Self::Ignored(_,names)=>Ok(ignored_directories(path)?==*names),
+            Self::TrackedInputs(_)=>Ok(tracked_inputs(path)? && !clean(path)?),
+        }
+    }
+}
 
 fn retry_delay(result:&Result<CleanupStep>)->Option<Duration> {
-    (result.is_err() || matches!(result,Ok(CleanupStep::Deferred(_)))).then_some(Duration::from_secs(30))
+    (result.is_err() || matches!(result,Ok(CleanupStep::Deferred(..)))).then_some(Duration::from_secs(30))
 }
 
 #[derive(Clone, Debug)]
@@ -194,9 +221,18 @@ fn cleanup_generated(path: &Path) -> Result<()> {
 
 fn require_no_ignored_user_files(path: &Path) -> Result<()> {
     let ignored=ignored_directories(path)?;
-    ensure!(ignored.is_empty(),"Ignorierte Dateien prüfen und aus dem Arbeitsverzeichnis verschieben: {}",
-        ignored.split('\0').filter(|name|!name.is_empty()).take(5).collect::<Vec<_>>().join(", "));
+    if !ignored.is_empty() {return Err(LocalBlock::Ignored(path.into(),ignored).into());}
     Ok(())
+}
+
+fn tracked_inputs(path:&Path)->Result<bool> {
+    let inputs=crate::input_files::ROOT;
+    Ok(!git(path,&["ls-files","-z","--",inputs])?.is_empty()
+        || !git(path,&["ls-tree","-z","HEAD","--",inputs])?.is_empty())
+}
+
+fn clean(path:&Path)->Result<bool> {
+    Ok(git(path,&["status","--porcelain","--untracked-files=normal"])?.is_empty())
 }
 
 // Unlike publication, retirement never checks out an incoming tree. Only
@@ -237,22 +273,20 @@ fn retire(journal: &Journal, root: &Path, worktree: &Worktree) -> Result<()> {
         // A historical commit can already own .factory-inputs. A clean
         // checkout can be removed normally: the branch retains the originals.
         // Never delete those files as cache or copy them into new snapshots.
-        let inputs=crate::input_files::ROOT;
-        let tracked=!git(path,&["ls-files","-z","--",inputs])?.is_empty()
-            || !git(path,&["ls-tree","-z","HEAD","--",inputs])?.is_empty();
+        let tracked=tracked_inputs(path)?;
         if !tracked {
             crate::input_files::cleanup_terminal_workspace(path)
                 .context("Fremde Dateien in .factory-inputs prüfen und aus dem Arbeitsverzeichnis verschieben")?;
         }
         cleanup_generated(path)?;
         require_no_ignored_user_files(path)?;
-        if git(path,&["status","--porcelain","--untracked-files=normal"])?.is_empty() {
+        if clean(path)? {
             // The common case requires no indexing, hashing, snapshot or forced
             // deletion. Git itself rechecks cleanliness before removing it.
             git_bulk(&worktree.repository,&["worktree","remove","--",&git_path(path)?])?;
             return journal.retire_workspace_plan(&worktree.key,path);
         }
-        ensure!(!tracked,".factory-inputs ist in Git erfasst. Lokale Änderungen außerhalb des Arbeitsverzeichnisses sichern und Index und Arbeitsverzeichnis auf den letzten Commit zurückführen.");
+        if tracked {return Err(LocalBlock::TrackedInputs(path.clone()).into());}
         let head=git(path,&["rev-parse","HEAD"])?;
         let head_tree=git(path,&["rev-parse","HEAD^{tree}"])?;
         let staged=git(path,&["write-tree"]).context("Intent index has unresolved conflicts or cannot be read")?;
@@ -286,7 +320,7 @@ fn retire(journal: &Journal, root: &Path, worktree: &Worktree) -> Result<()> {
 
 async fn step(client: &FactoryClient, journal: &Journal, args: &Args,
     registration: RegistrationId, queue: &mut VecDeque<Worktree>, health: &crate::health::Health,
-    deferred: &BTreeMap<String,tokio::time::Instant>) -> Result<CleanupStep> {
+    deferred: &BTreeMap<String,(tokio::time::Instant,Option<LocalBlock>)>) -> Result<CleanupStep> {
     use CleanupStep as Step;
     let Some(configured)=args.workspace_root.as_deref() else {return Ok(Step::Empty)};
     if !configured.try_exists()? {return Ok(Step::Empty);}
@@ -294,7 +328,7 @@ async fn step(client: &FactoryClient, journal: &Journal, args: &Args,
     if queue.is_empty() {
         let mut discovered=discover(journal,&root)?;
         health.retain_worktree_cleanups(&discovered.iter().map(|worktree|worktree.key.clone()).collect::<Vec<_>>());
-        discovered.retain(|worktree|deferred.get(&worktree.key).is_none_or(|due|*due<=tokio::time::Instant::now()));
+        discovered.retain(|worktree|!deferred.contains_key(&worktree.key));
         let candidates=discovered.iter().filter(|worktree|!journal.stream_is_claimed(worktree.candidate.stream))
             .map(|worktree|worktree.candidate.clone()).collect::<Vec<_>>();
         let mut decisions=BTreeMap::new();
@@ -337,7 +371,10 @@ async fn step(client: &FactoryClient, journal: &Journal, args: &Args,
             health.deferred(&operation,Ok(()))?;
         }
         if unavailable {return result.map(|_|Step::Completed);}
-        return Ok(if result.is_ok() {Step::Completed} else {Step::Deferred(worktree.key)});
+        return Ok(match result {
+            Ok(())=>Step::Completed,
+            Err(error)=>Step::Deferred(worktree.key,error.downcast::<LocalBlock>().ok()),
+        });
     }
     Ok(Step::Empty)
 }
@@ -356,8 +393,8 @@ async fn run(client:&FactoryClient,journal:&Journal,args:&Args,registration:Regi
             if let Ok(CleanupStep::Busy(stream))=&result {blocked.insert(*stream);}
             if let Some(delay)=retry_delay(&result) {
                 let due=tokio::time::Instant::now()+delay;
-                if let Ok(CleanupStep::Deferred(key))=&result {
-                    deferred.insert(key.clone(),due);
+                if let Ok(CleanupStep::Deferred(key,block))=&result {
+                    deferred.insert(key.clone(),(due,block.clone()));
                 } else {
                     // A failed batch must not fall through to per-worktree
                     // requests, and notifications must not bypass its cooldown.
@@ -368,7 +405,7 @@ async fn run(client:&FactoryClient,journal:&Journal,args:&Args,registration:Regi
             health.deferred("Intent worktree discovery",result.map(|_|()))?;
             if !queue.is_empty() {tokio::task::yield_now().await;continue;}
         }
-        let due=retry.into_iter().chain(deferred.values().copied()).min();
+        let due=retry.into_iter().chain(deferred.values().map(|(due,_)|*due)).min();
         tokio::select! {
             result=changes.changed()=>{
                 if result.is_err() {return Ok(());}
@@ -386,8 +423,19 @@ async fn run(client:&FactoryClient,journal:&Journal,args:&Args,registration:Regi
                 else {std::future::pending::<()>().await;}
             }=>{
                 let now=tokio::time::Instant::now();
-                if retry.is_some_and(|due|due<=now) {retry=None;}
-                deferred.retain(|_,due|*due>now);
+                let retry_batch=retry.is_some_and(|due|due<=now);
+                if retry_batch {retry=None;}
+                let mut changed=false;
+                deferred.retain(|_,(due,block)|{
+                    if *due>now {return true;}
+                    if block.as_ref().is_some_and(|block|block.unchanged().unwrap_or(false)) {
+                        *due=now+Duration::from_secs(30);
+                        return true;
+                    }
+                    changed=true;
+                    false
+                });
+                if !changed && !retry_batch {continue;}
                 queue.clear();
                 blocked.clear();
                 reconcile=true;

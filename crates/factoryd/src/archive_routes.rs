@@ -91,6 +91,13 @@ pub(super) async fn navigation(State(app):State<App>,Path((runner,id)):Path<(Run
     let store=app.store.clone();drop(guard);
     db_call(RequestId::new(),move||store.report_navigation(runner,id,body)).await
 }
+pub(super) async fn navigation_inventory(State(app):State<App>,Path(runner):Path<RunnerId>,
+    headers:HeaderMap,Json(body):Json<factory_protocol::subagents::NavigationInventory>)->Response {
+    let guard=match work_routes::runner_access(&app,runner,&headers).await {Ok(g)=>g,Err(e)=>return *e};
+    let store=app.store.clone();drop(guard);
+    db_call(RequestId::new(),move||store.navigation_inventory(runner,body)).await
+}
+
 #[derive(serde::Deserialize)]
 pub(super) struct NavigationQuery {ownership_epoch:u64}
 pub(super) async fn navigation_cache(State(app):State<App>,Path((runner,id)):Path<(RunnerId,CommandId)>,
@@ -172,6 +179,8 @@ pub(super) async fn write_file(
 pub(super) struct RunnerCursor {
     ownership_epoch: u64,
     #[serde(default)]
+    supplement_only:u8,
+    #[serde(default)]
     after: u64,
     through_revision: Option<u64>,
 }
@@ -187,8 +196,14 @@ pub(super) async fn runner_read(
     };
     let store = app.store.clone();
     drop(guard);
+    let header=factory_core::conversation_order::BODY_HEADER;
+    if headers.get(header).is_some_and(|v|v=="1") {
+        let mut response=db_call(RequestId::new(),move||store.archive_inventory(runner,id,query.ownership_epoch)).await;
+        response.headers_mut().insert(header,axum::http::HeaderValue::from_static("1"));
+        return response;
+    }
     let response = db_call(RequestId::new(), move || {
-        store.archive_page(id, query.after, query.through_revision,Some((runner,query.ownership_epoch)))
+        store.archive_page(id, query.after, query.through_revision,Some((runner,query.ownership_epoch)),query.supplement_only==1)
     })
     .await;
     response

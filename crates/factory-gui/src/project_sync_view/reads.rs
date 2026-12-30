@@ -30,7 +30,9 @@ pub(super) fn scope(app: &App) -> Option<(u64, BootId, ProjectId)> {
 
 pub(crate) fn poll_status(app: &mut App, ctx: &egui::Context) {
     let scope = scope(app);
-    let source=(app.snapshot.as_ref().map_or(0,|snapshot|snapshot.event_cursor),
+    let revision=app.navigation_counts.as_ref().filter(|n|Some(n.project_id)==app.settings.project)
+        .and_then(|n|n.sync_revision).unwrap_or_else(||app.snapshot.as_ref().map_or(0,|snapshot|snapshot.event_cursor));
+    let source=(revision,
         app.active_tab == 0 && app.settings.page == Page::Synchronization);
     let read = &mut app.sync_status;
     if read.scope != scope {

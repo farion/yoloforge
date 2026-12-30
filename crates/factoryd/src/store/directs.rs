@@ -427,7 +427,7 @@ const DECISION_FACTS_SQL: &str = "WITH turns AS MATERIALIZED (
     WHERE c.id=ANY($1::text[]) AND (c.state='succeeded'
         OR c.state='accepted' AND p.phase IN ('finalizing','succeeded'))
 ), latest AS MATERIALIZED (
-    SELECT DISTINCT ON (m.command_id,m.message_id) m.command_id,m.message_id,m.sequence
+    SELECT DISTINCT ON (m.command_id,m.message_id) m.command_id,m.message_id,COALESCE(m.body_sequence,m.sequence) AS sequence
     FROM turns t JOIN archive_messages m ON m.command_id=t.id
     WHERE m.child_session_id IS NULL
     ORDER BY m.command_id,m.message_id,m.sequence DESC

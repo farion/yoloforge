@@ -59,6 +59,7 @@ impl ArchiveIndex {
 impl App {
     pub(crate) fn archive_event(&mut self, event:Option<&FactoryEvent>) {
         let Some(event)=event else {
+            self.factory_flow.archive_changed(None);
             // Subscribe first, then reconcile once after a connection opens.
             for tab in &mut self.tabs {
                 tab.archive_refresh.extend(tab.initialized.iter().copied());
@@ -69,6 +70,7 @@ impl App {
         };
         if event.kind!="archive.updated" {return;}
         let Ok(id)=event.aggregate_id.parse::<CommandId>() else {return;};
+        self.factory_flow.archive_changed(Some(id));
         let Some(window)=event.payload.get("archive").cloned()
             .and_then(|v|serde_json::from_value::<ArchiveWindow>(v).ok()) else {return;};
         let Some(snapshot)=self.snapshot.as_deref() else {return;};

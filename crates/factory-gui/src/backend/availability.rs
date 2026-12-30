@@ -26,7 +26,8 @@ impl CommonReads {
         let mut task = self.presence.lock().unwrap();
         if task.as_ref().is_some_and(|task| !task.0.is_finished()) { return; }
         let weak = Arc::downgrade(self);
-        let changed = self.presence_changed.clone();
+        let mut changed = self.presence_changed.subscribe();
+        let mut activity = self.activity_changed.subscribe();
         let client = client.clone();
         *task = Some(AbortTask(tokio::spawn(async move {
             loop {
@@ -49,23 +50,29 @@ impl CommonReads {
                         if working { 2 } else { 10 }
                     }
                     Err(error) => {
-                        common.lost(&error);
+                        // Failed peer reads in this same outage are covered by
+                        // this probe. Reconnect signals after loss still wake it.
+                        common.lost(&error,&mut changed,&mut activity);
                         3
                     }
                 };
                 drop(common);
                 tokio::select! {
-                    _ = tokio::time::sleep(Duration::from_secs(seconds)) => {},
-                    _ = changed.notified() => {},
+                    result = changed.changed() => if result.is_err() {return;},
+                    _ = wait_for_snapshot(&mut activity,Some(Duration::from_secs(seconds)),Duration::from_millis(250)) => {},
                 }
+                activity.borrow_and_update();
             }
         })));
     }
 
-    fn lost(&self, error: &ClientError) {
+    fn lost(&self, error: &ClientError, changed:&mut tokio::sync::watch::Receiver<()>,
+        activity:&mut tokio::sync::watch::Receiver<u64>) {
         let mut tasks = self.tasks.lock().unwrap();
         let mut cache = self.cached.lock().unwrap();
         self.online.send_if_modified(|online| std::mem::take(online));
+        changed.borrow_and_update();
+        activity.borrow_and_update();
         tasks.feed = None;
         tasks.metadata = None;
         tasks.models = None;

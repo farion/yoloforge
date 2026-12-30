@@ -38,7 +38,7 @@ pub enum StoreError {
     ReadProjectionPending,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 202;
+pub const SCHEMA_VERSION: u32 = 203;
 impl From<pg::Error> for StoreError {
     fn from(_error: pg::Error) -> Self {
         eprintln!("Store database operation failed: {_error:?}");
@@ -145,11 +145,17 @@ impl Store {
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         lock_request(&tx,id)?;
         let applied=structured_storage::request_receipt_applied(&tx,id,&fingerprint,None)?;
-        let response=current(&tx,applied)?;
-        if !applied {
-            structured_storage::insert_request_receipt(&tx,id,&fingerprint,
-                &serde_json::to_value(&response)?,Some(std::any::type_name::<T>()))?;
+        if applied {
+            // Admission already committed. Revalidate ownership and read the
+            // current result in one snapshot, without taking workflow locks
+            // against the scheduler advancing this same command's ticket.
+            tx.commit()?;
+            let snapshot=db.read_transaction()?;
+            return current(&snapshot,true);
         }
+        let response=current(&tx,false)?;
+        structured_storage::insert_request_receipt(&tx,id,&fingerprint,
+            &serde_json::to_value(&response)?,Some(std::any::type_name::<T>()))?;
         tx.commit()?;
         Ok(response)
     }
@@ -582,6 +588,7 @@ mod factory_skills;
 
 mod archive;
 mod archive_observations;
+mod prepared_intents;
 mod archive_stream;
 mod session_navigation;
 mod conversation_order;

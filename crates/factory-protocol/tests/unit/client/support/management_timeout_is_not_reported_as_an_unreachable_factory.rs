@@ -5,6 +5,7 @@ async fn management_timeout_is_not_reported_as_an_unreachable_factory() {
     let client = FactoryClient {
         gzip_reports: Default::default(),
         command_changes:Default::default(),
+        last_intent:Default::default(),
         queue_wait_seconds:0,
         queue_observer:None,
         http: Client::builder().no_proxy().timeout(Duration::from_millis(30)).build().unwrap(),

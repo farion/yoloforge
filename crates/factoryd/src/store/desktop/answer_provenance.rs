@@ -24,7 +24,7 @@ fn parts_mut(message: &mut Value) -> Option<&mut Vec<Value>> {
     message.get_mut(key)?.as_array_mut()
 }
 
-fn project(messages: &mut BTreeMap<u64,Value>, authors: &BTreeMap<(String,String),(String,String)>) {
+pub(super) fn project(messages: &mut BTreeMap<u64,Value>, authors: &BTreeMap<(String,String),(String,String)>) {
     for message in messages.values_mut() {
         let Some(id)=message["id"].as_str().map(str::to_owned) else {continue;};
         let Some(parts)=parts_mut(message) else {continue;};
@@ -45,7 +45,13 @@ pub(super) fn attach(db: &Connection, sources: &[String], messages: &mut BTreeMa
         message["content"].as_array().or_else(||message["parts"].as_array()).is_some_and(|parts|
             parts.iter().any(|part|part["name"].as_str().or_else(||part["tool"].as_str())==Some("question")))
     }).filter_map(|message|message["id"].as_str().map(str::to_owned)).collect::<Vec<_>>();
-    if ids.is_empty() {return Ok(());}
+    project(messages,&authors(db,sources,ids)?);
+    Ok(())
+}
+
+pub(super) fn authors(db:&Connection,sources:&[String],ids:Vec<String>)
+    ->Result<BTreeMap<(String,String),(String,String)>> {
+    if ids.is_empty() {return Ok(BTreeMap::new());}
     // Native message/call identities survive continuation ownership changes.
     // Scope the join to the selected projects, not the current archive owner.
     let rows=db.prepare("SELECT
@@ -70,8 +76,7 @@ pub(super) fn attach(db: &Connection, sources: &[String], messages: &mut BTreeMa
             authors.insert((message,call),(name.to_owned(),outcome["answer queued: ".len()..].to_owned()));
         }
     }
-    project(messages,&authors);
-    Ok(())
+    Ok(authors)
 }
 
 #[cfg(test)]

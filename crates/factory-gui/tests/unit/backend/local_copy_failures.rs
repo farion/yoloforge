@@ -61,6 +61,20 @@ async fn failed_copy_retries_without_announcing_recovery_before_the_result() {
 }
 
 #[tokio::test]
+async fn stateless_new_factory_input_interrupts_backoff_without_forcing_a_local_submission() {
+    let sync=local_copies::SyncWake::default();
+    let project=ProjectId::new();
+    let changed=sync.register(project,"copy".into());
+    let pending=sync.wait_for_copy(project,&changed,Some(std::time::Instant::now()+Duration::from_secs(60)));
+    tokio::pin!(pending);
+    sync.project(project);
+    assert!(tokio::time::timeout(Duration::from_millis(10),&mut pending).await.is_err());
+    sync.factory_changed(project);
+    assert!(tokio::time::timeout(Duration::from_millis(100),pending).await.unwrap());
+    assert!(sync.immediate.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn stateless_failed_copy_coalesces_status_echoes_but_manual_takeover_wakes_it() {
     let sync=local_copies::SyncWake::default();
     let project=ProjectId::new();

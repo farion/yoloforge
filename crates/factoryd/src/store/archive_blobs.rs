@@ -62,7 +62,7 @@ impl Store {
         // Supplemental bytes must correspond to an already archived typed URI,
         // never an arbitrary file claimed independently of the conversation.
         let latest_seq: Option<u64> = tx.query_row(
-            "SELECT sequence FROM archive_messages WHERE command_id=$1 AND message_id=$2 AND sample_revision<=$3
+            "SELECT COALESCE(body_sequence,sequence) FROM archive_messages WHERE command_id=$1 AND message_id=$2 AND sample_revision<=$3
              ORDER BY sequence DESC NULLS LAST LIMIT 1",
             params![id.to_string(), file.message_id, file.source_revision],
             |r| r.get(0),

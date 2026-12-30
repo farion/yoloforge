@@ -39,6 +39,7 @@ impl FactoryClient {
         path: &str, head: &str, sources: &[String]) -> anyhow::Result<()> {
         let (destination,oid,sources)=(path.to_owned(),head.to_owned(),sources.to_vec());
         let pending=tokio::task::spawn_blocking(move || {
+            let _step=Step::new(project,"check and fetch local objects");
             if git::contains(&destination,&oid) {return None;}
             let mut lock=factory_platform::checkout_local::FetchLock::acquire(project).ok();
             let local=match &mut lock {
@@ -119,6 +120,7 @@ impl FactoryClient {
         let root = path.clone();
         let branch = state.branch;
         let lock = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+            let _step=Step::new(project,"prepare and acquire checkout");
             if importing { git::prepare_import(&root, &branch)?; }
             else if !runner { git::prepare(&root, &branch)?; }
             // Runner provisioning remains separate; never initialize/replace it.
@@ -220,8 +222,24 @@ impl FactoryClient {
             }
             return Ok(true);
         }
-        let observed=observe_checkout(&io,quiet,report,force).await?;
-        if report.auto_submit_at_ms.is_some() { return Ok(true); }
+        let observed={
+            let _step=Step::new(project,"observe checkout contents");
+            observe_checkout(&io,quiet,report,force).await?
+        };
+        if report.auto_submit_at_ms.is_some() {
+            // Debounce only outbound edits. Native Git protects overlapping
+            // worktree/index entries and never stashes an unfinished change.
+            if observed.dirty && observed.current.as_deref().is_some_and(|oid|oid!=head) {
+                let _step=Step::new(project,"advance during local edits");
+                if io.run(move |path,head,_|git::advance_during_edits(path,head,runner)).await? {
+                    observe_checkout(&io,quiet,report,force).await?;
+                    if report.auto_submit_at_ms.is_none() && report.commit.as_deref()==Some(head) {
+                        report.phase=TargetPhase::Current;
+                    }
+                }
+            }
+            return Ok(true);
+        }
         if report.commit.as_deref()==Some(head) && !observed.dirty {
             report.phase=TargetPhase::Current;
             return Ok(true);

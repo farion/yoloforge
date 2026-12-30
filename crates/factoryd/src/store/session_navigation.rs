@@ -25,6 +25,44 @@ pub(super) fn sources_for_root(tx:&Transaction<'_>,root:CommandId)->Result<Vec<S
 }
 
 impl Store {
+    pub fn navigation_inventory(&self,runner:RunnerId,body:NavigationInventory)
+        ->Result<std::collections::BTreeMap<CommandId,NavigationPresence>> {
+        if body.commands.len()>1024 {return Err(StoreError::Invalid("Navigation inventory exceeds 1024 commands"));}
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let (ids,epochs):(Vec<_>,Vec<_>)=body.commands.iter().map(|(id,epoch)|(id.to_string(),epoch.to_string())).unzip();
+        let purge=super::input_purges::requested_sql("chosen.root");
+        let sql=format!("WITH chosen AS MATERIALIZED (
+            SELECT c.id,COALESCE(a.continuation_root,c.id) AS root
+            FROM unnest($1::text[],$2::text[]) requested(id,epoch)
+            JOIN commands c ON c.id=requested.id JOIN streams s ON s.id=c.stream_id
+            JOIN command_agents a ON a.command_id=c.id
+            WHERE c.runner_id=$3 AND s.runner_id=c.runner_id AND c.kind='run_agent'
+              AND c.ownership_epoch::text=requested.epoch AND s.ownership_epoch=c.ownership_epoch
+        ), authorized AS MATERIALIZED (
+            SELECT id,root FROM chosen WHERE NOT {purge}
+        ), family AS (
+            SELECT id,root,root AS member FROM authorized UNION ALL
+            SELECT authorized.id,authorized.root,a.command_id FROM authorized JOIN command_agents a ON a.continuation_root=authorized.root
+        ), flags AS (
+            SELECT f.id,f.root,bool_or(EXISTS(SELECT 1 FROM archive_subagents x WHERE x.command_id=f.member)) AS navigation,
+                bool_or(EXISTS(SELECT 1 FROM questions q WHERE q.command_id=f.member
+                    AND q.state IN ('pending','answer_queued','unknown','rejected'))) AS questions
+            FROM family f GROUP BY f.id,f.root
+        ) SELECT flags.id,flags.navigation OR EXISTS(SELECT 1 FROM native_shells n
+            WHERE n.root_command_id=flags.root COLLATE \"default\" AND (n.status='running' OR n.output_cursor<n.output_size)),
+            flags.questions, (SELECT json_object_agg(n.id,json_build_array(n.started_ms,n.status,n.ended_ms,n.output_cursor))::text
+                FROM native_shells n WHERE n.root_command_id=flags.root COLLATE \"default\"
+                AND n.status IN ('exited','timeout','killed') AND n.output_cursor=n.output_size)
+            FROM flags");
+        let mut stmt=db.prepare(&sql)?;
+        let rows=stmt.query_map(params![ids,epochs,runner.to_string()],|r|
+            Ok((r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
+                NavigationPresence {navigation:r.get(1)?,questions:r.get(2)?,
+                    completed_shells:r.get::<_,Option<String>>(3)?.map(|s|serde_json::from_str(&s))
+                        .transpose().map_err(|_|pg::Error::Conversion)?.unwrap_or_default()})))?;
+        Ok(rows.collect::<pg::Result<_>>()?)
+    }
+
     pub fn navigation_cache(&self,runner:RunnerId,id:CommandId,epoch:u64)->Result<SubagentPage> {
         let mut db=self.0.read().map_err(|_|StoreError::Internal)?;
         let (command,present)=super::work::inventory_access(&db,id,runner,epoch,super::work::Inventory::Navigation)?;

@@ -1,4 +1,20 @@
 #[tokio::test]
+async fn stateless_intent_validation_reuses_only_an_exact_document_across_encodings() {
+    let mut headers=axum::http::HeaderMap::new();
+    headers.insert("if-none-match","\"older\", \"current\"".parse().unwrap());
+    headers.insert("accept-encoding","gzip, zstd".parse().unwrap());
+    let respond=|tag|super::document_response(&headers,tag,"full".into(),"compressed".into());
+    let same=respond("W/\"current\"");
+    assert_eq!(same.status(),304);
+    assert!(axum::body::to_bytes(same.into_body(),0).await.unwrap().is_empty());
+    let changed=respond("W/\"corrected\"");
+    assert_eq!(changed.status(),200);
+    assert_eq!(changed.headers()["etag"],"W/\"corrected\"");
+    assert_eq!(changed.headers()["content-encoding"],"zstd");
+    assert_eq!(axum::body::to_bytes(changed.into_body(),32).await.unwrap(),"compressed");
+}
+
+#[tokio::test]
 async fn stateless_report_limit_applies_to_decoded_json() {
     use std::io::Write;
     let router=axum::Router::new().route("/report",axum::routing::put(

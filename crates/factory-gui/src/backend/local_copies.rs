@@ -8,6 +8,7 @@ pub(super) struct LocalSync {
 #[derive(Default)]
 pub(super) struct SyncWake {
     pub(super) immediate: std::sync::Mutex<std::collections::BTreeSet<ProjectId>>,
+    incoming: std::sync::Mutex<std::collections::BTreeSet<ProjectId>>,
     lanes: std::sync::Mutex<std::collections::BTreeMap<(ProjectId,String),std::sync::Arc<tokio::sync::Notify>>>,
 }
 
@@ -20,7 +21,8 @@ impl SyncWake {
         let Some(due)=retry_at else {changed.notified().await;return true;};
         let mut dirty=false;
         loop {
-            if self.immediate.lock().unwrap().contains(&project) {return true;}
+            if self.immediate.lock().unwrap().contains(&project)
+                || self.incoming.lock().unwrap().contains(&project) {return true;}
             if std::time::Instant::now()>=due {return dirty;}
             tokio::select! {
                 _=tokio::time::sleep_until(due.into())=>return dirty,
@@ -31,6 +33,13 @@ impl SyncWake {
 
     pub(super) fn notify_one(&self) {
         for wake in self.lanes.lock().unwrap().values() { wake.notify_one(); }
+    }
+
+    pub(super) fn factory_changed(&self, project:ProjectId) {
+        if self.lanes.lock().unwrap().keys().any(|(id,_)|*id==project) {
+            self.incoming.lock().unwrap().insert(project);
+            self.project(project);
+        }
     }
 
     pub(super) fn project(&self, project: ProjectId) {
@@ -151,6 +160,17 @@ pub(super) async fn copy_worker(client: FactoryClient, copy: crate::persistence:
     let mut unavailable=false;
     loop {
         if online.wait_for(|ready| *ready).await.is_err() { return; }
+        // The upcoming checkout observation covers changes queued while
+        // offline. Leave notifications during the observation for the next pass.
+        tokio::select! {
+            biased;
+            _=changed.notified()=>sync_required=true,
+            _=std::future::ready(())=>{},
+        }
+        if sync.incoming.lock().unwrap().remove(&copy.project) {
+            retry.reset();
+            sync_required=true;
+        }
         force |= sync.immediate.lock().unwrap().remove(&copy.project);
         let mut report=project_sync::TargetReport {auto_submit_at_ms:None,name:name.clone(),path:copy.path.clone(),
             commit:None,phase:if unavailable {project_sync::TargetPhase::Unavailable}
@@ -165,7 +185,9 @@ pub(super) async fn copy_worker(client: FactoryClient, copy: crate::persistence:
                 watcher=None;
                 return Err(error);
             }
+            let wait=factory_platform::sync_retry::Step::new(copy.project,"wait for transfer slot");
             let _slot=permits.acquire().await?;
+            drop(wait);
             // Retry telemetry without replaying successful Git work.
             if let Some(saved)=pending_report.as_ref() {
                 let fresh=std::mem::replace(&mut report,saved.report.clone());
@@ -187,6 +209,7 @@ pub(super) async fn copy_worker(client: FactoryClient, copy: crate::persistence:
                 force=false;
                 sync_required=false;
                 pending_report=Some(project_sync::LocalTargetReport {report:report.clone(),error:None});
+                let _step=factory_platform::sync_retry::Step::new(copy.project,"confirm local checkout");
                 client.management_request("PUT",&format!("/v1/projects/{}/local-targets",copy.project),
                     &serde_json::json!(pending_report.as_ref().expect("report saved"))).await?;
                 pending_report=None;

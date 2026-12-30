@@ -73,7 +73,8 @@ impl NativeArchiveMessage {
         validate_record(0,&stored,"message")?;
         if let Some(kind)=value.get("type").and_then(Value::as_str) {
             if !["agent-switched","model-switched","location-switched","user","synthetic",
-                "system","skill","shell","assistant","compaction","idle",crate::PUBLICATION_ARCHIVE_TYPE].contains(&kind) {
+                "system","skill","shell","assistant","compaction","idle",crate::PUBLICATION_ARCHIVE_TYPE,
+                crate::conversation_order::BODY_REFERENCE].contains(&kind) {
                 return Err(missing("message.type",kind));
             }
         }

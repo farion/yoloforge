@@ -66,6 +66,19 @@ impl Store {
         ) SELECT sequence,fingerprint FROM latest WHERE bytes<=16777216 ORDER BY sequence DESC LIMIT 4096")?
             .query_map([],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<pg::Result<Vec<(u64,String)>>>()?;
         for group in keys.chunks(256) {cache.load(&tx,group.iter().cloned())?;}
+        let recent=tx.prepare("SELECT id FROM tickets t WHERE execution_command IS NOT NULL
+            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
+            ORDER BY created_ms DESC LIMIT 12")?.query_map([],|r|
+                r.get::<_,String>(0)?.parse::<TicketId>().map_err(|_|pg::Error::Conversion))?
+            .collect::<pg::Result<Vec<_>>>()?;
+        drop(tx);
+        drop(connection);
+        for ticket in recent {
+            match self.intent_document(ticket) {
+                Ok(_) | Err(StoreError::NotFound)=>{},
+                Err(error)=>eprintln!("Preparing Intent {ticket} failed: {error:?}"),
+            }
+        }
         Ok(())
     }
 }

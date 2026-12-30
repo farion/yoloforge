@@ -101,7 +101,7 @@ impl FactoryClient {
                     let (commands,revision)=live::queue_value(response).await?;
                     (commands,revision,None)
                 };
-            self.command_changes.publish(runner,registration,Some(revision));
+            self.command_changes.publish_scoped(runner,registration,Some(revision),after,changed.as_deref());
             return Ok((commands,Some(revision),changed));
         }
         if seconds>0 && response.as_ref().is_ok_and(|response|response.status().is_success()) {

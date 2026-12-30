@@ -79,9 +79,14 @@ pub(super) fn capture_batch(tx:&Transaction<'_>,id:CommandId,messages:&mut [serd
 /// Factory notices belong after their own native turn, not after whichever
 /// later turn happened to be present when the final scan was transferred.
 pub(super) fn publications(tx:&Transaction<'_>,root_id:&str)->Result<()> {
-    let notices=tx.prepare("SELECT DISTINCT h.command_id,h.message_id FROM archive_conversation_messages h
-        JOIN command_agents ca ON ca.command_id=h.command_id JOIN archive_native n ON n.sequence=h.content_sequence
-        WHERE COALESCE(ca.continuation_root,ca.command_id)=$1 AND h.child_id=''
+    // Publication identities are deterministic. Probe each command's primary
+    // key instead of opening every native message on every streaming revision.
+    let notices=tx.prepare("SELECT h.command_id,h.message_id FROM command_agents ca
+        JOIN archive_conversation_messages h ON h.command_id=ca.command_id
+            AND h.child_id='' AND h.message_id='factory_publication_'||ca.command_id
+        JOIN archive_messages m ON m.sequence=h.content_sequence
+        JOIN archive_native n ON n.sequence=COALESCE(m.body_sequence,m.sequence)
+        WHERE (ca.continuation_root=$1 OR ca.command_id=$1)
             AND n.type_utf8=convert_to($2,'UTF8')")?.query_map(params![root_id,PUBLICATION_ARCHIVE_TYPE],
             |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<pg::Result<Vec<_>>>()?;
     for (command,mid) in notices {
@@ -91,7 +96,8 @@ pub(super) fn publications(tx:&Transaction<'_>,root_id:&str)->Result<()> {
         let Some(start)=start else {continue;};
         let boundaries=tx.prepare("SELECT o.native_position FROM archive_conversation_order o
             WHERE o.root_id=$1 AND o.child_id='' AND o.native_position>$2 AND NOT o.after_native
-                AND EXISTS(SELECT 1 FROM archive_conversation_messages h JOIN archive_native n ON n.sequence=h.content_sequence
+                AND EXISTS(SELECT 1 FROM archive_conversation_messages h JOIN archive_messages m ON m.sequence=h.content_sequence
+                    JOIN archive_native n ON n.sequence=COALESCE(m.body_sequence,m.sequence)
                     WHERE h.message_id=o.message_id AND n.type_utf8=convert_to('idle','UTF8'))
             ORDER BY o.native_position LIMIT 1")?.query_map(params![root_id,start],|r|r.get::<_,u64>(0))?
             .collect::<pg::Result<Vec<_>>>()?;

@@ -279,18 +279,36 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "in": "header",
+            "name": "If-None-Match",
+            "schema": {
+              "type": "string"
+            },
+            "description": "ETag of the last complete Intent document."
           }
         ],
         "responses": {
           "200": {
-            "description": "Success",
+            "description": "Complete Intent document for complete=true, otherwise a context page.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/protocol.desktop_reads.IntentDocument"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/protocol.desktop_reads.IntentContext"
+                    },
+                    {
+                      "$ref": "#/components/schemas/protocol.desktop_reads.IntentDocument"
+                    }
+                  ]
                 }
               }
             }
+          },
+          "304": {
+            "description": "The complete Intent document is unchanged."
           },
           "default": {
             "description": "Factory error; extractor rejections may instead be text/plain.",
@@ -21373,6 +21391,120 @@
         }
       }
     },
+    "/v1/runners/{runner}/navigation": {
+      "post": {
+        "operationId": "post_v1_runners_runner_navigation",
+        "tags": [
+          "archive_routes"
+        ],
+        "summary": "Navigation inventory",
+        "description": "Implemented by `archive_routes::navigation_inventory` in `crates/factoryd/src/archive_routes.rs`.",
+        "x-rust-handler": "archive_routes::navigation_inventory",
+        "x-rust-source": "crates/factoryd/src/archive_routes.rs",
+        "parameters": [
+          {
+            "name": "runner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "2"
+              ],
+              "default": "2"
+            }
+          },
+          {
+            "name": "x-factory-runner-registration",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current registration ID from runner registration; invalidated by re-registration."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/protocol.subagents.NavigationPresence"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 2 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.subagents.NavigationInventory"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/runners/{runner}/commands/{id}/navigation": {
       "put": {
         "operationId": "put_v1_runners_runner_commands_id_navigation",
@@ -22957,6 +23089,15 @@
             }
           },
           {
+            "name": "supplement_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
             "name": "after",
             "in": "query",
             "required": false,
@@ -22973,14 +23114,31 @@
               "type": "integer",
               "minimum": 0
             }
+          },
+          {
+            "in": "header",
+            "name": "x-factory-archive-bodies",
+            "schema": {
+              "const": "1"
+            },
+            "description": "Request reusable message IDs, body sequences and SHA-256 fingerprints of the previous chat turn."
           }
         ],
         "responses": {
           "200": {
-            "description": "Handler-specific JSON value; consult linked implementation.",
+            "description": "Archive page or, with x-factory-archive-bodies: 1 echoed, a session-scoped body inventory.",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/core.ArchivePage"
+                    },
+                    {
+                      "$ref": "#/components/schemas/core.conversation_order.BodyInventory"
+                    }
+                  ]
+                }
               }
             }
           },
@@ -35924,6 +36082,46 @@
         ],
         "x-rust-source": "crates/factory-core/src/lib.rs"
       },
+      "core.ArchivePage": {
+        "type": "object",
+        "properties": {
+          "termination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.RuntimeTermination"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.ArchiveStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/core.ArchivedMessage"
+            }
+          },
+          "next_after": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "entries",
+          "next_after"
+        ],
+        "x-rust-source": "crates/factory-core/src/lib.rs"
+      },
       "core.ArchiveStatus": {
         "type": "object",
         "properties": {
@@ -39534,6 +39732,23 @@
           "complete"
         ],
         "x-rust-source": "crates/factory-core/src/archive_files.rs"
+      },
+      "core.conversation_order.BodyInventory": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2
+        }
       },
       "core.images.PromptFile": {
         "type": "object",
@@ -45600,6 +45815,17 @@
       "protocol.desktop_reads.NavigationCounts": {
         "type": "object",
         "properties": {
+          "sync_revision": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "overview_attention": {
             "anyOf": [
               {
@@ -51896,6 +52122,70 @@
           "status",
           "output",
           "started_unix_ms"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/subagents.rs"
+      },
+      "protocol.subagents.NavigationInventory": {
+        "type": "object",
+        "properties": {
+          "commands": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "required": [
+          "commands"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/subagents.rs"
+      },
+      "protocol.subagents.NavigationPresence": {
+        "type": "object",
+        "properties": {
+          "navigation": {
+            "type": "boolean"
+          },
+          "questions": {
+            "type": "boolean"
+          },
+          "completed_shells": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              ],
+              "minItems": 4,
+              "maxItems": 4
+            }
+          }
+        },
+        "required": [
+          "navigation",
+          "questions"
         ],
         "x-rust-source": "crates/factory-protocol/src/subagents.rs"
       },

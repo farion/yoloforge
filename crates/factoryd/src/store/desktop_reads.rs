@@ -239,7 +239,12 @@ impl Store {
             let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
             let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
             timing.acquired();
-            snapshot.cursor = db.query_row("SELECT value FROM factory_event_cursor WHERE singleton",[],|row| row.get(0))?;
+            let (cursor,sync_revision)=db.query_row("SELECT value,
+                (SELECT revision::text FROM project_sync WHERE project_id=$1)
+                FROM factory_event_cursor WHERE singleton",
+                [query.navigation_project.or(query.project).map(|id|id.to_string())],
+                |row|Ok((row.get(0)?,row.get::<_,Option<String>>(1)?)))?;
+            snapshot.cursor=cursor;
             if let Some(after)=query.shared_since.filter(|after|*after<=snapshot.cursor
                 && (query.project.is_some() || matches!(query.view.as_str(),"overview"|"infrastructure"))) {
                 let changed:bool=db.query_row(SHARED_VALIDATION_SQL,
@@ -278,6 +283,9 @@ impl Store {
             }
             if let Some(project)=query.navigation_project.or(query.project) {
                 navigation=observed.as_ref().and_then(|value|value.aggregates.navigation(project,query.overview_project));
+                if let Some(counts)=&mut navigation {
+                    counts.sync_revision=sync_revision.map(|v|v.parse().map_err(|_|StoreError::Internal)).transpose()?;
+                }
                 navigation_intent_counts=observed.as_ref().and_then(|value|value.aggregates.counts.get(&project)).cloned();
             }
         }
