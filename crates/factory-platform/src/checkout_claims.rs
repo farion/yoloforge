@@ -25,14 +25,27 @@ pub fn active(lock: &CheckoutLock) -> Result<bool> {Ok(!owners(lock)?.is_empty()
 pub fn reconcile(lock: &CheckoutLock, owner: &str, active: bool) -> Result<bool> {
     let mut owners=owners(lock)?;
     let changed=if active {owners.insert(owner.to_owned())} else {owners.remove(owner)};
-    if changed {
-        let path=file(lock)?;
-        let mut temp=tempfile::NamedTempFile::new_in(path.parent().context("Git directory missing")?)?;
-        serde_json::to_writer(temp.as_file_mut(),&owners)?;
-        temp.as_file().sync_all()?;
-        temp.persist(path)?;
-    }
+    if changed { save(lock,&owners)?; }
     Ok(!owners.is_empty())
+}
+
+fn save(lock: &CheckoutLock, owners: &BTreeSet<String>) -> Result<()> {
+    let path=file(lock)?;
+    let mut temp=tempfile::NamedTempFile::new_in(path.parent().context("Git directory missing")?)?;
+    serde_json::to_writer(temp.as_file_mut(),owners)?;
+    temp.as_file().sync_all()?;
+    temp.persist(path)?;
+    Ok(())
+}
+
+/// Transfer a live Chat fence without a gap or disturbing other journals.
+pub fn relocate_owner(lock: &CheckoutLock, old: &str, new: &str) -> Result<()> {
+    let mut owners=owners(lock)?;
+    if old!=new && owners.remove(old) {
+        owners.insert(new.to_owned());
+        save(lock,&owners)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

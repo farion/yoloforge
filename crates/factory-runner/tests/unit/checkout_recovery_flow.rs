@@ -28,7 +28,7 @@ impl Fixture {
             "commit","-m","base"]).unwrap();
         let head=checkout::current(root.to_str().unwrap()).unwrap().unwrap();
         let remote=temp.path().canonicalize().unwrap().join("remote.git");
-        checkout::git(&root,&["clone","--bare",".",remote.to_str().unwrap()]).unwrap();
+        checkout::git(&root,&["clone","--bare",".",&crate::workspace::git_path(&remote).unwrap()]).unwrap();
         checkout::git(&remote,&["update-ref",&format!("refs/factory/commits/{head}"),&head]).unwrap();
         let app=crate::native_git_fixture::routes(axum::Router::new(),remote);
         let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

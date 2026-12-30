@@ -27,6 +27,9 @@ use factory_protocol::{
 };
 use std::{path::PathBuf, time::Duration};
 mod agent;
+mod paths;
+#[cfg(windows)]
+mod path_migration;
 mod input_files;
 mod input_purges;
 mod agent_session_cleanup;
@@ -144,7 +147,7 @@ struct Args {
     /// JSON object mapping Factory project IDs to existing local Git repositories.
     #[arg(long)]
     repositories: Option<PathBuf>,
-    /// Managed worktrees; defaults to a runner-specific directory beside the journal.
+    /// Managed worktrees; defaults to short per-runner storage on Windows.
     #[arg(long)]
     workspace_root: Option<PathBuf>,
     /// Additional explicit runner-local roots allowed for archived file attachments.
@@ -370,7 +373,7 @@ async fn run(mut args: Args, departure: Departure, control:Option<&control::Cont
         .clone()
         .unwrap_or_else(|| PathBuf::from(format!(".factory-data/runner-{}.sqlite3", args.id)));
     if args.managed_opencode.is_some() {
-        args.opencode_registration = Some(managed_opencode::registration(&path, args.id));
+        args.opencode_registration = Some(paths::runtime(&path, args.id)?.join("registration.json"));
     }
     if let Some(id) = args.fetch_repository {
         return attach::fetch_repository(&args, id).await;
@@ -386,13 +389,20 @@ async fn run(mut args: Args, departure: Departure, control:Option<&control::Cont
     if let Some(id) = args.publish_review {
         return hosting::publish(&args, &client, id).await;
     }
+    #[cfg(not(windows))]
     let journal = Journal::open(&path, &args.server, args.id)?;
+    #[cfg(windows)]
+    let journal = path_migration::open_journal(&path,&args).await?;
+    #[cfg(windows)]
+    let _layout_lock = path_migration::prepare(&journal, &mut args).await?;
     // A shared temp filesystem can reject writes despite free space on the
     // journal volume. Keep the runner's scratch files on the latter.
     let journal_path = path.canonicalize()?;
+    let scratch_parent = args.workspace_root.as_deref().filter(|root| paths::compact(root))
+        .unwrap_or_else(|| journal_path.parent().expect("journal has a parent"));
     let scratch = anyhow::Context::context(tempfile::Builder::new()
-        .prefix(".runner-tmp-")
-        .tempdir_in(journal_path.parent().expect("journal has a parent")),
+        .prefix("t-")
+        .tempdir_in(scratch_parent),
         "Cannot create runner scratch directory beside its journal")?;
     tempfile::env::override_temp_dir(scratch.path())
         .map_err(|_| anyhow::anyhow!("Runner scratch directory already configured"))?;
@@ -413,6 +423,7 @@ async fn run(mut args: Args, departure: Departure, control:Option<&control::Cont
         println!("Archived source rescan scheduled for {id}; restart the normal runner with the required archive source roots.");
         return Ok(());
     }
+    #[cfg(not(windows))]
     if args.workspace_root.is_none() {
         args.workspace_root = Some(managed_opencode::default_workspace(&path, args.id)?);
     }

@@ -24,6 +24,8 @@ mod predicates;
 mod records;
 mod historical;
 mod command_inputs;
+#[cfg(windows)]
+pub(crate) mod relocate;
 mod question_receipts;
 mod archive_outbox;
 pub(crate) mod chat_sync;

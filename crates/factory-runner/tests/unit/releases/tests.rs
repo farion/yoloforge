@@ -90,7 +90,7 @@ async fn releases_discover_and_execute_the_confirmed_snapshot_without_personal_f
     let commit = git(&personal, &["rev-parse", "HEAD"]).unwrap();
     let project = ProjectId::new();
     let workspace = dir.path().join("workspaces");
-    let source = crate::project_sync::repo(&workspace, project);
+    let source = crate::project_sync::repo(&workspace, project).unwrap();
     std::fs::create_dir_all(source.parent().unwrap()).unwrap();
     git(dir.path(), &["clone", "--bare", "--", personal.to_str().unwrap(), source.to_str().unwrap()]).unwrap();
     let checkout = Checkout { project, branch: "main".into(), path: PROJECT_CHECKOUT.into() };

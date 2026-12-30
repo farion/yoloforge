@@ -180,10 +180,10 @@ fn identity_accepts_only_runner_intent_branches_and_exact_owned_paths() {
         assert_eq!(got,epoch);
         assert_eq!(parsed,key);
         let root=Path::new("/runner");
-        assert!(managed_path(root,&root.join(&key),stream,epoch,&key));
+        assert!(managed_path(root,&root.join(&key),&key).unwrap());
         for path in [root.join(".project-main").join(stream.to_string()),
             root.join("personal"),root.join("nested").join(&key)] {
-            assert!(!managed_path(root,&path,stream,epoch,&key));
+            assert!(!managed_path(root,&path,&key).unwrap());
         }
     }
     for branch in ["main","chat-existing-checkout","factory/not-a-stream",

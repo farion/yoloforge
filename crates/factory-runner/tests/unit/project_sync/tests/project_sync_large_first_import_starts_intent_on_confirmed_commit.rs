@@ -94,7 +94,7 @@ async fn project_sync_large_first_import_starts_intent_on_confirmed_commit() {
     let new = registration("Fresh runner");
     let reg = client.register(&new).await.unwrap().registration_id;
     let workspace_root = root.join("fresh-workspaces");
-    assert!(!repo(&workspace_root, p.id).exists());
+    assert!(!repo(&workspace_root, p.id).unwrap().exists());
     store.set_scheduler(p.id, SetScheduler {
         request_id: RequestId::new(), expected_revision: Revision(0), enabled: true,
         runner_ids: vec![upstream.id], max_parallel: 1,
@@ -111,7 +111,7 @@ async fn project_sync_large_first_import_starts_intent_on_confirmed_commit() {
     let journal = crate::journal::Journal::open(&root.join("runner.db"), &url, new.id).unwrap();
     project(&client, new.id, &workspace_root, reg, spec, &root.join("runner.db")).await.unwrap();
     assert!(downloaded.load(Ordering::Relaxed) > CHECKPOINT_BUNDLE_LIMIT as u64);
-    assert_eq!(tip(&repo(&workspace_root, p.id), APPLIED).as_deref(), Some(oid.as_str()));
+    assert_eq!(tip(&repo(&workspace_root, p.id).unwrap(), APPLIED).as_deref(), Some(oid.as_str()));
     store.scheduler_tick().unwrap();
     let next = |command: &RunnerCommand| AckCommand {
         request_id: RequestId::new(), ownership_epoch: command.ownership_epoch,

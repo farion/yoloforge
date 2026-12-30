@@ -15,7 +15,7 @@ async fn chat_resolves_runner_main_and_preserves_changes_across_turns_and_restar
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap().join("runner root with spaces");
     let project = ProjectId::new();
-    let cache = crate::project_sync::repo(&root, project);
+    let cache = crate::project_sync::repo(&root, project).unwrap();
     crate::project_sync::init(&cache, "").unwrap();
     let tree = workspace::git(&cache, &["mktree"]).unwrap();
     let commit = workspace::git_env(&cache, &["commit-tree", &tree, "-m", "fixture"], &[

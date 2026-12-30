@@ -15,7 +15,7 @@ async fn lost_integration_response_reuses_commit_and_server_identity_after_resta
     fs::write(root.join("local"),"must survive").unwrap();
     let remote_dir=tempfile::tempdir().unwrap();
     let remote=remote_dir.path().canonicalize().unwrap().join("remote.git");
-    checkout::git(&root,&["init","--bare",remote.to_str().unwrap()]).unwrap();
+    checkout::git(&root,&["init","--bare",&crate::workspace::git_path(&remote).unwrap()]).unwrap();
     let project=ProjectId::new();let runner=RunnerId::new();let reg=RegistrationId::new();
     let calls=Arc::new(AtomicUsize::new(0));
     let accepted=Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new()));

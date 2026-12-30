@@ -81,7 +81,7 @@ fn prepare_inner(workspace: &Path, command: CommandId, text: &str, files: &[Prom
             exclusions.sync_all()?;
         }
     }
-    let owner = root.join(command.to_string());
+    let owner = root.join(owner_name(&workspace,command)?);
     directory(&owner)?;
     let dest = owner.join(files_digest(files));
     if !dest.exists() {
@@ -205,11 +205,25 @@ pub fn cleanup(workspace: &Path, command: CommandId) -> Result<()> {
     ensure!(fs::symlink_metadata(&root)?.is_dir() && root.canonicalize()? == root,
         "Anhangverzeichnis wurde ersetzt; keine Bereinigung");
     verify_owner(&root)?;
-    let owner = root.join(command.to_string());
+    let owner = root.join(owner_name(&workspace,command)?);
     if !owner.try_exists()? { return Ok(()); }
     ensure!(fs::symlink_metadata(&owner)?.is_dir() && owner.canonicalize()? == owner,
         "Anhangbesitzer wurde ersetzt; keine Bereinigung");
     fs::remove_dir_all(&owner).context("Runner-Anhänge konnten nicht bereinigt werden")
+}
+
+fn owner_name(workspace:&Path,command:CommandId)->Result<String> {
+    let base=workspace.ancestors().find(|p|crate::paths::compact(p)).unwrap_or(workspace);
+    crate::paths::name(base,command)
+}
+
+#[cfg(windows)]
+pub(crate) fn owned(root:&Path)->Result<bool> {
+    if !root.try_exists()? || !fs::symlink_metadata(root)?.is_dir() || !root.join(".owner").try_exists()? {
+        return Ok(false);
+    }
+    verify_owner(root)?;
+    Ok(true)
 }
 
 fn verify_owner(root: &Path) -> Result<()> {
@@ -239,8 +253,14 @@ pub(crate) fn cleanup_terminal_workspace(workspace: &Path) -> Result<()> {
     for entry in fs::read_dir(&root)? {
         let entry=entry?;
         if entry.file_name()==".owner" {continue;}
-        let command=entry.file_name().to_str().and_then(|name|name.parse::<CommandId>().ok())
-            .context("Fremde Datei im Runner-Anhangverzeichnis; keine Bereinigung")?;
+        let name=entry.file_name();
+        let command=if let Some(base)=workspace.ancestors().find(|p|crate::paths::compact(p)) {
+            fs::read_to_string(base.join(".ids").join(&name))?.parse::<CommandId>()?
+        } else {
+            name.to_str().and_then(|name|name.parse::<CommandId>().ok())
+                .context("Fremde Datei im Runner-Anhangverzeichnis; keine Bereinigung")?
+        };
+        ensure!(owner_name(workspace,command)?==name.to_string_lossy(),"Invalid input owner");
         ensure!(entry.file_type()?.is_dir() && entry.path().canonicalize()?==entry.path(),
             "Anhangbesitzer wurde ersetzt; keine Bereinigung");
         owners.push(command);

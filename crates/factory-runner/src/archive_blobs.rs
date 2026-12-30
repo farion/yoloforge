@@ -102,11 +102,9 @@ pub fn capture(
         .journal
         .clone()
         .unwrap_or_else(|| PathBuf::from(format!(".factory-data/runner-{}.sqlite3", args.id)));
-    let directory = journal
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join("archive-blobs")
-        .join(record.command.id.to_string());
+    let parent = journal.parent().unwrap_or(Path::new("."));
+    let directory = crate::paths::group(parent,"archive-blobs")
+        .join(crate::paths::name(parent,record.command.id)?);
     let mut budget = (256 * 1024 * 1024u64)
         .saturating_sub(record.archive.blobs.iter().map(|b| b.file.bytes).sum());
     for message in messages {

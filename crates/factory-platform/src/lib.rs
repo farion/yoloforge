@@ -6,6 +6,7 @@ pub use git_paths::git_path;
 mod bash;
 pub use bash::background_bash;
 pub mod runner_control;
+pub mod runner_paths;
 pub mod resources;
 pub mod file_changes;
 pub mod sync_retry;

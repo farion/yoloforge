@@ -489,17 +489,10 @@ pub(crate) fn key(command: &RunnerCommand) -> String {
         format!("{}-epoch-{}", command.stream_id, command.ownership_epoch)
     }
 }
-fn path_key(command: &RunnerCommand) -> String {
-    let stream = command.stream_id.to_string().replace('-', "");
-    if command.ownership_epoch == 1 {
-        stream
-    } else {
-        format!("{stream}e{}", command.ownership_epoch)
-    }
-}
-
-pub(crate) fn expected_paths(command: &RunnerCommand, root: &Path) -> [PathBuf; 2] {
-    [root.join(path_key(command)), root.join(key(command))]
+pub(crate) fn expected_paths(command: &RunnerCommand, root: &Path) -> Result<[PathBuf; 2]> {
+    let path = crate::paths::intent(root, &key(command))?;
+    let previous = if crate::paths::compact(root) { path.clone() } else { root.join(key(command)) };
+    Ok([path, previous])
 }
 
 pub(crate) fn has_plan(journal: &Journal, command: &RunnerCommand) -> Result<bool> {
@@ -515,7 +508,7 @@ pub(crate) fn discard(
     let plan: Plan = journal.workspace_plan(&key(command))?.context("No journaled worktree")?;
     let root = fs::canonicalize(root)?;
     ensure!(plan.ready && plan.path.parent() == Some(root.as_path())
-        && (plan.path == root.join(path_key(command)) || plan.path == root.join(key(command)))
+        && expected_paths(command, &root)?.contains(&plan.path)
         && git_path(&plan.path)? == git_path(Path::new(&workspace.path))?
         && plan.spec.branch == workspace.branch && plan.path != plan.repository,
         "Draft reset worktree binding changed");
@@ -599,8 +592,7 @@ fn prepare_inner(
     if snapshot_only {
         ensure!(previous.as_ref().is_some_and(|plan| plan.ready), "Workspace preparation is not confirmed");
     }
-    let new_path = root.join(path_key(command));
-    let legacy_path = root.join(key(command));
+    let [new_path, legacy_path] = expected_paths(command, &root)?;
     let path = previous
         .as_ref()
         .map(|plan| plan.path.clone())
@@ -782,9 +774,9 @@ pub(crate) fn chat_workspace(journal: &Journal, command: &RunnerCommand, root: &
     ensure!(factory_protocol::directs::uses_checkout(command), "Chat requires Runner main");
     fs::create_dir_all(root)?;
     let root = root.canonicalize()?;
-    let cache = crate::project_sync::repo(&root, spec.project_id);
-    let parent = root.join(".project-main");
-    let path = parent.join(spec.project_id.to_string());
+    let cache = crate::project_sync::repo(&root, spec.project_id)?;
+    let parent = crate::paths::group(&root, ".project-main");
+    let path = crate::paths::main(&root, spec.project_id)?;
     if fs::symlink_metadata(&path).is_ok() {
         ensure!(parent.canonicalize()? == parent, "Runner main directory replaced");
         ensure!(path.canonicalize()? == path && path.is_dir(), "Runner main path replaced");
@@ -796,7 +788,7 @@ pub(crate) fn chat_workspace(journal: &Journal, command: &RunnerCommand, root: &
         // work. A cache or journal binding may have been replaced since creation;
         // neither is a prerequisite for reopening this unchanged checkout.
         let common = common_dir(&path)?;
-        let legacy = root.join(".repositories").join(spec.project_id.to_string());
+        let legacy = crate::paths::repositories(&root,spec.project_id)?;
         ensure!(common == path.join(".git") || common == cache
             || (common.parent() == Some(legacy.as_path())
                 && legacy.canonicalize()? == legacy),
@@ -814,7 +806,7 @@ pub(crate) fn chat_workspace(journal: &Journal, command: &RunnerCommand, root: &
     } else {
         // Reuse journaled pre-sync repositories, never the personal setup or
         // --repositories mapping. Migration must not discard their worktrees.
-        let directory = root.join(".repositories").join(spec.project_id.to_string());
+        let directory = crate::paths::repositories(&root,spec.project_id)?;
         let plan = Journal::repository_binding(&journal.db, &directory)?
             .context("Runner-Projektrepository fehlt; Projektsynchronisierung prüfen")?;
         ensure!(plan.ready && plan.path.starts_with(&directory)

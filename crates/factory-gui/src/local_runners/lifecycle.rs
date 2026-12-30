@@ -4,6 +4,20 @@ pub(super) fn start(runner: &LocalRunner) -> Result<()> {
     start_instance(runner, None)
 }
 
+#[cfg(windows)]
+fn relocate_idle_runner(root: &Path, target: &Path) -> Result<()> {
+    // The catalog lock serializes launchers. Windows requires the child
+    // handles closed before renaming their parent. Move journal, WAL, token
+    // and workspaces as one directory before opening the new log and cwd.
+    ensure!(runner_locks_released(root).context(RestoreDeferred)?, RestoreDeferred);
+    ensure!(!target.try_exists()?, "Runner storage already exists: {}", target.display());
+    fs::rename(root, target).with_context(|| format!("{} -> {}",root.display(),target.display()))
+        .context(RestoreDeferred)
+}
+
+#[cfg(all(test,windows))]
+include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/local_runners/relocate.rs"));
+
 pub(super) fn start_instance(runner: &LocalRunner, instance: Option<InstanceId>) -> Result<()> {
     let root = runner.root()?;
     private_dir(&root)?;
@@ -18,6 +32,12 @@ pub(super) fn start_instance(runner: &LocalRunner, instance: Option<InstanceId>)
         root.join("runner.token").is_file(),
         crate::tr!("Gespeicherter Runner-Zugang fehlt")
     );
+    #[cfg(windows)]
+    let root = if !runner.legacy && !factory_platform::runner_paths::compact(&root) {
+        let target = factory_platform::runner_paths::root(runner.id)?;
+        relocate_idle_runner(&root, &target)?;
+        target
+    } else { root };
     let managed = root.join("managed-opencode.json");
     if !managed.exists() {
         // Keep this endpoint stable across runner/GUI restarts for journal recovery.
@@ -42,6 +62,11 @@ pub(super) fn start_instance(runner: &LocalRunner, instance: Option<InstanceId>)
     }
     let log = options.open(root.join("factory-runner.log"))?;
     let mut command = Command::new(runner_executable()?);
+    #[cfg(windows)]
+    if !runner.legacy {
+        command.env("YF_PREVIOUS_RUNNER_ROOT", crate::persistence::data_dir()?
+            .join("runners").join(runner.id.to_string()));
+    }
     crate::persistence::configure_bundled_opencode(&mut command)?;
     if let Some(instance) = instance {
         command.args(["--instance-id", &instance.to_string()]);

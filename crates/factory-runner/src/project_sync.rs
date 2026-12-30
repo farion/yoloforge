@@ -28,8 +28,8 @@ mod checkout;
 #[path = "sync_repair.rs"]
 mod repair;
 
-pub(crate) fn repo(root: &Path, id: ProjectId) -> PathBuf {
-    root.join(".project-sync").join(id.to_string())
+pub(crate) fn repo(root: &Path, id: ProjectId) -> Result<PathBuf> {
+    Ok(crate::paths::group(root, ".project-sync").join(crate::paths::name(root, id)?))
 }
 
 /// Fetch only a missing Runner base. Personal checkouts and project publication
@@ -42,13 +42,13 @@ pub(crate) async fn ensure_chat_repository(client: &FactoryClient, reg: Registra
     let available = tokio::task::block_in_place(|| -> Result<bool> {
         fs::create_dir_all(root)?;
         let root = root.canonicalize()?;
-        if root.join(".project-main").join(spec.project_id.to_string()).try_exists()? {
+        if crate::paths::main(&root, spec.project_id)?.try_exists()? {
             crate::workspace::chat_workspace(journal, command, &root)?;
             return Ok(true);
         }
-        if tip(&repo(&root, spec.project_id), &reference).is_some() { return Ok(true); }
+        if tip(&repo(&root, spec.project_id)?, &reference).is_some() { return Ok(true); }
         let legacy = crate::journal::Journal::repository_binding(&journal.db,
-            &root.join(".repositories").join(spec.project_id.to_string()))?;
+            &crate::paths::repositories(&root,spec.project_id)?)?;
         Ok(legacy.is_some_and(|plan| plan.ready))
     })?;
     if available { return Ok(()); }
@@ -56,7 +56,7 @@ pub(crate) async fn ensure_chat_repository(client: &FactoryClient, reg: Registra
         .find(|project| project.id == spec.project_id).and_then(|project| project.state.head)
         .context("Runner-Projektrepository fehlt und Factory-Projektstand ist noch nicht verfügbar; Projektsynchronisierung prüfen")?;
     let cache = tokio::task::block_in_place(|| -> Result<PathBuf> {
-        let cache = repo(&root.canonicalize()?, spec.project_id);
+        let cache = repo(&root.canonicalize()?, spec.project_id)?;
         init(&cache, &head)?;
         git(&cache, &["check-ref-format", &reference])?;
         Ok(cache)
@@ -307,7 +307,7 @@ pub(crate) async fn fetch_workspace_base(client: &FactoryClient, runner: RunnerI
     command: &RunnerCommand, root: &Path,
 ) -> Result<()> {
     let Some((project, oid)) = workspace_base(command) else { return Ok(()); };
-    let cache = repo(root, project);
+    let cache = repo(root, project)?;
     tokio::task::block_in_place(|| init(&cache, oid))
         .with_context(|| format!("Git-Cache für Projekt {project} konnte nicht vorbereitet werden"))?;
     fetch_integration_commit(client, runner, reg, command, &cache, oid, None).await
@@ -342,7 +342,7 @@ async fn confirm_commit(client: &FactoryClient, runner: RunnerId, root: &Path,
     let confirmed = client.sync_projects(runner, reg).await?.into_iter().find(|p| p.id == id)
         .and_then(|p| p.state.head).context("Factory-main wurde noch nicht bestätigt")?;
     tokio::task::block_in_place(|| {
-        git(&repo(root, id), &["merge-base", "--is-ancestor", commit, &confirmed])
+        git(&repo(root, id)?, &["merge-base", "--is-ancestor", commit, &confirmed])
             .context("Veröffentlichter Commit fehlt im gemeinsamen Factory-main; Übernahme erneut versuchen")
     })?;
     Ok(())
@@ -386,7 +386,7 @@ fn external(root: &Path, id: ProjectId, url: &str, reference: &str, previous: Op
     if previous == Some(oid) { return Ok(None); }
     // Keep successfully fetched objects in the established project cache across
     // failed offers/restarts. Only the external tracking ref is touched.
-    let path = repo(root,id);
+    let path = repo(root,id)?;
     init(&path, oid)?;
     if tip(&path,"refs/factory/external").as_deref()==Some(oid) {
         return Ok(Some((path,oid.to_owned())));
@@ -402,14 +402,14 @@ async fn project_inner(client: &FactoryClient, runner: RunnerId, root: &Path, re
         return with_activity(client, runner, reg, p.id, &head,
             repair::apply(client, runner, root, reg, &p, request, &head, journal)).await;
     }
-    let cache = repo(root, p.id);
+    let cache = repo(root, p.id)?;
     let reference = format!("refs/heads/{}", p.branch);
     let (current, applied) = tokio::task::block_in_place(|| (tip(&cache, &reference), tip(&cache, APPLIED)));
     if p.authoritative {
         let head = p.state.head.clone().context("Bestätigter Factory-Stand fehlt")?;
         tokio::task::block_in_place(||init(&cache,&head))?;
         let mut local_sources=p.local.iter().chain(&p.personal).cloned().collect::<Vec<_>>();
-        local_sources.push(root.join(".project-main").join(p.id.to_string()).to_string_lossy().into_owned());
+        local_sources.push(crate::paths::main(root, p.id)?.to_string_lossy().into_owned());
         let apply = apply_base(client, runner, reg, &p, &cache, &head, current.as_deref(), applied.as_deref(),&local_sources);
         let inactive=!tokio::task::block_in_place(||cache_branch_checked_out(&cache,&reference))?;
         if (inactive && current.as_deref() != Some(&head)) || applied.as_deref() != Some(&head) {

@@ -42,9 +42,12 @@ impl LocalRunner {
         Ok(if self.legacy {
             crate::persistence::data_dir()?.join("local")
         } else {
-            crate::persistence::data_dir()?
+            let old = crate::persistence::data_dir()?
                 .join("runners")
-                .join(self.id.to_string())
+                .join(self.id.to_string());
+            if cfg!(windows) && !old.try_exists()? {
+                factory_platform::runner_paths::root(self.id)?
+            } else { old }
         })
     }
 }
@@ -165,7 +168,10 @@ fn claude_restart_pending(root: &Path, id: RunnerId, running: bool) -> Result<bo
     if !settings.is_file() { return Ok(false); }
     let settings: serde_json::Value = serde_json::from_slice(&fs::read(settings)?)?;
     let Some(login) = settings["claude_agent_config_dir"].as_str() else { return Ok(false); };
-    let config = root.join(format!("opencode-{id}/config/opencode/opencode.jsonc"));
+    let runtime = if factory_platform::runner_paths::compact(root) { root.join("o") }
+        else if cfg!(windows) && root.ends_with("local") { factory_platform::runner_paths::root(id)?.join("o") }
+        else { root.join(format!("opencode-{id}")) };
+    let config = runtime.join("config/opencode/opencode.jsonc");
     if !config.is_file() { return Ok(false); } // First startup already loads consent.
     let active: serde_json::Value = serde_json::from_slice(&fs::read(config)?)?;
     let allowed = active["policies"].as_array().and_then(|rules| rules.iter().rev()

@@ -7,8 +7,8 @@ pub(crate) fn workspace(command: &RunnerCommand, root: &Path) -> Result<Workspac
     ensure!(factory_protocol::project_sync::is_checkout_repair(command), "Kein Checkout-Reparaturauftrag");
     let spec=command.workspace_spec.as_ref().context("Projektidentität fehlt")?;
     let root=root.canonicalize()?;
-    let parent=root.join(".project-main");
-    let path=parent.join(spec.project_id.to_string());
+    let parent=crate::paths::group(&root,".project-main");
+    let path=crate::paths::main(&root,spec.project_id)?;
     ensure!(parent.canonicalize()?==parent && path.canonicalize()?==path && path.is_dir(),
         "Runner-Reparaturpfad fehlt oder wurde durch einen Link ersetzt");
     // HEAD, alternates and .git may be the damaged parts being repaired. Do not

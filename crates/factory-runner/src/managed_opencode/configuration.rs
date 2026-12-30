@@ -83,7 +83,7 @@ pub(super) async fn write_config(settings: &Settings, output: &Path, factory_url
     replace_private(output, &content)
 }
 
-pub(super) fn build_cache_path(root: &Path, runner: factory_core::RunnerId, project: factory_core::ProjectId) -> PathBuf {
+pub(super) fn build_cache_path(root: &Path, runner: factory_core::RunnerId, project: factory_core::ProjectId) -> Result<PathBuf> {
     // Desktop runners already have a private UUID directory. Keep the cache
     // beside even legacy workspaces there, outside any Git checkout.
     let base = root.parent().filter(|parent| {
@@ -91,13 +91,13 @@ pub(super) fn build_cache_path(root: &Path, runner: factory_core::RunnerId, proj
             && (root.ends_with("w") || root.ends_with(format!("workspaces-{runner}")))
     }).unwrap_or(root);
     let key = Sha256::digest(format!("{runner}/{project}").as_bytes());
-    base.join(".build-cache").join(format!("{key:x}")[..32].to_owned())
+    Ok(crate::paths::group(base,".build-cache").join(crate::paths::name(base,&format!("{key:x}")[..32])?))
 }
 
 pub(crate) fn register_build_cache(args: &crate::Args, project: factory_core::ProjectId, worktree: &Path) -> Result<()> {
     if args.managed_opencode.is_none() { return Ok(()); }
     let root = args.workspace_root.as_deref().context("Missing runner workspace root")?;
-    let path = build_cache_path(root, args.id, project);
+    let path = build_cache_path(root, args.id, project)?;
     owned_dir(path.parent().context("Missing cache parent")?)?;
     let cache = owned_dir(&path)?;
     let registration = args.opencode_registration.as_deref().context("Missing managed OpenCode registration")?;
