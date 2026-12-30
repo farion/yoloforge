@@ -10,6 +10,19 @@ import org.junit.Test
 
 class DesktopParityTest {
     @Test
+    fun infrastructureDropsExpiredPeersAtThirtySeconds() {
+        val clients = listOf(
+            JSONObject().put("name", "API-Client").put("observed_unix_ms", 100000),
+            JSONObject().put("name", "Desktop").put("observed_unix_ms", 100001)
+        )
+        fun titles(online: Boolean) = Infrastructure.nodes(
+            null, clients, "", "", 0, online, false, 130000
+        ).map { it.title() }
+        assertEquals(listOf("Factory-Server", "YoloForge Android", "Desktop"), titles(true))
+        assertEquals(listOf("Factory-Server", "YoloForge Android"), titles(false))
+    }
+
+    @Test
     fun resourceMemoryShowsOnlyTotalIncludingChildrenInMib() {
         val usage = JSONObject().put("process_memory_bytes", 358L * 1024 * 1024)
             .put("own_process_memory_bytes", 98L * 1024 * 1024)

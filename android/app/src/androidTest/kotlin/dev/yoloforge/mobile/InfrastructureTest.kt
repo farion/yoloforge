@@ -117,18 +117,19 @@ class InfrastructureTest {
 
         val stale =
             Infrastructure.nodes(snapshot, clients, url, "Online", GREEN, true, false, 131000)
-        assertEquals("Kontakt veraltet", stale.get(2).status())
-        assertEquals("Wartet auf Runner-Rückmeldung", stale.get(3).status())
-        assertFalse(stale.get(3).working())
+        assertEquals(3, stale.size)
+        assertEquals("Dieses Gerät", stale[1].status())
+        assertEquals("Wartet auf Runner-Rückmeldung", stale[2].status())
+        assertFalse(stale[2].working())
         val offline =
             Infrastructure.nodes(snapshot, clients, url, "Offline", MUTED, false, false, 100100)
         assertEquals("Offline", offline.get(0).status())
-        assertEquals("Kontakt veraltet", offline.get(2).status())
-        assertEquals("Stand veraltet", offline.get(3).status())
-        assertTrue(offline.get(3).facts().contains("192.0.2.4 · Ping unbekannt"))
+        assertEquals(3, offline.size)
+        assertEquals("Stand veraltet", offline[2].status())
+        assertTrue(offline[2].facts().contains("192.0.2.4 · Ping unbekannt"))
         assertTrue(
             offline.stream().allMatch { node: Infrastructure.Node? -> requireNotNull(node).linkColor() == MUTED })
-        assertFalse(offline.get(3).working())
+        assertFalse(offline[2].working())
 
         snapshot.getJSONArray("commands").getJSONObject(0).put("state", "succeeded")
         snapshot.getJSONArray("commands").getJSONObject(3).put("state", "succeeded")

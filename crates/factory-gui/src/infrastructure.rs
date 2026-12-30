@@ -309,15 +309,18 @@ fn activity_details(snapshot: &Snapshot, commands: &[&RunnerCommand]) -> String 
 
 fn infrastructure(app: &App, now: u64) -> Graph {
     use egui_phosphor::regular as icons;
+    let active = app.clients.iter().filter(|client| {
+        app.online && now.saturating_sub(client.observed_unix_ms) < 30_000
+    });
     // This desktop can additionally classify its outbound connection itself.
     let internet = crate::connection_info::via_internet(app);
     let internet_client = if !internet {
         None
-    } else if app.clients.is_empty() {
+    } else if active.clone().next().is_none() {
         Some("this-desktop".into())
     } else {
         app.backend.desktop_id.and_then(|desktop_id| {
-            app.clients.iter().find(|client| {
+            active.clone().find(|client| {
                 let matches_desktop = client.id.rsplit_once(':')
                     .and_then(|(_, id)| id.parse::<RequestId>().ok()) == Some(desktop_id);
                 matches_desktop && app.access.as_ref()
@@ -325,11 +328,10 @@ fn infrastructure(app: &App, now: u64) -> Graph {
             }).map(|client| format!("client:{}", client.id))
         })
     };
-    let clients=app.clients.iter().map(|client| {
-        let fresh=app.online && now.saturating_sub(client.observed_unix_ms)<30_000;
+    let clients=active.clone().map(|client| {
         Node {problems:vec![],role:None,resources:None,version:version_text(client.version.as_deref(),client.protocol_version),
-            compatibility:Some(compatibility::client(app.snapshot.as_deref(),client.protocol_version,fresh)),
-            service:None,address:Some(address_with_ping(client.ip,client.ping_ms.filter(|_| fresh))),id:format!("client:{}",client.id),icon:match client.name.as_str() {
+            compatibility:Some(compatibility::client(app.snapshot.as_deref(),client.protocol_version,true)),
+            service:None,address:Some(address_with_ping(client.ip,client.ping_ms)),id:format!("client:{}",client.id),icon:match client.name.as_str() {
                 "Desktop"=>icons::DESKTOP,
                 "Android"=>icons::DEVICE_MOBILE,
                 _=>icons::TERMINAL_WINDOW,
@@ -337,11 +339,11 @@ fn infrastructure(app: &App, now: u64) -> Graph {
             title:if client.name == "Desktop" {
                 client.operating_system.as_deref().filter(|os| !os.trim().is_empty())
                     .map_or_else(|| client.name.clone(), |os| format!("{} ({os})", client.name))
-            } else { client.name.clone() },status:if fresh {crate::tr!("Kürzlich aktiv")} else {crate::tr!("Kontakt veraltet")}.into(),
+            } else { client.name.clone() },status:crate::tr!("Kürzlich aktiv").into(),
             activity:String::new(),
             sync:None,
             detail:crate::tr!("Client: {}\nGerät: {}\nLetzter authentifizierter Kontakt: {}\nKeine dauerhafte Verbindungsgarantie. Clients ohne Präsenzheader sind nicht einzeln erkennbar.", client.id,client.device_id.map_or_else(||crate::tr!("Gemeinsamer Serverzugang").into(),|id|id.to_string()),timestamp(client.observed_unix_ms)),
-            color:if fresh {GREEN} else {MUTED}}
+            color:GREEN}
     }).collect::<Vec<_>>();
     let clients = if clients.is_empty() {
         vec![Node {problems:vec![],role:None,resources:None,version:version_text(Some(env!("CARGO_PKG_VERSION")),Some(factory_protocol::PROTOCOL_VERSION)),
@@ -384,9 +386,8 @@ fn infrastructure(app: &App, now: u64) -> Graph {
         edges,
         internet,
         internet_client,
-        internet_clients: app.clients.iter().filter(|client| app.online
-            && now.saturating_sub(client.observed_unix_ms)<30_000
-            && (client.reported_internet || client.ip.is_some_and(crate::connection_info::public_peer)))
+        internet_clients: active.filter(|client|
+            client.reported_internet || client.ip.is_some_and(crate::connection_info::public_peer))
             .map(|client| format!("client:{}",client.id)).collect(),
         internet_runners: Default::default(),
     }

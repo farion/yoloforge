@@ -254,17 +254,10 @@ internal object Infrastructure {
                 if (online && total.hasCommands()) total.text() else ""
             )
         )
-        var self: JSONObject? = null
-        for (client in clients) {
-            if (IntentFlow.Companion.field(client, "id").endsWith(":" + Api.Companion.CLIENT_ID)) {
-                self = client
-                break
-            }
-        }
-        result.add(client(self, true, protocol, online, internet, now))
-        clients.stream().filter { client: JSONObject? ->
-            !IntentFlow.Companion.field(client, "id").endsWith(":" + Api.Companion.CLIENT_ID)
-        }
+        val active = clients.filter { online && age(now, it.optLong("observed_unix_ms")) < 30 }
+        val (own, peers) = active.partition { it.optString("id").endsWith(":${Api.CLIENT_ID}") }
+        result.add(client(own.firstOrNull(), true, protocol, online, internet))
+        peers.stream()
             .sorted(
                 Comparator.comparing<JSONObject, String>(Function { client: JSONObject? ->
                     IntentFlow.Companion.field(
@@ -286,8 +279,7 @@ internal object Infrastructure {
                         false,
                         protocol,
                         online,
-                        false,
-                        now
+                        false
                     )
                 )
             }
@@ -311,41 +303,38 @@ internal object Infrastructure {
         return result
     }
 
-    internal fun client(
+    private fun client(
         client: JSONObject?,
         self: Boolean,
         serverProtocol: Int,
         online: Boolean,
-        internet: Boolean,
-        now: Long
+        internet: Boolean
     ): Node {
         val observed = if (client == null) 0 else client.optLong("observed_unix_ms")
-        val fresh = online && age(now, observed) < 30
         val protocol =
             if (self) Api.Companion.PROTOCOL_VERSION else client!!.optInt("protocol_version", -1)
         val name = if (self) "YoloForge Android" else client!!.optString("name", "Client")
         val os: String = IntentFlow.Companion.field(client, "operating_system")
         val title = if ("Desktop" == name && !TextPolicy.blank(os)) name + " (" + os + ")" else name
-        val color =
-            if (self) (if (online) FactoryStyle.GREEN else FactoryStyle.BLUE) else if (fresh) FactoryStyle.GREEN else FactoryStyle.MUTED
+        val color = if (online) FactoryStyle.GREEN else FactoryStyle.BLUE
         val link =
-            if (!online || !self && !fresh) FactoryStyle.MUTED else (if (serverProtocol >= 0 && protocol >= 0 && serverProtocol != protocol) FactoryStyle.RED else color)
+            if (!online) FactoryStyle.MUTED else (if (serverProtocol >= 0 && protocol >= 0 && serverProtocol != protocol) FactoryStyle.RED else color)
         return Node(
             if (self) Kind.THIS_DEVICE else Kind.CLIENT,
             title,
             if (internet) R.drawable.ic_globe else if ("Desktop" == name) R.drawable.ic_desktop else if (self || "Android" == name) R.drawable.ic_device_mobile else R.drawable.ic_terminal_window,
-            if (self) "Dieses Gerät" else if (fresh) "Kürzlich aktiv" else "Kontakt veraltet",
+            if (self) "Dieses Gerät" else "Kürzlich aktiv",
             color,
             link,
             java.util.List.of<String>(
-                address(client, fresh),
+                address(client, online),
                 version(
                     if (self) BuildConfig.VERSION_NAME else IntentFlow.Companion.field(
                         client,
                         "version"
                     ), protocol
                 ),
-                compatibility(serverProtocol, protocol, if (self) online else fresh),
+                compatibility(serverProtocol, protocol, online),
                 if (internet) "Über Internet verbunden" else ""
             ),
             observed,

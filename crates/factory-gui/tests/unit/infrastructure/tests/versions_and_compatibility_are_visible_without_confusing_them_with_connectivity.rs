@@ -483,8 +483,8 @@ fn runner_status_follows_factory_while_presence_ages_locally() {
     Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection = ConnectionState::Unreachable;
     assert_eq!(workers(&app, None, false, later).columns[0].1[0].color, MUTED);
     let infra = infrastructure(&app, later);
-    assert_eq!(infra.columns[0].1[0].status, crate::tr!("Kontakt veraltet"));
-    assert_eq!(infra.columns[0].1[0].color, MUTED);
+    assert_eq!(infra.columns[0].1[0].id, "this-desktop");
+    assert_eq!(infra.edges[0].0, "this-desktop");
 
     app.online = false;
     let graph = workers(&app, None, false, observed);
@@ -502,6 +502,25 @@ fn runner_status_follows_factory_while_presence_ages_locally() {
     app.instances.clear();
     let graph = workers(&app, None, false, observed);
     assert_eq!(graph.columns[1].1[0].status, "Keine Instanzmeldung");
+}
+
+#[test]
+fn expired_contacts_leave_no_cards_edges_or_internet_badges() {
+    let mut app = live_fixture();
+    let now = app.clients[0].observed_unix_ms + 30_000;
+    app.clients[0].reported_internet = true;
+    let mut recent = app.clients[0].clone();
+    recent.id = "recent".into();
+    recent.observed_unix_ms += 1;
+    app.clients.push(recent);
+    let graph = infrastructure(&app, now);
+    assert_eq!(graph.columns[0].1.len(), 1);
+    assert_eq!(graph.columns[0].1[0].id, "client:recent");
+    assert_eq!(graph.edges.len(), 1);
+    assert_eq!(graph.edges[0].0, "client:recent");
+    assert!(!graph.internet_clients.contains("client:client-test"));
+    app.online = false;
+    assert_eq!(infrastructure(&app, now).columns[0].1[0].id, "this-desktop");
 }
 
 #[test]
