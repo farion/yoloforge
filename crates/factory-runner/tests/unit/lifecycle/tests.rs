@@ -2,6 +2,25 @@ use super::*;
 use std::{sync::atomic::{AtomicUsize, Ordering}, time::Duration};
 
 #[tokio::test]
+async fn mcp_registration_survives_dispatch_pass_and_stops_with_runner_cycle() {
+    let task = scope(async {
+        let (resume, wait) = oneshot::channel();
+        let (started, ready) = oneshot::channel();
+        let task = spawn(async move {
+            spawn_in_scope(async move {
+                wait.await.unwrap();
+                started.send(()).unwrap();
+                std::future::pending::<()>().await;
+            })
+        }).await.unwrap();
+        resume.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), ready).await.unwrap().unwrap();
+        Ok(task)
+    }).await.unwrap();
+    assert!(task.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test]
 async fn completion_wakes_only_after_the_join_result_is_available_and_survives_late_subscription() {
     let early=Arc::new(Notify::new());
     let task=spawn(async {17});

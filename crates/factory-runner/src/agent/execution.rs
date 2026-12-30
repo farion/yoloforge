@@ -18,7 +18,7 @@ pub(super) async fn advance(
         .context("Agent specification missing")?;
     let interactive_admission = reconciles_prompt_admission(&command);
     let mcp_names = crate::local_mcp::runtime_names(spec, args.id,
-        args.managed_opencode.is_some(), args.containment.is_some());
+        args.managed_opencode.is_some(), args.containment.is_some(), Some(command.id));
     let skill_names = spec.factory_skills.iter().map(FactorySkillRef::runtime_id).collect::<Vec<_>>();
     let mut permissions = factory_opencode::session_permissions(spec.read_only, spec.repo_skills.as_deref(), &skill_names, &mcp_names, args.managed_opencode.is_some());
     if spec.discussion {
@@ -149,6 +149,9 @@ pub(super) async fn advance(
         record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::RestoreSession);
         tokio::task::block_in_place(|| journal.save(record))?;
         startup.show("session", "");
+        if args.managed_opencode.is_some() && !spec.read_only && !spec.discussion {
+            prepend_mcp_denials(&mut permissions, &managed_mcp_denials());
+        }
         client
             .create_session(
                 &session_id,
@@ -200,6 +203,12 @@ pub(super) async fn advance(
             crate::managed_opencode::sync_values_grant(args, factory, registration, &command).await?;
         }
     }
+    if execution.prompt_attempted && !mcp_names.is_empty() && !spec.remote_mcps.is_empty()
+        && factory.is_some_and(|(_, registration)| execution.remote_mcp_registration != Some(registration))
+    {
+        register_prompt_mcps(client, record, factory).await?;
+        tokio::task::block_in_place(|| journal.save(record))?;
+    }
     if !execution.prompt_attempted {
         let observed = session.get("permissions").filter(|value| !value.is_null());
         let scope = managed_mcp_denials();
@@ -210,23 +219,15 @@ pub(super) async fn advance(
         if !spec.discussion && (args.managed_opencode.is_some() || spec.repo_skills.is_some() || !skill_names.is_empty() || !mcp_names.is_empty())
             && permissions.as_ref() != observed
         {
-            let mcp_change = if let Some(continuation) = &spec.continuation {
-                let previous = journal.record(continuation.previous_command_id)?;
-                let prior = previous.as_ref().filter(|prior| prior.command.session_root() == command.session_root()
-                    && prior.command.stream_id == command.stream_id && prior.command.runner_id == command.runner_id
-                    && prior.command.ownership_epoch == command.ownership_epoch
-                    && (prior.archive.finished || prior.reported && (factory_protocol::directs::is_chat(&prior.command)
-                        || journal.has_conversation_archive(prior.command.id))))
-                    .and_then(|prior| prior.command.agent_spec.as_ref());
-                if let Some(prior) = prior.filter(|prior| !prior.read_only && !spec.read_only) {
-                    let old = crate::local_mcp::runtime_names(prior, args.id,
-                        args.managed_opencode.is_some(), args.containment.is_some());
-                    mcp_permission_change(&old, &mcp_names, observed, permissions.as_ref())
-                } else { false }
-            } else { false };
-            if args.managed_opencode.is_some() && mcp_change {
+            if args.managed_opencode.is_some() && prompt_permissions::known_mcp_change(
+                journal, &command, args, &mcp_names, observed, permissions.as_ref(),
+            )? {
                 if !guarded { prepend_mcp_denials(&mut permissions, &scope); }
-                scoped_mcp_update = true;
+                if spec.continuation.is_some() {
+                    scoped_mcp_update = true;
+                } else {
+                    client.set_session_permissions(&session_id, permissions.as_ref().context("Managed permissions missing")?).await?;
+                }
             } else if legacy_chat_permissions(spec, observed, permissions.as_ref()) {
                 client.set_session_permissions(&session_id, permissions.as_ref().context("Chat permissions missing")?).await?;
             } else if args.managed_opencode.is_some() && (continuation_permission_upgrade(spec, &skill_names, &mcp_names, observed)
@@ -429,6 +430,10 @@ pub(super) async fn advance(
                 return Err(error).context("Die Anhänge konnten im verwalteten Arbeitsbereich nicht bereitgestellt werden");
             }
         };
+        if !tokio::task::block_in_place(||journal.begin_chat_checkout(record))? {
+            return Ok(progress(&command, AgentPhase::Starting,
+                "Wartet auf den laufenden Checkout-Sync; Prompt wird anschließend automatisch zugestellt"));
+        }
         if !mcp_names.is_empty() {
             // Optional authorization and transport run independently of delivery.
             startup.show("harness", "");
@@ -438,10 +443,6 @@ pub(super) async fn advance(
             register_prompt_mcps(client, record, factory).await?;
         }
         startup.show("send", "");
-        if !tokio::task::block_in_place(||journal.begin_chat_checkout(record))? {
-            return Ok(progress(&command, AgentPhase::Starting,
-                "Wartet auf den laufenden Checkout-Sync; Prompt wird anschließend automatisch zugestellt"));
-        }
         admit_prepared_prompt_cancellable(client, journal, record, &prompt, factory, admission).await?;
         if interactive_admission {
             // The POST receipt is for the inbox, not delivery. Check the exact

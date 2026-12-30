@@ -1,5 +1,9 @@
 use super::*;
 
+fn relay_denied(reason: &'static str) -> Response {
+    (StatusCode::FORBIDDEN, format!("YoloForge MCP-Relay: {reason}")).into_response()
+}
+
 pub(super) async fn upstream(url: &url::Url) -> Option<reqwest::Client> {
     upstream_with_policy(url, false).await
 }
@@ -71,7 +75,7 @@ pub(in super::super) async fn relay(
         return missing();
     };
     if !valid_repo_skill_id(&id) {
-        return denied();
+        return relay_denied("Ungültige MCP-ID.");
     }
     let path = path_for(runner, command, &id);
     let Some(token) = headers
@@ -80,7 +84,7 @@ pub(in super::super) async fn relay(
         .and_then(|v| v.strip_prefix("Bearer "))
         .filter(|t| t.len() == 64)
     else {
-        return denied();
+        return relay_denied("Zugriffstoken fehlt oder hat ein ungültiges Format.");
     };
     let active = if runner==store::factory_merger::actor() {
         Some(RegistrationId(runner.0))
@@ -99,7 +103,7 @@ pub(in super::super) async fn relay(
                 .ct_eq(gateway.token(&path, registration).as_bytes()),
         )
     }) {
-        return denied();
+        return relay_denied("Runner nicht erreichbar oder Zugriffstoken für diese Registrierung ungültig.");
     }
     let store = app.store.clone();
     let check_id = id.clone();
@@ -107,7 +111,7 @@ pub(in super::super) async fn relay(
         tokio::task::spawn_blocking(move || store.remote_for_command(runner, command, &check_id))
             .await
     else {
-        return denied();
+        return relay_denied("Kein aktiver Auftrag mit passender MCP-Freigabe und Revision.");
     };
     let Some(url) = valid_url(&meta.url) else {
         return StatusCode::BAD_GATEWAY.into_response();
@@ -129,7 +133,7 @@ pub(in super::super) async fn relay(
         .await
         .unwrap_or(false)
         {
-            return denied();
+            return relay_denied("Auftrag oder Freigabe nach OAuth-Aktualisierung nicht mehr gültig.");
         }
         token
     } else {

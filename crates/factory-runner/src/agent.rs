@@ -37,7 +37,7 @@ pub struct Execution {
     // Durable registration backoff only, not MCP transport-readiness polling.
     #[serde(default)]
     pub(crate) mcp_retry_after_ms: u64,
-    // Legacy journal value; runtime integrations are registered at submission.
+    // Last Runner registration for which remote leases were requested.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) remote_mcp_registration: Option<RegistrationId>,
     #[serde(default)]
@@ -303,6 +303,7 @@ use prompt_permissions::managed_mcp_denials;
 use prompt_permissions::project_knowledge_permission;
 use prompt_permissions::chat_analysis_permissions;
 use prompt_permissions::prepend_mcp_denials;
+#[cfg(test)]
 use prompt_permissions::mcp_permission_change;
 use prompt_permissions::legacy_chat_permissions;
 use prompt_permissions::continuation_permission_upgrade;

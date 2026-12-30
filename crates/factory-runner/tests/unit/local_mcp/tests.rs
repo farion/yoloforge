@@ -17,12 +17,17 @@ fn optional_mcp_runtime_grants_skip_unsupported_denied_and_invalid_entries_indiv
         "remote_mcps":[{"id":"remote","name":"Remote","revision":1},
             {"id":"invalid/id","name":"Old remote","revision":1}]
     })).unwrap();
-    let expected = vec![name(&spec.local_mcps[0]).unwrap(), remote_name(&spec.remote_mcps[0]).unwrap()];
-    assert_eq!(runtime_names(&spec, runner, true, false), expected);
-    assert!(runtime_names(&spec, runner, false, false).is_empty(), "Native OpenCode skips Factory MCPs");
-    assert!(runtime_names(&spec, runner, true, true).is_empty(), "Unsupported containment skips MCPs");
+    let id = Some(CommandId::new());
+    let expected = vec![name(&spec.local_mcps[0]).unwrap(), remote_name(&spec.remote_mcps[0], id).unwrap()];
+    assert_eq!(runtime_names(&spec, runner, true, false, id), expected);
+    let other = runtime_names(&spec, runner, true, false, Some(CommandId::new()));
+    assert_eq!(other[0], expected[0]);
+    assert_ne!(other[1], expected[1]);
+    assert_eq!(runtime_names(&spec, runner, true, false, None)[1], "yfr-remote-1");
+    assert!(runtime_names(&spec, runner, false, false, id).is_empty(), "Native OpenCode skips Factory MCPs");
+    assert!(runtime_names(&spec, runner, true, true, id).is_empty(), "Unsupported containment skips MCPs");
     spec.read_only = true;
-    assert!(runtime_names(&spec, runner, true, false).is_empty(), "Skipping tools cannot broaden access");
+    assert!(runtime_names(&spec, runner, true, false, id).is_empty(), "Skipping tools cannot broaden access");
 }
 
 #[tokio::test]
@@ -38,7 +43,7 @@ async fn slow_local_and_remote_registration_does_not_delay_prompt() {
                 "all_runners":true,"runners":[]}]}
     })).unwrap();
     let local = name(&command.agent_spec.as_ref().unwrap().local_mcps[0]).unwrap();
-    let name = remote_name(&command.agent_spec.as_ref().unwrap().remote_mcps[0]).unwrap();
+    let name = remote_name(&command.agent_spec.as_ref().unwrap().remote_mcps[0], Some(id)).unwrap();
     let reads = Arc::new(AtomicUsize::new(0));
     let connections = Arc::new(AtomicUsize::new(0));
     let submitted = Arc::new(AtomicBool::new(false));
@@ -160,7 +165,7 @@ async fn only_selected_mcps_are_registered_and_remote_access_is_revalidated() {
         command: vec!["/missing/mcp-program".into()],
         runners: vec![runner], all_runners: false, excluded_runners: Vec::new() };
     let local_name = name(&local).unwrap();
-    let remote_name = remote_name(&command.agent_spec.as_ref().unwrap().remote_mcps[0]).unwrap();
+    let remote_name = remote_name(&command.agent_spec.as_ref().unwrap().remote_mcps[0], Some(id)).unwrap();
     command.agent_spec.as_mut().unwrap().local_mcps.push(local);
     let connections = Arc::new(AtomicUsize::new(0));
     let app = Router::new().fallback({

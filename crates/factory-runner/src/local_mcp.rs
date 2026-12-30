@@ -1,5 +1,5 @@
 use anyhow::{ensure, Result};
-use factory_core::{valid_repo_skill_id, AgentSpec, LocalMcp, RegistrationId, RemoteMcpRef, RunnerCommand, RunnerId};
+use factory_core::{valid_repo_skill_id, AgentSpec, CommandId, LocalMcp, RegistrationId, RemoteMcpRef, RunnerCommand, RunnerId};
 use factory_opencode::OpenCodeClient;
 use factory_protocol::client::FactoryClient;
 use factory_protocol::mcp::{LocalMcpProbeStatus as ProbeStatus, LocalMcpProbeView};
@@ -12,17 +12,24 @@ pub fn name(mcp: &LocalMcp) -> Result<String> {
     Ok(format!("yf-{}-{}", mcp.id, &digest[..12]))
 }
 
-pub fn remote_name(mcp: &RemoteMcpRef) -> Result<String> {
+fn remote_name(mcp: &RemoteMcpRef, command: Option<CommandId>) -> Result<String> {
     ensure!(valid_repo_skill_id(&mcp.id), "Ungültige Remote-MCP-ID");
-    Ok(format!("yfr-{}-{}", mcp.id, mcp.revision.0))
+    // OpenCode keys PUTs by directory and name. Match the relay's command
+    // scope while keeping the tool prefix short enough for model providers.
+    let Some(command) = command else {
+        // Only for identifying permissions from a pre-upgrade session.
+        return Ok(format!("yfr-{}-{}", mcp.id, mcp.revision.0));
+    };
+    let digest = format!("{:x}", Sha256::digest(format!("{command}:{}", mcp.id)));
+    Ok(format!("yfr-{}-{}", &digest[..24], mcp.revision.0))
 }
 
 /// Unsupported or invalid optional integrations contribute no runtime grants.
 /// They never invalidate the user's session or prompt.
-pub(crate) fn runtime_names(spec: &AgentSpec, runner: RunnerId, managed: bool, contained: bool) -> Vec<String> {
+pub(crate) fn runtime_names(spec: &AgentSpec, runner: RunnerId, managed: bool, contained: bool, command: Option<CommandId>) -> Vec<String> {
     if !managed || contained || spec.read_only { return Vec::new(); }
     spec.local_mcps.iter().filter(|mcp| mcp.enabled_on(runner)).filter_map(|mcp| name(mcp).ok())
-        .chain(spec.remote_mcps.iter().filter_map(|mcp| remote_name(mcp).ok())).collect()
+        .chain(spec.remote_mcps.iter().filter_map(|mcp| remote_name(mcp, command).ok())).collect()
 }
 
 pub async fn maintain(factory:&FactoryClient,args:&crate::Args,registration:RegistrationId)->Result<()> {
@@ -116,13 +123,35 @@ pub async fn configure(
         .agent_spec
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("Missing agent spec"))?;
+    let mut tasks = configure_remote(client, directory, factory, command, spec);
+    for mcp in &spec.local_mcps {
+        if !mcp.enabled_on(command.runner_id) { continue; }
+        let Ok(name) = name(mcp) else { continue; };
+        let client = client.clone();
+        let directory = directory.to_owned();
+        let command = mcp.command.clone();
+        tasks.push(crate::lifecycle::spawn_in_scope(async move {
+            let result = client.connect_local_mcp(&directory, &name, &command).await;
+            if let Err(error) = result {
+                eprintln!("OpenCode MCP-Registrierung für {name} fehlgeschlagen: {error:#}");
+            }
+        }));
+    }
+    Ok(tasks)
+}
+
+pub(crate) fn configure_remote(
+    client: &OpenCodeClient, directory: &str, factory: Option<(&FactoryClient, RegistrationId)>,
+    command: &RunnerCommand, spec: &AgentSpec,
+) -> Vec<crate::lifecycle::Task<()>> {
     let mut tasks = Vec::new();
+    if spec.read_only { return tasks; }
     for mcp in &spec.remote_mcps {
         let Some((factory, registration)) = factory else { continue; };
-        let Ok(name) = remote_name(mcp) else { continue; };
+        let Ok(name) = remote_name(mcp, Some(command.id)) else { continue; };
         let (client, factory, directory, mcp) = (client.clone(), factory.clone(), directory.to_owned(), mcp.clone());
         let (runner, id) = (command.runner_id, command.id);
-        tasks.push(crate::lifecycle::spawn(async move {
+        tasks.push(remote_write(name, move |name| async move {
             // A denied lease skips only this MCP. The relay revalidates access
             // on every tool request, including previously connected transports.
             let result = async {
@@ -134,20 +163,45 @@ pub async fn configure(
             }
         }));
     }
-    for mcp in &spec.local_mcps {
-        if !mcp.enabled_on(command.runner_id) { continue; }
-        let Ok(name) = name(mcp) else { continue; };
-        let client = client.clone();
-        let directory = directory.to_owned();
-        let command = mcp.command.clone();
-        tasks.push(crate::lifecycle::spawn(async move {
-            let result = client.connect_local_mcp(&directory, &name, &command).await;
-            if let Err(error) = result {
-                eprintln!("OpenCode MCP-Registrierung für {name} fehlgeschlagen: {error:#}");
+    tasks
+}
+
+// Keep PUT, renewed PUT and terminal DELETE ordered for one registration
+// name even if the first handshake finishes after the command. Other MCPs
+// and prompt delivery never wait for these writes.
+fn remote_write<F: std::future::Future<Output = ()> + Send + 'static>(
+    name: String, write: impl FnOnce(String) -> F + Send + 'static,
+) -> crate::lifecycle::Task<()> {
+    use std::{collections::HashMap, sync::{LazyLock, Mutex}};
+    use tokio::sync::oneshot;
+    static WRITES: LazyLock<Mutex<HashMap<String, oneshot::Receiver<()>>>> = LazyLock::new(Default::default);
+    let (done, waiting) = oneshot::channel();
+    let previous = {
+        let mut writes = WRITES.lock().unwrap();
+        writes.retain(|_, rx| matches!(rx.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+        writes.insert(name.clone(), waiting)
+    };
+    crate::lifecycle::spawn_in_scope(async move {
+        if let Some(previous) = previous { let _ = previous.await; }
+        write(name).await;
+        let _ = done.send(());
+    })
+}
+
+pub(crate) fn release(args: &crate::Args, record: &crate::journal::Record) {
+    let (Some(agent), Some(spec), Some(path)) = (
+        &record.agent, &record.command.agent_spec, &args.opencode_registration,
+    ) else { return; };
+    if args.managed_opencode.is_none() || agent.remote_mcp_registration.is_none() { return; }
+    for mcp in &spec.remote_mcps {
+        let Ok(name) = remote_name(mcp, Some(record.command.id)) else { continue; };
+        let (path, directory, endpoint) = (path.clone(), agent.workspace.path.clone(), agent.endpoint.clone());
+        drop(remote_write(name, move |name| async move {
+            if let Ok(client) = OpenCodeClient::from_registration(&path) {
+                if client.endpoint() == endpoint { client.remove_runtime_mcp(&directory, &name).await; }
             }
         }));
     }
-    Ok(tasks)
 }
 
 #[cfg(test)]

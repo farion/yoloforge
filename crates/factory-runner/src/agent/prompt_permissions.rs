@@ -3,11 +3,20 @@ use super::*;
 pub(super) async fn register_prompt_mcps(client: &OpenCodeClient, record: &mut Record,
     factory: Option<(&FactoryClient, RegistrationId)>) -> Result<()>
 {
-    record.agent.as_mut().context("Agent journal missing")?.mcp_retry_after_ms = 0;
-    let execution = record.agent.as_ref().context("Agent journal missing")?;
-    // Admission may already have succeeded even when its HTTP reply was lost.
-    // Never re-register or reset the durable delivery boundary in that case.
-    if execution.prompt_attempted { return Ok(()); }
+    let execution = record.agent.as_mut().context("Agent journal missing")?;
+    execution.mcp_retry_after_ms = 0;
+    let spec = record.command.agent_spec.as_ref().context("Missing agent spec")?;
+    let registration = factory.map(|(_, id)| id);
+    // A changed Runner registration invalidates only the relay tokens.
+    // Never replay admission or retry a failed lease within one registration.
+    if execution.prompt_attempted {
+        if registration.is_some() && execution.remote_mcp_registration != registration {
+            execution.remote_mcp_registration = registration;
+            crate::local_mcp::configure_remote(client, &execution.workspace.path, factory, &record.command, spec);
+        }
+        return Ok(());
+    }
+    if !spec.remote_mcps.is_empty() { execution.remote_mcp_registration = registration; }
     crate::local_mcp::configure(client, &execution.workspace.path, factory, &record.command).await?;
     Ok(())
 }
@@ -225,6 +234,30 @@ pub(super) fn prepend_mcp_denials(permissions: &mut Option<serde_json::Value>, s
     let mut rules = scope.to_vec();
     if let Some(serde_json::Value::Array(existing)) = permissions.take() { rules.extend(existing); }
     *permissions = Some(serde_json::Value::Array(rules));
+}
+
+pub(super) fn known_mcp_change(
+    journal: &Journal, command: &RunnerCommand, args: &Args, names: &[String],
+    observed: Option<&serde_json::Value>, desired: Option<&serde_json::Value>,
+) -> Result<bool> {
+    let Some(spec) = command.agent_spec.as_ref().filter(|spec| !spec.read_only) else { return Ok(false); };
+    let matches = |prior: &AgentSpec, id| {
+        let old = crate::local_mcp::runtime_names(prior, args.id, true, args.containment.is_some(), id);
+        mcp_permission_change(&old, names, observed, desired)
+    };
+    let Some(continuation) = &spec.continuation else {
+        // A pre-upgrade session can already exist before its first submission.
+        return Ok(matches(spec, None));
+    };
+    let previous = journal.record(continuation.previous_command_id)?;
+    let prior = previous.as_ref().filter(|prior| prior.command.session_root() == command.session_root()
+        && prior.command.stream_id == command.stream_id && prior.command.runner_id == command.runner_id
+        && prior.command.ownership_epoch == command.ownership_epoch
+        && (prior.archive.finished || prior.reported && (factory_protocol::directs::is_chat(&prior.command)
+            || journal.has_conversation_archive(prior.command.id))))
+        .and_then(|prior| prior.command.agent_spec.as_ref());
+    Ok(prior.is_some_and(|prior| !prior.read_only &&
+        (matches(prior, Some(continuation.previous_command_id)) || matches(prior, None))))
 }
 
 pub(super) fn mcp_permission_change(old: &[String], new: &[String], observed: Option<&serde_json::Value>, desired: Option<&serde_json::Value>) -> bool {

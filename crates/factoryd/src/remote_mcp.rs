@@ -374,8 +374,8 @@ async fn forward(
     let status = upstream.status();
     if !status.is_success() {
         return match status {
+            StatusCode::FORBIDDEN => (status, "Remote-MCP: Der externe MCP-Server hat den Zugriff verweigert.").into_response(),
             StatusCode::UNAUTHORIZED
-            | StatusCode::FORBIDDEN
             | StatusCode::NOT_FOUND
             | StatusCode::METHOD_NOT_ALLOWED
             | StatusCode::BAD_REQUEST
