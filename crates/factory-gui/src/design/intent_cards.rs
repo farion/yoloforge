@@ -175,7 +175,7 @@ impl IntentMilestones {
 
     pub(crate) fn paint(&self, ui: &egui::Ui, rect: egui::Rect, animate: bool) {
         if !ui.is_rect_visible(rect) { return; }
-        let pulse = if animate && self.working {
+        let pulse = if animate && self.working && super::animations_enabled(ui.ctx()) {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
             let time = ui.input(|input| input.time);
             (0.675 + 0.325 * (time * std::f64::consts::TAU / 1.6).cos()) as f32

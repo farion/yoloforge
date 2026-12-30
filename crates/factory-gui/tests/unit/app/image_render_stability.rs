@@ -126,3 +126,45 @@ fn image_completion_preserves_virtual_list_measurements() {
     assert_eq!(format!("{:?}", app.lists["image-list"].list), before,
         "Changing image pixels must not invalidate measured virtual rows");
 }
+
+#[test]
+fn revisiting_cached_image_chats_does_not_reupload_or_accumulate_textures() {
+    let mut app = crate::tests::fixture();
+    let ctx = app.backend.context().clone();
+    let image = PromptImage { name: "cached.png".into(), mime: "image/png".into(), data: "AA==".into() };
+    let mut ids = Vec::new();
+    for index in 0..32 {
+        let key = format!("cached-chat/{index}");
+        let texture = ctx.load_texture(&key, egui::ColorImage::filled([8, 8], BLUE), Default::default());
+        ids.push(texture.id());
+        app.previews.insert(key, Some(Ok(texture)));
+    }
+    let mut expected = None;
+    for visit in 0..60 {
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                if visit % 3 == 2 { ui.label("An unrelated page"); }
+                else {
+                    for index in (visit % 2 * 16)..(visit % 2 * 16 + 16) {
+                        let key = format!("cached-chat/{index}");
+                        let size = app.transcript_image_size(&key, &image, egui::vec2(240.0, 180.0));
+                        app.image_thumbnail(ui, key, &image, size);
+                    }
+                }
+            });
+        });
+        if visit > 0 {
+            assert!(!output.textures_delta.set.iter().any(|(id, _)| ids.contains(id)),
+                "revisiting unchanged images must reuse their GPU textures");
+        }
+        if visit > 2 {
+            let manager = ctx.tex_manager();
+            let manager = manager.read();
+            let current = (manager.num_allocated(),
+                manager.allocated().map(|(_, meta)| meta.bytes_used()).sum::<usize>());
+            assert_eq!(current, *expected.get_or_insert(current));
+        }
+        assert_eq!(app.previews.len(), 32);
+        assert!(app.preview_dimensions.len() <= 32);
+    }
+}

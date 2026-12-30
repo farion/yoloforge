@@ -27,6 +27,7 @@ impl ImageViewer {
             match reply {
                 worker::Reply::Ready(info) => self.info = Some(info),
                 worker::Reply::Pixels(pixels) => {
+                    let _span = crate::render_profile::Span::new("image.tiles_upload");
                     self.textures.clear();
                     for (tile, pixels) in pixels {
                         let texture = ui.ctx().load_texture(format!("original-{tile:?}"), pixels, egui::TextureOptions::NEAREST);

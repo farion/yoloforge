@@ -209,7 +209,7 @@ pub fn navigation_row_with_activity(
 }
 
 pub(crate) fn gear_angle(ui: &egui::Ui, animate: bool) -> f32 {
-    if animate {
+    if animate && super::animations_enabled(ui.ctx()) {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         (ui.input(|i| i.time) % 2.4 / 2.4) as f32 * std::f32::consts::TAU
     } else {

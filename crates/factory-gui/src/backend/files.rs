@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Instant;
 
 impl Backend {
     pub fn pick_attachments(&self, target: RequestId) {
@@ -115,9 +116,10 @@ impl Backend {
     ) {
         let s = self.sender();
         self.runtime.spawn_blocking(move || {
+            let started = Instant::now();
             let bytes = crate::persistence::image_bytes(&image);
             let result = decode_thumbnail(bytes, max_texture_side);
-            s.send(Event::Preview(key, result.map_err(|e| e.to_string())));
+            s.send(Event::Preview(key, result.map_err(|e| e.to_string()), started.elapsed()));
         });
     }
 

@@ -88,6 +88,7 @@ impl App {
 }
 
     pub(super) fn receive_preview(&mut self, key: String, result: Result<egui::ColorImage, String>) {
+                    let _span = crate::render_profile::Span::new("image.texture_upload");
                     // A completion must not resurrect an evicted request or
                     // evict a currently visible texture. Fixed preview geometry
                     // also means no virtual-list invalidation is necessary.

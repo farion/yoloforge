@@ -45,20 +45,33 @@ fn event_wait_duration(delay: Duration) -> Duration {
         .min(i32::MAX as u128) as u64)
 }
 
+struct ProfileReady;
+
+fn drawable(flags: sdl3::video::WindowFlags, pixels: (u32, u32)) -> bool {
+    !flags.intersects(sdl3::video::WindowFlags::HIDDEN
+        | sdl3::video::WindowFlags::MINIMIZED | sdl3::video::WindowFlags::OCCLUDED)
+        && pixels.0 > 0 && pixels.1 > 0
+}
+
 impl RepaintSchedule {
     fn new(now: Instant) -> Self { Self { at: now } }
 
     fn request(&mut self, at: Instant) { self.at = self.at.min(at); }
 
     fn wake(&mut self, at: Instant, requested_pass: u64, completed_pass: u64) {
-        if completed_pass <= requested_pass.saturating_add(1) { self.request(at); }
+        // Requests made in a completed pass are already represented by its
+        // FullOutput. Only requests made since that output need a new wake.
+        if completed_pass <= requested_pass { self.request(at); }
     }
 
     fn due(&self, now: Instant) -> bool { self.at <= now }
 
-    fn painted(&mut self, now: Instant, delay: Duration) {
+    fn painted(&mut self, presented: Instant, delay: Duration) {
         // App housekeeping and exit timers must still progress without input.
-        self.at = now + delay.min(Duration::from_millis(500));
+        // egui already subtracts predicted_dt from delayed repaint requests.
+        // Starting this delay before the blocking swap subtracts that budget
+        // twice and turns 33/50-ms animations into refresh-rate redraw loops.
+        self.at = presented + delay.min(Duration::from_millis(500));
     }
 
     fn delay(&self, now: Instant) -> Duration { self.at.saturating_duration_since(now) }
@@ -122,6 +135,7 @@ impl ProjectWindow {
         let _ = window.set_title(&app.window_title());
         let mut input = NativeInput::default();
         input.raw.predicted_dt = display_frame_seconds(&window);
+        input.raw.focused = window.has_input_focus();
         Ok(Self { app, ctx, input, gl, painter, gl_context, window,
             repaint: RepaintSchedule::new(Instant::now()) })
     }
@@ -274,6 +288,8 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
     events
         .register_custom_event::<Wake>()
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    events.register_custom_event::<ProfileReady>()
+        .map_err(|e| anyhow::anyhow!(e.to_string()))?;
     let first = ProjectWindow::new(&video, &events,
         |ctx| App::new(ctx, server, screenshot, exit_after_ms))?;
     let mut data = DesktopData::new(&first.app, first.window.id());
@@ -284,7 +300,11 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
             |ctx| App::project_window(ctx, &windows[&first_id].app, project))?;
         windows.insert(window.window.id(), window);
     }
-    let mut profiler = crate::render_profile::Profiler::requested();
+    let profile_sender = events.event_sender();
+    let profile_requests = crate::render_profile::Requests::start(move || {
+        let _ = profile_sender.push_custom_event(ProfileReady);
+    });
+    let mut profiler: Option<crate::render_profile::Profiler> = None;
     let mut pump = sdl
         .event_pump()
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
@@ -308,6 +328,15 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
                 event
             };
             let Some(event) = event else { break; };
+            if event.as_user_event_type::<ProfileReady>().is_some() {
+                while let Ok(mut requested) = profile_requests.ready.try_recv() {
+                    let now = Instant::now();
+                    if let Some(previous) = &mut profiler { previous.finish(now); }
+                    requested.activate(now);
+                    profiler = Some(requested);
+                }
+                continue;
+            }
             if let Some(wake) = event.as_user_event_type::<Wake>() {
                 if let Some(state) = windows.get_mut(&wake.window) {
                     if let Some(profiler) = &mut profiler { profiler.event(wake.window, "wake"); }
@@ -367,6 +396,21 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
                 let _span = crate::render_profile::Span::new("native.shared.enter");
                 data.enter(&mut state.app);
             }
+            if !drawable(state.window.window_flags().into(), state.window.size_in_pixels()) {
+                state.app.update_hidden();
+                state.repaint.painted(Instant::now(), Duration::MAX);
+                data.leave(&state.app, id);
+                if state.app.exit_after_ms.is_some_and(|ms|
+                    state.app.started.elapsed() > Duration::from_millis(ms)) {
+                    closing.insert(id);
+                }
+                if let Some(profile) = profile {
+                    profiler.as_mut().unwrap().resources(id,
+                        crate::render_profile::Resources::collect(&state.ctx, &state.app));
+                    profiler.as_mut().unwrap().record_input(id, profile.finish_as("background.total"));
+                }
+                continue;
+            }
             let factor = state.factor();
             let ProjectWindow { app, ctx, window, input, gl, painter, gl_context, repaint } = state;
             {
@@ -392,9 +436,13 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
                 egui::Pos2::ZERO, egui::vec2(w as f32, h as f32) / ppp,
             ));
             input.raw.time = Some(started.elapsed().as_secs_f64());
-            input.raw.viewports.entry(egui::ViewportId::ROOT).or_default()
-                .native_pixels_per_point = Some(scale);
-            let frame_started = Instant::now();
+            // Focus events may predate the first pump, especially when restoring
+            // several windows. Do not leave every egui context focused by default.
+            input.raw.focused = window.has_input_focus();
+            let viewport = input.raw.viewports.entry(egui::ViewportId::ROOT).or_default();
+            viewport.native_pixels_per_point = Some(scale);
+            viewport.focused = Some(input.raw.focused);
+            viewport.minimized = Some(false);
             let output = {
                 let _span = crate::render_profile::Span::new("egui.total");
                 ctx.run(input.raw.take(), |ctx| app.update(ctx))
@@ -485,7 +533,7 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
                 let _span = crate::render_profile::Span::new("gl.swap");
                 window.gl_swap_window();
             }
-            repaint.painted(frame_started, repaint_delay);
+            repaint.painted(Instant::now(), repaint_delay);
             if let Some(project) = app.project_window_request.take() {
                 selections.push((id, project));
             }
@@ -494,6 +542,7 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
                 data.leave(app, id);
             }
             if let Some(profile) = profile {
+                profiler.as_mut().unwrap().resources(id, crate::render_profile::Resources::collect(ctx, app));
                 let view = if app.active_tab != 0 { "session".into() } else { format!("{:?}", app.page()) };
                 profiler.as_mut().unwrap().record(id, &view, profile.finish(),
                     shape_count, repaint_delay.is_zero(), ctx.repaint_causes());
@@ -581,6 +630,9 @@ mod tests;
 #[cfg(test)]
 #[path = "../tests/unit/native/workspace.rs"]
 mod workspace_tests;
+#[cfg(test)]
+#[path = "../tests/unit/native/repaint_timing.rs"]
+mod repaint_timing_tests;
 
 #[path = "native/clipboard.rs"]
 mod clipboard;

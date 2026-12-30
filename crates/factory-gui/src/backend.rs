@@ -82,7 +82,7 @@ pub enum Event {
     OverviewArchive(CommandId, u64, Result<Vec<(CommandId, ArchiveWindow)>, String>),
     Attachment(RequestId, Result<InputAttachment, String>),
     QuestionImage(String, QuestionId, Result<PromptImage, String>),
-    Preview(String, Result<egui::ColorImage, String>),
+    Preview(String, Result<egui::ColorImage, String>, Duration),
     Saved(Result<String, String>),
     Local(Result<crate::persistence::LocalConnection, String>),
     LocalProgress(crate::local_startup::Step),

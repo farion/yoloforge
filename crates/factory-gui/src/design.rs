@@ -667,6 +667,13 @@ pub use navigation::navigation_row_with_icon;
 pub use navigation::navigation_row_with_badges;
 pub use navigation::navigation_row_with_activity;
 pub(crate) use navigation::gear_angle;
+
+/// Decorative animation belongs to the active native window. Data updates
+/// remain independent and can repaint an unfocused window when necessary.
+pub(crate) fn animations_enabled(ctx: &egui::Context) -> bool {
+    ctx.input(|input| input.focused) && ctx.style().animation_time > 0.0
+}
+
 pub use navigation::navigation_row_with_status_icon;
 pub(crate) use navigation::navigation_row_with_trailing_action;
 #[cfg(test)]

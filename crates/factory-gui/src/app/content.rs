@@ -156,6 +156,7 @@ impl App {
         // Read only the header, once per immutable attachment identity. Geometry
         // is known before the asynchronous texture arrives, so rows never reflow.
         let dimensions = *self.preview_dimensions.entry(key.to_owned()).or_insert_with(|| {
+            let _span = crate::render_profile::Span::new("image.dimensions");
             use base64::Engine;
             let bytes = base64::engine::general_purpose::STANDARD.decode(&image.data).ok()?;
             let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
@@ -193,6 +194,7 @@ impl App {
             return ui.allocate_exact_size(size, egui::Sense::hover()).1;
         }
         if !self.previews.contains_key(&key) {
+            let _span = crate::render_profile::Span::new("image.preview_request");
             self.previews.insert(key.clone(), None);
             let max_texture_side = ui.ctx().input(|input| input.max_texture_side);
             self.backend
