@@ -219,6 +219,45 @@ fn workspace_base_is_pinned_and_never_relocates_an_existing_session_or_engineer(
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn reviewer_restores_missing_commit_and_pin_before_workspace_resolution() {
+    use clap::Parser;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let source = root.join("source");
+    let oid = checkout(&source);
+    let pin = format!("refs/factory/commits/{oid}");
+    git(&source, &["update-ref", &pin, &oid]).unwrap();
+    let project = ProjectId::new();
+    let mut command = workspace_command(project, &oid);
+    command.kind = CommandKind::RunAgent;
+    command.agent_spec = Some(serde_json::from_value(serde_json::json!({
+        "role":"reviewer","read_only":true,"prompt":"review","profile":ExecutionProfile::default()
+    })).unwrap());
+    let cache = repo(&root, project);
+    init(&cache, &oid).unwrap();
+    let app = crate::native_git_fixture::routes(axum::Router::new(), source);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let client = FactoryClient::new(&url, &"t".repeat(32)).unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
+    let journal = crate::journal::Journal::open(&root.join("runner.db"), &url, command.runner_id).unwrap();
+    let mut args = Args::parse_from(["factory-runner","--id",&command.runner_id.to_string(),"--name","test"]);
+    args.workspace_root = Some(root.clone());
+    let mut record = journal.receive(command.clone()).unwrap();
+    let reg = RegistrationId::new();
+    let result = crate::setup::prepare(&journal, &mut record, &args, &crate::startup::Updates::default(),
+        Some((&client, reg))).await.unwrap();
+    let CommandOutput::Workspace { workspace } = result else { panic!("{result:?}") };
+    assert_eq!(workspace.base_commit, oid);
+    assert_eq!(tip(&cache, &pin), Some(oid.clone()));
+    server.abort();
+    git(&cache, &["update-ref","-d",&pin]).unwrap();
+    fetch_workspace_base(&client, command.runner_id, reg, &command, &root).await.unwrap();
+    assert_eq!(tip(&cache, &pin), Some(oid));
+    assert!(tip(&cache, "refs/heads/main").is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn manual_and_chat_workspaces_download_missing_base_without_background_sync() {
     use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
     use axum::{routing::get, Router, response::IntoResponse};

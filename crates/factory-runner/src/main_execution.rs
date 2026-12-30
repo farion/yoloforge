@@ -487,7 +487,7 @@ pub(super) async fn process_command(client: &FactoryClient, journal: &Journal, a
                 finish_chat(client, journal, registration, record, args, progress).await?;
                 return Ok(true);
             }
-            if archive::terminal_live_output(&record.command,progress.phase)
+            if record.agent.is_some() && archive::terminal_live_output(&record.command,progress.phase)
             {
                 // Deliver the completed reply (including editable-form links)
                 // independently of background transcript history reads.
@@ -495,7 +495,7 @@ pub(super) async fn process_command(client: &FactoryClient, journal: &Journal, a
                     .context("Delivering completed native turn update before stream closure")?;
                 // Chats end with the native turn. They have no artifact,
                 // snapshot or full-history capture to finalize.
-                if !factory_protocol::directs::is_chat(&record.command) {
+                if progress.phase == AgentPhase::Succeeded && !factory_protocol::directs::is_chat(&record.command) {
                     let mut finalizing = progress.clone();
                     finalizing.phase = AgentPhase::Finalizing;
                     finalizing.summary = if factory_protocol::interactive::background_archive(&record.command) {
@@ -697,12 +697,6 @@ pub(super) async fn process_command(client: &FactoryClient, journal: &Journal, a
             }
             if record.command.kind == CommandKind::PrepareWorkspace
                 && !factory_protocol::directs::uses_checkout(&record.command) {
-                // Intent workspaces need their pinned Git source. Chats resolve
-                // Runner main independently during agent startup.
-                project_sync::fetch_workspace_base(
-                    client, args.id, registration, &record.command,
-                    args.workspace_root.as_deref().expect("workspace root initialized"),
-                ).await?;
                 if let Some(import) = record
                     .command
                     .workspace_spec
@@ -754,10 +748,9 @@ pub(super) async fn process_command(client: &FactoryClient, journal: &Journal, a
                             args.workspace_root.as_deref().expect("workspace root initialized")).await
                     } else { Ok(()) };
                     match provisioned {
-                        Ok(()) => setup::prepare(journal, &mut record, args, &startup).await,
-                        Err(error) => CommandOutput::WorkspaceError {
-                            workspace_error: format!("{error:#}").chars().take(240).collect(),
-                        },
+                        Ok(()) => setup::prepare(journal, &mut record, args, &startup, Some((client, registration))).await
+                            .unwrap_or_else(|error| setup::workspace_error(format!("{error:#}"))),
+                        Err(error) => setup::workspace_error(format!("{error:#}")),
                     }
                 }
                 CommandKind::TargetGit => {

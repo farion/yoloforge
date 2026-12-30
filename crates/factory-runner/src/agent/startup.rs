@@ -224,13 +224,15 @@ pub(super) async fn advance_with_startup(journal: &Journal, record: &mut Record,
         if command.agent_spec.as_ref().is_some_and(restartable_controller)
             && restore_controller_workspace(&command, false, crate::workspace::has_plan(journal, &command)?)
         {
-            match crate::setup::prepare(journal, record, args, startup).await {
-                CommandOutput::Workspace { .. } => {}
-                CommandOutput::WorkspaceError { workspace_error } => {
-                    return Ok(progress(&command, AgentPhase::Failed,
-                        format!("Controller-Arbeitsbereich konnte nicht wiederhergestellt werden: {workspace_error}")));
-                }
-                _ => anyhow::bail!("Unexpected controller workspace preparation result"),
+            let failure = match crate::setup::prepare(journal, record, args, startup, factory).await {
+                Ok(CommandOutput::Workspace { .. }) => None,
+                Ok(CommandOutput::WorkspaceError { workspace_error }) => Some(workspace_error),
+                Err(error) => Some(format!("{error:#}")),
+                Ok(_) => anyhow::bail!("Unexpected controller workspace preparation result"),
+            };
+            if let Some(reason) = failure {
+                return Ok(progress(&command, AgentPhase::Failed,
+                    crate::health::bounded(format!("Controller-Arbeitsbereich konnte nicht wiederhergestellt werden: {reason}"), 32768)));
             }
         }
         if let Some(base) = reviewed_integration_base(&command) {

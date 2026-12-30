@@ -21,7 +21,7 @@ class IntentCanonicalStateTest {
         for (state in mutableListOf<IntentState>(
             IntentState.McpProblem, IntentState.ModelProblem,
             IntentState.RunnerIncompatible, IntentState.StorageFull, IntentState.PermissionDenied,
-            IntentState.InternalFailure, IntentState.ValidationGitFailure
+            IntentState.InternalFailure, IntentState.ValidationGitFailure, IntentState.ValidationReviewFailed
         )) {
             val ticket = JSONObject().put("status", state.code)
                 .put("routing_note", "Konkreter Fehler: Zugriff auf /work wurde verweigert.")

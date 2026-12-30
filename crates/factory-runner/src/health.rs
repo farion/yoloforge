@@ -175,7 +175,7 @@ impl Health {
     }
 }
 
-fn bounded(mut text:String,limit:usize)->String {
+pub(crate) fn bounded(mut text:String,limit:usize)->String {
     if text.len()>limit {
         let mut end=limit-"…".len();
         while !text.is_char_boundary(end) {end-=1;}

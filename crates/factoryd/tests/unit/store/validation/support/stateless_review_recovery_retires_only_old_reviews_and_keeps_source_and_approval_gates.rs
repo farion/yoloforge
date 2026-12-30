@@ -10,7 +10,8 @@ fn stateless_review_recovery_retires_only_old_reviews_and_keeps_source_and_appro
         .split("pub(super) fn resume_after_clarification").next().unwrap();
     assert!(retry.contains("delivery::defer"));
     assert!(retry.contains("SET retired=1"));
-    assert!(retry.contains("TicketState::Validating"));
+    assert!(retry.contains("TicketState::ValidationReviewFailed"));
+    assert_eq!(TicketState::ValidationReviewFailed.lifecycle(), TicketState::Validating);
     for text in [recovery, retry] {
         assert!(!text.contains("ValidationExhausted"));
         assert!(!text.contains("require_intent_attention"));

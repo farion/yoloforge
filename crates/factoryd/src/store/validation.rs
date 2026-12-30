@@ -107,7 +107,8 @@ fn recover_exhausted(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
         .collect::<pg::Result<Vec<_>>>()?;
     for (ticket, reviewer) in rows {
         let mut ticket = super::relational::load_ticket(tx, ticket.parse().map_err(|_| StoreError::Internal)?)?;
-        retry_review(tx, &mut ticket, reviewer.parse().map_err(|_| StoreError::Internal)?)?;
+        let reviewer = super::command_storage::load(tx, reviewer.parse().map_err(|_| StoreError::Internal)?)?;
+        retry_review(tx, &mut ticket, &reviewer, "Die früheren Reviewversuche wurden beendet.")?;
     }
     Ok(())
 }
@@ -196,7 +197,8 @@ pub(super) fn resume_legacy_snapshots(tx: &Transaction<'_>, project: ProjectId) 
     };
     let ids=blocked.iter().map(|(id,_)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<TicketId>>>()?;
     for ((_,reviewer),mut ticket) in blocked.into_iter().zip(super::relational::tickets_for_ids(tx,&ids)?) {
-        retry_review(tx, &mut ticket, reviewer.parse().map_err(|_| StoreError::Internal)?)?;
+        let reviewer = super::command_storage::load(tx, reviewer.parse().map_err(|_| StoreError::Internal)?)?;
+        retry_review(tx, &mut ticket, &reviewer, "Der Reviewer hat keine gültige Entscheidung geliefert.")?;
     }
     Ok(())
 }
@@ -334,14 +336,30 @@ fn transition(tx: &Transaction<'_>, ticket: &mut Ticket, state: TicketState, kin
     }))
 }
 
-fn retry_review(tx: &Transaction<'_>, ticket: &mut Ticket, reviewer: CommandId) -> Result<()> {
+pub(super) fn review_failure(command: &RunnerCommand, fallback: &str) -> String {
+    let reason = match &command.result {
+        Some(CommandOutput::Agent { agent }) if agent.phase == AgentPhase::Failed
+            || command.state == CommandState::Failed => Some(agent.summary.as_str()),
+        Some(CommandOutput::WorkspaceError { workspace_error }) => Some(workspace_error.as_str()),
+        Some(CommandOutput::ReviewError { review_error }) => Some(review_error.as_str()),
+        _ => None,
+    }.filter(|text| !text.trim().is_empty()).or_else(|| command.agent_progress.as_ref()
+        .filter(|p| p.phase == AgentPhase::Failed && !p.summary.trim().is_empty())
+        .map(|p| p.summary.as_str())).unwrap_or(fallback);
+    format!("{reason}\nDie Factory wiederholt den Review automatisch.")
+}
+
+fn retry_review(tx: &Transaction<'_>, ticket: &mut Ticket, reviewer: &RunnerCommand, reason: &str) -> Result<()> {
     // Transport/execution/format failures do not require a product decision.
     // Pace retries durably; model, capacity and project gates remain in start().
-    super::delivery::defer(tx, ticket.id, "review")?;
-    tx.execute("UPDATE validations SET retired=1 WHERE reviewer_id=$1", [reviewer.to_string()])?;
-    transition(tx, ticket, TicketState::Validating, "validation.retry_queued", Some(reviewer))?;
-    ticket.routing_note = "Reviewer-Ausführung fehlgeschlagen oder Antwort ungültig; erneuter Review wird automatisch gestartet.".into();
-    super::scheduler::save_ticket(tx, ticket)
+    super::delivery::defer_review_failure(tx, ticket.id, "review")?;
+    tx.execute("UPDATE validations SET retired=1 WHERE reviewer_id=$1", [reviewer.id.to_string()])?;
+    ticket.status = TicketState::ValidationReviewFailed;
+    ticket.routing_note = review_failure(reviewer, reason);
+    super::scheduler::save_ticket(tx, ticket)?;
+    event(tx, "validation.retry_queued", ticket.id.to_string(), &serde_json::json!({
+        "source_command_id": ticket.execution_command, "command_id": reviewer.id,
+    }))
 }
 
 pub(super) fn resume_after_clarification(
@@ -446,7 +464,7 @@ pub(super) fn resolve(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
         if resume_incomplete(tx, &mut ticket, &original)? { continue; }
         if !implementation_complete(&original) { continue; }
         if !current_review(&reviewer) {
-            retry_review(tx, &mut ticket, reviewer.id)?;
+            retry_review(tx, &mut ticket, &reviewer, "Der Review verwendet veraltete Prüfvorgaben.")?;
             continue;
         }
         if ticket.status == TicketState::Done {
@@ -469,7 +487,7 @@ pub(super) fn resolve(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
             other => other,
         };
         match decision {
-            _ if unresolved => retry_review(tx, &mut ticket, reviewer.id)?,
+            _ if unresolved => retry_review(tx, &mut ticket, &reviewer, "Die Umsetzung enthält eine offene Rückfrage.")?,
             Some(Decision::ApproveDecision { no_change_reason })
                 if !report.trim().is_empty() && valid_followup(&no_change_reason) =>
             {
@@ -496,17 +514,17 @@ pub(super) fn resolve(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
                     || (implementer_needs_review_snapshot(&original)
                         && report.lines().next() == Some(PUBLICATION_PREPARED_PREFIX));
                 if deferred && report.lines().next() != Some(PUBLICATION_PREPARED_PREFIX) {
-                    retry_review(tx, &mut ticket, reviewer.id)?;
+                    retry_review(tx, &mut ticket, &reviewer, "Der erwartete Review-Snapshot fehlt.")?;
                     continue;
                 }
                 if legacy_snapshot || report.lines().next() == Some(PUBLICATION_PREPARED_PREFIX) {
                     if !legacy_snapshot && !deferred {
-                        retry_review(tx, &mut ticket, reviewer.id)?;
+                        retry_review(tx, &mut ticket, &reviewer, "Der Snapshot passt nicht zum Veröffentlichungsauftrag.")?;
                         continue;
                     }
                     let owner = super::work::stream(tx, original.stream_id)?;
                     if owner.runner_id != original.runner_id || owner.ownership_epoch != original.ownership_epoch {
-                        retry_review(tx, &mut ticket, reviewer.id)?;
+                        retry_review(tx, &mut ticket, &reviewer, "Die Runner-Zuordnung der Umsetzung hat sich geändert.")?;
                         continue;
                     }
                     tx.execute_batch("SAVEPOINT approved_publication")?;
@@ -548,7 +566,7 @@ pub(super) fn resolve(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
                 tx.execute("UPDATE validations SET followup=$1 WHERE source_id=$2 AND retired=0", params![followup.trim(), source])?;
                 transition(tx, &mut ticket, TicketState::ReworkQueued, "validation.rework_queued", Some(reviewer.id))?;
             }
-            _ => retry_review(tx, &mut ticket, reviewer.id)?,
+            _ => retry_review(tx, &mut ticket, &reviewer, "Der Reviewer hat keine gültige Entscheidung geliefert.")?,
         }
     }
     Ok(())
@@ -573,7 +591,8 @@ pub(super) fn start(tx: &Transaction<'_>, policy: &SchedulerPolicy) -> Result<()
     if resume_incomplete(tx, &mut ticket, &source)? || !implementation_complete(&source) {
         return Ok(());
     }
-    let Some(controller) = controller(tx, policy, &source, ticket.id)? else { return Ok(()); };
+    let Some(controller) = controller(tx, policy, &source, &mut ticket)? else { return Ok(()); };
+    super::delivery::clear(tx, ticket.id, "review_workspace")?;
     let mut stmt = tx.prepare(
         "SELECT cr.agent_summary_utf8, v.followup FROM validations v
          JOIN commands c ON c.id=v.source_id
@@ -699,7 +718,7 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/validation/suppo
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/validation/support/stateless_reviews_replace_idle_stopped_controllers_without_releasing_the_stop.rs"));
 
-fn controller(tx: &Transaction<'_>, policy: &SchedulerPolicy, source: &RunnerCommand, ticket: TicketId) -> Result<Option<Workstream>> {
+fn controller(tx: &Transaction<'_>, policy: &SchedulerPolicy, source: &RunnerCommand, ticket: &mut Ticket) -> Result<Option<Workstream>> {
     // Reviews must have their own stream, even on the Orchestrator's runner.
     // Scheduler ticks start reviews before naming new intents; sharing that
     // stream starves naming (and therefore Implementers) while reviews arrive.
@@ -733,8 +752,22 @@ fn controller(tx: &Transaction<'_>, policy: &SchedulerPolicy, source: &RunnerCom
             ReviewControllerAction::Replace => {}
         }
         if !orchestrator {
-            if !super::delivery::ready(tx, ticket, "review_workspace")? { return Ok(None); }
-            super::delivery::defer(tx, ticket, "review_workspace")?;
+            if !prepared {
+                let failed = super::command_storage::select(tx,
+                    "SELECT id FROM commands WHERE stream_id=$1 AND ownership_epoch=$2
+                     AND kind='prepare_workspace' AND state='failed' ORDER BY rowid DESC LIMIT 1",
+                    params![id, owner.ownership_epoch])?.pop();
+                if let Some(failed) = failed {
+                    let note = review_failure(&failed, "Der Arbeitsbereich für den Review konnte nicht vorbereitet werden.");
+                    if ticket.status != TicketState::ValidationReviewFailed || ticket.routing_note != note {
+                        ticket.status = TicketState::ValidationReviewFailed;
+                        ticket.routing_note = note;
+                        super::scheduler::save_ticket(tx, ticket)?;
+                    }
+                }
+            }
+            if !super::delivery::ready(tx, ticket.id, "review_workspace")? { return Ok(None); }
+            super::delivery::defer_review_failure(tx, ticket.id, "review_workspace")?;
         }
         // Remove only the mapping. Historical reviews and their stop/termination
         // controls stay intact; a fresh workspace/session cannot resume them.
@@ -799,7 +832,7 @@ pub(super) fn dispatch(tx: &Transaction<'_>, project: ProjectId, slots: usize) -
             [previous.id.to_string()], |r| r.get::<_, String>(0))?;
         let reviewer = super::command_storage::load(tx, reviewer.parse().map_err(|_| StoreError::Internal)?)?;
         if !current_review(&reviewer) {
-            retry_review(tx, &mut ticket, reviewer.id)?;
+            retry_review(tx, &mut ticket, &reviewer, "Der Review verwendet veraltete Prüfvorgaben.")?;
             continue;
         }
         let owner = super::work::stream(tx, previous.stream_id)?;

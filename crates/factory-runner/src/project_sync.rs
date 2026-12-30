@@ -308,12 +308,17 @@ pub(crate) async fn fetch_workspace_base(client: &FactoryClient, runner: RunnerI
 ) -> Result<()> {
     let Some((project, oid)) = workspace_base(command) else { return Ok(()); };
     let cache = repo(root, project);
-    tokio::task::block_in_place(|| init(&cache, oid))?;
+    tokio::task::block_in_place(|| init(&cache, oid))
+        .with_context(|| format!("Git-Cache für Projekt {project} konnte nicht vorbereitet werden"))?;
     fetch_integration_commit(client, runner, reg, command, &cache, oid, None).await
+        .with_context(|| format!("Git-Basis {oid} für Projekt {project} konnte nicht bereitgestellt werden"))
 }
 
 fn workspace_base(command: &RunnerCommand) -> Option<(ProjectId, &str)> {
-    if command.kind != CommandKind::PrepareWorkspace { return None; }
+    if command.kind != CommandKind::PrepareWorkspace
+        && !(command.kind == CommandKind::RunAgent
+            && command.agent_spec.as_ref().is_some_and(crate::agent::restartable_controller))
+    { return None; }
     let spec = command.workspace_spec.as_ref()?;
     if spec.checkpoint.is_some() || spec.branch == factory_protocol::releases::AGENT_WORKSPACE {
         return None;

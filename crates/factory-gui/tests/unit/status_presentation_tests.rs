@@ -30,7 +30,7 @@ fn concrete_status_tooltips_do_not_reuse_stale_errors_after_completion() {
     let mut ticket=snapshot.tickets[0].clone();
     for state in [TicketState::McpProblem,TicketState::ModelProblem,
         TicketState::RunnerIncompatible,TicketState::StorageFull,TicketState::PermissionDenied,
-        TicketState::InternalFailure,TicketState::ValidationGitFailure] {
+        TicketState::InternalFailure,TicketState::ValidationGitFailure,TicketState::ValidationReviewFailed] {
         ticket.status=state;
         ticket.execution_command=None;
         ticket.routing_note="Der Zugriff auf /work wurde verweigert.".into();

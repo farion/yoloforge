@@ -285,6 +285,12 @@ fn local_git_failure_message(repository: &Path, args: &[&str], code: Option<i32>
         "repository ownership rejected"
     } else if text.contains("permission denied") || text.contains("access is denied") {
         "repository access denied"
+    } else if text.contains("not a git repository") {
+        "not a Git repository"
+    } else if text.contains("needed a single revision") {
+        "required Git revision missing or ambiguous"
+    } else if text.contains("no space left on device") {
+        "no space left on device"
     } else if text.contains("bad object") || text.contains("unknown revision")
         || text.contains("not a valid object") || text.contains("unable to read tree")
         || text.contains("refusing to create empty bundle")
@@ -550,12 +556,7 @@ pub fn prepare_with_startup(journal: &Journal, command: &RunnerCommand,
     match prepare_inner(journal, command, mapping, root, false, creating) {
         Ok(workspace) => CommandOutput::Workspace { workspace },
         // Errors here are ours, never Git stderr (which could contain credentials).
-        Err(error) => {
-            let message = format!("{error:#}");
-            CommandOutput::WorkspaceError {
-                workspace_error: message.chars().take(240).collect(),
-            }
-        }
+        Err(error) => CommandOutput::WorkspaceError { workspace_error: format!("{error:#}") },
     }
 }
 

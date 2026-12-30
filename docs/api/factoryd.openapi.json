@@ -37952,7 +37952,8 @@
           "validation_resuming",
           "execution_control_failure",
           "validation_control_failure",
-          "validation_file_missing"
+          "validation_file_missing",
+          "validation_review_failed"
         ],
         "x-intent-state-contract": [
           {
@@ -39299,6 +39300,18 @@
             "labels": {
               "de": "Externe Datei fehlt",
               "en": "External file missing"
+            },
+            "actions": [
+              "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_review_failed",
+            "overview": "Validation",
+            "labels": {
+              "de": "Review fehlgeschlagen",
+              "en": "Review failed"
             },
             "actions": [
               "manual",

@@ -40,7 +40,7 @@ fn every_state_has_localized_explanation_and_errors_do_not_look_like_waits() {
     }
     for state in [TicketState::TokenLimit,TicketState::McpProblem,TicketState::ModelProblem,
         TicketState::RunnerIncompatible,TicketState::StorageFull,TicketState::PermissionDenied,
-        TicketState::InternalFailure,TicketState::ValidationGitFailure] {
+        TicketState::InternalFailure,TicketState::ValidationGitFailure,TicketState::ValidationReviewFailed] {
         assert_eq!(state.pill_status(),"error","{state:?}");
         assert_eq!(state.tone(),"error","{state:?}");
     }
