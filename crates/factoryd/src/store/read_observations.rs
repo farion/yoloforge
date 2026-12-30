@@ -108,24 +108,36 @@ impl Store {
             let commits = {
                 let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
                 let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
-                let mut statement = db.prepare("SELECT commit_oid FROM project_local_targets
-                    WHERE project_id=$1 AND commit_oid IS NOT NULL
-                    UNION SELECT oid FROM project_sync_ready WHERE project_id=$1")?;
-                statement.query_map([project.to_string()], |r| r.get::<_,String>(0))?
-                    .collect::<pg::Result<Vec<_>>>()?
+                let mut statement = db.prepare("SELECT oid,bool_and(waiting) FROM (
+                    SELECT commit_oid AS oid,phase='local_changes' AND auto_submit_at_ms IS NOT NULL AS waiting
+                    FROM project_local_targets WHERE project_id=$1 AND commit_oid IS NOT NULL
+                    UNION ALL SELECT oid,false FROM project_sync_ready WHERE project_id=$1
+                ) targets GROUP BY oid")?;
+                statement.query_map([project.to_string()], |r| Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?)))?
+                    .collect::<pg::Result<BTreeMap<_,_>>>()?
             };
             {
                 let mut cache=self.4.lock().map_err(|_| StoreError::Internal)?;
-                cache.distances.retain(|(id,_,commit),_|*id!=project || commits.contains(commit));
-                cache.errors.retain(|(id,_,commit),_|*id!=project || commits.contains(commit));
+                cache.distances.retain(|(id,_,commit),_|*id!=project || commits.contains_key(commit));
+                cache.errors.retain(|(id,_,commit),_|*id!=project || commits.contains_key(commit));
             }
-            for commit in commits {
+            for (commit,waiting) in commits {
                 if commit == head { continue; }
                 let key = (project,head.clone(),commit.clone());
                 if !due(self.4.lock().map_err(|_| StoreError::Internal)?.distances.get(&key)) {continue;}
                 self.4.lock().map_err(|_| StoreError::Internal)?.distances
                     .insert(key.clone(),Sample {value:None,running:true});
-                let result = super::project_sync::commit_distance_result(&self.2.join(project.to_string()), &commit, &head);
+                let repo=self.2.join(project.to_string());
+                let result = super::project_sync::commit_distance_result(&repo, &commit, &head);
+                // A desktop may advertise its private tip before pushing it.
+                // Only a confirmed missing object can wait for the next target
+                // or sync event; other failures keep the normal retry path.
+                if result.is_err() && waiting && awaiting_transfer(&repo,&commit,&head) {
+                    let mut cache=self.4.lock().map_err(|_|StoreError::Internal)?;
+                    cache.errors.remove(&key);
+                    cache.distances.remove(&key);
+                    continue;
+                }
                 let mut cache = self.4.lock().map_err(|_| StoreError::Internal)?;
                 let value = match result {
                     Ok(value) => { cache.errors.remove(&key); Some(value) }
@@ -148,6 +160,18 @@ pub(super) fn git_output(repo: &std::path::Path, args: &[&str]) -> Option<String
 }
 
 pub(super) fn git_output_result(repo: &std::path::Path, args: &[&str]) -> std::result::Result<String, String> {
+    bounded_git(repo,args,false)?.ok_or_else(||"Git-Abfrage ohne Ergebnis".to_owned())
+}
+
+fn awaiting_transfer(repo:&std::path::Path,commit:&str,head:&str)->bool {
+    if !valid_git_oid(commit) || !valid_git_oid(head) || commit.len()!=head.len()
+        || !repo.join("HEAD").is_file() || repo.join("shallow").exists() {return false;}
+    let verify=|oid:&str|bounded_git(repo,
+        &["--no-replace-objects","rev-parse","--verify","--quiet",&format!("{oid}^{{commit}}")],true);
+    matches!(verify(commit),Ok(None)) && matches!(verify(head),Ok(Some(_)))
+}
+
+fn bounded_git(repo:&std::path::Path,args:&[&str],verify:bool)->std::result::Result<Option<String>,String> {
     use std::{io::{Read, Seek, SeekFrom}, process::Stdio};
     let io_error = |error: std::io::Error| format!("Git: {error}");
     let started = Instant::now();
@@ -176,6 +200,7 @@ pub(super) fn git_output_result(repo: &std::path::Path, args: &[&str]) -> std::r
             started.elapsed().as_micros(),status.as_ref().is_ok_and(|s|s.success()));
     }
     let status = status?;
+    if verify && status.code()==Some(1) {return Ok(None);}
     if !status.success() {
         errors.seek(SeekFrom::Start(0)).map_err(io_error)?;
         let mut text = String::new();
@@ -188,7 +213,7 @@ pub(super) fn git_output_result(repo: &std::path::Path, args: &[&str]) -> std::r
     output.seek(SeekFrom::Start(0)).map_err(io_error)?;
     let mut text = String::new();
     output.read_to_string(&mut text).map_err(io_error)?;
-    Ok(text)
+    Ok(Some(text))
 }
 
 #[cfg(test)]
