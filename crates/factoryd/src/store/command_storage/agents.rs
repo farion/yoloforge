@@ -164,32 +164,24 @@ pub(super) fn read(db: &Connection,commands: &mut BTreeMap<CommandId,RunnerComma
         }
     }
     if local {
-        let mut positions=BTreeMap::new();
-        let mut statement=db.prepare("SELECT command_id,position,mcp_id,name,all_runners FROM command_local_mcps
-            WHERE command_id=ANY($1::text[]) ORDER BY command_id,position")?;
-        for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,row.get::<_,usize>(1)?,
-            LocalMcp {id:row.get(2)?,name:row.get(3)?,all_runners:row.get(4)?,command:Vec::new(),runners:Vec::new(),excluded_runners:Vec::new()})))? {
-            let (id,position,mcp)=row?;
-            let agent=selected_agent(commands,&id)?;
-            positions.insert((id,position),agent.local_mcps.len());
-            agent.local_mcps.push(mcp);
-        }
-        let mut statement=db.prepare("SELECT command_id,mcp_position,argument FROM command_mcp_arguments
-            WHERE command_id=ANY($1::text[]) ORDER BY command_id,mcp_position,position")?;
-        for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,row.get::<_,usize>(1)?,row.get::<_,String>(2)?)))? {
-            let (id,position,argument)=row?;
-            let index=*positions.get(&(id.clone(),position)).ok_or(StoreError::Internal)?;
-            selected_agent(commands,&id)?.local_mcps[index].command.push(argument);
-        }
-        let mut statement=db.prepare("SELECT command_id,mcp_position,excluded,runner_id FROM command_mcp_runners
-            WHERE command_id=ANY($1::text[]) ORDER BY command_id,mcp_position,excluded,position")?;
-        for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,row.get::<_,usize>(1)?,
-            row.get::<_,bool>(2)?,row.get::<_,String>(3)?)))? {
-            let (id,position,excluded,runner)=row?;
-            let index=*positions.get(&(id.clone(),position)).ok_or(StoreError::Internal)?;
-            let mcp=&mut selected_agent(commands,&id)?.local_mcps[index];
-            let runner=runner.parse().map_err(|_|StoreError::Internal)?;
-            if excluded {mcp.excluded_runners.push(runner);} else {mcp.runners.push(runner);}
+        // Independent ordered arrays avoid multiplying arguments by runner
+        // grants. ARRAY(SELECT ...) also preserves empty lists and duplicates.
+        let mut statement=db.prepare("SELECT m.command_id,m.mcp_id,m.name,m.all_runners,
+            ARRAY(SELECT a.argument FROM command_mcp_arguments a
+                WHERE a.command_id=m.command_id AND a.mcp_position=m.position ORDER BY a.position),
+            ARRAY(SELECT r.runner_id FROM command_mcp_runners r
+                WHERE r.command_id=m.command_id AND r.mcp_position=m.position AND NOT r.excluded ORDER BY r.position),
+            ARRAY(SELECT r.runner_id FROM command_mcp_runners r
+                WHERE r.command_id=m.command_id AND r.mcp_position=m.position AND r.excluded ORDER BY r.position)
+            FROM command_local_mcps m WHERE m.command_id=ANY($1::text[]) ORDER BY m.command_id,m.position")?;
+        for row in statement.query_map(ids.clone(),|row|{
+            let runners=|column:usize|row.get::<_,Vec<String>>(column)?.into_iter()
+                .map(|s|s.parse::<RunnerId>().map_err(|_|pg::Error::Conversion)).collect::<pg::Result<Vec<_>>>();
+            Ok((row.get::<_,String>(0)?,LocalMcp {id:row.get(1)?,name:row.get(2)?,all_runners:row.get(3)?,
+                command:row.get(4)?,runners:runners(5)?,excluded_runners:runners(6)?}))
+        })? {
+            let (id,mcp)=row?;
+            selected_agent(commands,&id)?.local_mcps.push(mcp);
         }
     }
     if remote {

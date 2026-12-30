@@ -92,7 +92,7 @@ pub(crate) struct Wakeups {
     pub(crate) auth:crate::device_auth_cache::Cache,
     runners: RunnerSignals,
     pub(crate) interrupts: RunnerSignals,
-    pub(crate) events: Notify,
+    pub(crate) events: Arc<Notify>,
     pub(crate) sync: crate::sync_work::SyncWork,
     pub(crate) models: CatalogChanges,
     background: Mutex<BTreeMap<String, Arc<Notify>>>,

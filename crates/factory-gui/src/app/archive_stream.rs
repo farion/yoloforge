@@ -70,9 +70,12 @@ impl App {
         };
         if event.kind!="archive.updated" {return;}
         let Ok(id)=event.aggregate_id.parse::<CommandId>() else {return;};
-        self.factory_flow.archive_changed(Some(id));
         let Some(window)=event.payload.get("archive").cloned()
-            .and_then(|v|serde_json::from_value::<ArchiveWindow>(v).ok()) else {return;};
+            .and_then(|v|serde_json::from_value::<ArchiveWindow>(v).ok()) else {
+                self.factory_flow.archive_changed(Some(id));
+                return;
+            };
+        crate::overview::push_activity(self,id,&window);
         let Some(snapshot)=self.snapshot.as_deref() else {return;};
         for tab in &mut self.tabs {
             if tab.archive_sources(snapshot).contains(&id) || tab.archives.contains_key(&id)

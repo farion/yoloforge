@@ -102,7 +102,7 @@ impl Store {
                 params![id.to_string(),body.request_id.to_string()], |r|r.get::<_,bool>(0))? {
                 return Ok(direct);
             }
-            reconcile_current(tx, &direct)?;
+            let current=reconcile_current(tx, &direct)?;
             if require_idle && busy(tx,&direct)? {return Err(StoreError::WorkConflict);}
             if direct.state == DirectState::Archived && !direct.release_agent {
                 return Err(StoreError::WorkConflict);
@@ -117,10 +117,10 @@ impl Store {
                 [prompt_command_id(body.request_id).to_string()], |r| r.get::<_, bool>(0))? {
                 return Err(StoreError::RequestConflict);
             }
-            if direct.current_command_id.is_some() {
+            if let Some(current)=current {
                 let input = PromptSession { request_id: body.request_id, prompt: body.prompt.clone(),
                     images: body.images.clone(), files: body.files.clone() };
-                queue_followup(tx, &mut direct, &input)?;
+                queue_followup(tx, &mut direct, &input, &current)?;
                 return Ok(direct);
             }
             let mut pinned_mcps = None;
@@ -171,7 +171,7 @@ impl Store {
                 images: body.images.clone(), files: body.files.clone(), mcps: pinned_mcps };
             // Chats start a native session directly in the existing checkout.
             // Workspace preparation and its pending-turn handoff are Factory work.
-            enqueue_turn(tx, &mut direct, turn)?;
+            enqueue_turn(tx, &mut direct, turn, None)?;
             save(tx, &direct)?;
             event(tx, "direct.prompted", id.to_string(), &direct)?;
             Ok(direct)
@@ -216,13 +216,14 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/directs/support/
 
 /// Shared by the Direct endpoint and native-inbox admission racing a turn's
 /// seal/result. The caller's transaction also owns the immutable request receipt.
-pub(super) fn queue_followup(tx: &Transaction<'_>, direct: &mut Direct, input: &PromptSession) -> Result<()> {
+pub(super) fn queue_followup(tx: &Transaction<'_>, direct: &mut Direct, input: &PromptSession, command:&RunnerCommand) -> Result<()> {
     let current = direct.current_command_id.ok_or(StoreError::WorkConflict)?;
+    if current!=command.id || direct.stream_id!=Some(command.stream_id) {return Err(StoreError::WorkConflict);}
     super::workflow_storage::insert_queued_prompt(tx, current, input, Some(direct.id))?;
-    super::session_options::pin_queued_selection(tx,current,input.request_id)?;
+    super::session_options::pin_queued_selection(tx,command,direct.project_id,input.request_id)?;
     // Both admission paths reconcile the locked Direct before queueing.
     // Inserting the prompt changes the queue, not the preceding command.
-    completion::advance_reconciled(tx, direct)?;
+    completion::advance_reconciled(tx, direct, Some(command))?;
     save(tx, direct)?;
     direct.queue_wait=load(tx,direct.id)?.queue_wait;
     event(tx, "direct.prompted", direct.id.to_string(), direct)?;
@@ -557,16 +558,24 @@ pub(super) fn prepare_turn(tx: &Transaction<'_>, direct: &mut Direct, stream: St
     Ok(())
 }
 
-pub(super) fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result<()> {
+pub(super) fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn, current:Option<&RunnerCommand>) -> Result<()> {
     let stream_id = direct.stream_id.ok_or(StoreError::Internal)?;
     let owner = super::work::stream(tx, stream_id)?;
     let selection = direct.selection.as_ref().ok_or(StoreError::Internal)?;
     let mut previous = direct.root_command_id.and(direct.current_command_id);
+    // The admission transaction already locked and reconciled the current
+    // command. An older session root or skipped turn still needs its own row.
+    let command_for=|id| -> Result<std::borrow::Cow<'_,RunnerCommand>> {
+        match current.filter(|c|c.id==id) {
+            Some(command)=>Ok(std::borrow::Cow::Borrowed(command)),
+            None=>super::command_storage::load(tx,id).map(std::borrow::Cow::Owned),
+        }
+    };
     // Cancellation before session creation and explicit directory-start failures
     // have no native execution to continue. Never infer that from an ordinary
     // failure, elapsed time, missing archive or absence of an assistant reply.
     while let Some(id) = previous {
-        let prior = super::command_storage::load(tx, id)?;
+        let prior=command_for(id)?;
         let absent = tx.query_row("SELECT EXISTS(SELECT 1 FROM cancelled_prompts_without_session WHERE command_id=$1)",
             [id.to_string()], |r|r.get::<_,bool>(0))?;
         let next = logic::predecessor_after_unsent_turn(&prior, absent);
@@ -583,10 +592,10 @@ pub(super) fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn
     }
     let mut skills = super::skills::selected(tx, direct.project_id)?;
     let mut mcps = if let Some(root) = direct.root_command_id {
-        let first=super::command_storage::load(tx,root)?;
-        let spec = first.agent_spec.ok_or(StoreError::Internal)?;
-        skills = skills.for_session_prompt(&spec).ok_or(StoreError::Invalid("Chat skills are no longer granted"))?;
-        McpProfile { local: spec.local_mcps, remote: spec.remote_mcps }
+        let first=command_for(root)?;
+        let spec = first.agent_spec.as_ref().ok_or(StoreError::Internal)?;
+        skills = skills.for_session_prompt(spec).ok_or(StoreError::Invalid("Chat skills are no longer granted"))?;
+        McpProfile::from_agent(spec)
     } else {
         turn.mcps.ok_or(StoreError::Internal)?
     };

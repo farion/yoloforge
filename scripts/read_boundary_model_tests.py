@@ -4,6 +4,17 @@ from read_boundary_support import source, function
 
 
 class ModelSelectionBoundaries(unittest.TestCase):
+    def test_native_authorization_reads_only_the_requested_grant(self):
+        body = function("crates/factoryd/src/model_gateway.rs", "native_access")
+        self.assertLess(body.index("allows_runner("), body.index("native_model_grant("))
+        self.assertNotIn(".factory_models(", body)
+        self.assertIn("models.iter().any(|allowed|allowed==id)", body)
+        grant = function("crates/factoryd/src/store/models.rs", "native_model_grant")
+        self.assertEqual(grant.count("query_row("), 1)
+        self.assertIn("LEFT JOIN model_access_bindings b USING(access_id)", grant)
+        self.assertIn("m.access_id=a.access_id ORDER BY m.position", grant)
+        self.assertIn("WHERE a.access_id=$1", grant)
+
     def test_live_model_selection_is_durable_and_acknowledged_after_native_receipt(self):
         schema = source("crates/factoryd/postgres/current/model_reasoning.sql")
         delivery = schema.split("CREATE TABLE session_selection_delivery", 1)[1].split(");", 1)[0]
@@ -27,7 +38,8 @@ class ModelSelectionBoundaries(unittest.TestCase):
     def test_deferred_chat_prompts_pin_model_and_reasoning_at_enqueue_not_dispatch(self):
         server = source("crates/factoryd/src/store/directs.rs")
         queue = function("crates/factoryd/src/store/directs.rs", "queue_followup")
-        self.assertIn("pin_queued_selection(tx,current,input.request_id)", queue)
+        self.assertIn("pin_queued_selection(tx,command,direct.project_id,input.request_id)", queue)
+        self.assertNotIn("command_storage::load", function("crates/factoryd/src/store/session_options.rs", "pin_queued_selection"))
         self.assertIn("queued_selection(tx,request)", server)
         self.assertIn("agent.profile.reasoning_variant=variant", server)
         schema = source("crates/factoryd/postgres/current/model_reasoning.sql")

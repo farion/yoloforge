@@ -192,13 +192,11 @@ impl Store {
     }
 }
 
-pub(super) fn pin_queued_selection(tx: &Transaction<'_>, id: CommandId, request: RequestId) -> Result<()> {
-    let command = super::command_storage::load(tx,id)?;
+pub(super) fn pin_queued_selection(tx: &Transaction<'_>, command:&RunnerCommand, project:ProjectId, request: RequestId) -> Result<()> {
     let Some(spec) = command.agent_spec.as_ref() else {return Ok(())};
-    let owner = super::work::stream(tx,command.stream_id)?;
-    let model = continuation_model(tx,&command)?;
+    let model = continuation_model(tx,command)?;
     let variant = match reasoning(tx,command.session_root())? {
-        Some(preference) => super::models::reasoning_for_role(tx,owner.project_id,&spec.role,&model,&preference)?
+        Some(preference) => super::models::reasoning_for_role(tx,project,&spec.role,&model,&preference)?
             .variant().map(str::to_owned),
         None => spec.profile.reasoning_variant.clone(),
     };

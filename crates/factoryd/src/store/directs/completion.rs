@@ -2,12 +2,13 @@ use super::*;
 
 /// Run under the same writer transaction as prompt admission. Both clients
 /// recover through this path; neither has to reset the chat or replay a prompt.
-pub(in super::super) fn reconcile_current(tx: &Transaction<'_>, direct: &Direct) -> Result<()> {
-    let Some(id) = direct.current_command_id else { return Ok(()); };
+pub(in super::super) fn reconcile_current(tx: &Transaction<'_>, direct: &Direct) -> Result<Option<RunnerCommand>> {
+    let Some(id) = direct.current_command_id else { return Ok(None); };
     let mut command = super::super::command_storage::load(tx, id)?;
-    if direct.stream_id != Some(command.stream_id) { return Ok(()); }
+    if direct.stream_id != Some(command.stream_id) { return Err(StoreError::WorkConflict); }
     reconcile_command(tx, &mut command)?;
-    reconcile_terminal_stream(tx, &command)
+    reconcile_terminal_stream(tx, &command)?;
+    Ok(Some(command))
 }
 
 pub(super) fn reconcile_command(tx: &Transaction<'_>, command: &mut RunnerCommand) -> Result<()> {
@@ -64,16 +65,16 @@ pub(super) fn reconcile_terminal_stream(tx: &Transaction<'_>, command: &RunnerCo
 }
 
 pub(in super::super) fn advance(tx: &Transaction<'_>, direct: &mut Direct) -> Result<bool> {
-    reconcile_current(tx, direct)?;
-    advance_reconciled(tx,direct)
+    let current=reconcile_current(tx, direct)?;
+    advance_reconciled(tx,direct,current.as_ref())
 }
 
-pub(super) fn advance_reconciled(tx:&Transaction<'_>,direct:&mut Direct)->Result<bool> {
+pub(super) fn advance_reconciled(tx:&Transaction<'_>,direct:&mut Direct,current:Option<&RunnerCommand>)->Result<bool> {
     use super::super::workflow_storage as storage;
     if direct.state == DirectState::Archived || busy(tx, direct)? { return Ok(false); }
     if tx.query_row("SELECT paused FROM active_projects WHERE id=$1",
         [direct.project_id.to_string()], |r| r.get::<_, bool>(0))? { return Ok(false); }
-    let current = super::super::command_storage::load(tx, direct.current_command_id.ok_or(StoreError::Internal)?)?;
+    let current=current.filter(|c|Some(c.id)==direct.current_command_id).ok_or(StoreError::Internal)?;
     if tx.query_row("SELECT EXISTS(SELECT 1 FROM direct_queue_retries
         WHERE command_id=$1 AND retry_after_ms>$2)",
         params![current.id.to_string(),crate::unix_ms()],|r|r.get::<_,bool>(0))? { return Ok(false); }
@@ -85,7 +86,7 @@ pub(super) fn advance_reconciled(tx:&Transaction<'_>,direct:&mut Direct)->Result
     // The Runner publishes from the Engineer's live checkout. Keep the
     // finished turn current until its commit has been captured.
     let awaiting_publication = direct.release_agent && current.kind == CommandKind::RunAgent
-        && !super::super::factory_engineer::is_factory(&current)
+        && !super::super::factory_engineer::is_factory(current)
         && current.state == CommandState::Succeeded
         && !tx.query_row("SELECT EXISTS(SELECT 1 FROM project_engineer_publications WHERE command_id=$1)",
             [current.id.to_string()], |r| r.get::<_, bool>(0))?;
@@ -93,14 +94,14 @@ pub(super) fn advance_reconciled(tx:&Transaction<'_>,direct:&mut Direct)->Result
     tx.execute_batch("SAVEPOINT direct_admit")?;
     let result: Result<bool> = (|| {
         match logic::next_turn(current.kind, current.state, retry_preparation, awaiting_publication,
-            next.release_agent && next.root_command_id.is_none() && super::super::factory_engineer::is_factory(&current)) {
+            next.release_agent && next.root_command_id.is_none() && super::super::factory_engineer::is_factory(current)) {
             NextPrompt::Wait => return Ok(false),
             NextPrompt::RetryPreparation => {
                 prepare_turn(tx, &mut next, current.stream_id, RequestId::new())?;
             }
             NextPrompt::StartFirst => {
                 let Some(turn) = storage::load_direct_pending_turn(tx, next.id)? else { return Ok(false); };
-                enqueue_turn(tx, &mut next, turn)?;
+                enqueue_turn(tx, &mut next, turn, Some(current))?;
                 storage::clear_direct_pending_turn(tx, next.id)?;
             }
             NextPrompt::StartFollowup => {
@@ -108,14 +109,14 @@ pub(super) fn advance_reconciled(tx:&Transaction<'_>,direct:&mut Direct)->Result
                     // Finish reopening the previous prompt before consuming
                     // any follow-ups already queued for the Engineer.
                     if let Some(turn) = storage::load_direct_pending_turn(tx, next.id)? {
-                        enqueue_turn(tx, &mut next, turn)?;
+                        enqueue_turn(tx, &mut next, turn, Some(current))?;
                         storage::clear_direct_pending_turn(tx, next.id)?;
                         return Ok(true);
                     }
                 }
                 let Some(QueuedSessionPrompt { sequence, input }) = storage::next_direct_prompt(tx, next.id)? else { return Ok(false); };
                 let mut mcps = None;
-                if next.release_agent && release_protocol::unsent_agent_turn(&current) {
+                if next.release_agent && release_protocol::unsent_agent_turn(current) {
                     if let Some(spec) = current.agent_spec.as_ref().filter(|spec| spec.continuation.is_none()) {
                         mcps = Some(McpProfile::from_agent(spec));
                         next.root_command_id = None;
@@ -127,7 +128,7 @@ pub(super) fn advance_reconciled(tx:&Transaction<'_>,direct:&mut Direct)->Result
                     prepare_turn(tx, &mut next, current.stream_id, RequestId::new())?;
                     storage::save_direct_pending_turn(tx, next.id, &turn)?;
                 } else {
-                    enqueue_turn(tx, &mut next, turn)?;
+                    enqueue_turn(tx, &mut next, turn, Some(current))?;
                 }
                 storage::remove_direct_prompts(tx, next.id, Some(sequence))?;
             }
@@ -213,7 +214,7 @@ pub(in super::super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand)
         let fallback_turn = Turn { request_id: None, prompt: turn.prompt.clone(), images: turn.images.clone(), files: turn.files.clone(), mcps: turn.mcps.clone() };
         direct.root_command_id = None;
         tx.execute_batch("SAVEPOINT release_agent_reopen")?;
-        match enqueue_turn(tx, &mut direct, turn) {
+        match enqueue_turn(tx, &mut direct, turn, Some(command)) {
             Ok(()) => tx.execute_batch("RELEASE release_agent_reopen")?,
             Err(StoreError::Invalid(_) | StoreError::WorkConflict) => {
                 tx.execute_batch("ROLLBACK TO release_agent_reopen; RELEASE release_agent_reopen")?;

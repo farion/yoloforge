@@ -480,8 +480,8 @@ impl Store {
 
     pub(super) fn integrator_maintenance_tick_in(&self,project:Option<ProjectId>) -> Result<()> {
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
+        super::agent_policy::retire_untriggered(&mut connection,project)?;
         let db=connection.transaction()?;
-        super::agent_policy::retire_untriggered(&db,project)?;
         // Drop legacy proactive setup requests, including their retry source.
         // Keep repair requests tied to an actual validation or release failure.
         db.execute(&format!("DELETE FROM project_engineer_requests

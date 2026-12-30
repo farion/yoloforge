@@ -684,7 +684,7 @@ impl Store {
         if !was_ready {
             db.sync_project_on_commit(id);
             db.query_row("SELECT factory_background_project($1)",[id.to_string()],|_|Ok(()))?;
-            db.wake_runner_on_commit(runner);
+            db.wake_inbox_on_commit(runner);
         }
         db.commit()?;
         drop(connection);

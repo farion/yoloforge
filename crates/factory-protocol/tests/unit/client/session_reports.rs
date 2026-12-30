@@ -1,6 +1,44 @@
 use super::*;
 
 #[tokio::test]
+async fn overlapping_control_probes_keep_independent_receipts_and_reuse_connections() {
+    use axum::{Router,routing::get,extract::ws::{WebSocketUpgrade,Message}};
+    use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
+    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base=format!("http://{}",listener.local_addr().unwrap());
+    let opened=Arc::new(AtomicUsize::new(0));
+    let count=opened.clone();
+    let barrier=Arc::new(tokio::sync::Barrier::new(2));
+    let app=Router::new().route("/v1/runners/{runner}/reports",get(move |ws:WebSocketUpgrade| {
+        count.fetch_add(1,Ordering::SeqCst);
+        let barrier=barrier.clone();
+        async move {ws.on_upgrade(move|mut socket|async move {
+            while let Some(Ok(Message::Text(raw)))=socket.recv().await {
+                let frame:serde_json::Value=serde_json::from_str(&raw).unwrap();
+                barrier.wait().await;
+                let error=ApiError {code:ErrorCode::WorkConflict,message:"owner changed".into(),
+                    request_id:RequestId::new(),current_revision:Some(Revision(frame[2]["epoch"].as_u64().unwrap()))};
+                socket.send(Message::Text(serde_json::to_string(&(409,error)).unwrap().into())).await.unwrap();
+            }
+        })}
+    }));
+    let server=tokio::spawn(async move {axum::serve(listener,app).await.unwrap()});
+    let client=FactoryClient::new(&base,&"x".repeat(32)).unwrap();
+    client.reports.enable(true);
+    let runner=RunnerId::new();
+    let reg=RegistrationId::new();
+    for epoch in [1,3] {
+        let (a,b)=tokio::join!(client.runner_control(runner,reg,CommandId::new(),epoch),
+            client.runner_control(runner,reg,CommandId::new(),epoch+1));
+        for (result,expected) in [(a,epoch),(b,epoch+1)] {
+            assert!(matches!(result,Err(ClientError::Http {current_revision:Some(Revision(r)),..}) if r==expected));
+        }
+    }
+    assert_eq!(opened.load(Ordering::SeqCst),2);
+    server.abort();
+}
+
+#[tokio::test]
 async fn cancelled_control_read_cannot_consume_or_replay_a_late_receipt() {
     use axum::{Router,routing::get,extract::ws::{WebSocketUpgrade,Message}};
     use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};

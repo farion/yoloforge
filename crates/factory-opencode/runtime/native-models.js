@@ -91,7 +91,12 @@ export async function registerNativeModels(ctx, { request = fetch, now = Date.no
       }
       snapshots.set(id, value)
       if (registered) {
-        await activateNative(accesses.find(access => access.id === id),value,() => snapshot(id))
+        try {
+          await activateNative(accesses.find(access => access.id === id),value,() => snapshot(id))
+        } catch (error) {
+          snapshots.delete(id)
+          throw error
+        }
       }
       if (registered && old && JSON.stringify([old.provider,old.models]) !==
           JSON.stringify([value.provider,value.models])) await ctx.provider.reload()
@@ -137,16 +142,17 @@ export async function registerNativeModels(ctx, { request = fetch, now = Date.no
       }
     })
   }
-  // Recover a temporarily unavailable sign-in without requiring a config edit
-  // or leaving an intent waiting on a provider removed during startup.
+  // Each OpenCode location owns this hook. Renewing healthy credentials on a
+  // timer would contact every provider for every idle location. model.request
+  // and native discovery already resolve the credential before using it.
+  // Only retry missing definitions, so a failed sign-in can recover by itself.
   const timer = every(async () => {
     let restored = false
     await Promise.all(accesses.map(async access => {
-      const missing = !snapshots.has(access.id)
+      if (snapshots.has(access.id)) return
       try {
-        const value = await snapshot(access.id)
-        await activateNative(access,value,() => snapshot(access.id))
-        restored ||= missing
+        await snapshot(access.id)
+        restored = true
       } catch { /* Retry on the next tick. */ }
     }))
     if (restored) await ctx.provider.reload()

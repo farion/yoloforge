@@ -425,6 +425,19 @@ test("accounts remain separate; native request headers go directly to ChatGPT wi
   f.cleanup()
 })
 
+test("idle locations do not renew unused credentials; first use refreshes only the requested account", async () => {
+  const f = await fixture()
+  f.advance(300000)
+  await f.tick()
+  await f.tick()
+  assert.equal(f.calls(), 2)
+  const event = { model: { providerID: accessA }, headers: {}, sessionID: "resumed" }
+  await f.hooks.get("model.request")(event)
+  assert.equal(f.calls(), 3)
+  assert.equal(event.headers.authorization, "Bearer access-A")
+  f.cleanup()
+})
+
 test("authorization refresh is single-flight and never falls back to the inference relay", async () => {
   const f = await fixture()
   f.advance(50000)

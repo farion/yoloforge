@@ -606,6 +606,17 @@ impl Store {
         let db = self.0.get().map_err(|_| StoreError::Internal)?;
         super::catalog_storage::enable_factory_models(&db)
     }
+    /// Binding and model allowlist must come from the same catalog revision.
+    pub(crate) fn native_model_grant(&self,alias:&str)->Result<Option<(Option<String>,Vec<String>)>> {
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        Ok(db.query_row("SELECT b.credential_id,ARRAY(
+                SELECT m.model_id FROM factory_model_access_models m
+                WHERE m.access_id=a.access_id ORDER BY m.position)
+            FROM factory_model_accesses a LEFT JOIN model_access_bindings b USING(access_id)
+            WHERE a.access_id=$1 AND EXISTS(SELECT 1 FROM factory_model_settings WHERE id=1)",
+            [alias],|row|Ok((row.get(0)?,row.get(1)?))).optional()?)
+    }
+
     pub(crate) fn model_binding(&self, alias: &str) -> Result<Option<String>> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
         let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;

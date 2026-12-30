@@ -33,11 +33,14 @@ pub(super) async fn credential(
     provider: Provider,
     id: &str,
 ) -> Option<KeyCredential> {
-    let entry = gateway.entries().await?.into_iter().find(|entry| {
-        entry.id == id
-            && entry.integration_id == provider.integration()
-            && entry.value["type"] == "key"
-    })?;
+    let entry = gateway.entries().await?.into_iter().find(|entry| entry.id == id)?;
+    from_entry(provider,&entry)
+}
+
+pub(super) fn from_entry(provider: Provider, entry: &super::Entry) -> Option<KeyCredential> {
+    if entry.integration_id != provider.integration() || entry.value["type"] != "key" {
+        return None;
+    }
     let custom = entry.value["metadata"]["customEndpoint"] == true;
     let endpoint = if provider.endpoint_env().is_some() {
         let saved = entry.value["metadata"]["endpoint"].as_str()?;

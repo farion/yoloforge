@@ -267,7 +267,8 @@ pub fn router_with_shutdown(
         .route("/v1/events/history", get(desktop::event_history))
         .route(
             "/v1/commands/{id}/archive/window",
-            get(desktop::archive_window),
+            get(desktop::archive_window).layer(tower_http::compression::CompressionLayer::new()
+                .quality(tower_http::CompressionLevel::Fastest)),
         )
         .route(
             "/v1/commands/{id}/runtime-binding",
@@ -357,7 +358,9 @@ pub fn router_with_shutdown(
         .route("/v1/runners/{runner}/commands/{id}/navigation", axum::routing::put(archive_routes::navigation)
             .get(archive_routes::navigation_cache)
             .layer(axum::extract::DefaultBodyLimit::max(9 * 1024 * 1024)))
-        .route("/v1/commands/{id}/subagents/{child}", get(archive_routes::subagent_window))
+        .route("/v1/commands/{id}/subagents/{child}", get(archive_routes::subagent_window)
+            .layer(tower_http::compression::CompressionLayer::new()
+                .quality(tower_http::CompressionLevel::Fastest)))
         .route("/v1/commands/{id}/subagent-assets/{hash}/{offset}", get(archive_routes::subagent_asset_chunk))
         .route("/v1/runners/{runner}/commands/{id}/statistics-source", axum::routing::put(archive_routes::statistics_source)
             .get(archive_routes::statistics_paths)
@@ -572,7 +575,9 @@ pub fn router_with_shutdown(
         .route("/v1/runners/{id}/reports", get(runner_reports::connect))
         .route("/v1/runners/{id}/registrations/{registration}", axum::routing::delete(depart))
         .route("/v1/runners/{id}/snapshot", get(runner_snapshot))
-        .route("/v1/runners/{id}/presence-candidates", get(runner_presence_candidates))
+        .route("/v1/runners/{id}/presence-candidates", get(runner_presence_candidates)
+            .layer(tower_http::compression::CompressionLayer::new()
+                .quality(tower_http::CompressionLevel::Fastest)))
         .route(
             "/v1/commands/{root}/prompt",
             post(review_routes::prompt_session)

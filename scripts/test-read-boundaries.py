@@ -384,7 +384,10 @@ class ReadBoundaries(unittest.TestCase):
 
     def test_idle_event_stream_renews_only_transport_presence_without_sql_polling(self):
         body = function("crates/factoryd/src/live.rs", "stream_response")
-        idle = body.split("if feed.pending.is_empty()", 1)[1]
+        idle = body.split("if feed.pending.is_empty()", 1)[1].split("let store =", 1)[0]
+        self.assertLess(body.index("changed.as_mut().enable()"), body.index("store.desktop_stream_events("))
+        self.assertIn("feed.caught_up=(page.events.len()<limit as usize).then_some(changed)", body)
+        self.assertIn("feed.caught_up.take()", idle)
         self.assertIn("_=&mut changed=>break", idle)
         self.assertIn("sync_desktop_connected(desktop)", idle)
         for forbidden in ("principal.active(", "event_headers(", "store.events(", "spawn_blocking", "timeout("):

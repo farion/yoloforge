@@ -74,14 +74,16 @@ fn stateless_runner_presence_query_selects_latest_per_session_without_quadratic_
     let source=include_str!("../../../../src/store.rs");
     let query=source.split("pub fn runner_presence_candidates(").nth(1).unwrap()
         .split("fn snapshot_with_usage").next().unwrap();
-    assert!(query.contains("MAX(c.rowid) OVER(PARTITION BY COALESCE(a.continuation_root,c.id))"));
-    assert!(query.contains("MAX(c.rowid) OVER(PARTITION BY c.stream_id)"));
-    assert!(query.contains("rowid=latest OR rowid IS NULL"));
-    assert!(query.contains("session_closures sc WHERE sc.root_command_id=a.root"));
+    assert!(query.contains("MAX(c.rowid) OVER(PARTITION BY c.kind,CASE WHEN c.kind='run_agent'"));
+    assert!(query.contains("THEN COALESCE(a.continuation_root,c.id) ELSE c.stream_id END"));
+    assert!(query.contains("c.kind='prepare_workspace' AND c.state='succeeded'"));
     assert!(!query.contains("FROM commands newer"));
     assert!(query.contains("command_storage::presence("));
     let presence=include_str!("../../../../src/store/command_storage/list.rs")
         .split("fn presence(").nth(1).unwrap().split("fn for_ids").next().unwrap();
+    assert!(presence.contains("rowid=latest OR rowid IS NULL"));
+    assert!(presence.contains("session_closures sc WHERE sc.root_command_id=x.root"));
+    assert!(!presence.contains("FROM commands WHERE id IN"));
     assert!(presence.contains("read_metadata("));
     assert!(presence.contains("read_agents("));
     assert!(!presence.contains("read_previews("));

@@ -13,6 +13,7 @@ struct Feed {
     principal: Principal,
     cursor: u64,
     pending: VecDeque<FactoryEvent>,
+    caught_up:Option<std::pin::Pin<Box<tokio::sync::futures::OwnedNotified>>>,
 }
 pub(super) async fn event_stream(
     State(app): State<App>,
@@ -66,18 +67,30 @@ async fn stream_response(
             principal,
             cursor,
             pending: VecDeque::new(),
+            caught_up:None,
         },
         |mut feed| async move {
             loop {
-                let store = feed.app.store.clone();
-                let changed = store.events_changed().notified();
-                tokio::pin!(changed);
-                changed.as_mut().enable();
                 if feed.app.stopping.load(std::sync::atomic::Ordering::Relaxed) {
                     return None;
                 }
                 if let Some(desktop) = feed.desktop {
                     feed.app.store.sync_desktop_connected(desktop);
+                }
+                if feed.pending.is_empty() {
+                    if let Some(mut changed)=feed.caught_up.take() {
+                        loop {
+                            if feed.app.stopping.load(std::sync::atomic::Ordering::Relaxed) {return None;}
+                            tokio::select! {
+                                _=&mut changed=>break,
+                                _=tokio::time::sleep(Duration::from_secs(10))=>{
+                                    if let Some(desktop)=feed.desktop {
+                                        feed.app.store.sync_desktop_connected(desktop);
+                                    }
+                                },
+                            }
+                        }
+                    }
                 }
                 let store = feed.app.store.clone();
                 let principal = feed.principal.clone();
@@ -99,36 +112,24 @@ async fn stream_response(
                 let store = feed.app.store.clone();
                 let cursor = feed.cursor;
                 let headers_only = feed.headers_only;
+                // Arm before the snapshot. A short page already proves that
+                // there is no further row; retain the notification across SSE
+                // yields so a concurrent commit cannot be lost while draining.
+                let mut changed=Box::pin(store.events_changed().clone().notified_owned());
+                changed.as_mut().enable();
+                let limit=if headers_only {4} else {100};
                 let page = tokio::task::spawn_blocking(move || {
                     if headers_only {
-                        store.desktop_stream_events(cursor, 100)
+                        store.desktop_stream_events(cursor, limit)
                     } else {
-                        store.events(cursor, 100)
+                        store.events(cursor, limit)
                     }
                 })
                 .await
                 .ok()?
                 .ok()?;
+                feed.caught_up=(page.events.len()<limit as usize).then_some(changed);
                 feed.pending = page.events.into();
-                if feed.pending.is_empty() {
-                    // Committed events (including standalone journal writes) and
-                    // reconnects wake this stream through PostgreSQL NOTIFY.
-                    // Only the transport-presence lease needs a timer; renewing
-                    // it must not query event history or device authorization.
-                    loop {
-                        if feed.app.stopping.load(std::sync::atomic::Ordering::Relaxed) {
-                            return None;
-                        }
-                        tokio::select! {
-                            _=&mut changed=>break,
-                            _=tokio::time::sleep(Duration::from_secs(10))=>{
-                                if let Some(desktop)=feed.desktop {
-                                    feed.app.store.sync_desktop_connected(desktop);
-                                }
-                            },
-                        }
-                    }
-                }
             }
         },
     );

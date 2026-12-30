@@ -31,7 +31,7 @@ fn endpoint(value: &str) -> Option<String> {
     .then(|| url.as_str().trim_end_matches('/').to_owned())
 }
 
-fn from_entry(entry: &Entry) -> Option<Credential> {
+pub(super) fn from_entry(entry: &Entry) -> Option<Credential> {
     if entry.integration_id != COPILOT_INTEGRATION
         || entry.value["type"] != "oauth"
         || entry.value["methodID"] != "device"

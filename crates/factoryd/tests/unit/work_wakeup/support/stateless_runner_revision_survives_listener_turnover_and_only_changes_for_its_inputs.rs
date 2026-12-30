@@ -1,4 +1,19 @@
 #[test]
+fn stateless_sync_receipt_reopens_inbox_without_restarting_observed_sessions() {
+    let wakes=Wakeups::default();
+    let runner=RunnerId::new();
+    let command=factory_core::CommandId::new();
+    wakes.wake_commands(runner,vec![command]);
+    wakes.wake_commands(runner,vec![]);
+    assert_eq!(wakes.revision(runner),2);
+    assert_eq!(wakes.changed_commands(runner,1,2),Some(vec![]));
+    assert_eq!(wakes.changed_commands(runner,0,2),Some(vec![command]));
+    let sync=include_str!("../../../../src/store/project_sync.rs");
+    assert!(sync.contains("db.wake_inbox_on_commit(runner)"));
+    assert!(!sync.contains("db.wake_runner_on_commit(runner)"));
+}
+
+#[test]
 fn stateless_command_scopes_cover_all_commits_or_require_full_reconciliation() {
     let wakes=Wakeups::default();
     let runner=RunnerId::new();

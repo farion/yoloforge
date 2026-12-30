@@ -495,22 +495,12 @@ impl Store {
         let tx = db.read_transaction()?;
         let commands = command_storage::presence(
             &tx,
-            "WITH agents AS (
-                SELECT c.id,c.rowid,COALESCE(a.continuation_root,c.id) AS root,
-                    MAX(c.rowid) OVER(PARTITION BY COALESCE(a.continuation_root,c.id)) AS latest
-                FROM commands c LEFT JOIN command_agents a ON a.command_id=c.id
-                WHERE c.runner_id=$1 AND c.kind='run_agent'
-             ), workspaces AS (
-                SELECT c.id,c.rowid,MAX(c.rowid) OVER(PARTITION BY c.stream_id) AS latest
-                FROM commands c
-                WHERE c.runner_id=$1 AND c.kind='prepare_workspace' AND c.state='succeeded'
-             ), candidates AS (
-                SELECT id,rowid FROM agents a
-                WHERE (rowid=latest OR rowid IS NULL)
-                    AND NOT EXISTS(SELECT 1 FROM session_closures sc WHERE sc.root_command_id=a.root)
-                UNION ALL
-                SELECT id,rowid FROM workspaces WHERE rowid=latest OR rowid IS NULL
-             ) SELECT id FROM candidates ORDER BY rowid NULLS FIRST",
+            "SELECT c.id,c.stream_id,c.runner_id,c.ownership_epoch,c.kind,c.state,c.intent_key,c.created_ms,c.rowid,
+                COALESCE(a.continuation_root,c.id) AS root,
+                MAX(c.rowid) OVER(PARTITION BY c.kind,CASE WHEN c.kind='run_agent'
+                    THEN COALESCE(a.continuation_root,c.id) ELSE c.stream_id END) AS latest
+             FROM commands c LEFT JOIN command_agents a ON c.kind='run_agent' AND a.command_id=c.id
+             WHERE c.runner_id=$1 AND (c.kind='run_agent' OR (c.kind='prepare_workspace' AND c.state='succeeded'))",
             [runner.to_string()],
         )?;
         tx.commit()?;
@@ -718,7 +708,7 @@ fn event(tx: &Transaction<'_>, kind: &str, id: String, payload: &impl Serialize)
 }
 
 impl Store {
-    pub fn events_changed(&self) -> &tokio::sync::Notify { &self.0.work_wakeups.events }
+    pub fn events_changed(&self) -> &Arc<tokio::sync::Notify> { &self.0.work_wakeups.events }
 }
 fn project_fields(name: &str, repository: &str, base_branch: &str) -> Result<()> {
     line(name, 120)?;

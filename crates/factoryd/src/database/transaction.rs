@@ -105,6 +105,11 @@ impl<'a> Transaction<'a> {
     pub(crate) fn wake_runner_on_commit(&self, runner: factory_core::RunnerId) {
         self.wake_runners.borrow_mut().insert(runner);
     }
+    // Eligibility changed, but already delivered commands have no new input.
+    // Preserve IDs from any command-specific writes in this transaction.
+    pub(crate) fn wake_inbox_on_commit(&self, runner: factory_core::RunnerId) {
+        self.wake_commands.borrow_mut().entry(runner).or_default();
+    }
     pub(crate) fn wake_command_on_commit(&self,runner:factory_core::RunnerId,id:factory_core::CommandId) {
         self.wake_commands.borrow_mut().entry(runner).or_default().insert(id);
     }

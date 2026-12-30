@@ -12,7 +12,7 @@ fn stateless_chat_starts_without_factory_workspace_preparation() {
     let source = include_str!("../../../../../src/store/directs.rs");
     let admission = source.split("let turn = Turn { request_id: Some(body.request_id)").nth(1).unwrap()
         .split("event(tx, \"direct.prompted\"").next().unwrap();
-    assert!(admission.contains("enqueue_turn(tx, &mut direct, turn)?"));
+    assert!(admission.contains("enqueue_turn(tx, &mut direct, turn, None)?"));
     assert!(!admission.contains("prepare_turn("));
     assert!(!admission.contains("save_direct_pending_turn("));
     let turn=source.split_once("fn enqueue_turn(").unwrap().1.split_once("\n}").unwrap().0;

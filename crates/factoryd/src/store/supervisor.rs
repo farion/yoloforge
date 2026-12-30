@@ -88,8 +88,8 @@ impl Store {
 
     fn supervisor_tick_in(&self,now:u64,project:Option<ProjectId>)->Result<()> {
         let mut db = self.0.background("supervisor")?;
+        super::agent_policy::retire_untriggered(&mut db,project)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        super::agent_policy::retire_untriggered(&tx,project)?;
         let query=super::supervisor_policy::ACTIONABLE.replacen("WHERE",
             &format!("WHERE {} AND (",crate::background::project_scope(project,"p.project_id")),1)
             .replace("ORDER BY",") ORDER BY");

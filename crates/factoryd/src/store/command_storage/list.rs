@@ -37,8 +37,13 @@ fn markers(source: Option<String>,recovery: bool,reviewed: bool) -> String {
 // Presence uses the local journal for agent setup. Only continuations need
 // agent metadata to identify the session; workspace probes need registration.
 pub(in crate::store) fn presence(db:&Connection,sql:&str,values:impl pg::Params)->Result<Vec<RunnerCommand>> {
-    let mut statement=db.prepare(&format!("WITH chosen AS ({sql})
-        SELECT {HEADER} FROM commands WHERE id IN (SELECT id FROM chosen) ORDER BY rowid NULLS FIRST"))?;
+    // Keep the headers from the window scan instead of sorting IDs and
+    // fetching every selected command again through its primary key.
+    let mut statement=db.prepare(&format!("WITH candidates AS ({sql})
+        SELECT {HEADER} FROM candidates x WHERE (rowid=latest OR rowid IS NULL)
+            AND (kind='prepare_workspace' OR NOT EXISTS(
+                SELECT 1 FROM session_closures sc WHERE sc.root_command_id=x.root))
+        ORDER BY rowid NULLS FIRST"))?;
     let rows=statement.query_map(values,header)?.collect::<pg::Result<Vec<_>>>()?;
     let ids=rows.iter().map(|c|c.id).collect::<Vec<_>>();
     let workspaces=rows.iter().filter(|c|c.kind==CommandKind::PrepareWorkspace)

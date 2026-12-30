@@ -154,6 +154,8 @@ struct ActivityPreview {
     sources: Vec<CommandId>,
     dirty: bool,
     revisions: Vec<(CommandId, u64)>,
+    entries: Vec<(CommandId, std::sync::Arc<ArchivedMessage>)>,
+    positions: BTreeMap<String, (u64,u64)>,
     lines: Vec<PreviewLine>,
 }
 
@@ -380,23 +382,62 @@ pub(crate) fn receive_activity(
     let revisions: Vec<_> = windows.iter().map(|(id, window)| (*id, window.latest_sequence)).collect();
     if preview.revisions == revisions { return; }
     preview.revisions = revisions;
-    let root = app.snapshot.as_ref().and_then(|s| s.commands.iter().find(|c| c.id == execution))
-        .map_or(execution, RunnerCommand::session_root);
-    let mut positions = BTreeMap::new();
-    let mut observed = BTreeMap::new();
-    for (_, window) in &windows {
+    preview.entries.clear();
+    preview.positions.clear();
+    for (id,window) in windows {
+        preview.merge(id,&window);
+    }
+    render_activity(app,execution);
+}
+
+impl ActivityPreview {
+    fn merge(&mut self,source:CommandId,window:&factory_protocol::ArchiveWindow) {
         for entry in &window.entries {
             if let Some(id) = entry.message["id"].as_str() {
                 let position = window.positions.get(&entry.sequence).copied().unwrap_or(entry.sequence);
-                if observed.get(id).is_none_or(|seen|*seen<=window.latest_sequence) {
-                    positions.insert(id.to_owned(),position);
-                    observed.insert(id.to_owned(),window.latest_sequence);
+                if self.positions.get(id).is_none_or(|(_,seen)|*seen<=window.latest_sequence) {
+                    self.positions.insert(id.to_owned(),(position,window.latest_sequence));
                 }
             }
+            self.entries.push((source,std::sync::Arc::new(entry.clone())));
         }
     }
-    let entries = crate::conversation::ordered_messages(windows.into_iter().flat_map(|(id, window)|
-        window.entries.into_iter().map(move |entry| (id, std::sync::Arc::new(entry)))), false, Some(&positions));
+}
+
+pub(crate) fn push_activity(app:&mut App,source:CommandId,window:&factory_protocol::ArchiveWindow) {
+    let mut changed=Vec::new();
+    for (&execution,preview) in &mut app.factory_flow.activity {
+        if !preview.sources.contains(&source) {continue;}
+        if preview.request.is_some() || window.more_newer {
+            preview.dirty=true;
+            continue;
+        }
+        let Some((_,cursor))=preview.revisions.iter_mut().find(|(id,_)|*id==source) else {
+            preview.dirty=true;
+            continue;
+        };
+        // Replayed frames can arrive out of sequence. Resolve each message
+        // by identity rather than dropping a whole frame at the high-water mark.
+        *cursor=(*cursor).max(window.latest_sequence);
+        if !window.entries.is_empty() {
+            preview.merge(source,window);
+            changed.push(execution);
+        }
+    }
+    for execution in changed {render_activity(app,execution);}
+}
+
+fn render_activity(app:&mut App,execution:CommandId) {
+    let root = app.snapshot.as_ref().and_then(|s| s.commands.iter().find(|c| c.id == execution))
+        .map_or(execution, RunnerCommand::session_root);
+    let preview=app.factory_flow.activity.get_mut(&execution).unwrap();
+    let positions=preview.positions.iter().map(|(id,(pos,_))|(id.clone(),*pos)).collect();
+    let mut entries=crate::conversation::ordered_messages(preview.entries.drain(..),false,Some(&positions));
+    // Bound the passive card's working set independently of session history.
+    entries.drain(..entries.len().saturating_sub(128));
+    let retained:BTreeSet<_>=entries.iter().filter_map(|(_,m)|m.message["id"].as_str()).collect();
+    preview.positions.retain(|id,_|retained.contains(id.as_str()));
+    preview.entries=entries.clone();
     let lines = crate::conversation::preview_lines(app, root, entries, TOOLTIP_ACTIVITY_ROWS);
     app.factory_flow.activity.get_mut(&execution).unwrap().lines = lines;
 }

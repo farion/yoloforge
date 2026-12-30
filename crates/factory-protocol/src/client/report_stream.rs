@@ -16,10 +16,10 @@ pub(super) struct Streams {
     client:Client,
     enabled:AtomicBool,
     // Independent delivery: a slow statistics upload cannot delay the live tail.
-    archive:Mutex<Option<Live>>,
+    archive:[Mutex<Option<Live>>;2],
     statistics:Mutex<Option<Live>>,
     navigation:Mutex<Option<Live>>,
-    execution:Mutex<Option<Live>>,
+    execution:[Mutex<Option<Live>>;4],
 }
 
 impl Streams {
@@ -36,13 +36,15 @@ impl Streams {
         registration:RegistrationId,id:CommandId,kind:ReportKind,body:&(impl serde::Serialize+Sync))
         ->Option<Result<T,ClientError>> {
         if !self.enabled.load(Ordering::Acquire) {return None;}
-        let lane=match kind {
+        // A receipt belongs to exactly one writer. Reuse an idle socket first
+        // and open additional ones lazily when independent commands overlap.
+        let lanes:&[Mutex<Option<Live>>]=match kind {
             ReportKind::Archive=>&self.archive,
-            ReportKind::Statistics=>&self.statistics,
-            ReportKind::Navigation|ReportKind::Subagent=>&self.navigation,
+            ReportKind::Statistics=>std::slice::from_ref(&self.statistics),
+            ReportKind::Navigation|ReportKind::Subagent=>std::slice::from_ref(&self.navigation),
             _=>&self.execution,
         };
-        let mut slot=lane.try_lock().ok()?;
+        let mut slot=lanes.iter().find_map(|lane|lane.try_lock().ok())?;
         let json=serde_json::to_string(&(id,kind,body)).ok()?;
         if json.len()>9*1024*1024 {return None;}
         let frame=match super::requests_sessions::compressed(json.as_bytes()) {

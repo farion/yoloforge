@@ -221,10 +221,10 @@ impl Gateway {
         let mut input = json!({"providerID":provider,"models":models,
             "connection":{"type":"credential","id":entry.id,"label":entry.label,"method":method}});
         if provider == "github-copilot" {
-            copilot::credential(self,credential_id).await?;
+            copilot::from_entry(&entry)?;
         }
         if let Some(provider) = KeyModelProvider::from_access_id(alias) {
-            let credential = key_provider::credential(self,provider,credential_id).await?;
+            let credential = key_provider::from_entry(provider,&entry)?;
             if let Some(endpoint) = key_provider::native_endpoint(&credential) {
                 input["endpoint"] = json!(endpoint);
             }
@@ -387,21 +387,21 @@ async fn native_access(
     if factory_opencode::native_access::integration(&alias).is_none() {
         return error(StatusCode::BAD_REQUEST,"This access does not use a native provider");
     }
-    let catalog_store = store.clone();
-    let Ok(Ok(settings)) = tokio::task::spawn_blocking(move ||catalog_store.factory_models()).await else {
+    let lookup=alias.clone();
+    let Ok(Ok(grant)) = tokio::task::spawn_blocking(move ||store.native_model_grant(&lookup)).await else {
         return error(StatusCode::SERVICE_UNAVAILABLE,"Factory model catalog unavailable");
     };
-    let Some(access) = settings.accesses.into_iter().find(|access|access.id==alias) else {
+    let Some((binding,models)) = grant else {
         return error(StatusCode::NOT_FOUND,"Factory model access unavailable");
     };
-    let Some(id) = gateway.binding(store,alias.clone()).await else {
+    let Some(id) = binding else {
         return error(StatusCode::NOT_FOUND,"Native model access is not connected");
     };
-    let Some(mut snapshot) = gateway.native_access_snapshot(&alias,&id,&access.models).await else {
+    let Some(mut snapshot) = gateway.native_access_snapshot(&alias,&id,&models).await else {
         return error(StatusCode::SERVICE_UNAVAILABLE,"Native OpenCode provider authorization failed; check the Factory OpenCode log");
     };
     snapshot["models"].as_array_mut().expect("validated models")
-        .retain(|model|model["id"].as_str().is_some_and(|id|access.models.iter().any(|allowed|allowed==id)));
+        .retain(|model|model["id"].as_str().is_some_and(|id|models.iter().any(|allowed|allowed==id)));
     private_json(snapshot)
 }
 

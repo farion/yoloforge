@@ -218,9 +218,7 @@ impl Store {
             validate_files(&body.files).map_err(StoreError::Invalid)?;
             let mut direct = super::workflow_storage::direct_by_root(tx, root)?
                 .map(|direct| super::workflow_storage::load_direct(tx, direct.id)).transpose()?;
-            if let Some(direct) = &direct {
-                super::directs::reconcile_current(tx, direct)?;
-            }
+            let current=direct.as_ref().map(|direct|super::directs::reconcile_current(tx, direct)).transpose()?.flatten();
             let direct_deferred = if let Some(direct) = &direct {
                 if direct.state == factory_protocol::directs::DirectState::Archived {
                     return Err(StoreError::WorkConflict);
@@ -231,7 +229,8 @@ impl Store {
             let (command, owner, ticket) = if let Some(direct) = &direct {
                 let owner = super::work::stream(tx, direct.stream_id.ok_or(StoreError::WorkConflict)?)?;
                 let id = direct.current_command_id.ok_or(StoreError::WorkConflict)?;
-                let command = super::work::command(tx, id, owner.runner_id, owner.ownership_epoch)?;
+                super::work::command_access(tx,id,owner.runner_id,owner.ownership_epoch,true)?;
+                let command=current.filter(|c|c.id==id && c.stream_id==owner.id).ok_or(StoreError::WorkConflict)?;
                 (command, owner, None)
             } else {
                 let (command, owner, ticket) = super::manual_sessions::context(tx, root)?;
@@ -279,7 +278,7 @@ impl Store {
                 // its sealed inbox. Active commands remain untouched.
                 if admission == PromptAdmission::DirectContinuation {
                     let direct = direct.as_mut().expect("Direct continuation");
-                    super::directs::queue_followup(tx, direct, &body)?;
+                    super::directs::queue_followup(tx, direct, &body, &command)?;
                     return Ok(QueuedPromptReceipt { request_id: body.request_id,
                         command_id: direct.current_command_id.ok_or(StoreError::Internal)?,
                         root, continuation: true });

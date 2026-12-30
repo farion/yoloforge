@@ -224,15 +224,27 @@ pub(super) fn stop_with_reason(tx: &Transaction<'_>, command: &RunnerCommand, re
     Ok(())
 }
 
-pub(super) fn retire_untriggered(tx: &Transaction<'_>,project:Option<ProjectId>) -> Result<()> {
+pub(super) fn retire_untriggered(db: &mut Connection<'_>,project:Option<ProjectId>) -> Result<()> {
+    // A question evaluator reads its parent while completion can visit the
+    // same pair in reverse. Never lock the project's active graph for a scan.
+    let tx=db.read_transaction()?;
     let scope=crate::background::project_scope(project,"s.project_id");
-    let commands=super::command_storage::select(tx,&format!("SELECT c.id FROM commands c JOIN command_agents a ON a.command_id=c.id
+    let commands=super::command_storage::select(&tx,&format!("SELECT c.id FROM commands c JOIN command_agents a ON a.command_id=c.id
         JOIN streams s ON s.id=c.stream_id
         WHERE {scope} AND c.state IN ('pending','accepted') AND c.kind='run_agent'
         AND NOT EXISTS(SELECT 1 FROM agent_policy_stops stopped WHERE stopped.command_id=c.id)
         ORDER BY c.rowid"),[])?;
+    let mut candidates=Vec::new();
     for command in commands {
-        if !permitted(tx,&command)? {stop(tx,&command)?;}
+        if !permitted(&tx,&command)? {candidates.push(command.id);}
+    }
+    drop(tx);
+    for id in candidates {
+        let tx=db.transaction()?;
+        let command=super::command_storage::load(&tx,id)?;
+        if matches!(command.state,CommandState::Pending|CommandState::Accepted)
+            && !permitted(&tx,&command)? {stop(&tx,&command)?;}
+        tx.commit()?;
     }
     Ok(())
 }

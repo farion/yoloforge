@@ -5,6 +5,17 @@ from read_boundary_support import source, function
 
 
 class BackgroundBoundaries(unittest.TestCase):
+    def test_agent_policy_does_not_lock_a_project_to_inspect_one_question(self):
+        body = function("crates/factoryd/src/store/agent_policy.rs", "retire_untriggered")
+        scan, write = body.split("drop(tx);")
+        self.assertIn("db.read_transaction()?", scan)
+        self.assertNotIn("db.transaction()", scan)
+        self.assertIn("if !permitted(&tx,&command)?", scan)
+        self.assertIn("for id in candidates", write)
+        self.assertIn("command_storage::load(&tx,id)", write)
+        self.assertIn("CommandState::Pending|CommandState::Accepted", write)
+        self.assertLess(write.index("!permitted("), write.index("stop(&tx,"))
+
     def test_background_events_preserve_history_and_shared_metadata_invalidation(self):
         events = function("crates/factoryd/src/store/event_replay/variants.rs", "event_schema")
         assignments = source("crates/factoryd/src/store/usage_totals.rs").split("const ASSIGNMENTS:", 1)[1]
