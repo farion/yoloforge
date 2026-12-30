@@ -11,8 +11,14 @@ pub(super) fn log_line(ui: &mut egui::Ui, inset: i8, contents: impl FnOnce(&mut 
 }
 
 pub(crate) fn transcript_surface(ui: &mut egui::Ui, viewport: egui::Rect, retained: Option<egui::Rangef>, contents: impl FnOnce(&mut egui::Ui)) {
+    use egui::emath::GuiRounding as _;
+
     // Keep egui's extra scroll clip margin from leaking text into the header.
     ui.shrink_clip_rect(viewport);
+    // ScrollArea pixel-rounds its child rect but compares the measured content
+    // against the unrounded viewport. Give the frame that same width before it
+    // subtracts its insets. Intrinsically wide rows can still grow the min rect.
+    ui.set_max_width(viewport.width().floor_ui());
     egui::Frame::new().inner_margin(SURFACE_INSET).show(ui, |ui| {
         transcript_style(ui);
         selection_scope(ui, retained, contents);
