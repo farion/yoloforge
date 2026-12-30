@@ -5,6 +5,51 @@ from read_boundary_support import source, function
 
 
 class BackgroundBoundaries(unittest.TestCase):
+    def test_question_delivery_preserves_original_native_request(self):
+        path = "crates/factoryd/src/store/structured_storage/questions.rs"
+        self.assertIn("question_payloads::save(", function(path, "save_question"))
+        update = function(path, "update_question")
+        self.assertIn("command_id=$2 AND kind=$3 AND external_id=$4 AND session_id=$5", update)
+        self.assertIn("question_answers::save(", update)
+        self.assertIn("intent_state::observe(", update)
+        self.assertNotIn("question_payloads::", update)
+        self.assertIn("structured_storage::update_question(", function("crates/factoryd/src/store/questions.rs", "save"))
+
+    def test_desktop_cursor_and_commands_use_one_snapshot(self):
+        body = function("crates/factoryd/src/store/desktop_reads.rs", "desktop_view")
+        self.assertEqual(body.count(".read_transaction()"), 1)
+        self.assertIn("Self::intent_list_selected(&db,", body)
+        selection = function("crates/factoryd/src/store/desktop_reads/contexts.rs", "intent_list_selected")
+        self.assertNotIn(".read_transaction()", selection)
+        self.assertIn("intent_rows(tx,", selection)
+
+    def test_release_renewals_keep_the_expiry_wakeup_without_restarting_project_work(self):
+        ddl = source("crates/factoryd/postgres/current/release_tag.sql")
+        changes = ddl.split("CREATE TRIGGER background_release_change", 1)[1]
+        self.assertIn("NEW.lease_until < OLD.lease_until", changes)
+        self.assertIn("NEW.active,NEW.status,NEW.cancelled", changes)
+        self.assertNotIn("NEW.log", changes)
+        self.assertNotIn("NEW.last_report_id", changes)
+        self.assertIn("SELECT lease_until::bigint AS due FROM project_releases", source("crates/factoryd/src/background.rs"))
+        update = function("crates/factoryd/src/store/releases.rs", "update_release")
+        lease = update.split("if update.log.is_empty()", 1)[1].split("let row = super::catalog_storage", 1)[0]
+        self.assertIn("update.checkout.is_none() && update.finish.is_none()", lease)
+        self.assertIn("registration=$2 AND active=1 AND lease_until>$3", lease)
+        self.assertIn("RETURNING runner_id,cancelled<>0", lease)
+        self.assertNotIn("write_release_attributes", function("crates/factoryd/src/store/catalog_storage/releases.rs", "update_release_row"))
+
+    def test_release_pages_read_stored_announcements_without_parsing_logs(self):
+        ddl = source("crates/factoryd/postgres/current/release_tag.sql")
+        self.assertIn("reported_tag text GENERATED ALWAYS AS", ddl)
+        self.assertIn(r"RESUME_TAG=\1 wiederholen\.\r?$", ddl)
+        self.assertIn(") STORED", ddl)
+        for module in ("current", "bridge"):
+            self.assertIn("/current/release_tag.sql", source(f"crates/factoryd/src/store/bootstrap/{module}.rs"))
+        body = function("crates/factoryd/src/store/catalog_storage/releases.rs", "release_projection")
+        self.assertNotIn("substring(log", body)
+        self.assertIn('"reported_tag"', body)
+        self.assertIn("''::text AS log", body)
+
     def test_sync_base_uses_one_snapshot_without_multiplying_independent_receipts(self):
         body = function("crates/factoryd/src/store/project_sync_storage.rs", "query_base")
         self.assertEqual(body.count("db.prepare("), 1)
@@ -20,7 +65,11 @@ class BackgroundBoundaries(unittest.TestCase):
         scan, write = body.split("drop(tx);")
         self.assertIn("db.read_transaction()?", scan)
         self.assertNotIn("db.transaction()", scan)
-        self.assertIn("if !permitted(&tx,&command)?", scan)
+        self.assertIn("if !permitted_role(&tx,id,&role,None)?", scan)
+        self.assertIn("NOT EXISTS(SELECT 1 FROM agent_policy_stops", scan)
+        self.assertNotIn("command_storage::", scan)
+        role = function("crates/factoryd/src/store/agent_policy.rs", "permitted_role")
+        self.assertIn("command_storage::load(tx,command_id)", role.split("MERGER_ROLE=>", 1)[1])
         self.assertIn("for id in candidates", write)
         self.assertIn("command_storage::load(&tx,id)", write)
         self.assertIn("CommandState::Pending|CommandState::Accepted", write)

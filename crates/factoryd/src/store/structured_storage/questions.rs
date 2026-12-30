@@ -56,13 +56,8 @@ pub(in super::super) fn save_question(tx: &Transaction<'_>, q: &Question) -> Res
 
     let written=tx.execute(
         "INSERT INTO questions(id,command_id,kind,external_id,session_id,revision,state,answer_request,
-            orchestration_note)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
-         ON CONFLICT(id) DO UPDATE SET session_id=EXCLUDED.session_id,revision=EXCLUDED.revision,
-             state=EXCLUDED.state,answer_request=EXCLUDED.answer_request,
-             orchestration_note=EXCLUDED.orchestration_note
-         WHERE questions.command_id=EXCLUDED.command_id AND questions.kind=EXCLUDED.kind
-             AND questions.external_id=EXCLUDED.external_id AND questions.session_id=EXCLUDED.session_id",
+            orchestration_note,answer_present)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(id) DO NOTHING",
         params![
             key,
             q.command_id.to_string(),
@@ -73,11 +68,29 @@ pub(in super::super) fn save_question(tx: &Transaction<'_>, q: &Question) -> Res
             question_state_str(q.state),
             q.answer_request.map(|r| r.to_string()),
             q.orchestration_note,
+            answer.is_some(),
         ],
     )?;
     if written!=1 {return Err(StoreError::Invalid("Question identity cannot change"));}
     super::super::question_payloads::save(tx,q.id,&q.external.payload,&q.external.external_id,&q.session_id)?;
 
+    if let Some(answer)=answer.as_ref() {
+        super::super::question_answers::insert(tx,q.id,answer)?;
+    }
+    super::super::intent_state::observe(tx,q.command_id)?;
+    Ok(())
+}
+
+// Native requests are immutable. A changed request under an existing external
+// ID closes the original as Unknown; answers and delivery never replace it.
+pub(in super::super) fn update_question(tx:&Transaction<'_>,q:&Question)->Result<()> {
+    let answer=super::super::question_answers::parse(q.answer.as_ref())?;
+    let written=tx.execute("UPDATE questions SET revision=$6,state=$7,answer_request=$8,orchestration_note=$9,answer_present=$10
+        WHERE id=$1 AND command_id=$2 AND kind=$3 AND external_id=$4 AND session_id=$5",
+        params![q.id.to_string(),q.command_id.to_string(),question_kind_str(q.external.kind),
+            q.external.external_id,q.session_id,q.update_seq.0,question_state_str(q.state),
+            q.answer_request.map(|r|r.to_string()),q.orchestration_note,answer.is_some()])?;
+    if written!=1 {return Err(StoreError::Invalid("Question identity cannot change"));}
     super::super::question_answers::save(tx,q.id,answer.as_ref())?;
     super::super::intent_state::observe(tx,q.command_id)?;
     Ok(())

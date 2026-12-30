@@ -3,6 +3,27 @@ use axum::{extract::OriginalUri, http::StatusCode, response::IntoResponse, Json,
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 
 #[test]
+fn presence_uses_idle_cadence_for_confirmed_projects_and_blocked_copies() {
+    let app=crate::tests::fixture();
+    let mut runner=app.snapshot.as_ref().unwrap().runners[0].clone();
+    runner.connection=ConnectionState::Online;
+    runner.release_running=false;
+    runner.project_sync_status.clear();
+    runner.project_sync=Some(project_sync::RunnerStatus {projects:4,..Default::default()});
+    let mut state=DesktopPresence {
+        connected_desktops:None,runners:vec![runner],server_resources:None,
+        runner_activity:None,runner_work:None,instances:vec![],clients:vec![],project_sync:None,
+    };
+    assert_eq!(availability::presence_interval(&state),10);
+    state.runners[0].project_sync.as_mut().unwrap().behind=1;
+    assert_eq!(availability::presence_interval(&state),2);
+    state.runners[0].project_sync.as_mut().unwrap().blocked=1;
+    assert_eq!(availability::presence_interval(&state),10);
+    state.runners[0].release_running=true;
+    assert_eq!(availability::presence_interval(&state),2);
+}
+
+#[test]
 fn offline_start_loss_and_reconnect_gate_all_windows_and_checkout_wakes() {
     let mut backend = Backend::new(egui::Context::default());
     let reachable = Arc::new(AtomicBool::new(false));

@@ -4,6 +4,25 @@ use task_submission_support::task_submission;
 use super::*;
 
 #[test]
+fn stateless_sync_discovery_respects_other_assignments_and_confirmed_heads() {
+    let source=||RunnerSources {
+        id:ProjectId::new(),branch:"main".into(),repository:"factory:managed".into(),
+        binding:None,mirror:None,setup:None,unassigned:false,
+    };
+    assert!(!source().resolve(Default::default()).initialize);
+    assert!(RunnerSources {unassigned:true,..source()}.resolve(Default::default()).initialize);
+    let assigned=||RunnerSources {
+        binding:Some("/copy".into()),mirror:Some("/copy".into()),setup:Some("legacy".into()),..source()
+    };
+    let initial=assigned().resolve(Default::default());
+    assert_eq!(initial.local,["/copy"]);
+    assert_eq!(initial.legacy.as_deref(),Some("legacy"));
+    let confirmed=assigned().resolve(wire::State {head:Some("confirmed".into()),..Default::default()});
+    assert!(confirmed.local.is_empty() && confirmed.legacy.is_none());
+    assert_eq!(confirmed.personal,["/copy"]);
+}
+
+#[test]
 fn stateless_native_git_retention_restores_exact_candidate_pin_and_preserves_failures() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();

@@ -19,8 +19,7 @@ pub(super) fn read_release_status(raw: &str) -> pg::Result<ReleaseStatus> {
     }
 }
 
-pub(super) fn write_release_attributes(tx: &Transaction<'_>, release_id: RequestId, attrs: &ReleaseValues) -> Result<()> {
-    tx.execute("DELETE FROM project_release_attributes WHERE release_id=$1", [release_id.to_string()])?;
+fn write_release_attributes(tx: &Transaction<'_>, release_id: RequestId, attrs: &ReleaseValues) -> Result<()> {
     for (key, value) in attrs {
         let (kind, b, i, u, f, t) = match value {
             serde_json::Value::Bool(v) => ("bool", Some(*v), None, None, None, None),
@@ -84,11 +83,7 @@ pub(in super::super) fn release_metadata(db: &Connection, predicate: &str, value
 }
 
 pub(super) fn release_projection(db: &Connection, predicate: &str, values: impl pg::Params, detail: bool) -> Result<Vec<(Release, String, bool)>> {
-    // Exact announcement contract, including matching RESUME_TAG and CRLF.
-    // Evaluate only the bounded selected page; never transfer log bodies to Rust.
-    let tag=if detail {"NULL::text"} else {
-        r"substring(log from '(?n)^Release (v[0-9]+\.[0-9]+\.[0-9]+): Bei einem Fehler nach dem Tag dasselbe Release mit RESUME_TAG=\1 wiederholen\.\r?$')"
-    };
+    let tag=if detail {"NULL::text"} else {"reported_tag"};
     let log=if detail {"log"} else {"''::text AS log"};
     let mut stmt = db.prepare(&format!(
         "SELECT id,project_id,runner_id,status,started_ms::text AS started_ms,finished_ms::text AS finished_ms,script,
@@ -145,6 +140,8 @@ pub(in super::super) fn insert_release(tx: &Transaction<'_>, registration: Regis
             run.checkout_dirty,
         ],
     )?;
+    // The manifest inputs belong to admission. Progress, cancellation and
+    // return-log updates never change the submitted release parameters.
     write_release_attributes(tx, run.id, &run.attributes)
 }
 
@@ -162,5 +159,5 @@ pub(in super::super) fn update_release_row(tx: &Transaction<'_>, active: bool, l
             run.finished_unix_ms,
         ],
     )?;
-    write_release_attributes(tx, run.id, &run.attributes)
+    Ok(())
 }

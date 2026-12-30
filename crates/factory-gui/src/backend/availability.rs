@@ -1,6 +1,15 @@
 use super::*;
 use std::sync::Arc;
 
+pub(super) fn presence_interval(state:&DesktopPresence)->u64 {
+    let working=state.runners.iter().any(|runner|
+        runner.connection==ConnectionState::Online && (runner.release_running || runner.syncing()
+            || runner.project_sync.is_some_and(|sync|sync.behind>sync.blocked)
+            || state.runner_activity.as_ref().and_then(|a|a.get(&runner.id))
+                .is_some_and(|counts|counts.running>0 || counts.queued>0)));
+    if working {2} else {10}
+}
+
 impl CommonReadCache {
     // The event stream can reconnect beyond a head change. Reconcile against
     // the existing presence snapshot without polling Git or resetting quiet time.
@@ -35,19 +44,13 @@ impl CommonReads {
                 let Some(common) = weak.upgrade() else { return };
                 let seconds = match result {
                     Ok(state) => {
-                        let working = state.runners.iter().any(|runner|
-                            runner.connection == ConnectionState::Online
-                            && (runner.release_running || runner.syncing()
-                                || runner.project_sync.is_some_and(|sync| sync.projects > 0)
-                                || state.runner_activity.as_ref().and_then(|a| a.get(&runner.id))
-                                    .is_some_and(|counts| counts.running > 0 || counts.queued > 0)));
                         let mut cache = common.cached.lock().unwrap();
                         cache.observe_heads(&state, &common.sync);
                         cache.presence = Some(state.clone());
                         cache.presence_error = None;
                         common.online.send_if_modified(|online| !std::mem::replace(online, true));
                         each_reader(&common.subscribers, |reader| reader.sender.send(Event::Presence(state.clone())));
-                        if working { 2 } else { 10 }
+                        presence_interval(&state)
                     }
                     Err(error) => {
                         // Failed peer reads in this same outage are covered by

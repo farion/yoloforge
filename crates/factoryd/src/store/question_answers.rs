@@ -9,10 +9,13 @@ pub(super) fn parse(value:Option<&serde_json::Value>)->Result<Option<NativeFormA
 }
 
 pub(super) fn save(tx:&Transaction<'_>,id:QuestionId,value:Option<&NativeFormAnswer>)->Result<()> {
+    tx.execute("DELETE FROM question_answer_values WHERE question_id=$1",[id.to_string()])?;
+    if let Some(value)=value {insert(tx,id,value)?;}
+    Ok(())
+}
+
+pub(super) fn insert(tx:&Transaction<'_>,id:QuestionId,value:&NativeFormAnswer)->Result<()> {
     let id=id.to_string();
-    tx.execute("DELETE FROM question_answer_values WHERE question_id=$1",[&id])?;
-    tx.execute("UPDATE questions SET answer_present=$2 WHERE id=$1",params![id,value.is_some()])?;
-    let Some(value)=value else {return Ok(())};
     let mut keys=Vec::new();
     let mut kinds=Vec::new();
     let mut texts=Vec::new();

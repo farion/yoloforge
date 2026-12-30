@@ -282,26 +282,42 @@ fn mark_managed(db: &Transaction<'_>, mut project: Project, state: &wire::State)
 }
 
 fn sources(p: &Project, runner: RunnerId, state: wire::State) -> wire::Project {
+    RunnerSources {
+        id:p.id,branch:p.base_branch.clone(),repository:p.repository.clone(),
+        binding:p.runner_bindings.get(&runner).map(|b|b.repository_path.clone()),
+        mirror:p.mirrors.get(&runner).map(|m|m.path.clone()),
+        setup:p.setup.as_ref().filter(|s|s.runner_id==runner).map(|s|s.repository_source.clone()),
+        unassigned:p.setup.is_none() && p.runner_bindings.is_empty() && p.mirrors.is_empty(),
+    }.resolve(state)
+}
+
+struct RunnerSources {
+    id:ProjectId,branch:String,repository:String,
+    binding:Option<String>,mirror:Option<String>,setup:Option<String>,unassigned:bool,
+}
+
+impl RunnerSources {
+    fn resolve(self, state:wire::State)->wire::Project {
     let authoritative = state.head.is_some() && state.conflict.is_empty();
     let mut local = Vec::new();
-    if let Some(binding) = p.runner_bindings.get(&runner).filter(|b| super::work::absolute_runner_path(&b.repository_path)) {
-        local.push(binding.repository_path.clone());
+    if let Some(path) = self.binding.filter(|path| super::work::absolute_runner_path(path)) {
+        local.push(path);
     }
-    if let Some(mirror) = p.mirrors.get(&runner) { local.push(mirror.path.clone()); }
-    if super::work::absolute_runner_path(&p.repository) && p.setup.as_ref().is_some_and(|s| s.runner_id == runner) {
-        local.push(p.repository.clone());
+    if let Some(path) = self.mirror { local.push(path); }
+    if super::work::absolute_runner_path(&self.repository) && self.setup.is_some() {
+        local.push(self.repository.clone());
     }
     local.sort();
     local.dedup();
     let personal = if authoritative { std::mem::take(&mut local) } else { Vec::new() };
     wire::Project {
-        id: p.id, branch: p.base_branch.clone(), local,
-        legacy: p.setup.as_ref().filter(|s| !authoritative && s.runner_id == runner).map(|s| s.repository_source.clone()),
-        external: (!authoritative && valid_external(&p.repository)).then(|| p.repository.clone()),
-        initialize: !authoritative && p.repository == "factory:managed" && p.setup.is_none()
-            && p.runner_bindings.is_empty() && p.mirrors.is_empty(),
+        id: self.id, branch: self.branch, local,
+        legacy: self.setup.filter(|_| !authoritative),
+        initialize: !authoritative && self.repository == "factory:managed" && self.unassigned,
+        external: (!authoritative && valid_external(&self.repository)).then_some(self.repository),
         authoritative, personal,
         state,
+    }
     }
 }
 
@@ -507,25 +523,36 @@ impl Store {
     pub(crate) fn sync_projects(&self, runner: RunnerId) -> Result<Vec<wire::Project>> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
         let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
-        let projects=super::relational::query_projects(&db,"WHERE NOT p.deleted AND (
-            EXISTS(SELECT 1 FROM project_setups s WHERE s.project_id=p.id AND s.runner_id=$1)
+        // Only this runner's paths may leave the Factory. Bootstrap, however,
+        // must account for assignments to every runner.
+        let projects=db.prepare("SELECT p.id,p.base_branch,p.repository,b.repository_path,m.path,
+            CASE WHEN s.runner_id=$1 THEN s.repository_source END,
+            s.project_id IS NULL AND NOT EXISTS(SELECT 1 FROM project_runner_bindings WHERE project_id=p.id)
+                AND NOT EXISTS(SELECT 1 FROM project_mirrors WHERE project_id=p.id)
+            FROM projects p LEFT JOIN project_setups s ON s.project_id=p.id
+            LEFT JOIN project_runner_bindings b ON b.project_id=p.id AND b.runner_id=$1
+            LEFT JOIN project_mirrors m ON m.project_id=p.id AND m.runner_id=$1
+            WHERE NOT p.deleted AND (s.runner_id=$1
             OR p.repository='factory:managed' OR p.repository LIKE 'https://%'
              OR p.repository LIKE 'ssh://%' OR p.repository LIKE 'git@%'
-             OR EXISTS(SELECT 1 FROM project_runner_bindings b WHERE b.project_id=p.id AND b.runner_id=$1)
-             OR EXISTS(SELECT 1 FROM project_mirrors m WHERE m.project_id=p.id AND m.runner_id=$1)) ORDER BY p.rowid",
-             [runner.to_string()])?;
+             OR b.project_id IS NOT NULL OR m.project_id IS NOT NULL) ORDER BY p.rowid")?
+            .query_map([runner.to_string()],|r|Ok(RunnerSources {
+                id:r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
+                branch:r.get(1)?,repository:r.get(2)?,binding:r.get(3)?,mirror:r.get(4)?,
+                setup:r.get(5)?,unassigned:r.get(6)?,
+            }))?.collect::<pg::Result<Vec<_>>>()?;
         let mut current_states=super::project_sync_storage::query_base(&db,"WHERE p.project_id=ANY($1::text[])",
             [projects.iter().map(|project|project.id.to_string()).collect::<Vec<_>>()])?;
         let mut result = Vec::new();
         for p in projects {
             let s = current_states.remove(&p.id).unwrap_or_default();
-            let mut spec = sources(&p, runner, s);
+            let mut spec = p.resolve(s);
             if spec.initialize {
                 let preparing: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
                     JOIN command_workspaces w ON w.command_id=c.id
                     WHERE s.project_id=$1 AND c.state IN ('pending','accepted')
                     AND w.setup_source='factory:managed')",
-                    [p.id.to_string()], |r| r.get(0))?;
+                    [spec.id.to_string()], |r| r.get(0))?;
                 spec.initialize = !preparing;
             }
             result.push(spec);

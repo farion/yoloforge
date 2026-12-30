@@ -234,16 +234,22 @@ impl Store {
         let mut navigation_intent_counts=None;
         let mut project_picker = std::collections::BTreeMap::new();
         let mut shared_unchanged=false;
+        // The event cursor, selected rows and their command metadata must
+        // describe the same snapshot, including during a concurrent merge.
+        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
+        let overview_head:Option<String>;
         {
             let _phase=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Shared);
-            let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-            let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
             timing.acquired();
-            let (cursor,sync_revision)=db.query_row("SELECT value,
-                (SELECT revision::text FROM project_sync WHERE project_id=$1)
+            let (cursor,sync_revision,head)=db.query_row("SELECT value,
+                (SELECT revision::text FROM project_sync WHERE project_id=$1),
+                (SELECT head FROM project_sync WHERE project_id=$2)
                 FROM factory_event_cursor WHERE singleton",
-                [query.navigation_project.or(query.project).map(|id|id.to_string())],
-                |row|Ok((row.get(0)?,row.get::<_,Option<String>>(1)?)))?;
+                [query.navigation_project.or(query.project).map(|id|id.to_string()),
+                    query.project.filter(|_|query.view=="overview").map(|id|id.to_string())],
+                |row|Ok((row.get(0)?,row.get::<_,Option<String>>(1)?,row.get(2)?)))?;
+            overview_head=head;
             snapshot.cursor=cursor;
             if let Some(after)=query.shared_since.filter(|after|*after<=snapshot.cursor
                 && (query.project.is_some() || matches!(query.view.as_str(),"overview"|"infrastructure"))) {
@@ -293,12 +299,7 @@ impl Store {
             .then(||snapshot.projects.first().map(|p|p.id)).flatten());
         if query.view == "overview" {
             if let Some(project) = project {
-                let head: Option<String> = {
-                    let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
-                    let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
-                    db.query_row("SELECT head FROM project_sync WHERE project_id=$1",
-                        [project.to_string()], |row| row.get::<_,Option<String>>(0)).optional()?.flatten()
-                };
+                let head=overview_head;
                 if shared_unchanged {project_picker.entry(project).or_default();}
                 if let Some(entry) = project_picker.get_mut(&project) {
                     entry.validation_script = head.as_deref().and_then(|head|
@@ -310,8 +311,6 @@ impl Store {
         }
         if query.view=="intent" {
             if let Some(id)=query.intent {
-                let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
-                let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
                 let row=intent_rows(&db,"SELECT t.id FROM tickets t
                     JOIN active_projects p ON p.id=t.project_id WHERE t.id=$1
                     AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
@@ -323,7 +322,7 @@ impl Store {
         if matches!(query.view.as_str(),""|"overview"|"tasks") {
             let _phase=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Page);
             {
-                let page = self.intent_list_selected(project,IntentQuery { bucket:query.bucket,q:query.q.clone(),
+                let page = Self::intent_list_selected(&db,project,IntentQuery { bucket:query.bucket,q:query.q.clone(),
                     before_time:query.before_key,before_id:query.before_id.as_ref()
                           .map(|id|id.parse().map_err(|_|StoreError::Invalid("Invalid intent cursor"))).transpose()? },limit,query.reverse,
                           query.view=="overview",overview_counts.as_mut())?;
@@ -349,15 +348,16 @@ impl Store {
         // Archived list rows need no live execution/profile/question/history
         // context. Opening an entry uses the explicit intent-context endpoint.
         if query.view=="tasks" && query.bucket==Bucket::Archive {
+            db.commit()?;
+            drop(db_lease);
             snapshot.token_totals=self.list_token_totals(
                 &list_rows.iter().map(|row|row.id).collect::<Vec<_>>(),&[])?;
             snapshot.tickets.clear();
             return Ok(DesktopRead {shared_unchanged,overview_counts,activity_counts,direct_counts,navigation,project_picker,snapshot,rows:list_rows,next,previous,next_sequence,counts,runner_offline});
         }
         {
-            let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
             let _phase=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Context);
-            let tx = db.read_transaction()?;
+            let tx = db;
             let ids = snapshot.tickets.iter().filter_map(|t| t.execution_command)
                 .map(|id| id.to_string()).collect::<Vec<_>>();
             if query.view=="sessions" {

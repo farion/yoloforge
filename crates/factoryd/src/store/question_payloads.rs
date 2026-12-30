@@ -138,7 +138,6 @@ pub(super) fn save(tx: &Transaction<'_>, id: QuestionId, value: &serde_json::Val
     validate_identity(value,external_id,session_id).map_err(invalid)?;
     let id=id.to_string();
     let groups=records(&id,value)?;
-    tx.execute("DELETE FROM question_native WHERE question_id=$1",[&id])?;
     for (table,rows) in TABLES.iter().zip(groups) {
         if rows.is_empty() { continue; }
         let mut names=vec!["question_id".to_owned()];

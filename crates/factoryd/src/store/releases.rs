@@ -126,8 +126,11 @@ impl Store {
     pub(crate) fn release_checkouts(&self, _runner: RunnerId) -> Result<Vec<Checkout>> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
         let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
-        let projects=super::relational::query_projects(&db,"WHERE NOT p.deleted ORDER BY p.rowid",[])?;
-        Ok(projects.iter().map(release_checkout).collect())
+        let mut stmt=db.prepare("SELECT id,base_branch FROM projects WHERE NOT deleted ORDER BY rowid")?;
+        Ok(stmt.query_map([],|row|Ok(Checkout {
+            project:row.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
+            branch:row.get(1)?,path:PROJECT_CHECKOUT.into(),
+        }))?.collect::<pg::Result<Vec<_>>>()?)
     }
 
     
@@ -294,6 +297,21 @@ impl Store {
         }
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if update.log.is_empty() && update.checkout.is_none() && update.finish.is_none() {
+            // A lease-only report needs neither the log nor manifest inputs.
+            // Check expiry and read cancellation under the same row lock.
+            let now=crate::unix_ms();
+            let row=tx.query_row("UPDATE project_releases SET lease_until=$4,last_report_id=$5
+                WHERE id=$1 AND registration=$2 AND active=1 AND lease_until>$3
+                RETURNING runner_id,cancelled<>0",
+                params![id.to_string(),registration.to_string(),now,now+LEASE_MS,
+                    update.report_id.map(|id|id.to_string())],
+                |row|Ok((row.get::<_,String>(0)?,row.get::<_,bool>(1)?))).optional()?;
+            let Some((owner,cancel))=row else {return Ok(Directive::Stop);};
+            if owner!=runner.to_string() {return Err(StoreError::NotFound);}
+            tx.commit()?;
+            return Ok(if cancel {Directive::Cancel} else {Directive::Continue});
+        }
         let row = super::catalog_storage::query_releases(
             &tx,
             "WHERE id=$1 AND registration=$2 AND active=1 AND lease_until>$3",

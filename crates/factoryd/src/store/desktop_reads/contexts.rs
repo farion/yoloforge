@@ -192,14 +192,14 @@ impl Store {
     }
 
     pub fn intent_list(&self, project: ProjectId, query: IntentQuery) -> Result<IntentPage> {
-        self.intent_list_selected(Some(project),query,PAGE_SIZE,false,false,None)
-    }
-
-    pub(super) fn intent_list_selected(&self, project: Option<ProjectId>, query: IntentQuery,limit: usize,reverse: bool,overview: bool,
-        overview_counts: Option<&mut OverviewCounts>) -> Result<IntentPage> {
-        validate_query(&query)?;
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
+        Self::intent_list_selected(&tx,Some(project),query,PAGE_SIZE,false,false,None)
+    }
+
+    pub(super) fn intent_list_selected(tx:&Transaction<'_>, project: Option<ProjectId>, query: IntentQuery,limit: usize,reverse: bool,overview: bool,
+        overview_counts: Option<&mut OverviewCounts>) -> Result<IntentPage> {
+        validate_query(&query)?;
         if let Some(project)=project {
             let exists: bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=$1)",
                 [project.to_string()],|row|row.get(0))?;
@@ -224,8 +224,7 @@ impl Store {
             }
         }
         let sql = intent_selection_sql(&filter,&query,&mut values,limit,reverse,overview);
-        let rows=intent_rows(&tx,&sql,values)?;
-        tx.commit()?;
+        let rows=intent_rows(tx,&sql,values)?;
         Ok(if overview {IntentPage {rows,next:None}} else {intent_page(rows,limit,reverse)})
     }
 

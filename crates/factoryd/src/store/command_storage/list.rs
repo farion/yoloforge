@@ -5,10 +5,10 @@ use super::*;
 const AGENT_COLUMNS: &str = "command_id,role,read_only,factory_handoff,discussion,manual_turn,
     defer_publication,merge_source,merge_recovery,reviewed_merger,review_of,review_source,
     continuation_root,continuation_previous,provider_id,model_id,reasoning_variant";
-const PROGRESS_COLUMNS: &str = "command_id,session_id,message_id,phase,
+const PROGRESS_COLUMNS: &str = "command_id AS progress_id,session_id,message_id,phase,
     substring(summary_utf8 FROM 1 FOR 644) AS preview";
-const RESULT_COLUMNS: &str = "command_id,agent_session_id,agent_message_id,agent_phase,
-    substring(agent_summary_utf8 FROM 1 FOR 644) AS preview,publication_confirmed,publication_blocked";
+const RESULT_COLUMNS: &str = "command_id AS result_id,agent_session_id,agent_message_id,agent_phase,
+    substring(agent_summary_utf8 FROM 1 FOR 644) AS result_preview,publication_confirmed,publication_blocked";
 
 // A byte prefix may end in the middle of a UTF-8 character. Invalid bytes in
 // the interior are still an error; neither originals nor persisted text change.
@@ -51,7 +51,7 @@ pub(in crate::store) fn presence(db:&Connection,sql:&str,values:impl pg::Params)
     let mut commands=rows.into_iter().map(|c|(c.id,c)).collect::<BTreeMap<_,_>>();
     let agents=commands.values().filter(|c|c.kind==CommandKind::RunAgent)
         .map(|c|c.id.to_string()).collect::<Vec<_>>();
-    if !agents.is_empty() {read_agents(db,&mut commands,params![agents],true)?;}
+    if !agents.is_empty() {read_agents(db,&mut commands,params![agents])?;}
     if !workspaces.is_empty() {workspaces::read_metadata(db,&mut commands,params![workspaces])?;}
     ids.into_iter().map(|id|commands.remove(&id).ok_or(StoreError::Internal)).collect()
 }
@@ -60,23 +60,34 @@ pub(super) fn for_ids(db: &Connection,requested: &[CommandId]) -> Result<Vec<Run
     if requested.is_empty() {return Ok(Vec::new());}
     let keys=requested.iter().map(ToString::to_string).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>();
     let values=params![keys];
-    let mut statement=db.prepare(&format!("SELECT {HEADER} FROM commands WHERE id=ANY($1::text[])"))?;
-    let mut commands=statement.query_map(values.clone(),header)?
+    // Each optional relation has command_id as its primary key. Keep all
+    // three independent: a terminal result can coexist with live progress.
+    let mut statement=db.prepare(&format!("SELECT {HEADER},a.*,p.*,r.* FROM commands c
+        LEFT JOIN (SELECT {AGENT_COLUMNS},{AGENT_WITHOUT_USER_INPUT} AS without_user_input
+            FROM command_agents) a ON a.command_id=c.id
+        LEFT JOIN (SELECT {PROGRESS_COLUMNS} FROM command_progress) p ON p.progress_id=c.id
+        LEFT JOIN (SELECT {RESULT_COLUMNS} FROM command_results WHERE kind='agent') r ON r.result_id=c.id
+        WHERE c.id=ANY($1::text[])"))?;
+    let mut commands=statement.query_map(values.clone(),list_command)?
         .map(|row|row.map(|command|(command.id,command))).collect::<pg::Result<BTreeMap<_,_>>>()?;
-    read_agents(db,&mut commands,values.clone(),false)?;
-    workspaces::read_metadata(db,&mut commands,values.clone())?;
-    read_previews(db,&mut commands,values)?;
+    workspaces::read_metadata(db,&mut commands,values)?;
     // Missing historical references are omitted, matching an SQL membership
     // query. Execution loaders deliberately require every requested ID.
     Ok(requested.iter().filter_map(|id|commands.get(id).cloned()).collect())
 }
 
-fn read_agents(db:&Connection,commands:&mut BTreeMap<CommandId,RunnerCommand>,values:Vec<pg::Value>,presence:bool)->Result<()> {
-    let (origin,filter)=if presence {("NULL::boolean"," AND continuation_root IS NOT NULL")}
-        else {(AGENT_WITHOUT_USER_INPUT,"")};
-    let mut statement=db.prepare(&format!("SELECT {AGENT_COLUMNS}, {origin} AS without_user_input
-        FROM command_agents WHERE command_id=ANY($1::text[]){filter}"))?;
-    for row in statement.query_map(values,|row|Ok((row.get::<_,String>("command_id")?,AgentSpec {
+fn read_agents(db:&Connection,commands:&mut BTreeMap<CommandId,RunnerCommand>,values:Vec<pg::Value>)->Result<()> {
+    let mut statement=db.prepare(&format!("SELECT {AGENT_COLUMNS}, NULL::boolean AS without_user_input
+        FROM command_agents WHERE command_id=ANY($1::text[]) AND continuation_root IS NOT NULL"))?;
+    for row in statement.query_map(values,|row|Ok((row.get::<_,String>("command_id")?,agent(row)?)))? {
+        let (id,agent)=row?;
+        selected(commands,&id)?.agent_spec=Some(agent);
+    }
+    Ok(())
+}
+
+fn agent(row:&pg::Row)->pg::Result<AgentSpec> {
+    Ok(AgentSpec {
         role:row.get("role")?,read_only:row.get("read_only")?,factory_handoff:row.get("factory_handoff")?,
         discussion:row.get("discussion")?,manual_turn:row.get("manual_turn")?,defer_publication:row.get("defer_publication")?,
         review_of:row.get::<_,Option<String>>("review_of")?.map(|id|id.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
@@ -92,37 +103,30 @@ fn read_agents(db:&Connection,commands:&mut BTreeMap<CommandId,RunnerCommand>,va
         user_prompt:(row.get::<_,Option<bool>>("without_user_input")? == Some(true)).then(String::new),
         repo_skills:None,factory_skills:Vec::new(),local_mcps:Vec::new(),remote_mcps:Vec::new(),
         files:Vec::new(),images:Vec::new(),
-    })))? {
-        let (id,agent)=row?;
-        selected(commands,&id)?.agent_spec=Some(agent);
-    }
-    Ok(())
+    })
 }
 
-fn read_previews(db:&Connection,commands:&mut BTreeMap<CommandId,RunnerCommand>,values:Vec<pg::Value>)->Result<()> {
-    let mut statement=db.prepare(&format!("SELECT {PROGRESS_COLUMNS} FROM command_progress WHERE command_id=ANY($1::text[])"))?;
-    for row in statement.query_map(values.clone(),|row|Ok((row.get::<_,String>("command_id")?,AgentProgress {
-        session_id:row.get("session_id")?,message_id:row.get("message_id")?,
-        phase:read_phase(&row.get::<_,String>("phase")?)?,summary:preview(row.get("preview")?)?,
-    })))? {
-        let (id,progress)=row?;
-        selected(commands,&id)?.agent_progress=Some(progress);
+fn list_command(row:&pg::Row)->pg::Result<RunnerCommand> {
+    let mut command=header(row)?;
+    if row.get::<_,Option<String>>("command_id")?.is_some() {command.agent_spec=Some(agent(row)?);}
+    if row.get::<_,Option<String>>("progress_id")?.is_some() {
+        command.agent_progress=Some(AgentProgress {
+            session_id:row.get("session_id")?,message_id:row.get("message_id")?,
+            phase:read_phase(&row.get::<_,String>("phase")?)?,summary:preview(row.get("preview")?)?,
+        });
     }
-    let mut statement=db.prepare(&format!("SELECT {RESULT_COLUMNS} FROM command_results
-        WHERE command_id=ANY($1::text[]) AND kind='agent'"))?;
-    for row in statement.query_map(values,|row|Ok((row.get::<_,String>("command_id")?,AgentProgress {
-        session_id:row.get("agent_session_id")?,message_id:row.get("agent_message_id")?,
-        phase:read_phase(&row.get::<_,String>("agent_phase")?)?,
-        summary:match (row.get::<_,bool>("publication_blocked")?,row.get::<_,bool>("publication_confirmed")?) {
-            (true,_)=>PUBLICATION_BLOCKED_PREFIX.into(),
-            (_,true)=>PUBLICATION_CONFIRMED_PREFIX.into(),
-            _=>preview(row.get("preview")?)?,
-        },
-    })))? {
-        let (id,agent)=row?;
-        selected(commands,&id)?.result=Some(CommandOutput::Agent {agent});
+    if row.get::<_,Option<String>>("result_id")?.is_some() {
+        command.result=Some(CommandOutput::Agent {agent:AgentProgress {
+            session_id:row.get("agent_session_id")?,message_id:row.get("agent_message_id")?,
+            phase:read_phase(&row.get::<_,String>("agent_phase")?)?,
+            summary:match (row.get::<_,bool>("publication_blocked")?,row.get::<_,bool>("publication_confirmed")?) {
+                (true,_)=>PUBLICATION_BLOCKED_PREFIX.into(),
+                (_,true)=>PUBLICATION_CONFIRMED_PREFIX.into(),
+                _=>preview(row.get("result_preview")?)?,
+            },
+        }});
     }
-    Ok(())
+    Ok(command)
 }
 
 #[cfg(test)]

@@ -281,7 +281,7 @@ mod questions;
 mod events;
 #[cfg(test)]
 pub(super) use questions::read_question_state;
-pub(super) use questions::save_question;
+pub(super) use questions::{save_question,update_question};
 pub(super) use questions::query_questions;
 pub(super) use questions::runner_questions;
 pub(super) use questions::load_question;

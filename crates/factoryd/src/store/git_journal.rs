@@ -179,11 +179,16 @@ pub(super) fn milestone(db: &Transaction<'_>, project: ProjectId, integration: u
 }
 
 pub(super) fn page(db: &Connection, project: ProjectId, before: Option<u64>, timeline: bool, view: &mut MergerView) -> Result<()> {
+    let mut values=params![project.to_string(),before.unwrap_or(i64::MAX as u64)];
+    let integration=if let Some(id)=view.git_integration {
+        values.extend(params![id]);
+        " AND integration_sequence=$3"
+    } else {""};
     let filter=format!("{}{}{}",if timeline {""} else {" AND integration_step IS NULL"},
         if timeline && view.git_integration.is_none() {
             " AND sequence>COALESCE((SELECT through_git FROM project_integrator_timeline_cleanup WHERE project_id=$1),0)"
         } else {""},
-        view.git_integration.map(|id|format!(" AND integration_sequence={id}")).unwrap_or_default());
+        integration);
     // Budget before loading arguments. The extra candidate is only a lookahead.
     let candidates=db.prepare(&format!("WITH candidates AS (
         SELECT sequence,integration_sequence,started_ms,finished_ms,directory,exit_code,spawn_failed,response_bytes,
@@ -201,7 +206,7 @@ pub(super) fn page(db: &Connection, project: ProjectId, before: Option<u64>, tim
                more,ARRAY(SELECT a.value FROM project_merger_git_arguments a
                    WHERE a.operation_sequence=bounded.sequence ORDER BY a.position)
         FROM bounded WHERE bytes<=160000 ORDER BY sequence DESC LIMIT 8"))?
-        .query_map(params![project.to_string(),before.unwrap_or(i64::MAX as u64)],|r| {
+        .query_map(values,|r| {
             let git=MergerGitOperation {sequence:r.get(0)?,batch:r.get(11)?,batch_failed:r.get(12)?,integration:r.get(1)?,started_ms:r.get(2)?,finished_ms:r.get(3)?,
                 directory:r.get(4)?,exit_code:r.get(5)?,spawn_failed:r.get(6)?,arguments:r.get(14)?};
             let next=r.get::<_,bool>(13)?.then_some(git.sequence);

@@ -9,6 +9,10 @@ fn stateless_command_list_reads_metadata_not_execution_inputs() {
         }
     }
     for sql in [PROGRESS_COLUMNS,RESULT_COLUMNS] {assert!(sql.contains("FROM 1 FOR 644"));}
+    assert!(PROGRESS_COLUMNS.contains(" AS progress_id"));
+    assert!(RESULT_COLUMNS.contains(" AS result_id"));
+    assert!(RESULT_COLUMNS.contains(" AS result_preview"));
+    assert!(!RESULT_COLUMNS.contains(" AS preview"));
 }
 
 #[test]

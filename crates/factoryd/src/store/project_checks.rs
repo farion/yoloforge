@@ -232,7 +232,14 @@ pub(super) fn integration_runs_metadata(db: &Connection, project: ProjectId, int
 }
 
 fn runs_matching(db: &Connection, project: ProjectId, run: Option<RequestId>, detail: bool, through: Option<u64>, before:Option<RequestId>, integration:Option<u64>) -> Result<Vec<wire::Run>> {
-    let rows=db.prepare("SELECT v.id,v.integration,v.commit_oid,v.state,v.runner_id,v.started_ms,
+    // Keep an indexable equality for historical timelines even when PostgreSQL
+    // switches this frequently reused statement to a generic plan.
+    let mut values=params![project.to_string(),run.map(|id|id.to_string()),detail,through,before.map(|id|id.to_string())];
+    let scope=if let Some(id)=integration {
+        values.extend(params![id]);
+        "AND v.integration=$6"
+    } else {""};
+    let rows=db.prepare(&format!("SELECT v.id,v.integration,v.commit_oid,v.state,v.runner_id,v.started_ms,
         v.finished_ms,v.exit_code,CASE WHEN $3 THEN v.log_utf8 ELSE ''::bytea END,d.direct_id,v.repair_command,v.engineer_command,
         (i.status='integrated' OR EXISTS(SELECT 1 FROM project_validation_runs newer
             WHERE newer.integration=v.integration AND newer.sequence>v.sequence)),v.queued_ms
@@ -241,9 +248,9 @@ fn runs_matching(db: &Connection, project: ProjectId, run: Option<RequestId>, de
           WHERE i.project_id=$1 AND ($2::text IS NULL OR v.id=$2)
             AND ($4::numeric IS NULL OR v.state IN ('queued','running') OR COALESCE(v.finished_ms,v.started_ms)>$4)
              AND ($5::text IS NULL OR v.sequence<(SELECT sequence FROM project_validation_runs WHERE id=$5))
-             AND ($6::bigint IS NULL OR v.integration=$6)
-          ORDER BY v.sequence DESC LIMIT 32")?
-          .query_map(params![project.to_string(),run.map(|id|id.to_string()),detail,through,before.map(|id|id.to_string()),integration],|r| {
+             {scope}
+          ORDER BY v.sequence DESC LIMIT 32"))?
+          .query_map(values,|r| {
             let state:String=r.get(3)?;
             let engineer:Option<String>=r.get(9)?;
             let repair:Option<String>=r.get(10)?;

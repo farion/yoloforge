@@ -109,7 +109,14 @@ pub(super) fn permitted(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
     let id=command.id.to_string();
     if tx.query_row("SELECT EXISTS(SELECT 1 FROM agent_policy_stops WHERE command_id=$1)",
         [&id],|r|r.get::<_,bool>(0))? {return Ok(false);}
-    let sql=match spec.role.as_str() {
+    permitted_role(tx,command.id,&spec.role,Some(command))
+}
+
+// Both callers have excluded policy stops in this transaction. Only Merger
+// authorization depends on the prompt, workspace and publication lineage.
+fn permitted_role(tx:&Transaction<'_>,command_id:CommandId,role:&str,loaded:Option<&RunnerCommand>)->Result<bool> {
+    let id=command_id.to_string();
+    let sql=match role {
         ""|"implementer"|"direct" => "SELECT
             NOT EXISTS(SELECT 1 FROM supervisor_evaluations WHERE followup_command_id=$1)
             AND (EXISTS(SELECT 1 FROM events WHERE aggregate_id=$1 AND kind='agent.user_requested')
@@ -147,6 +154,15 @@ pub(super) fn permitted(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
             return match source {Some(source)=>postprocessing_source(tx,source.parse().map_err(|_|StoreError::Internal)?),None=>Ok(false)};
         }
         MERGER_ROLE=>{
+            let fetched;
+            let command=match loaded {
+                Some(command)=>command,
+                None=>{
+                    fetched=super::command_storage::load(tx,command_id)?;
+                    &fetched
+                }
+            };
+            let Some(spec)=command.agent_spec.as_ref() else {return Ok(false);};
             if factory_protocol::project_sync::is_checkout_repair(command) {
                 return super::checkout_repairs::permitted(tx,command);
             }
@@ -229,14 +245,17 @@ pub(super) fn retire_untriggered(db: &mut Connection<'_>,project:Option<ProjectI
     // same pair in reverse. Never lock the project's active graph for a scan.
     let tx=db.read_transaction()?;
     let scope=crate::background::project_scope(project,"s.project_id");
-    let commands=super::command_storage::select(&tx,&format!("SELECT c.id FROM commands c JOIN command_agents a ON a.command_id=c.id
+    let commands=tx.prepare(&format!("SELECT c.id,a.role FROM commands c JOIN command_agents a ON a.command_id=c.id
         JOIN streams s ON s.id=c.stream_id
         WHERE {scope} AND c.state IN ('pending','accepted') AND c.kind='run_agent'
         AND NOT EXISTS(SELECT 1 FROM agent_policy_stops stopped WHERE stopped.command_id=c.id)
-        ORDER BY c.rowid"),[])?;
+        ORDER BY c.rowid"))?.query_map([],|row|Ok((
+            row.get::<_,String>(0)?.parse::<CommandId>().map_err(|_|pg::Error::Conversion)?,
+            row.get::<_,String>(1)?
+        )))?.collect::<pg::Result<Vec<_>>>()?;
     let mut candidates=Vec::new();
-    for command in commands {
-        if !permitted(&tx,&command)? {candidates.push(command.id);}
+    for (id,role) in commands {
+        if !permitted_role(&tx,id,&role,None)? {candidates.push(id);}
     }
     drop(tx);
     for id in candidates {

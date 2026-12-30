@@ -193,7 +193,7 @@ pub(super) fn save(tx: &Transaction<'_>, question: &mut Question) -> Result<()> 
         .0
         .checked_add(1)
         .ok_or(StoreError::Internal)?;
-    super::structured_storage::save_question(tx, question)?;
+    super::structured_storage::update_question(tx, question)?;
     event(tx, "question.updated", question.id.to_string(), question)
 }
 pub(super) fn load(tx: &Transaction<'_>, id: QuestionId) -> Result<Question> {

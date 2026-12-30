@@ -54,6 +54,7 @@ pub(super) const SQL: &str = concat!(
     include_str!("../../../postgres/current/purge_events.sql"),
     include_str!("../../../postgres/current/purge_sources.sql"),
     include_str!("../../../postgres/current/background.sql"),
+    include_str!("../../../postgres/current/release_tag.sql"),
     include_str!("../../../postgres/current/capacity.sql"),
     include_str!("../../../postgres/current/notifications.sql"),
     include_str!("../../../postgres/current/integration_reads.sql"),
