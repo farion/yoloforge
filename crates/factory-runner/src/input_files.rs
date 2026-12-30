@@ -60,7 +60,10 @@ fn prepare_inner(workspace: &Path, command: CommandId, text: &str, files: &[Prom
         Err(error) => return Err(error.into()),
         Ok(_) => directory(&root)?,
     }
-    verify_owner(&root)?;
+    // A synchronized checkout may contain another runner's attachment paths.
+    // Never claim that tree. A chat may own an independently marked child.
+    let scoped = !factory && missing(&root.join(".owner"))?;
+    if !scoped { verify_owner(&root)?; }
     // Only Factory publication needs Git exclusion rules. Chats never inspect
     // the index or modify Git metadata to materialize a user's attachment.
     if factory {
@@ -82,7 +85,21 @@ fn prepare_inner(workspace: &Path, command: CommandId, text: &str, files: &[Prom
         }
     }
     let owner = root.join(owner_name(&workspace,command)?);
-    directory(&owner)?;
+    if scoped {
+        match fs::create_dir(&owner) {
+            Ok(()) => {
+                let mut marker = fs::File::create_new(owner.join(".owner"))?;
+                marker.write_all(MARKER.as_bytes())?;
+                marker.sync_all()?;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
+        directory(&owner)?;
+        verify_owner(&owner)?;
+    } else {
+        directory(&owner)?;
+    }
     let dest = owner.join(files_digest(files));
     if !dest.exists() {
         let stage = tempfile::Builder::new().prefix(".stage-").tempdir_in(&owner)?;
@@ -104,14 +121,33 @@ fn prepare_inner(workspace: &Path, command: CommandId, text: &str, files: &[Prom
     for (index, file) in files.iter().enumerate() {
         let path = dest.join(local_name(index, file));
         let bytes = STANDARD.decode(&file.data)?;
+        if missing(&path)? {
+            // A surviving batch directory does not guarantee every copy survived.
+            let mut copy = tempfile::NamedTempFile::new_in(&dest)?;
+            copy.write_all(&bytes)?;
+            copy.as_file().sync_all()?;
+            if let Err(error) = copy.persist_noclobber(&path) {
+                if error.error.kind() != std::io::ErrorKind::AlreadyExists {
+                    return Err(error.error).with_context(|| format!("Anhang wiederherstellen: {}", path.display()));
+                }
+            }
+        }
         ensure!(fs::symlink_metadata(&path)?.is_file() && path.canonicalize()? == path
             && fs::metadata(&path)?.len() == bytes.len() as u64 && fs::read(&path)? == bytes,
-            "Runner-Anhang stimmt nicht mit dem Original überein");
+            "Runner-Anhang stimmt nicht mit dem Original überein: {}", path.display());
         manifest.push_str(&format!("{}\n", serde_json::json!({
             "name": file.name, "mime": file.mime, "bytes": bytes.len(), "path": path
         })));
     }
     Ok(factory_core::embedded_prompt!("shared/runner-input-files.md", prompt = text, files = manifest))
+}
+
+fn missing(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(e).with_context(|| format!("Anhang prüfen: {}", path.display())),
+    }
 }
 
 fn local_name(index: usize, file: &PromptFile) -> String {
@@ -138,11 +174,13 @@ fn restore_inner(journal: &crate::journal::Journal, workspace: &Path, session: O
     } {
         after=Some(record.command.id);
         let Some(execution) = &record.agent else { continue; };
-        if let Some(spec) = &record.command.agent_spec {
-            prepare_inner(workspace, record.command.id, "", &spec.files, session.is_none())?;
-        }
-        for files in execution.input_batches.values() {
-            prepare_inner(workspace, record.command.id, "", files, session.is_none())?;
+        let originals = record.command.agent_spec.iter().map(|spec| &spec.files);
+        for files in originals.chain(execution.input_batches.values()) {
+            if let Err(error) = prepare_inner(workspace, record.command.id, "", files, session.is_none()) {
+                if session.is_none() { return Err(error); }
+                eprintln!("Frühere Chat-Anhänge {}/{} in {}: {error:#}",
+                    record.command.id, files_digest(files), workspace.display());
+            }
         }
         if execution.inputs_cleaned {
             record.agent.as_mut().unwrap().inputs_cleaned = false;
@@ -204,11 +242,13 @@ pub fn cleanup(workspace: &Path, command: CommandId) -> Result<()> {
     if !root.try_exists()? { return Ok(()); }
     ensure!(fs::symlink_metadata(&root)?.is_dir() && root.canonicalize()? == root,
         "Anhangverzeichnis wurde ersetzt; keine Bereinigung");
-    verify_owner(&root)?;
     let owner = root.join(owner_name(&workspace,command)?);
-    if !owner.try_exists()? { return Ok(()); }
+    let scoped = missing(&root.join(".owner"))?;
+    if !scoped { verify_owner(&root)?; }
+    if !scoped && !owner.try_exists()? { return Ok(()); }
     ensure!(fs::symlink_metadata(&owner)?.is_dir() && owner.canonicalize()? == owner,
         "Anhangbesitzer wurde ersetzt; keine Bereinigung");
+    if scoped { verify_owner(&owner)?; }
     fs::remove_dir_all(&owner).context("Runner-Anhänge konnten nicht bereinigt werden")
 }
 
@@ -228,7 +268,7 @@ pub(crate) fn owned(root:&Path)->Result<bool> {
 
 fn verify_owner(root: &Path) -> Result<()> {
     let marker = root.join(".owner");
-    ensure!(fs::symlink_metadata(&marker)?.is_file() && marker.canonicalize()? == marker
+    ensure!(fs::symlink_metadata(&marker).with_context(|| format!("Anhangmarkierung prüfen: {}", marker.display()))?.is_file() && marker.canonicalize()? == marker
         && fs::read(&marker)? == MARKER.as_bytes(),
         "Anhangverzeichnis gehört nicht diesem Runner; keine Übernahme oder Bereinigung");
     Ok(())

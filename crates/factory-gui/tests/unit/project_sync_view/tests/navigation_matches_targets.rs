@@ -1,9 +1,41 @@
 #[test]
+fn stateless_sync_order_is_independent_of_owner_and_stale_receipts_do_not_count() {
+    let mut app = fixture();
+    let project = app.settings.project.unwrap();
+    register_test_copy(&mut app,project);
+    let own = app.backend.desktop_id.unwrap();
+    let state = state(&app,project).unwrap().clone();
+    let copy = |desktop, name: &str, commit| wire::LocalTarget {
+        error:None,
+        connected:Some(true), desktop, name:name.into(), path:"/checkout".into(),
+        commit, phase:wire::TargetPhase::Current, seen_ms:1234,
+        operating_system:None,auto_submit_at_ms:None,
+    };
+    let mut ids = [RequestId::new(),RequestId::new()];
+    ids.sort();
+    app.sync_details = Details { project:Some(project), generation:app.backend.generation,
+        boot:Some(app.snapshot.as_ref().unwrap().boot_id),head:state.head.clone(),
+        targets:Some(wire::TargetPage {entries:vec![
+            copy(own,"Desktop",state.head.clone()),copy(ids[1],"beatricewin",Some("old".into())),
+            copy(ids[0],"BEATRICEWIN",state.head.clone())],next:None,comparison:None}),
+        ..Default::default() };
+    app.local_copy_status.insert(project,wire::TargetReport { name:"Desktop".into(),path:"/checkout".into(),
+        commit:state.head.clone(),phase:wire::TargetPhase::Current,auto_submit_at_ms:None });
+    for desktop in [own, ids[0]] {
+        app.backend.desktop_id = Some(desktop);
+        assert_eq!(local_targets(&app,project).iter().map(|t|t.desktop).collect::<Vec<_>>(),[ids[0],ids[1],own]);
+        assert_eq!(confirmation_progress(&app,project,&state,&rows(&app,project)),
+            Some(crate::tr!("Factory-Stand bestätigt: {} von {} Zielen",3,4)));
+    }
+}
+
+#[test]
 fn navigation_and_remote_copy_use_the_same_status_color_and_wait_icon() {
     let mut app = fixture();
     let project = app.settings.project.unwrap();
     let state = state(&app, project).unwrap().clone();
     let target = wire::LocalTarget {
+        error:None,
         connected: None,
         desktop: RequestId::new(), name: "Remote desktop".into(), path: "/remote".into(),
         commit: Some("b".repeat(40)), phase: wire::TargetPhase::Waiting,
@@ -77,6 +109,7 @@ fn transport_presence_keeps_unchanged_remote_copy_online_and_updates_both_projec
         boot_id:snapshot.boot_id,state:snapshot.project_sync.get(&project).cloned(),
         runners:snapshot.runners.clone(),runner_checkouts:vec![],requires_input:false,comparison:None,
         copies:Some(wire::TargetPage {entries:vec![wire::LocalTarget {
+            error:None,
             connected:Some(true),desktop,name:"Remote".into(),path:"/remote".into(),
             commit:Some("b".repeat(40)),phase:wire::TargetPhase::Waiting,seen_ms:1,
             operating_system:Some("Windows".into()),auto_submit_at_ms:None,

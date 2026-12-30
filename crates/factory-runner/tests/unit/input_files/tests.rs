@@ -52,7 +52,26 @@ fn chat_attachments_and_restoration_never_probe_or_modify_git() {
     let files = &record.command.agent_spec.as_ref().unwrap().files;
     assert_eq!(prepare_for_command(&checkout, &record.command, "Read notes", files).unwrap(), prompt);
     let attachment = canonical.join(ROOT).join(record.command.id.to_string()).join(files_digest(files)).join("00.txt");
-    assert_eq!(fs::read(attachment).unwrap(), b"original attachment");
+    assert_eq!(fs::read(&attachment).unwrap(), b"original attachment");
+    fs::remove_file(&attachment).unwrap();
+    restore_for_command(&journal, &canonical, &record.command).unwrap();
+    assert_eq!(fs::read(&attachment).unwrap(), b"original attachment");
+    fs::write(&attachment, "edited").unwrap();
+    restore_for_command(&journal, &canonical, &record.command).unwrap();
+    assert_eq!(fs::read(&attachment).unwrap(), b"edited");
+    assert!(prepare_for_command(&checkout, &record.command, "Read notes", files).is_err());
+
+    // Synced short paths without the local runner's root marker.
+    let root = canonical.join(ROOT);
+    fs::remove_file(root.join(".owner")).unwrap();
+    let short = &record.command.id.to_string()[..8];
+    fs::rename(root.join(record.command.id.to_string()), root.join(short)).unwrap();
+    restore_for_command(&journal, &canonical, &record.command).unwrap();
+    assert_eq!(fs::read(&attachment).unwrap(), b"original attachment");
+    assert!(!root.join(".owner").exists());
+    cleanup(&canonical, record.command.id).unwrap();
+    assert!(root.join(short).exists());
+    assert!(!attachment.exists());
     assert_eq!(fs::read_to_string(checkout.join(".git")).unwrap(), "No Git access allowed");
 }
 

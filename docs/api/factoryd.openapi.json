@@ -49206,6 +49206,16 @@
       "protocol.project_sync.LocalTarget": {
         "type": "object",
         "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "connected": {
             "anyOf": [
               {

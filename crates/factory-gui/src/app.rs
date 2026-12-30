@@ -198,6 +198,7 @@ pub struct App {
     pub task_payloads: BTreeMap<TicketId, std::sync::Arc<Ticket>>,
     pub(crate) intent_archive: crate::intent_archive::Archive,
     pub(crate) intent_archive_refs: BTreeSet<TicketId>,
+    pub(crate) desktop_view_error: Option<(factory_protocol::desktop_reads::ViewQuery, String)>,
     pub(crate) desktop_window: Option<(factory_protocol::desktop_reads::ViewQuery, Option<factory_protocol::desktop_reads::PageCursor>,
         Option<u64>, Vec<factory_protocol::desktop_reads::IntentCounts>, Option<factory_protocol::desktop_reads::PageCursor>)>,
     pub(crate) desktop_attachments: BTreeMap<TicketId,usize>,
@@ -333,6 +334,7 @@ impl App {
                 Event::DesktopView(query,view,pages)=>{
                     if !self.backend.desktop_query_is_current(&query) {continue;}
                     self.backend.desktop_loaded();
+                    self.desktop_view_error = None;
                     self.desktop_cached_pages=pages.len();
                     self.desktop_pages=pages;
                     if let Some(id) = query.intent {
@@ -408,12 +410,21 @@ impl App {
                     self.header_presence = None;
                     self.connection_lost(error);
                 }
-                Event::DesktopViewFailed(error) => {
+                Event::DesktopViewFailed(query, failure) => {
+                    if !self.backend.desktop_query_is_current(&query) { continue; }
                     self.backend.desktop_loaded();
-                    if self.error.as_deref() != Some(&error) {
+                    if let Some(id) = crate::backend::missing_chat(&query, &failure) {
+                        self.desktop_view_error = None;
+                        if self.forget_direct(id) {
+                            self.notice(crate::tr!("Dieser Chat ist nicht mehr verfügbar."));
+                        }
+                        continue;
+                    }
+                    let error = crate::backend::snapshot_error(&failure);
+                    if self.desktop_view_error.as_ref().is_none_or(|(q, e)| q != &query || e != &error) {
                         self.notice_error(error.clone());
                     }
-                    self.error = Some(error);
+                    self.desktop_view_error = Some((query, error));
                 }
                 Event::Instances(result) => match result {
                     Ok(v) => {

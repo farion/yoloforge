@@ -91,7 +91,9 @@ internal class Api @JvmOverloads @Throws(Exception::class) constructor(
         }
     }
 
-    class HttpFailure : Exception {
+    class MissingChat(val id: String) : HttpFailure(404)
+
+    open class HttpFailure : Exception {
         @JvmField val status: Int
 
         constructor(status: Int) : super(

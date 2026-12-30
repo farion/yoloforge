@@ -9,6 +9,25 @@ import org.junit.Test
 
 class ProjectSyncTest {
     @Test
+    fun targetsSortByNameThenIdentityAndCountOnlyCurrentReceipts() {
+        val entries = JSONArray()
+        val runners = JSONArray()
+        for ((id, name) in listOf("3" to "Desktop", "2" to "beatricewin", "1" to "BEATRICEWIN")) {
+            entries.put(JSONObject().put("desktop", id).put("name", name))
+            runners.put(JSONObject().put("id", id).put("name", name))
+        }
+        val sync = ProjectSync.fromStatus(JSONObject().put("copies", JSONObject().put("entries", entries))
+            .put("runners", runners), "p", true)
+        assertEquals(listOf("1", "2", "3"), sync.orderedCopies.map { it.getString("desktop") })
+        assertEquals(listOf("1", "2", "3"), sync.rows.map { it.id })
+        val current = SyncTile("Desktop", "", ProjectSync.Status.CURRENT, "head", "")
+        val copies = listOf(current, current.copy(commit = "old"))
+        assertEquals("Factory-Stand bestätigt: 3 von 4 Zielen",
+            syncConfirmations("head", copies, listOf(current, current)))
+        assertNull(syncConfirmations("head", listOf(current), listOf(current)))
+    }
+
+    @Test
     fun remoteRunnerIntegrationIsProjectScopedAndUsesStoredCheckoutState() {
         val project = UUID.randomUUID().toString()
         val runner = UUID.randomUUID().toString()

@@ -209,8 +209,7 @@ impl FactoryClient {
                 git::fast_forward(path,head,runner)?;
                 // No quiet deadline while staging is protected: avoid hashing
                 // the entire in-progress worktree on each filesystem event.
-                let status=git::git(std::path::Path::new(path),&["status","--porcelain","--untracked-files=normal"])?;
-                Ok((git::current(path)?,!status.is_empty()))
+                Ok((git::current(path)?,git::has_project_changes(std::path::Path::new(path))?))
             }).await?;
             report.commit=current;
             report.phase=if dirty {TargetPhase::LocalChanges}

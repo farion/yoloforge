@@ -256,11 +256,12 @@ impl Store {
         let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
         let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         let entries=db.prepare("SELECT desktop_id,name,path,commit_oid,phase,
-            seen_ms,auto_submit_at_ms,desktop_id=ANY($3::text[])
+            seen_ms,auto_submit_at_ms,desktop_id=ANY($3::text[]),error
             FROM project_local_targets WHERE project_id=$1 AND desktop_id>$2 ORDER BY desktop_id LIMIT $4")?
             .query_map(params![project.to_string(),after.unwrap_or_default(),
                 db.connected_sync_desktops(),limit],|row|Ok(wire::LocalTarget {
                 connected:Some(row.get(7)?),
+                error:row.get(8)?,
                 auto_submit_at_ms:row.get(6)?,
                 desktop: row.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
                 name:row.get(1)?,path:row.get(2)?,commit:row.get(3)?,

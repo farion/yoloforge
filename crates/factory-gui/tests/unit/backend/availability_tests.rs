@@ -59,7 +59,8 @@ fn offline_start_loss_and_reconnect_gate_all_windows_and_checkout_wakes() {
             loop {
                 match window.rx.recv_timeout(Duration::from_secs(3)).unwrap().event {
                     Event::PresenceFailure(_) => break,
-                    Event::LocalSyncFailure(_, reason) | Event::DesktopViewFailed(reason) => panic!("{reason}"),
+                    Event::LocalSyncFailure(_, reason) => panic!("{reason}"),
+                    Event::DesktopViewFailed(_, reason) => panic!("{reason}"),
                     _ => {}
                 }
             }

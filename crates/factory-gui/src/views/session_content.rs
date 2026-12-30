@@ -275,7 +275,12 @@ impl App {
         // Keep scroll requests intact until the document can actually be shown.
         if history_loading {
             egui::Frame::new().inner_margin(conversation::SURFACE_INSET).show(ui, |ui| {
-                crate::skeleton::show(ui, crate::skeleton::Kind::History);
+                if let Some((_, error)) = self.desktop_view_error.as_ref()
+                    .filter(|(query, _)| self.backend.desktop_query_is_current(query)) {
+                    ui.colored_label(RED, error);
+                } else {
+                    crate::skeleton::show(ui, crate::skeleton::Kind::History);
+                }
             });
             if !merger_tab {footer.paint(working);}
             return;

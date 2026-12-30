@@ -8,12 +8,13 @@ pub(super) fn target_label(phase: wire::TargetPhase, current: bool, connected: b
         wire::TargetPhase::LocalChanges=>crate::tr!("Lokale Änderungen vorhanden"),
         wire::TargetPhase::Unavailable=>crate::tr!("Warte auf Sync · Kopie nicht verfügbar"),
         wire::TargetPhase::Current if current=>crate::tr!("Synchron"),
-        _=>crate::tr!("Warte auf Sync"),
+        wire::TargetPhase::Current=>crate::tr!("Die GUI hat den neuen Factory-Stand noch nicht bestätigt."),
+        wire::TargetPhase::Waiting=>crate::tr!("Warte auf Git-Rückmeldung der GUI."),
     }
 }
 
 pub(super) fn local_targets(app: &App, project: ProjectId) -> Vec<wire::LocalTarget> {
-    let own=app.settings.local_copies.iter().find(|c|c.server==app.server && c.project==project).cloned();
+    let own=app.settings.local_copies.iter().find(|c|c.server.trim_end_matches('/')==app.server.trim_end_matches('/') && c.project==project);
     let mut targets=current_view(app,project).and_then(|view|view.copies.as_ref()).or_else(||app.sync_details.targets.as_ref()
         .filter(|_| app.sync_details.project == Some(project)
             && app.sync_details.generation == app.backend.generation
@@ -21,14 +22,32 @@ pub(super) fn local_targets(app: &App, project: ProjectId) -> Vec<wire::LocalTar
         .map(|p|p.entries.clone()).unwrap_or_default();
     if let (Some(copy),Some(desktop))=(&own,app.backend.desktop_id) {
         let report=app.local_copy_status.get(&project).filter(|report| report.path == copy.path);
-        let seen_ms=targets.iter().find(|target|target.desktop==desktop).map_or(0,|target|target.seen_ms);
+        let registered=targets.iter().find(|target|target.desktop==desktop && target.path==copy.path);
+        let seen_ms=registered.map_or(0,|target|target.seen_ms);
+        let error=registered.and_then(|t|t.error.clone());
+        let name=registered.map(|t|t.name.clone()).or_else(||report.map(|r|r.name.clone()))
+            .unwrap_or_else(||crate::tr!("Dieses Gerät").into());
         targets.retain(|t|t.desktop!=desktop);
-        targets.insert(0,wire::LocalTarget {connected:Some(app.online),auto_submit_at_ms:report.and_then(|r|r.auto_submit_at_ms),desktop,name:report.map_or_else(|| crate::tr!("Dieses Gerät").into(), |r| r.name.clone()),
+        targets.push(wire::LocalTarget {error,connected:Some(app.online),auto_submit_at_ms:report.and_then(|r|r.auto_submit_at_ms),desktop,name,
             path:copy.path.clone(),commit:report.and_then(|r|r.commit.clone()),
             phase:report.map_or(wire::TargetPhase::Waiting,|r|r.phase),seen_ms,
             operating_system:Some(factory_protocol::client_operating_system().into())});
     }
+    targets.sort_by_cached_key(|t| (t.name.to_lowercase().encode_utf16().collect::<Vec<_>>(),t.desktop));
     targets
+}
+
+pub(super) fn confirmation_progress(app: &App, project: ProjectId, state: &wire::State, rows: &[Row]) -> Option<String> {
+    let head = state.head.as_ref().filter(|_| app.online && state.conflict.is_empty())?;
+    let view = current_view(app, project);
+    let copies = local_targets(app, project);
+    let total = copies.len() + rows.len();
+    let confirmed = copies.iter().filter(|t| t.phase == wire::TargetPhase::Current
+        && t.commit.as_ref() == Some(head) && target_connected(app,t)).count()
+        + rows.iter().filter(|row| row.status == Status::Current && view
+            .and_then(|v| v.runner_checkouts.iter().find(|c| c.runner == row.id))
+            .map_or(row.applied.as_ref() == Some(head), |c| c.report.commit.as_ref() == Some(head))).count();
+    (total > 0 && confirmed < total).then(||crate::tr!("Factory-Stand bestätigt: {} von {} Zielen",confirmed,total))
 }
 
 pub(super) fn target_connected(app: &App, target: &wire::LocalTarget) -> bool {
@@ -56,7 +75,7 @@ pub(super) fn target_status(target: &wire::LocalTarget, state: &wire::State, con
 }
 
 pub(super) fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, state: &wire::State) {
-    let own=app.settings.local_copies.iter().find(|c|c.server==app.server && c.project==project).cloned();
+    let own=app.settings.local_copies.iter().find(|c|c.server.trim_end_matches('/')==app.server.trim_end_matches('/') && c.project==project).cloned();
     let targets = local_targets(app, project);
     let page=current_view(app,project).and_then(|view|view.copies.as_ref()).or(app.sync_details.targets.as_ref());
     let comparison = page.and_then(|page| page.comparison.clone());
@@ -91,9 +110,20 @@ pub(super) fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: Proj
                     ui.ctx().request_repaint_after(Duration::from_secs(1));
                 }
             }
-            if matches!(target.phase,wire::TargetPhase::Syncing | wire::TargetPhase::Waiting) {
-                ui.label(RichText::new(target_label(target.phase,current,connected))
+            if status != Status::Current && status != Status::LocalChanges {
+                let reason = if connected && target.phase == wire::TargetPhase::Waiting && state.head.is_none() {
+                    crate::tr!("Wartet auf den ersten Factory-Referenzstand.")
+                } else if connected && target.phase == wire::TargetPhase::Waiting && target.commit.is_some() {
+                    crate::tr!("Warte auf Bestätigung des Commits durch die Factory.")
+                } else if connected && target.phase == wire::TargetPhase::Unavailable {
+                    target.error.as_deref().unwrap_or_else(||target_label(target.phase,current,connected))
+                } else { target_label(target.phase,current,connected) };
+                ui.label(RichText::new(reason)
                     .size(design::LIST_CARD_DETAIL_SIZE).color(color));
+                if target.seen_ms > 0 && connected {
+                    ui.label(RichText::new(crate::tr!("Letzte Git-Meldung: {}",crate::model::timestamp(target.seen_ms)))
+                        .size(design::LIST_CARD_DETAIL_SIZE).color(MUTED));
+                }
             }
             if app.backend.desktop_id==Some(target.desktop) {
                 #[cfg(test)]

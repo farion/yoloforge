@@ -132,7 +132,7 @@ async fn lost_oauth_completion_response_uses_only_the_exact_status_read() {
 }
 
 #[tokio::test]
-async fn unstructured_snapshot_404_does_not_assume_an_old_server() {
+async fn unstructured_view_404_does_not_assume_an_old_server() {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -151,9 +151,9 @@ async fn unstructured_snapshot_404_does_not_assume_an_old_server() {
         "desktop-startup-test-token-at-least-32-bytes",
     )
     .unwrap();
-    let error = client.desktop_snapshot().await.unwrap_err();
+    let error = client.desktop_view(&Default::default()).await.err().unwrap();
     let message = snapshot_error(&error);
-    assert!(message.contains("/v1/desktop/snapshot"));
+    assert!(message.contains("/v1/desktop/view"));
     assert!(message.contains("Proxy-Routing"));
     let mut state = SnapshotStatus::default();
     state.succeeded();

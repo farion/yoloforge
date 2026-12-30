@@ -43,7 +43,6 @@ internal fun MainActivity.refreshProjectSync() {
                 for (copy in records(copies.optJSONArray("entries"))) {
                     copy.put("fresh", if (copy.has("connected")) copy.optBoolean("connected")
                         else max(0, now - copy.optLong("seen_ms")) <= 30000)
-                    copy.remove("seen_ms")
                 }
                 response.put("copies", copies)
             } catch (failure: Exception) {
@@ -125,16 +124,31 @@ internal fun MainActivity.renderProjectSync() {
         else if (targets.isEmpty() && !sync.conflict) "Keine weiteren Syncprobleme behebbar." else null
     val factory = SyncTile("Projektstand", "", sync.factoryStatus(online), sync.head, "Referenzstand",
         messages = sync.validationMessages(), messageColor = FactoryStyle.RED)
-    val copies = records(sync.copies?.optJSONArray("entries")).map { copy ->
+    val copies = sync.orderedCopies.map { copy ->
         val os = IntentFlow.field(copy, "operating_system")
         val commit = IntentFlow.field(copy, "commit")
         val status = sync.copyStatus(copy, online)
         SyncTile(copy.optString("name", "Client") + " (" + os.ifEmpty { "OS nicht gemeldet" } + ")",
             IntentFlow.field(copy, "path"), status, commit,
             sync.distance(commit, IntentFlow.child(sync.copies, "comparison")).orEmpty(),
-            messages = if (status == ProjectSync.Status.LOCAL_CHANGES && !copy.has("auto_submit_at_ms"))
-                listOf("Die zugehörige GUI reicht lokale Änderungen automatisch bei der Factory ein.") else emptyList(),
-            open = { localCopyDetails(project, copy) },
+            messages = buildList {
+                when (status) {
+                    ProjectSync.Status.LOCAL_BEHIND -> add("Die GUI hat den neuen Factory-Stand noch nicht bestätigt.")
+                    ProjectSync.Status.CHECKOUT_WAITING -> add(when {
+                        sync.head.isEmpty() -> "Wartet auf den ersten Factory-Referenzstand."
+                        commit.isNotEmpty() -> "Warte auf Bestätigung des Commits durch die Factory."
+                        else -> "Warte auf Git-Rückmeldung der GUI."
+                    })
+                    ProjectSync.Status.LOCAL_CHANGES -> if (!copy.has("auto_submit_at_ms"))
+                        add("Die zugehörige GUI reicht lokale Änderungen automatisch bei der Factory ein.")
+                    ProjectSync.Status.CURRENT -> Unit
+                    ProjectSync.Status.UNAVAILABLE -> add(IntentFlow.field(copy, "error").ifEmpty { status.label })
+                    else -> add(status.label)
+                }
+                if (status in listOf(ProjectSync.Status.RUNNING, ProjectSync.Status.CHECKOUT_WAITING,
+                        ProjectSync.Status.UNAVAILABLE, ProjectSync.Status.LOCAL_BEHIND)) gitReportTime(copy)?.let { add(it) }
+            },
+            messageColor = status.color(), open = { localCopyDetails(project, copy) },
             autoSubmitAtMs = if (copy.isNull("auto_submit_at_ms")) null else copy.optLong("auto_submit_at_ms"))
     }
     val runners = sync.rows.associate { row ->
@@ -166,6 +180,7 @@ internal fun MainActivity.renderProjectSync() {
             } else null, sync.head.isNotEmpty())
     }
     val hasCopies = intentFlow().supports(ProjectSync.TARGETS_CAPABILITY)
+    val confirmations = syncConfirmations(sync.head, if (hasCopies) copies else emptyList(), runners.values)
     val copiesMessage = if (sync.copiesReadFailed) "Lokale Kopien konnten nicht geladen werden. Der Abruf wird wiederholt."
         else if (sync.copies == null) { if (online) "Lokale Kopien werden geladen …" else "Keine Verbindung zur Factory." }
         else if (copies.isEmpty()) "Keine lokale Kopie registriert." else ""
@@ -179,6 +194,7 @@ internal fun MainActivity.renderProjectSync() {
         }
         SyncHeading("Factory")
         SyncTileScreen(factory)
+        if (online && !sync.conflict && confirmations != null) CollectionMessage(confirmations)
         if (hasCopies) {
             SyncHeading("Lokale Kopien")
             if (copiesMessage.isNotEmpty()) CollectionMessage(copiesMessage)

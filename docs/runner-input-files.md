@@ -58,14 +58,18 @@ Alte Runner dürfen solche Aufträge nicht übernehmen.
   Eingabecache mit.
 - **Erneut geöffnete Session:** frühere Pfade werden aus den dauerhaften
   Originalen im Runner-Journal wiederhergestellt, einschließlich nachträglich
-  übertragener Dateien. Ein Neustart verliert diese Zuordnung nicht.
+  übertragener Dateien. Fehlende Einzeldateien werden ohne Überschreiben
+  vorhandener Kopien ergänzt. Fehler bei früheren Chat-Anhängen werden pro
+  Dateisatz protokolliert und blockieren neue Nachrichten nicht. Für die
+  aktuelle Nachricht müssen die mitgesendeten Dateien vollständig vorliegen.
 - **Absturz:** die nächste Runner-Schleife setzt die bestätigte Bereinigung
   fort. Es gibt keinen pauschalen Alters-Timer, der aktive Dateien entfernt.
 
-Der Cache wird über Git-Metadaten ausgeschlossen, ohne `.gitignore` im
-Projekt zu ändern. Snapshot-Erstellung und Merge-Aufräumen verweigern in Git
-aufgenommene Eingabedateien. Fremde Verzeichnisse ohne Factory-Markierung
-werden weder übernommen noch bereinigt.
+Der Checkout-Sync schließt `.factory-inputs` bei Änderungserkennung und
+Einreichung per Git-Pathspec aus. Intent-Worktrees verwenden zusätzlich
+Git-Ausschlussregeln. Fremde Verzeichnisse ohne Factory-Markierung werden
+weder übernommen noch bereinigt. Fehlt im Chat die Markierung des gemeinsamen
+Ordners, erstellt der Runner nur eigene, separat markierte Auftragsordner.
 
 ## Endgültiges Löschen der Originale
 

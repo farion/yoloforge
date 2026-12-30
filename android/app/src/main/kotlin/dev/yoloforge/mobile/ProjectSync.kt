@@ -32,7 +32,7 @@ internal class ProjectSync private constructor(
         CHECK_FAILED("Integrationsprüfung fehlgeschlagen"), INTEGRATION_WAITING("Warte auf Integration"),
         CONNECTION_WAITING("Warte auf Verbindung"),
         UNAVAILABLE("Lokale Kopie nicht verfügbar"),
-        CHECKOUT_WAITING("Warte auf Sync"), CHECKOUT_CHANGES("Lokale Änderungen vorhanden"),
+        CHECKOUT_WAITING("Warte auf Git-Rückmeldung"), CHECKOUT_CHANGES("Lokale Änderungen vorhanden"),
         CHECKOUT_OFFLINE("Synchronisation wartet auf Runner-Verbindung");
 
         fun runnerLabel() = if (this == OFFLINE || this == CHECKOUT_OFFLINE) "Offline" else label
@@ -69,6 +69,8 @@ internal class ProjectSync private constructor(
     @JvmField val conflict = (state?.optJSONArray("conflict")?.length() ?: 0) > 0
     @JvmField val rows: List<Row>
     @JvmField val summary: Status
+    val orderedCopies = IntentFlow(copies).list("entries").sortedWith(
+        compareBy<JSONObject> { field(it, "name").lowercase() }.thenBy { field(it, "desktop") })
 
     constructor(snapshot: JSONObject?, project: String?, online: Boolean) :
         this(child(child(snapshot, "project_sync"), project), IntentFlow(snapshot).list("runners"),
@@ -121,7 +123,7 @@ internal class ProjectSync private constructor(
                 "", false, false, false, null)
             known[id] = row.copy(status = checkoutStatus(row.status, checkout, row.connected))
         }
-        rows = Collections.unmodifiableList(known.values.sortedWith(compareBy<Row> { it.name }.thenBy { it.id }))
+        rows = Collections.unmodifiableList(known.values.sortedWith(compareBy<Row> { it.name.lowercase() }.thenBy { it.id }))
         summary = summarize(online)
     }
 
@@ -129,7 +131,7 @@ internal class ProjectSync private constructor(
         if (!online) return Status.OFFLINE
         // Candidate validation and its repairs belong to the Integrator, not
         // synchronization of the confirmed reference and registered checkouts.
-        val copyStatuses = IntentFlow(this.copies).list("entries").map { copyStatus(it, online) }
+        val copyStatuses = orderedCopies.map { copyStatus(it, online) }
         return when {
             rows.any { it.status == Status.RUNNING } ||
                 Status.RUNNING in copyStatuses -> Status.RUNNING

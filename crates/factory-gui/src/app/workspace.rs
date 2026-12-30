@@ -6,6 +6,25 @@ fn same_server(a: &str, b: &str) -> bool {
 }
 
 impl App {
+    /// A deletion receipt and a missing restored chat invalidate the same
+    /// navigation target. Neither should trigger another empty-chat DELETE.
+    pub(crate) fn forget_direct(&mut self, id: CommandId) -> bool {
+        if self.last_chat.as_ref().is_some_and(|(server, chat, _)|
+            *server == self.server && chat.id == id) {
+            self.last_chat = None;
+        }
+        if let Some(snapshot) = &mut self.snapshot {
+            std::sync::Arc::make_mut(snapshot).directs.retain(|d| d.id != id);
+        }
+        let Some(index) = self.tabs.iter().position(|tab| tab.direct_id == Some(id)) else {
+            return false;
+        };
+        self.tabs.remove(index);
+        if self.active_tab == index + 1 { self.active_tab = 0; }
+        else if self.active_tab > index + 1 { self.active_tab -= 1; }
+        true
+    }
+
     pub(crate) fn restore_startup_workspace(&mut self) {
         // The global window must be the initial window: project windows share
         // its runtime. Otherwise prefer the last selected surviving project.

@@ -31,6 +31,7 @@ fn sync_card_metadata_is_optional_for_older_factories() {
     assert!(page.comparison.is_none());
     assert!(page.entries[0].operating_system.is_none());
     assert!(page.entries[0].connected.is_none());
+    assert!(page.entries[0].error.is_none());
 }
 
 #[test]
@@ -48,7 +49,7 @@ fn sync_transport_presence_round_trips_independently_of_git_report_time() {
 
 #[test]
 fn maximum_target_page_stays_below_uncompressed_desktop_limit() {
-    let page=TargetPage {entries:(0..TARGET_PAGE_SIZE).map(|_|LocalTarget {connected:None,auto_submit_at_ms:None,
+    let page=TargetPage {entries:(0..TARGET_PAGE_SIZE).map(|_|LocalTarget {error:None,connected:None,auto_submit_at_ms:None,
         desktop:RequestId::new(),name:"\\".repeat(240),path:"\\".repeat(4096),
         commit:Some("a".repeat(64)),phase:TargetPhase::LocalChanges,seen_ms:u64::MAX,operating_system:None,
     }).collect(),next:Some(RequestId::new().to_string()),comparison:None};

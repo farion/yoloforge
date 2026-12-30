@@ -2,6 +2,29 @@ use super::*;
 use crate::backend::ArchiveRead;
 
 #[test]
+fn failed_chat_view_shows_the_current_error_instead_of_waiting_for_history() {
+    let mut app = crate::tests::fixture();
+    let id = CommandId::new();
+    app.open_direct_tab(app.settings.project.unwrap(), id, None, "Chat".into());
+    let query = factory_protocol::desktop_reads::ViewQuery {
+        view: "intent".into(), direct: Some(id), ..Default::default()
+    };
+    app.backend.set_desktop_scope(query.clone());
+    app.desktop_view_error = Some((query, "HTTP 404 /v1/desktop/view".into()));
+    let ctx = app.backend.context().clone();
+    let render = |app: &mut App| {
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| app.session_content(ui, 0));
+        });
+        output.shapes.iter().any(|entry| matches!(&entry.shape,
+            egui::Shape::Text(text) if text.galley.text().contains("/v1/desktop/view")))
+    };
+    assert!(render(&mut app));
+    app.backend.set_desktop_scope(Default::default());
+    assert!(!render(&mut app));
+}
+
+#[test]
 fn intent_loading_native_history_has_skeleton_with_preview_and_prompt_but_not_on_refresh() {
     assert_initial_history_replaces_preview(true);
 }

@@ -5,6 +5,12 @@ use super::*;
 mod tests;
 
 impl SubmittedPrompt {
+    pub(crate) fn same_chat_input(&self, other: &Self) -> bool {
+        // File names alone cannot prove two uploads contain the same bytes.
+        self.attachments.is_empty() && other.attachments.is_empty()
+            && self.text == other.text && self.images == other.images
+    }
+
     pub(crate) fn new<'a>(text: &str, names: impl Iterator<Item = &'a str>) -> Self {
         Self { text: text.into(), attachments: names.map(str::to_owned).collect(), images: Arc::default(),
             image_namespace: egui::Id::new(RequestId::new()), native_message_id: None, steering: None, execution: None,

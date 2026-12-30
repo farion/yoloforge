@@ -2,6 +2,30 @@ use super::*;
 use crate::checkout::git;
 
 #[test]
+fn attachment_cache_is_not_a_project_change_or_part_of_submissions() {
+    use crate::checkout::{changes, commit_runner, has_project_changes};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let path = root.to_str().unwrap();
+    git(root, &["init", "-b", "main"]).unwrap();
+    git(root, &["-c","user.name=Test","-c","user.email=test@example.invalid",
+        "commit","--allow-empty","-m","Initial"]).unwrap();
+    let head = git(root, &["rev-parse","HEAD"]).unwrap();
+    std::fs::create_dir(root.join(".factory-inputs")).unwrap();
+    std::fs::write(root.join(".factory-inputs/.owner"), "marker").unwrap();
+    git(root, &["add", ".factory-inputs/.owner"]).unwrap();
+    std::fs::write(root.join(".factory-inputs/00.png"), "private").unwrap();
+    assert_eq!(changes(path).unwrap(), None);
+    assert!(!has_project_changes(root).unwrap());
+    std::fs::write(root.join("project.txt"), "work").unwrap();
+    assert!(changes(path).unwrap().is_some());
+    commit_runner(path, &head).unwrap();
+    assert_eq!(git(root, &["ls-tree","-r","--name-only","HEAD"]).unwrap(), "project.txt");
+    assert_eq!(git(root, &["diff","--cached","--name-only"]).unwrap(), ".factory-inputs/.owner");
+    assert_eq!(changes(path).unwrap(), None);
+}
+
+#[test]
 fn concurrent_copies_reuse_the_first_download_for_the_same_head() {
     let temp=tempfile::tempdir().unwrap();
     let lock=temp.path().join("project.lock");

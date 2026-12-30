@@ -49,16 +49,22 @@ fn is_ancestor(path: &Path, ancestor: &str, head: &str) -> Result<bool> {
     }
 }
 
+const EXCLUDE_INPUTS: &str = ":(top,exclude).factory-inputs";
+
+pub fn has_project_changes(root: &Path) -> Result<bool> {
+    Ok(!git(root, &["status", "--porcelain", "--untracked-files=normal", "--", ".", EXCLUDE_INPUTS])?.is_empty())
+}
+
 /// Content identity, not merely the porcelain filename list. No index writes,
 /// object writes or stat-cache refreshes are needed to observe local edits.
 pub fn changes(path: &str) -> Result<Option<u64>> {
     use std::hash::{Hash, Hasher};
     let root = Path::new(path);
-    let status = git_bytes(root, &["status", "--porcelain", "-z", "--untracked-files=all"])?;
+    let status = git_bytes(root, &["status", "--porcelain", "-z", "--untracked-files=all", "--", ".", EXCLUDE_INPUTS])?;
     if status.is_empty() { return Ok(None); }
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     status.hash(&mut hash);
-    git_bytes(root, &["diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv"])?.hash(&mut hash);
+    git_bytes(root, &["diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv", "--", ".", EXCLUDE_INPUTS])?.hash(&mut hash);
     // Porcelain -z already contains every changed/untracked filename, including
     // non-UTF8 paths. Rename/copy entries have a second, source-path field.
     let mut fields=status.split(|b|*b==0).filter(|field|!field.is_empty());
@@ -398,7 +404,7 @@ fn advance_checkout(path: &str, head: &str, detached: bool) -> Result<(Option<St
     ensure!(valid_git_oid(head),"Ungültiger Factory-Stand");
     let root=Path::new(path);
     let old=current(path)?;
-    if !git(root,&["status","--porcelain","--untracked-files=normal"])?.is_empty() {
+    if has_project_changes(root)? {
         return Ok((old,TargetPhase::LocalChanges));
     }
     let branch=checkout_reference(path, detached)?;
@@ -456,14 +462,18 @@ pub fn commit_runner(path: &str, head: &str) -> Result<String> {
 fn commit_checkout(path: &str, head: &str, detached: bool) -> Result<String> {
     let root=checked_copy(path,head)?;
     checkout_reference(path, detached)?;
-    if !git(&root,&["status","--porcelain","--untracked-files=normal"])?.is_empty() {
+    if has_project_changes(&root)? {
         super::checkout_lock::recover(&root).context("Git-Schreibzugriff blockiert (git add --all -- .)")?;
-        git(&root,&["add","--all","--","."])?;
+        git(&root,&["add","--all","--",".",EXCLUDE_INPUTS])?;
         // Edits can be reverted between observation and staging. Never create
         // an empty commit; edits arriving after staging remain in the worktree.
-        if !git(&root, &["diff", "--cached", "--name-only"])?.is_empty() {
-            git(&root,&["-c","user.name=YoloForge","-c","user.email=desktop@yoloforge.invalid",
-                "commit","-m","Submit local changes to Factory"])?;
+        if !git(&root, &["diff", "--cached", "--name-only", "--", ".", EXCLUDE_INPUTS])?.is_empty() {
+            let mut args = vec!["-c","user.name=YoloForge","-c","user.email=desktop@yoloforge.invalid",
+                "commit","-m","Submit local changes to Factory"];
+            if !git(&root, &["diff", "--cached", "--name-only", "--", ".factory-inputs"])?.is_empty() {
+                args.extend(["--only", "--", ".", EXCLUDE_INPUTS]);
+            }
+            git(&root, &args)?;
         }
     }
     let oid=git(&root,&["rev-parse","HEAD"])?;

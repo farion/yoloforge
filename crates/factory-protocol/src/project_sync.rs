@@ -220,6 +220,8 @@ pub type TargetPhase = factory_core::CheckoutPhase;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LocalTarget {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
     /// Transport presence, independent of the last Git report.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connected: Option<bool>,
