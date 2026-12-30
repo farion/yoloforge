@@ -13,11 +13,15 @@ pub(super) fn family_sources(tx:&Transaction<'_>,id:CommandId)->Result<(CommandI
     let root:Option<String>=tx.query_row("SELECT continuation_root FROM command_agents WHERE command_id=$1",
         [id.to_string()],|r|r.get(0)).optional()?.flatten();
     let root=root.map(|root|root.parse().map_err(|_|StoreError::Internal)).transpose()?.unwrap_or(id);
+    Ok((root,sources_for_root(tx,root)?))
+}
+
+pub(super) fn sources_for_root(tx:&Transaction<'_>,root:CommandId)->Result<Vec<String>> {
     let mut stmt=tx.prepare("SELECT c.id FROM (
         SELECT $1::text AS id UNION SELECT command_id FROM command_agents WHERE continuation_root=$1
         ) family JOIN commands c ON c.id=family.id ORDER BY c.created_ms,c.id")?;
     let sources=stmt.query_map([root.to_string()],|r|r.get(0))?.collect::<pg::Result<Vec<String>>>()?;
-    Ok((root,sources))
+    Ok(sources)
 }
 
 impl Store {

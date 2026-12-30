@@ -398,6 +398,17 @@ pub(crate) enum GithubClaim {
     Claimed(Result<super::settings_values::GithubPublish>),
 }
 
+pub(super) fn cancel_on_removal(tx: &Transaction<'_>, runner: RunnerId) -> Result<()> {
+    for (mut release, mut log, _) in super::catalog_storage::query_releases(
+        tx, "WHERE runner_id=$1 AND active=1", [runner.to_string()],
+    )? {
+        release.finish(Status::Cancelled, crate::unix_ms());
+        append(&mut log, "\nRelease abgebrochen: Runner entfernt.\n");
+        save(tx, &release, &log)?;
+    }
+    Ok(())
+}
+
 pub(super) fn fail_active(tx: &Transaction<'_>, expired_at: Option<u64>) -> Result<bool> {
     fail_active_in(tx,expired_at,None)
 }

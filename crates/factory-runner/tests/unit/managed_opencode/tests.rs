@@ -29,6 +29,22 @@ fn occupied_opencode_port_reports_the_address() {
     assert!(error.contains(&format!("127.0.0.1:{port}")), "{error}");
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn runner_removal_stops_only_the_adopted_process_with_matching_start_time() {
+    use std::os::unix::process::ExitStatusExt;
+    let mut child = tokio::process::Command::new("/bin/cat")
+        .stdin(Stdio::piped()).kill_on_drop(true).spawn().unwrap();
+    let _input = child.stdin.take().unwrap();
+    let path = PathBuf::from(format!("/proc/{}/stat", child.id().unwrap()));
+    let identity = process_start_identity(&fs::read_to_string(&path).unwrap()).unwrap().to_owned();
+    assert!(stop_adopted(&path, "wrong-start-time").is_err());
+    assert!(child.try_wait().unwrap().is_none());
+    drop(ManagedChild { child: None, adopted: Some((path, identity)) });
+    let result = tokio::time::timeout(Duration::from_secs(2), child.wait()).await.unwrap().unwrap();
+    assert_eq!(result.signal(), Some(libc::SIGTERM));
+}
+
 use super::*;
 #[tokio::test]
 async fn claude_agent_link_connects_once_and_reports_a_missing_login() {

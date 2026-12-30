@@ -1,7 +1,30 @@
 //! Session control, questions, knowledge and incremental observations.
 use super::*;
 
+#[cfg(test)]
+#[path = "../../tests/unit/client/session_reports.rs"]
+mod tests;
+
 impl FactoryClient {
+    fn session_report(&self,request:reqwest::RequestBuilder,body:&impl serde::Serialize)
+        ->Result<reqwest::RequestBuilder,ClientError> {
+        use std::io::Write;
+        if !self.gzip_reports.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok(request.json(body));
+        }
+        let json=serde_json::to_vec(body).map_err(|e|ClientError::Transport(e.to_string()))?;
+        let request=request.header(header::CONTENT_TYPE,"application/json");
+        if json.len()>=8192 {
+            let mut encoder=flate2::write::GzEncoder::new(Vec::new(),flate2::Compression::fast());
+            let compressed=encoder.write_all(&json).and_then(|_|encoder.finish())
+                .map_err(|e|ClientError::Transport(e.to_string()))?;
+            if compressed.len()<json.len() {
+                return Ok(request.header(header::CONTENT_ENCODING,"gzip").body(compressed));
+            }
+        }
+        Ok(request.body(json))
+    }
+
     pub async fn knowledge_note(&self, id: KnowledgeId) -> Result<KnowledgeNote, ClientError> {
         Self::decode(
             self.http
@@ -190,13 +213,8 @@ impl FactoryClient {
         body: &ReportArchive,
     ) -> Result<ArchiveStatus, ClientError> {
         Self::decode(
-            self.http
-                .put(format!(
-                    "{}/v1/runners/{runner}/commands/{id}/archive",
-                    self.base
-                ))
-                .header(RUNNER_HEADER, registration.to_string())
-                .json(body)
+            self.session_report(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/archive",self.base))
+                .header(RUNNER_HEADER, registration.to_string()),body)?
                 .send()
                 .await,
         )
@@ -430,13 +448,8 @@ impl FactoryClient {
         body: &ReportExcerpt,
     ) -> Result<SessionExcerpt, ClientError> {
         Self::decode(
-            self.http
-                .put(format!(
-                    "{}/v1/runners/{runner}/commands/{id}/excerpt",
-                    self.base
-                ))
-                .header(RUNNER_HEADER, registration.to_string())
-                .json(body)
+            self.session_report(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/excerpt",self.base))
+                .header(RUNNER_HEADER, registration.to_string()),body)?
                 .send()
                 .await,
         )

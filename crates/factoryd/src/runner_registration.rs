@@ -175,7 +175,7 @@ pub(super) async fn register(
         }
     }
     app.store.signal_sync_event();
-    registration(&app, id).into_response()
+    ([(axum::http::header::ACCEPT_ENCODING,"gzip")],registration(&app, id)).into_response()
 }
 
 pub(super) async fn depart(

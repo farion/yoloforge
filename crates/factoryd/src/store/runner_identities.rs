@@ -55,7 +55,7 @@ pub(super) fn is_removed(db: &Connection, id: RunnerId) -> Result<bool> {
 }
 
 pub(super) fn accepts_intents(db: &Connection, id: RunnerId) -> Result<bool> {
-    Ok(!db.query_row("SELECT EXISTS(SELECT 1 FROM runner_identities WHERE id=$1 AND no_intents)",
+    Ok(!db.query_row("SELECT EXISTS(SELECT 1 FROM runner_identities WHERE id=$1 AND (removed OR no_intents))",
         [id.to_string()], |r| r.get::<_,bool>(0))?)
 }
 
@@ -73,6 +73,7 @@ fn command_admitted(accepts_intents: bool, chat: bool, diagnostic: bool, drainin
 /// Already queued commands are deliberately not withdrawn or stopped.
 pub(super) fn require_command(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<()> {
     let accepts = accepts_intents(tx,command.runner_id)?;
+    if !accepts && is_removed(tx,command.runner_id)? { return Err(StoreError::NotFound); }
     let chat = factory_protocol::directs::is_chat(command);
     let diagnostic = command.kind == CommandKind::CheckOpenCode;
     let draining = !accepts && tx.query_row("SELECT EXISTS(
@@ -162,17 +163,12 @@ impl Store {
     }
 
     pub(crate) fn remove_runner(&self, id: RunnerId) -> Result<()> {
+        let cache = &self.0.work_wakeups.auth;
+        let _guard = cache.gate.write().map_err(|_| StoreError::Internal)?;
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let key = id.to_string();
         if is_removed(&tx, id)? { return Ok(()); }
-        let now = super::super::unix_ms();
-        if tx.query_row(super::runner_work::WORK_STATUS_SQL, params![key,now], |r| r.get::<_, bool>(0))?
-            || tx.query_row("SELECT EXISTS(SELECT 1 FROM project_releases WHERE runner_id=$1 AND active=1)
-                OR EXISTS(SELECT 1 FROM publication_recovery_holds WHERE runner_id=$1 AND expires_ms>$2)",
-                params![key, now], |r| r.get::<_, bool>(0))? {
-            return Err(StoreError::WorkConflict);
-        }
         // Old local enrollments may have a device but no identity until their
         // first registration on this version. Never create tombstones for random IDs.
         if tx.execute("UPDATE runner_identities SET removed=TRUE WHERE id=$1", [&key])? == 0 {
@@ -180,11 +176,16 @@ impl Store {
                 ORDER BY created_ms DESC,id LIMIT 1", [&key], |r| r.get(0)).optional()?.ok_or(StoreError::NotFound)?;
             tx.execute("INSERT INTO runner_identities(id,name,removed) VALUES($1,$2,TRUE)", params![key, name])?;
         }
-        tx.execute("UPDATE devices SET revoked=1 WHERE runner_id=$1 AND role='runner' AND revoked=0", [&key])?;
+        super::catalog_storage::revoke_runner_devices(&tx,id)?;
         tx.execute("DELETE FROM live_automatic_runners WHERE runner_id=$1", [&key])?;
         tx.execute("DELETE FROM automatic_runner_contacts WHERE runner_id=$1", [&key])?;
         tx.execute("DELETE FROM factory_merger_workers WHERE runner_id=$1", [&key])?;
+        super::scheduler::runner_inputs_changed(&tx,id)?;
+        super::runner_work::cancel_all(&tx,id)?;
+        event(&tx,"runner.connection",key,&false)?;
         tx.commit()?;
+        cache.invalidate();
+        self.wake_scheduler();
         Ok(())
     }
 }

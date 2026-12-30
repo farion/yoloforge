@@ -64,12 +64,13 @@ fn encode(column:&ArchiveColumn,value:Option<&serde_json::Value>)->Vec<Option<St
 struct Record {sequence:u64,positions:Vec<i64>,value:serde_json::Value}
 
 pub(super) fn save(tx:&Transaction<'_>,sequence:u64,value:&serde_json::Value)->Result<()> {
-    save_batch(tx,&[(sequence,value)])
+    tx.execute("DELETE FROM archive_native WHERE sequence=$1",[sequence])?;
+    insert_batch(tx,&[(sequence,value)])
 }
 
-// Reuse the existing UNNEST writer across one bounded migration page. This is
-// never a whole-history accumulator; runtime updates still pass one message.
-fn save_batch(tx:&Transaction<'_>,messages:&[(u64,&serde_json::Value)])->Result<()> {
+// New archive sequences have no prior rows. Write each native relation once
+// for the entire bounded report, including nested tool payloads.
+pub(super) fn insert_batch(tx:&Transaction<'_>,messages:&[(u64,&serde_json::Value)])->Result<()> {
     if messages.len()>16 {return Err(StoreError::Invalid("Native archive batch exceeds 16 messages"));}
     if messages.is_empty() {return Ok(());}
     let messages=messages.iter().map(|(sequence,value)|NativeArchiveMessage::storage_from_wire(value)
@@ -95,8 +96,6 @@ fn save_batch(tx:&Transaction<'_>,messages:&[(u64,&serde_json::Value)])->Result<
             sequence:*sequence,positions:vec![],value}).collect()};
         groups.push(rows);
     }
-    tx.execute("DELETE FROM archive_native WHERE sequence=ANY($1::bigint[])",
-        [messages.iter().map(|(sequence,_)|sequence.to_string()).collect::<Vec<_>>()])?;
     for (table,rows) in TABLES.iter().zip(groups) {
         if rows.is_empty() {continue;}
         let mut names=vec!["sequence".to_owned()];

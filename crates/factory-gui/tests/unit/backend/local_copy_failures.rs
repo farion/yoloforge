@@ -2,6 +2,86 @@ use super::*;
 use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
 
 #[tokio::test(flavor="multi_thread")]
+async fn failed_copy_retries_without_announcing_recovery_before_the_result() {
+    use axum::{routing::{get,put},Json,Router};
+    use factory_core::CheckoutPhase::{Current,Syncing,Unavailable};
+    let dir=tempfile::tempdir().unwrap();
+    let git=|args:&[&str]|crate::personal_checkout::git(dir.path(),args).unwrap();
+    git(&["init","-b","main"]);
+    let commit=|label:&str| {
+        git(&["-c","user.name=Test","-c","user.email=test@example.invalid","commit","--allow-empty","-m",label]);
+        git(&["rev-parse","HEAD"])
+    };
+    let base=commit("base");
+    let tip=commit("local");
+    let project=ProjectId::new();
+    let (tx,mut reports)=tokio::sync::mpsc::unbounded_channel();
+    let failures=Arc::new(AtomicUsize::new(0));
+    let attempts=failures.clone();
+    let app=Router::new()
+        .route(&format!("/v1/projects/{project}/local-sync"),get(move || {
+            let head=if attempts.load(Ordering::SeqCst)<2 {base.clone()} else {tip.clone()};
+            async move {Json(project_sync::CheckoutState {head:Some(head),branch:"main".into(),conflicted:false})}
+        }))
+        .route(&format!("/v1/projects/{project}/local-targets"),put(move |Json(input):Json<project_sync::LocalTargetReport>| {
+            if input.report.phase==Unavailable {failures.fetch_add(1,Ordering::SeqCst);}
+            tx.send(input.report.phase).unwrap();
+            async {Json(())}
+        }));
+    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url=format!("http://{}",listener.local_addr().unwrap());
+    let server=tokio::spawn(async move {axum::serve(listener,app).await.unwrap()});
+    let client=FactoryClient::new(&url,&"x".repeat(32)).unwrap();
+    let copy=crate::persistence::LocalCopy {project,path:dir.path().to_str().unwrap().into(),server:url,import_existing:false};
+    let (tx,rx)=mpsc::channel();
+    let sender=Sender {wake:Default::default(),id:RequestId::new(),tx,ctx:egui::Context::default(),generation:0,local_readers:None};
+    let sync=Arc::new(local_copies::SyncWake::default());
+    sync.immediate.lock().unwrap().insert(project);
+    let (_online,ready)=tokio::sync::watch::channel(true);
+    // Missing desktop identity fails submission after the transfer starts.
+    let job=tokio::spawn(local_copies::copy_worker(client,copy,sender,None,"Desktop".into(),sync,
+        Default::default(),Arc::new(tokio::sync::Semaphore::new(1)),ready));
+    let expected=[Syncing,Unavailable,Unavailable,Current];
+    for phase in expected {
+        assert_eq!(tokio::time::timeout(Duration::from_secs(6),reports.recv()).await.unwrap(),Some(phase));
+    }
+    let local=tokio::task::spawn_blocking(move || {
+        let mut phases=Vec::new();
+        while let Ok(message)=rx.recv_timeout(Duration::from_secs(2)) {
+            if let Event::LocalTarget(_,report)=message.event {
+                phases.push(report.phase);
+                if report.phase==Current {break;}
+            }
+        }
+        phases
+    }).await.unwrap();
+    job.abort();
+    server.abort();
+    assert_eq!(local,expected);
+}
+
+#[tokio::test]
+async fn stateless_failed_copy_coalesces_status_echoes_but_manual_takeover_wakes_it() {
+    let sync=local_copies::SyncWake::default();
+    let project=ProjectId::new();
+    let changed=sync.register(project,"copy".into());
+    let due=std::time::Instant::now()+Duration::from_secs(60);
+    let pending=sync.wait_for_copy(project,&changed,Some(due));
+    tokio::pin!(pending);
+    for _ in 0..3 {
+        sync.project(project);
+        assert!(tokio::time::timeout(Duration::from_millis(5),&mut pending).await.is_err());
+    }
+    sync.immediate.lock().unwrap().insert(project);
+    sync.project(project);
+    assert!(tokio::time::timeout(Duration::from_millis(100),pending).await.unwrap());
+    sync.immediate.lock().unwrap().clear();
+    assert!(!sync.wait_for_copy(project,&changed,Some(std::time::Instant::now())).await);
+    sync.project(project);
+    assert!(sync.wait_for_copy(project,&changed,None).await);
+}
+
+#[tokio::test(flavor="multi_thread")]
 async fn damaged_watcher_target_does_not_block_another_copy_and_recovers_automatically() {
     use axum::{routing::{get,put},Json,Router};
     let bad=ProjectId::new();

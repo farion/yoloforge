@@ -155,24 +155,22 @@ impl Store {
             }
         }
         let (mut content_changed,fingerprints)=super::conversation_order::capture_batch(&tx,id,&mut messages)?;
+        let mut changed=Vec::new();
         for message in &messages {
             let message_id=message["id"].as_str().ok_or(StoreError::Invalid("Archive message ID missing"))?;
             let data = serde_json::to_string(message)?;
             let hash = format!("{:x}", Sha256::digest(data.as_bytes()));
             if fingerprints.get(message_id) != Some(&hash) {
-                content_changed=true;
-                let sequence=super::structured_storage::insert_archive_message(
-                    &tx,
-                    id,
-                    message_id,
-                    &hash,
-                    batch.revision,
-                    batch.captured_unix_ms,
-                    message,
-                    data.len(),
-                )?;
-                super::conversation_order::track(&tx,id,"",message_id,sequence)?;
+                changed.push((message_id,hash,message,data.len()));
             }
+        }
+        if !changed.is_empty() {
+            let sequences=super::structured_storage::insert_archive_batch(&tx,id,batch.revision,batch.captured_unix_ms,&changed)?;
+            tx.execute("INSERT INTO archive_conversation_messages(command_id,child_id,message_id,identity_sequence,content_sequence)
+                SELECT command_id,'',message_id,sequence,sequence FROM archive_messages WHERE sequence=ANY($1::text[]::bigint[])
+                ON CONFLICT(command_id,child_id,message_id) DO UPDATE SET content_sequence=excluded.content_sequence",
+                [sequences.iter().map(ToString::to_string).collect::<Vec<_>>()])?;
+            content_changed=true;
         }
         if content_changed {
             super::conversation_order::publications(&tx,&command.session_root().to_string())?;

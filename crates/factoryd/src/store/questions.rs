@@ -229,7 +229,7 @@ impl Store {
         supports_images: bool) -> Result<Vec<RunnerQuestion>> {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let command = super::work::command(&tx, id, runner, body.ownership_epoch)?;
+        let command = super::work::command_access(&tx, id, runner, body.ownership_epoch,true)?;
         if super::tasks::deletion_stop_requested(&tx, id)? {
             return Ok(Vec::new());
         }
@@ -247,11 +247,12 @@ impl Store {
             return Err(StoreError::Invalid("Question snapshot too large"));
         }
         let mut seen = std::collections::HashSet::new();
-        let (_,sources)=super::session_navigation::family_sources(&tx,id)?;
+        let sources=super::session_navigation::sources_for_root(&tx,command.session_root())?;
         let mut existing = super::structured_storage::query_questions(&tx,&format!(
             "SELECT {} FROM questions q WHERE q.command_id=ANY($1::text[]) ORDER BY q.rowid NULLS FIRST",
             super::structured_storage::QUESTION_HEADER_COLS),params![sources])?;
         let mut can_check = None;
+        let mut execution=None;
         for external in &body.questions {
             let session=external.payload["sessionID"].as_str().ok_or(StoreError::Invalid("Native question session missing"))?;
             let allowed=session==command.session_id() || body.family && tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_subagents
@@ -296,13 +297,19 @@ impl Store {
                     save(&tx, value)?;
                 }
             } else {
+                // A missing or unchanged question inventory only needs identity
+                // and ownership. Load prompts and attachments once for new work.
+                let command=match &execution {
+                    Some(command)=>command,
+                    None=>execution.insert(super::command_storage::load(&tx,id)?),
+                };
                 let handoff = super::agent_handoff::is_request(external);
                 let direct_proposal = external.kind == QuestionKind::Permission
                     && external.payload["action"] == factory_protocol::directs::PROPOSE_FINISH;
                 let try_automatic = if handoff || direct_proposal { false } else { match can_check {
                     Some(enabled) => enabled,
                     None => {
-                        let enabled = super::question_orchestrator::can_check(&tx, &command)?;
+                        let enabled = super::question_orchestrator::can_check(&tx, command)?;
                         can_check = Some(enabled);
                         enabled
                     }
@@ -310,7 +317,7 @@ impl Store {
                 let mut value = Question {
                     observed_unix_ms: None,
                     orchestration_note: if try_automatic && (external.kind == QuestionKind::Permission
-                        || super::question_orchestrator::can_check_form(&tx, &command, &external.payload)?) {
+                        || super::question_orchestrator::can_check_form(&tx, command, &external.payload)?) {
                         QUESTION_AUTOMATION_PENDING.into()
                     } else { String::new() },
                     id: QuestionId::new(),
@@ -325,7 +332,7 @@ impl Store {
                 super::structured_storage::save_question(&tx, &value)?;
                 append_event(&tx, "question.created", &value.id.to_string(), &value)?;
                 if handoff {
-                    let (decision, note) = match super::agent_handoff::request(&tx, &command, external) {
+                    let (decision, note) = match super::agent_handoff::request(&tx, command, external) {
                         Ok(()) => ("once", "Übergabewunsch gespeichert; Runner sichert nach Turn-Ende den Review-Snapshot."),
                         Err(StoreError::Invalid(note)) => ("reject", note),
                         Err(StoreError::WorkConflict | StoreError::NotFound) =>
@@ -343,7 +350,7 @@ impl Store {
                     continue;
                 }
                 if direct_proposal {
-                    let decision = match super::directs::stage_follow_up_proposal(&tx,&command,&value) {
+                    let decision = match super::directs::stage_follow_up_proposal(&tx,command,&value) {
                         Ok(()) => "once",
                         Err(StoreError::Invalid(_) | StoreError::WorkConflict | StoreError::NotFound) => "reject",
                         Err(error) => return Err(error),
@@ -363,7 +370,7 @@ impl Store {
                 }
                 // A tool call proposes an action; neither saving a draft nor
                 // enqueueing it is implicit. Only an explicit answer may proceed.
-                super::directs::intent_request(&tx, &command, &value)?;
+                super::directs::intent_request(&tx, command, &value)?;
                 existing.push(value);
             }
         }

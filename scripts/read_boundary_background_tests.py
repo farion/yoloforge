@@ -88,8 +88,11 @@ class BackgroundBoundaries(unittest.TestCase):
         access = source("crates/factoryd/src/store/work/access.rs")
         self.assertIn("command_runner==runner && command_epoch==epoch", access)
         self.assertIn("!current || owner_runner==Some(runner) && owner_epoch==Some(epoch)", access)
-        self.assertIn("input_purges::requested(db,access.root)", access)
-        self.assertIn("StoreError::SessionPurging", access)
+        self.assertIn('input_purges::requested_sql("COALESCE(a.continuation_root,c.id)")', access)
+        self.assertIn("if purging {return Err(StoreError::SessionPurging);}", access)
+        fence = function("crates/factoryd/src/store/input_purges.rs", "requested_sql")
+        for condition in ("id={root}", "continuation_root={root}", "p.command_id=family.id", "i.prepared=1"):
+            self.assertIn(condition, fence)
         self.assertNotIn("command_storage::load", access)
         self.assertNotIn("stream(", body)
         route = function("crates/factoryd/src/archive_routes.rs", "runner_read")

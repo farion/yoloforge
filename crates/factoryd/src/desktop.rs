@@ -54,6 +54,8 @@ pub(super) async fn remove_runner(
             registry.entries.remove(&id);
             registry.instances.remove(&id);
             registry.revision.0 += 1;
+            drop(registry);
+            app.store.signal_sync_event();
             Json(()).into_response()
         }
         Ok(Err(err)) => db_error(err, RequestId::new()),

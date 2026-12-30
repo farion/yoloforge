@@ -131,8 +131,11 @@ impl FactoryClient {
         })?;
         let Some(lock) = lock else { return Ok(false); };
         let lock=std::sync::Arc::new(lock);
+        // A retry (including object recovery) is still part of the failed
+        // desktop sync. Only its outcome can replace the last error.
+        let progress = (runner || report.phase != TargetPhase::Unavailable).then_some(&on_report);
         let attempt = self.synchronize_gated_checkout(project, &path, importing, &head, &scope, owner,
-            report, quiet, lock.clone(), &gate, local_sources, &on_report).await;
+            report, quiet, lock.clone(), &gate, local_sources, progress).await;
         if let Err(error) = &attempt {
             if factory_platform::checkout_recovery::object_failure(error) {
                 let graph_error=error.is::<native_git::GraphFailure>()
@@ -140,7 +143,7 @@ impl FactoryClient {
                 self.recover_checkout(project, &path, &head, owner, graph_error, lock.clone()).await
                     .with_context(|| format!("Auslöser der Git-Reparatur: {error:#}"))?;
                 let retry = self.synchronize_gated_checkout(project, &path, importing, &head, &scope, owner,
-                    report, quiet, lock.clone(), &gate, local_sources, &on_report).await;
+                    report, quiet, lock.clone(), &gate, local_sources, progress).await;
                 return retry.map_err(|error| {
                     if factory_platform::checkout_recovery::object_failure(&error) {
                         error.context(factory_platform::checkout_recovery::RepairRequired)
@@ -155,7 +158,7 @@ impl FactoryClient {
     async fn synchronize_gated_checkout(&self, project: ProjectId, path: &str, importing: bool,
         head: &str, scope: &str, owner: QuietOwner, report: &mut TargetReport, quiet: &mut git::QuietPeriod,
         lock: std::sync::Arc<git::CheckoutLock>, gate: &impl Fn(&git::CheckoutLock) -> anyhow::Result<Option<bool>>,
-        local_sources: &[String], on_report: &impl Fn(&TargetReport)) -> anyhow::Result<bool> {
+        local_sources: &[String], on_report: Option<&impl Fn(&TargetReport)>) -> anyhow::Result<bool> {
         let force=gate(&lock)?;
         let io=CheckoutIo {path:path.into(),head:head.into(),scope:scope.into(),lock:lock.clone()};
         let claim_lock=lock.clone();
@@ -192,7 +195,7 @@ impl FactoryClient {
 
     async fn synchronize_locked_checkout(&self, project: ProjectId, path: &str, importing: bool,
         head: &str, scope: &str, owner: QuietOwner, report: &mut TargetReport,
-        quiet: &mut git::QuietPeriod, force: bool, protected: bool, local_sources: &[String], on_report: &impl Fn(&TargetReport),
+        quiet: &mut git::QuietPeriod, force: bool, protected: bool, local_sources: &[String], on_report: Option<&impl Fn(&TargetReport)>,
         lock: std::sync::Arc<git::CheckoutLock>) -> anyhow::Result<bool> {
         let runner = matches!(owner, QuietOwner::Runner(..));
         let io=CheckoutIo {path:path.into(),head:head.into(),scope:scope.into(),lock:lock.clone()};
@@ -230,9 +233,9 @@ impl FactoryClient {
             report.phase = TargetPhase::Waiting;
             return Ok(true);
         }
-        report.phase = TargetPhase::Syncing;
-        on_report(report);
-        {
+        if let Some(on_report) = on_report {
+            report.phase = TargetPhase::Syncing;
+            on_report(report);
             let _step=Step::new(project,"report active checkout");
             self.checkout_report(project, owner, report).await?;
         }

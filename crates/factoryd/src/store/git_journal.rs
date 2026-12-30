@@ -192,45 +192,33 @@ pub(super) fn page(db: &Connection, project: ProjectId, before: Option<u64>, tim
         ORDER BY sequence DESC LIMIT 9), bounded AS (
         SELECT sequence,integration_sequence,started_ms,finished_ms,directory,exit_code,spawn_failed,
             integration_step,commit_oid,target_branch,blocker,batch_sequence,
+            lead(sequence) OVER (ORDER BY sequence DESC) IS NOT NULL AS more,
             sum(response_bytes) OVER (ORDER BY sequence DESC) AS bytes FROM candidates)
         SELECT sequence,integration_sequence,started_ms,finished_ms,directory,exit_code,spawn_failed,
                integration_step,commit_oid,target_branch,blocker,batch_sequence,
                EXISTS(SELECT 1 FROM project_merger_git_operations b WHERE b.project_id=$1
-                   AND b.batch_sequence=bounded.batch_sequence AND (b.spawn_failed OR b.exit_code IS DISTINCT FROM 0))
+                   AND b.batch_sequence=bounded.batch_sequence AND (b.spawn_failed OR b.exit_code IS DISTINCT FROM 0)),
+               more,ARRAY(SELECT a.value FROM project_merger_git_arguments a
+                   WHERE a.operation_sequence=bounded.sequence ORDER BY a.position)
         FROM bounded WHERE bytes<=160000 ORDER BY sequence DESC LIMIT 8"))?
         .query_map(params![project.to_string(),before.unwrap_or(i64::MAX as u64)],|r| {
             let git=MergerGitOperation {sequence:r.get(0)?,batch:r.get(11)?,batch_failed:r.get(12)?,integration:r.get(1)?,started_ms:r.get(2)?,finished_ms:r.get(3)?,
-                directory:r.get(4)?,exit_code:r.get(5)?,spawn_failed:r.get(6)?,arguments:Vec::new()};
+                directory:r.get(4)?,exit_code:r.get(5)?,spawn_failed:r.get(6)?,arguments:r.get(14)?};
+            let next=r.get::<_,bool>(13)?.then_some(git.sequence);
             use MergerIntegrationStep::*;
             let step=match r.get::<_,Option<String>>(7)?.as_deref() {
-                None=>return Ok((git.sequence,Ok(git))), Some("handoff")=>Handoff, Some("factory_merged")=>FactoryMerged,
+                None=>return Ok((next,Ok(git))), Some("handoff")=>Handoff, Some("factory_merged")=>FactoryMerged,
                 Some("conflict")=>Conflict, Some("target_confirmed")=>TargetConfirmed, Some("target_blocked")=>TargetBlocked,
                 _=>return Err(pg::Error::Conversion),
             };
-            Ok((git.sequence,Err(MergerIntegrationEvent {sequence:git.sequence,
+            Ok((next,Err(MergerIntegrationEvent {sequence:git.sequence,
                 integration:git.integration.ok_or(pg::Error::Conversion)?,at_ms:git.started_ms,step,
                 commit:r.get(8)?,branch:r.get(9)?,directory:(!git.directory.is_empty()).then_some(git.directory),blocker:r.get(10)?,
             })))
         })?.collect::<pg::Result<Vec<_>>>()?;
-    view.git_next_before=if let Some((last,_))=candidates.last() {
-        let more:bool=db.query_row(&format!("SELECT EXISTS(SELECT 1 FROM project_merger_git_operations
-            WHERE project_id=$1 AND sequence<$2{filter})"),params![project.to_string(),*last],|r|r.get(0))?;
-        more.then_some(*last)
-    } else {None};
+    view.git_next_before=candidates.last().and_then(|(next,_)|*next);
     for (_,candidate) in candidates {
         match candidate {Ok(git)=>view.git_operations.push(git),Err(event)=>view.integration_events.push(event)}
-    }
-    let entries=&mut view.git_operations;
-    let ids=entries.iter().map(|e|e.sequence.to_string()).collect::<Vec<_>>();
-    if !ids.is_empty() {
-        let rows=db.prepare("SELECT operation_sequence,value FROM project_merger_git_arguments
-            WHERE operation_sequence IN (SELECT value::bigint FROM unnest($1::text[]) AS ids(value))
-            ORDER BY operation_sequence,position")?
-            .query_map([ids],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?)))?
-            .collect::<pg::Result<Vec<_>>>()?;
-        let mut arguments=std::collections::BTreeMap::<u64,Vec<String>>::new();
-        for (id,value) in rows {arguments.entry(id).or_default().push(value);}
-        for entry in entries {entry.arguments=arguments.remove(&entry.sequence).unwrap_or_default();}
     }
     Ok(())
 }

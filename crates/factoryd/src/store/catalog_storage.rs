@@ -66,6 +66,15 @@ pub(super) fn device_by_id(db: &Connection, device_id: DeviceId) -> Result<Optio
     ).optional()?)
 }
 
+pub(super) fn revoke_runner_devices(tx: &Transaction<'_>, runner: RunnerId) -> Result<()> {
+    let mut stmt = tx.prepare(&format!("UPDATE devices SET revoked=1
+        WHERE runner_id=$1 AND role='runner' AND revoked=0 RETURNING {DEVICE_COLS}"))?;
+    for device in stmt.query_map([runner.to_string()], device_row)?.collect::<pg::Result<Vec<_>>>()? {
+        event(tx, "device.revoked", device.id.to_string(), &device)?;
+    }
+    Ok(())
+}
+
 pub(super) fn all_devices(db: &Connection) -> Result<Vec<Device>> {
     let mut stmt = db.prepare(&format!("SELECT {DEVICE_COLS} FROM devices ORDER BY rowid NULLS FIRST"))?;
     Ok(stmt.query_map([], device_row)?.collect::<pg::Result<Vec<_>>>()?)

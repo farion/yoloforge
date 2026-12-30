@@ -33,11 +33,12 @@ pub(in crate::store) fn command_access(db:&Connection,id:CommandId,runner:Runner
             WHERE c.id=$1 FOR NO KEY UPDATE OF s,c",[id.to_string()],|_|Ok(()))
             .optional()?.ok_or(StoreError::NotFound)?;
     }
-    let (access,command_runner,command_epoch,owner_runner,owner_epoch)=db.query_row(
-        "SELECT c.stream_id,COALESCE(a.continuation_root,c.id),c.kind,c.state,
-            c.runner_id,c.ownership_epoch::text,s.runner_id,s.ownership_epoch::text
+    let purging=super::super::input_purges::requested_sql("COALESCE(a.continuation_root,c.id)");
+    let (access,command_runner,command_epoch,owner_runner,owner_epoch,purging)=db.query_row(
+        &format!("SELECT c.stream_id,COALESCE(a.continuation_root,c.id),c.kind,c.state,
+            c.runner_id,c.ownership_epoch::text,s.runner_id,s.ownership_epoch::text,{purging}
          FROM commands c LEFT JOIN command_agents a ON a.command_id=c.id
-         LEFT JOIN streams s ON s.id=c.stream_id WHERE c.id=$1",[id.to_string()],|r|Ok((
+         LEFT JOIN streams s ON s.id=c.stream_id WHERE c.id=$1"),[id.to_string()],|r|Ok((
             CommandAccess {
                 stream_id:r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
                 root:r.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?,
@@ -48,8 +49,9 @@ pub(in crate::store) fn command_access(db:&Connection,id:CommandId,runner:Runner
             r.get::<_,String>(5)?.parse::<u64>().map_err(|_|pg::Error::Conversion)?,
             r.get::<_,Option<String>>(6)?.map(|s|s.parse::<RunnerId>().map_err(|_|pg::Error::Conversion)).transpose()?,
             r.get::<_,Option<String>>(7)?.map(|s|s.parse::<u64>().map_err(|_|pg::Error::Conversion)).transpose()?,
+            r.get::<_,bool>(8)?,
         ))).optional()?.ok_or(StoreError::NotFound)?;
-    if super::super::input_purges::requested(db,access.root)? {return Err(StoreError::SessionPurging);}
+    if purging {return Err(StoreError::SessionPurging);}
     if !ownership_matches(command_runner,command_epoch,owner_runner,owner_epoch,runner,epoch,current) {
         return Err(StoreError::WorkOwnership("Command or stream ownership changed; wait for the current runner assignment and epoch"));
     }

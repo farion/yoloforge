@@ -79,6 +79,40 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/managed_opencode/suppo
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/managed_opencode/support/owned_process_exit_is_observed_and_reaped_before_replacement.rs"));
 
 #[cfg(target_os = "linux")]
+fn stop_adopted(stat_path: &Path, identity: &str) -> Result<()> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let pid = stat_path.parent().and_then(Path::file_name).and_then(|name| name.to_str())
+        .and_then(|name| name.parse::<libc::pid_t>().ok()).filter(|pid| *pid > 0)
+        .context("OpenCode-Prozessidentität fehlt")?;
+    // Pin the process before rechecking the recorded start time, never signal a reused PID.
+    // SAFETY: pid is positive; pidfd_open takes no pointers.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    ensure!(fd >= 0, "Verwaistes Factory-OpenCode kann nicht sicher beendet werden: {}",
+        std::io::Error::last_os_error());
+    // SAFETY: the successful syscall returned an owned descriptor.
+    let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+    ensure!(process_start_identity(&fs::read_to_string(stat_path)?) == Some(identity),
+        "OpenCode-Prozess wurde während der Prüfung ersetzt");
+    // SAFETY: fd pins the verified process; null siginfo means a standard signal.
+    ensure!(unsafe { libc::syscall(libc::SYS_pidfd_send_signal,
+        fd.as_raw_fd(), libc::SIGTERM, std::ptr::null::<libc::siginfo_t>(), 0) } == 0,
+        "Verwaistes Factory-OpenCode konnte nicht beendet werden: {}", std::io::Error::last_os_error());
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for ManagedChild {
+    fn drop(&mut self) {
+        // Adopted servers have no Child handle with kill_on_drop.
+        if let Some((path, identity)) = &self.adopted {
+            if let Err(error) = stop_adopted(path, identity) {
+                if path.exists() { eprintln!("Factory-OpenCode: {error:#}"); }
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 async fn adopt_running(registration: &Path, binary: &Path, server: &Path, port: u16, replace: bool) -> Result<Option<ManagedChild>> {
     if check_loopback_port(port).is_ok() || !registration.is_file() {
         return Ok(None);
@@ -126,21 +160,7 @@ async fn adopt_running(registration: &Path, binary: &Path, server: &Path, port: 
             // Only a verified orphan belonging to this registration is replaced.
             // Never adopt an older process that still discovers ambient config.
             eprintln!("Verwaistes Factory-OpenCode wird mit aktueller Runner-Konfiguration neu gestartet.");
-            use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-            // Pin the process before signalling it; never risk a reused PID.
-            // SAFETY: pid is positive; pidfd_open takes no pointers.
-            let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-            ensure!(fd >= 0, "Verwaistes Factory-OpenCode kann nicht sicher beendet werden: {}",
-                std::io::Error::last_os_error());
-            // SAFETY: the successful syscall returned an owned descriptor.
-            let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
-            ensure!(process_start_identity(&fs::read_to_string(&stat_path)?) == Some(identity.as_str()),
-                "OpenCode-Prozess wurde während der Prüfung ersetzt");
-            // SAFETY: fd pins the verified process; null siginfo means a
-            // standard signal without a user-provided siginfo structure.
-            ensure!(unsafe { libc::syscall(libc::SYS_pidfd_send_signal,
-                fd.as_raw_fd(), libc::SIGTERM, std::ptr::null::<libc::siginfo_t>(), 0) } == 0,
-                "Verwaistes Factory-OpenCode konnte nicht beendet werden: {}", std::io::Error::last_os_error());
+            stop_adopted(&stat_path, &identity)?;
             tokio::time::timeout(Duration::from_secs(10), async {
                 while check_loopback_port(port.parse().expect("validated port")).is_err() {
                     tokio::time::sleep(Duration::from_millis(50)).await;

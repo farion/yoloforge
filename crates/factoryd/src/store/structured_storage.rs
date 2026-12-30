@@ -104,26 +104,38 @@ pub(super) fn insert_archive_message(
     message: &serde_json::Value,
     encoded_len: usize,
 ) -> Result<u64> {
-    native_archive_storage::validate_identity(&command_id.to_string(), message_id, message)
-        .map_err(|e| {eprintln!("{e}"); StoreError::Invalid("Unsupported native archive adapter; see command/message diagnostic")})?;
-    let seq: u64 = tx.query_row(
-        "INSERT INTO archive_messages(command_id,message_id,fingerprint,sample_revision,captured_unix_ms,
-            estimated_bytes)
-         VALUES($1,$2,$3,$4,$5,$6)
-         RETURNING sequence",
-        params![
-            command_id.to_string(),
-            message_id,
-            fingerprint,
-            sample_revision,
-            captured_unix_ms,
-            i32::try_from(encoded_len).map_err(|_|StoreError::Invalid("Archive message too large"))?,
-        ],
-        |r| r.get(0),
-    )?;
-    native_archive_storage::save(tx, seq, message)?;
-    archive_facts::dispatch(tx,&command_id.to_string(),seq,message)?;
-    Ok(seq)
+    insert_archive_batch(tx,command_id,sample_revision,captured_unix_ms,
+        &[(message_id,fingerprint.to_owned(),message,encoded_len)])?.pop().ok_or(StoreError::Internal)
+}
+
+pub(super) fn insert_archive_batch(tx:&Transaction<'_>,id:CommandId,revision:u64,captured:u64,
+    messages:&[(&str,String,&serde_json::Value,usize)])->Result<Vec<u64>> {
+    if messages.is_empty() {return Ok(vec![]);}
+    let command=id.to_string();
+    let mut ids=Vec::new();
+    let mut hashes=Vec::new();
+    let mut sizes=Vec::new();
+    for (mid,hash,message,len) in messages {
+        native_archive_storage::validate_identity(&command,mid,message)
+            .map_err(|e| {eprintln!("{e}"); StoreError::Invalid("Unsupported native archive adapter; see command/message diagnostic")})?;
+        ids.push((*mid).to_owned());
+        hashes.push(hash.clone());
+        sizes.push(i32::try_from(*len).map_err(|_|StoreError::Invalid("Archive message too large"))?.to_string());
+    }
+    // RETURNING order is unspecified. Match each body by its validated unique
+    // message ID, retaining input order for sequence allocation and dispatch.
+    let mut sequences=tx.prepare("INSERT INTO archive_messages(command_id,message_id,fingerprint,sample_revision,
+            captured_unix_ms,estimated_bytes)
+        SELECT $1,mid,hash,$2,$3,bytes::integer FROM unnest($4::text[],$5::text[],$6::text[])
+            WITH ORDINALITY AS batch(mid,hash,bytes,position) ORDER BY position
+        RETURNING message_id,sequence")?
+        .query_map(params![command,revision,captured,ids,hashes,sizes],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?)))?
+        .collect::<pg::Result<BTreeMap<_,_>>>()?;
+    let rows=messages.iter().map(|(mid,_,message,_)|sequences.remove(*mid)
+        .map(|seq|(seq,*message)).ok_or(StoreError::Internal)).collect::<Result<Vec<_>>>()?;
+    native_archive_storage::insert_batch(tx,&rows)?;
+    for &(seq,message) in &rows {archive_facts::dispatch(tx,&command,seq,message)?;}
+    Ok(rows.into_iter().map(|(seq,_)|seq).collect())
 }
 
 pub(super) fn update_archive_message(

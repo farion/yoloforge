@@ -42,6 +42,7 @@ pub struct FactoryClient {
     bundles: Client,
     base: String,
     ping_ms: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    gzip_reports: std::sync::Arc<std::sync::atomic::AtomicBool>,
     snapshot_uploads: snapshot_upload::Uploads,
     git_headers: std::sync::Arc<Vec<String>>,
     command_changes:command_changes::Changes,
@@ -379,6 +380,7 @@ impl FactoryClient {
             bundles: builder().build()?,
             base: url.trim_end_matches('/').to_owned(),
             ping_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
+            gzip_reports: Default::default(),
             snapshot_uploads: Default::default(),
             git_headers: std::sync::Arc::new(headers.iter().map(|(key,value)|
                 format!("{}: {}",key.as_str(),value.to_str().expect("validated HTTP header"))).collect()),
@@ -541,7 +543,11 @@ impl FactoryClient {
                 request = request.header(RUNNER_WORKSPACE_HEADER, value);
             }
         }
-        Self::decode(request.send().await).await
+        let response=request.send().await.map_err(ClientError::request)?;
+        let gzip=response.headers().get(header::ACCEPT_ENCODING).is_some_and(|v|v=="gzip");
+        let registration=Self::decode(Ok(response)).await?;
+        self.gzip_reports.store(gzip,std::sync::atomic::Ordering::Relaxed);
+        Ok(registration)
     }
     /// Releases this instance's registration on shutdown.
     pub async fn depart(&self, id: RunnerId, registration: RegistrationId) -> Result<(), ClientError> {

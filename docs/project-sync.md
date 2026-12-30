@@ -88,6 +88,11 @@ laufend. Ein bereits quittierter, sauberer Commit vor dem Factory-Stand löst
 keinen erneuten Transfer aus. Neue lokale Änderungen sowie neuere oder
 abgezweigte Factory-Stände werden weiterhin normal verarbeitet.
 
+Nach einem Fehler der Desktop-Kopie bleibt der konkrete Fehler auch während
+automatischer Wiederholungen sichtbar. Erst das nächste Ergebnis ersetzt ihn.
+Eine belegte Checkout-Sperre oder eine vorübergehende Verbindungsstörung
+löscht den Fehler nicht.
+
 Die Kacheln stehen mit einheitlichem Abstand unter den Textüberschriften
 **Factory → Lokale Kopien → Runner**.
 Rechts steht der gemeldete Commit. Die Factory ist der Referenzstand; für

@@ -7,7 +7,7 @@ fn busy_runner_without_restart_capability_remains_selectable() {
     let id = snapshot.runners[0].id;
     snapshot.commands[0].state = factory_core::CommandState::Accepted;
     snapshot.server_capabilities.clear();
-    assert!(crate::local_runners::busy(snapshot, id));
+    assert_eq!(snapshot.commands[0].runner_id, id);
     app.local_runners = vec![serde_json::from_value(serde_json::json!({
         "id":id,"server":app.server,"name":"Busy Runner","device":null
     })).unwrap()];

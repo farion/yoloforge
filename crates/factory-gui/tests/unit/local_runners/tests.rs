@@ -98,19 +98,28 @@ fn restart_keeps_identity_and_journal_and_requires_the_new_instance() {
     assert!(restart_confirmed(&endpoint,Some(expected)));
 }
 
-#[test]
-fn work_metadata_remains_available_for_removal_without_gating_restart() {
-    let app = crate::tests::fixture();
-    let mut snapshot = (**app.snapshot.as_ref().unwrap()).clone();
-    let id = snapshot.runners[0].id;
-    snapshot.commands[0].state = CommandState::Pending;
-    snapshot.streams[0].status = StreamState::Queued;
-    snapshot.commands[0].agent_progress = None;
-    assert!(busy(&snapshot, id), "Removal must still reject queued work");
-    snapshot.commands[0].state = CommandState::Accepted;
-    assert!(busy(&snapshot, id));
-    snapshot.streams[0].status = StreamState::Running;
-    assert!(busy(&snapshot, id));
+#[tokio::test]
+async fn runner_removal_deletes_directly_and_persists_removal_without_an_idle_check() {
+    use std::io::{BufRead, BufReader};
+    let root = tempfile::tempdir().unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let id = RunnerId::new();
+    let mut runners = [fixture(id, &endpoint)];
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut lines = BufReader::new(&stream).lines();
+        assert_eq!(lines.next().unwrap().unwrap(), format!("DELETE /v1/desktop/runners/{id} HTTP/1.1"));
+        assert!(lines.any(|line| line.unwrap().is_empty()));
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 4\r\n\r\nnull").unwrap();
+    });
+    let client = FactoryClient::new_desktop(&endpoint, "indexed-test-token-at-least-32-bytes", RequestId::new()).unwrap();
+    remove(&client, &mut runners, 0, &root.path().join("local-runners.json")).await.unwrap();
+    server.join().unwrap();
+    let restored = read_catalog(root.path()).unwrap();
+    assert!(!restored[0].visible(&endpoint));
+    assert!(!restored[0].removing);
 }
 
 #[test]
@@ -273,29 +282,4 @@ fn process_identity_parser_handles_parentheses_and_rejects_foreign_processes() {
         &runner,
         Path::new("/private/runner.sqlite3")
     ));
-}
-
-#[test]
-fn unfinished_commands_and_paused_or_uncertain_work_block_removal() {
-    let app = crate::tests::fixture();
-    let mut snapshot = app.snapshot.unwrap().as_ref().clone();
-    let id = snapshot.runners[0].id;
-    assert!(busy(&snapshot, id));
-    assert!(!busy(&snapshot, RunnerId::new()));
-    snapshot.commands[0].state = CommandState::Succeeded;
-    for state in [
-        StreamState::Running,
-        StreamState::WaitingInput,
-        StreamState::Paused,
-        StreamState::Blocked,
-        StreamState::Review,
-        StreamState::Failed,
-    ] {
-        snapshot.streams[0].status = state;
-        assert!(busy(&snapshot, id), "{state:?}");
-    }
-    snapshot.streams[0].status = StreamState::Completed;
-    assert!(!busy(&snapshot, id));
-    snapshot.commands[0].state = CommandState::Pending;
-    assert!(busy(&snapshot, id));
 }

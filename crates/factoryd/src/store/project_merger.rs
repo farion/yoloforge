@@ -185,9 +185,15 @@ fn view(db: &Transaction<'_>, project: ProjectId, paused: bool, query: &wire::Me
     super::git_journal::page(db,project,query.git_before,query.timeline,&mut view)?;
     view.git_integration=None;
     if query.timeline {
-        let mut tasks=db.prepare("SELECT i.sequence,i.source,
+        // A nullable OR on the primary key makes a generic PostgreSQL plan
+        // scan the entire project history for each individual integration.
+        let (scope,bound)=match integration {
+            Some(id)=>("i.sequence=$2",id),
+            None=>("i.sequence>$2",cleanup.map(|(_,sequence)|sequence).unwrap_or(0)),
+        };
+        let mut tasks=db.prepare(&format!("SELECT i.sequence,i.source,
                 ticket.title,i.status,i.result_oid,p.base_branch,COALESCE(NULLIF(ticket.key,''),origin.intent_key),
-                COALESCE(r.name,d.name)
+                COALESCE(r.name,d.name),jobs.commands,jobs.last_root
             FROM project_integrations i JOIN projects p ON p.id=i.project_id
             LEFT JOIN commands origin ON origin.id=i.command_id
             LEFT JOIN LATERAL (
@@ -202,38 +208,35 @@ fn view(db: &Transaction<'_>, project: ProjectId, paused: bool, query: &wire::Me
                   ORDER BY t.created_ms LIMIT 1) ticket ON true
             LEFT JOIN runner_identities r ON i.source='personal/'||r.id
             LEFT JOIN project_local_targets d ON d.project_id=i.project_id AND i.source='desktop/'||d.desktop_id
-            WHERE i.project_id=$1 AND i.sequence>$2
+            CROSS JOIN LATERAL (
+                SELECT array_agg(c.id ORDER BY c.rowid NULLS FIRST) AS commands,
+                    (array_agg(COALESCE(a.continuation_root,c.id) ORDER BY c.rowid DESC NULLS LAST))[1] AS last_root
+                FROM integration_merger_commands own JOIN commands c ON c.id=own.command_id
+                JOIN streams s ON s.id=c.stream_id LEFT JOIN command_agents a ON a.command_id=c.id
+                WHERE own.integration=i.sequence AND s.project_id=i.project_id
+            ) jobs
+            WHERE i.project_id=$1 AND {scope}
                 AND ($3::bigint IS NULL OR i.sequence<$3)
-                AND ($4::bigint IS NULL OR i.sequence=$4)
-            ORDER BY i.sequence DESC LIMIT 33")?
-            .query_map(params![project.to_string(),cleanup.map(|(_,sequence)|sequence).unwrap_or(0),query.tasks_before,integration],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,
+            ORDER BY i.sequence DESC LIMIT 33"))?
+            .query_map(params![project.to_string(),bound,query.tasks_before],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,
                 r.get::<_,String>(3)?,r.get::<_,Option<String>>(4)?,r.get::<_,Option<String>>(5)?,
-                r.get::<_,Option<String>>(6)?,r.get::<_,Option<String>>(7)?)))?
+                r.get::<_,Option<String>>(6)?,r.get::<_,Option<String>>(7)?,
+                r.get::<_,Option<Vec<String>>>(8)?.unwrap_or_default(),r.get::<_,Option<String>>(9)?)))?
             .collect::<pg::Result<Vec<_>>>()?;
         if tasks.len()>32 {tasks.pop();view.tasks_next_before=tasks.last().map(|task|task.0);}
-        // Same durable job relation as the Intent history; never timestamps or
-        // the shared session root. Fetch ownership in bulk, including old repairs.
-        let jobs=db.prepare("SELECT own.integration,c.id,COALESCE(a.continuation_root,c.id) FROM integration_merger_commands own
-            JOIN commands c ON c.id=own.command_id
-            JOIN streams s ON s.id=c.stream_id LEFT JOIN command_agents a ON a.command_id=c.id
-            WHERE own.integration=ANY($1::text[]::bigint[]) AND s.project_id=$2 ORDER BY c.rowid NULLS FIRST")?
-            .query_map(params![tasks.iter().map(|task|task.0.to_string()).collect::<Vec<_>>(),project.to_string()],
-                |r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?)))?
-            .collect::<pg::Result<Vec<_>>>()?;
-        let mut ownership=std::collections::BTreeMap::<u64,Vec<CommandId>>::new();
-        for (id,command,root) in jobs {
-            if integration==Some(id) {view.root=Some(root.parse().map_err(|_|StoreError::Internal)?);}
-            ownership.entry(id).or_default().push(command.parse().map_err(|_|StoreError::Internal)?);
-        }
         let mut progress_by_id=super::project_integrations::progress_for_integrations(db,project,paused,
             &tasks.iter().filter(|task|task.3!="integrated").map(|task|task.0).collect::<Vec<_>>())?;
-        for (integration,source,title,status,commit,branch,intent_key,source_name) in tasks {
+        for (id,source,title,status,commit,branch,intent_key,source_name,ids,last_root) in tasks {
+            if integration==Some(id) {
+                view.root=last_root.map(|id|id.parse().map_err(|_|StoreError::Internal)).transpose()?;
+            }
+            let integration=id;
             let progress=if status=="integrated" {
                 Some(wire::MergerIntegrationProgress {integration,status:wire::IntegrationStatus::Integrated,
                     commit,validation_state:None,branch,target_confirmed:false,working:false,blocker:None,delivery_reason:None})
             } else {progress_by_id.remove(&integration)};
             if let Some(progress)=progress {
-                let commands=ownership.remove(&integration).unwrap_or_default();
+                let commands=ids.into_iter().map(|id|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<_>>>()?;
                 view.tasks.push(wire::MergerTask {integration,source,title,intent_key,source_name,commands,progress});
             }
         }

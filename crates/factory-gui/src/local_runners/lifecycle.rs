@@ -210,6 +210,8 @@ pub(super) fn startup_diagnostic(root: &Path, name: &str) -> String {
 
 pub(super) async fn stop(runner: &LocalRunner) -> Result<()> {
     let root = runner.root()?;
+    // An enrollment can be removed before its first local launch.
+    if !root.try_exists()? { return Ok(()); }
     if let Some(endpoint) = control_endpoint(runner, &root)? {
         if endpoint.request("ping").is_ok() {
             endpoint.request("stop")?;

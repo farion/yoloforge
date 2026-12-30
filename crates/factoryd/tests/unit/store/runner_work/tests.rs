@@ -1,6 +1,28 @@
 use super::*;
 
 #[test]
+fn stateless_runner_removal_ends_queued_and_executing_agents_with_their_session_identity() {
+    for state in [CommandState::Pending, CommandState::Accepted] {
+        let mut command: RunnerCommand = serde_json::from_value(serde_json::json!({
+            "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
+            "ownership_epoch":1,"kind":"run_agent","state":state,"created_unix_ms":1,
+            "agent_spec":{"role":factory_protocol::directs::ROLE,"prompt":"keep this input",
+                "profile":ExecutionProfile::default()}
+        })).unwrap();
+        let session = command.session_id();
+        let spec = command.agent_spec.clone();
+        cancel_command(&mut command);
+        assert_eq!(command.state, CommandState::Failed);
+        assert_eq!(command.agent_spec, spec);
+        let Some(CommandOutput::Agent { agent }) = command.result else { panic!("missing agent result") };
+        assert_eq!(agent.session_id, session);
+        assert_eq!(agent.phase, AgentPhase::Failed);
+        assert_eq!(command.agent_progress.as_ref(), Some(&agent));
+        assert!(agent.summary.contains("Runner entfernt"));
+    }
+}
+
+#[test]
 fn stateless_runner_work_status_selects_only_scoped_existence_checks() {
     for forbidden in ["json","data","SELECT *","JOIN","ORDER BY"] {
         assert!(!WORK_STATUS_SQL.contains(forbidden));

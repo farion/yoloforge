@@ -75,27 +75,43 @@ pub(super) fn replace(tx: &Transaction<'_>, scope: &(String,String), source: &st
             .collect::<pg::Result<Vec<_>>>()?;
         if old==new && intervals==observation.intervals {return Ok(false);}
     }
-    for change in metric_changes(&old,&new) {
-        let (section,metric,dimension)=change.key;
-        let before=change.before.as_ref();
-        let after=change.after.as_ref();
-        tx.execute("INSERT INTO statistics_totals(scope_kind,scope_id,section,metric,dimension,amount,observations)
-            VALUES($1,$2,$3,$4,$5,$6::numeric-$7::numeric,$8)
+    let changes=metric_changes(&old,&new);
+    if !changes.is_empty() {
+        // Keep decimal precision in PostgreSQL. Missing observations and
+        // observations with amount zero have different count deltas.
+        let mut sections=Vec::new();
+        let mut metrics=Vec::new();
+        let mut dimensions=Vec::new();
+        let mut previous=Vec::new();
+        let mut current=Vec::new();
+        for change in changes {
+            sections.push(change.key.0);
+            metrics.push(change.key.1);
+            dimensions.push(change.key.2);
+            previous.push(change.before);
+            current.push(change.after);
+        }
+        tx.execute("WITH delta AS MATERIALIZED (
+            SELECT * FROM unnest($4::text[],$5::text[],$6::text[],$7::text[],$8::text[])
+                AS d(section,metric,dimension,prior,value)
+        ), removed AS (
+            DELETE FROM statistics_values v USING delta d WHERE v.source_id=$3 AND d.value IS NULL
+                AND (v.section,v.metric,v.dimension)=(d.section,d.metric,d.dimension)
+        ), updated AS (
+            INSERT INTO statistics_values(source_id,section,metric,dimension,amount)
+            SELECT $3,section,metric,dimension,value::numeric FROM delta WHERE value IS NOT NULL
+            ON CONFLICT(source_id,section,metric,dimension) DO UPDATE SET amount=excluded.amount
+        )
+            INSERT INTO statistics_totals(scope_kind,scope_id,section,metric,dimension,amount,observations)
+            SELECT $1,$2,section,metric,dimension,COALESCE(value::numeric,0)-COALESCE(prior::numeric,0),
+                (value IS NOT NULL)::int-(prior IS NOT NULL)::int FROM delta
+            ORDER BY section,metric,dimension
             ON CONFLICT(scope_kind,scope_id,section,metric,dimension) DO UPDATE
             SET amount=statistics_totals.amount+excluded.amount,
                 observations=statistics_totals.observations+excluded.observations",
-            params![scope.0,scope.1,section,metric,dimension,after.map_or("0",String::as_str),
-                before.map_or("0",String::as_str),i64::from(after.is_some())-i64::from(before.is_some())])?;
-        if let Some(amount)=after {
-            tx.execute("INSERT INTO statistics_values VALUES($1,$2,$3,$4,$5::numeric)
-                ON CONFLICT(source_id,section,metric,dimension) DO UPDATE SET amount=excluded.amount",
-                params![id,section,metric,dimension,amount])?;
-        } else {
-            tx.execute("DELETE FROM statistics_values WHERE source_id=$1 AND section=$2 AND metric=$3 AND dimension=$4",
-                params![id,section,metric,dimension])?;
-        }
+            params![scope.0,scope.1,id,sections,metrics,dimensions,previous,current])?;
+        tx.execute("DELETE FROM statistics_totals WHERE scope_kind=$1 AND scope_id=$2 AND observations=0",params![scope.0,scope.1])?;
     }
-    tx.execute("DELETE FROM statistics_totals WHERE scope_kind=$1 AND scope_id=$2 AND observations=0",params![scope.0,scope.1])?;
     intervals::replace(tx,scope,id,&observation.intervals)?;
     tx.execute("DELETE FROM statistics_intervals WHERE source_id=$1", [id])?;
     for (position, interval) in observation.intervals.iter().enumerate() {

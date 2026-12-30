@@ -108,6 +108,16 @@ pub(super) fn hold_deleted_intent(tx: &Transaction<'_>, owner: &mut Workstream, 
     })?;
     super::work::save_stream(tx, owner, StreamState::Pausing)
 }
+pub(super) fn runner_removed(tx: &Transaction<'_>, id: StreamId) -> Result<()> {
+    if let Some(mut control) = load(tx, id)?.filter(|c| c.state != PauseState::Released) {
+        control.state = PauseState::Released;
+        control.proof = None;
+        control.summary = "Runner entfernt; Auftrag abgebrochen.".into();
+        save(tx, &control)?;
+    }
+    Ok(())
+}
+
 pub(super) fn termination(tx: &Transaction<'_>, id: StreamId, stopped: bool) -> Result<()> {
     if let Some(mut c) = load(tx, id)? {
         c.state = if stopped {

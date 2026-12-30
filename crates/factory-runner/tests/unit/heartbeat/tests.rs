@@ -42,6 +42,24 @@ fn connection_retries_never_revoke_identity_or_retry_authorization_failures() {
 }
 
 #[tokio::test]
+async fn revoked_heartbeat_interrupts_work_without_waiting_for_the_next_dispatch() {
+    let mut server = Server::start().await;
+    let registration = registration();
+    let mut lease = server.lease(&registration);
+    server.next(&registration).await.send(Ok(registration.clone())).unwrap();
+    timeout(TEST_TIMEOUT, lease.ready()).await.unwrap().unwrap();
+    let revoked = lease.revocation();
+    tokio::pin!(revoked);
+    server.next(&registration).await.send(Err(StatusCode::SERVICE_UNAVAILABLE)).unwrap();
+    tokio::select! {
+        _ = &mut revoked => panic!("a temporary outage must preserve work"),
+        reply = server.next(&registration) => reply.send(Err(StatusCode::UNAUTHORIZED)).unwrap(),
+    }
+    timeout(TEST_TIMEOUT, revoked).await.unwrap();
+    lease.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn presence_reconnect_restores_the_same_registration_without_waiting_for_idle_heartbeat() {
     let mut server=Server::start().await;
     let registration=registration();

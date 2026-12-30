@@ -77,7 +77,7 @@ macro_rules! native {
         }
     })* };
 }
-native!(String, Vec<u8>);
+native!(String, Vec<u8>, Vec<String>);
 macro_rules! integers {
     ($($t:ty),*) => { $(impl FromColumn for $t {
         fn read<I: ColumnIndex>(row: &tokio_postgres::Row, index: I) -> Result<Self> {

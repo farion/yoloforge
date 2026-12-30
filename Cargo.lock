@@ -1279,6 +1279,7 @@ dependencies = [
  "axum",
  "factory-core",
  "factory-platform",
+ "flate2",
  "futures-util",
  "pulldown-cmark",
  "reqwest",

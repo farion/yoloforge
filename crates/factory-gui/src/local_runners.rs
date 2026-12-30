@@ -211,14 +211,6 @@ struct Process {
     executable: PathBuf,
 }
 
-pub fn busy(snapshot: &Snapshot, id: RunnerId) -> bool {
-    snapshot.commands.iter().any(|c| {
-        c.runner_id == id && matches!(c.state, CommandState::Pending | CommandState::Accepted)
-    }) || snapshot.streams.iter().any(|s| {
-        s.runner_id == id && !matches!(s.status, StreamState::Idle | StreamState::Completed)
-    })
-}
-
 fn runner_locks_released(root: &Path) -> Result<bool> {
     // The journal can be dropped before the old process finishes draining and
     // releasing its Factory registration. Its control lock remains held until
@@ -384,10 +376,6 @@ async fn remove(
     index: usize,
     catalog: &Path,
 ) -> Result<()> {
-    ensure!(
-        !client.runner_work_status(runners[index].id).await?.busy,
-        crate::tr!("Runner hat noch Aufträge abzuschließen. Bitte deren Abschluss abwarten.")
-    );
     // Persist removal intent before touching the process, so a GUI crash cannot
     // resurrect a runner whose removal was confirmed.
     runners[index].removing = true;
@@ -601,9 +589,6 @@ fn action_outcome(result: Result<Option<String>>, server: &str, restoring: bool,
 }
 
 fn runner_action_message(starts_runner: bool, error: &anyhow::Error) -> Option<String> {
-    if matches!(error.downcast_ref::<ClientError>(), Some(ClientError::Http { code: Some(ErrorCode::WorkConflict), .. })) {
-        return Some(crate::tr!("Runner hat noch Aufträge abzuschließen. Bitte deren Abschluss abwarten.").into());
-    }
     if let Some(error) = error.downcast_ref::<CatalogBusy>() {
         return Some(error.to_string());
     }

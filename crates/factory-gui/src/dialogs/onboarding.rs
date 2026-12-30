@@ -142,7 +142,7 @@ impl RunnerEditor {
             .min_scrolled_height(0.0).auto_shrink([false, true]).show(ui, |ui| {
                 if self.confirm_remove {
                     ui.label(crate::tr!("„{name}“ aus der Factory entfernen?", name = self.original));
-                    ui.label(crate::tr!("Der Zugang wird widerrufen. Der Prozess auf dem anderen Rechner und seine Arbeitsdaten werden nicht verändert."));
+                    ui.label(crate::tr!("Alle laufenden und wartenden Aufträge auf diesem Runner werden abgebrochen. Der Zugang wird widerrufen. Arbeitsdaten bleiben erhalten."));
                     return;
                 }
                 design::settings_field(ui, crate::tr!("Name"), |ui| {
@@ -222,9 +222,7 @@ impl RunnerEditor {
         let mut close = false;
         design::settings_footer(ui, ui.cursor().top() + design::SETTINGS_FOOTER_HEIGHT, |ui| {
             if self.confirm_remove {
-                let busy = app.snapshot.as_ref().is_some_and(|s| crate::local_runners::busy(s, self.id));
-                if design::button(ui, egui::Button::new(crate::tr!("Runner entfernen")), unavailable
-                    .or(busy.then_some(crate::tr!("Laufende Aufträge müssen zuerst abgeschlossen werden.")))).clicked() {
+                if design::button(ui, egui::Button::new(crate::tr!("Runner entfernen")), unavailable).clicked() {
                     app.manage_local_runners(crate::local_runners::Action::RemoveRemote(self.id));
                     close = true;
                 }

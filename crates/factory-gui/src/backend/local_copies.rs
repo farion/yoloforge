@@ -12,6 +12,23 @@ pub(super) struct SyncWake {
 }
 
 impl SyncWake {
+    // Both Git writes and the Factory's receipt of this worker's own status
+    // can signal the lane. Coalesce them until the existing retry deadline.
+    // A user-requested takeover must still be dispatched immediately.
+    pub(super) async fn wait_for_copy(&self,project:ProjectId,changed:&tokio::sync::Notify,
+        retry_at:Option<std::time::Instant>)->bool {
+        let Some(due)=retry_at else {changed.notified().await;return true;};
+        let mut dirty=false;
+        loop {
+            if self.immediate.lock().unwrap().contains(&project) {return true;}
+            if std::time::Instant::now()>=due {return dirty;}
+            tokio::select! {
+                _=tokio::time::sleep_until(due.into())=>return dirty,
+                _=changed.notified()=>dirty=true,
+            }
+        }
+    }
+
     pub(super) fn notify_one(&self) {
         for wake in self.lanes.lock().unwrap().values() { wake.notify_one(); }
     }
@@ -122,11 +139,13 @@ pub(super) async fn copy_worker(client: FactoryClient, copy: crate::persistence:
     let mut pending_report: Option<project_sync::LocalTargetReport>=None;
     let mut sync_required=true;
     let mut force=false;
+    let mut unavailable=false;
     loop {
         if online.wait_for(|ready| *ready).await.is_err() { return; }
         force |= sync.immediate.lock().unwrap().remove(&copy.project);
         let mut report=project_sync::TargetReport {auto_submit_at_ms:None,name:name.clone(),path:copy.path.clone(),
-            commit:None,phase:project_sync::TargetPhase::Waiting};
+            commit:None,phase:if unavailable {project_sync::TargetPhase::Unavailable}
+                else {project_sync::TargetPhase::Waiting}};
         let attempt=async {
             if watcher.is_none() {
                 let wake=changed.clone();
@@ -155,6 +174,7 @@ pub(super) async fn copy_worker(client: FactoryClient, copy: crate::persistence:
             eprintln!("Sync {}/{}: {} ms",copy.project,copy.path,started.elapsed().as_millis());
             if complete {
                 // The checkout has finished even if its receipt needs retries.
+                unavailable=false;
                 force=false;
                 sync_required=false;
                 pending_report=Some(project_sync::LocalTargetReport {report:report.clone(),error:None});
@@ -173,37 +193,52 @@ pub(super) async fn copy_worker(client: FactoryClient, copy: crate::persistence:
             }
             result = attempt => result,
         };
+        let failed=result.is_err();
+        let mut publish=true;
         let deadline=match result {
             Ok(true)=>{
                 force=false;
                 retry.reset();
                 quiet.wake_at().filter(|due|*due>std::time::Instant::now())
             },
-            Ok(false)=>Some(std::time::Instant::now()+retry.next_delay()),
+            Ok(false)=>{
+                // A busy checkout produced no new observation.
+                publish=false;
+                Some(std::time::Instant::now()+retry.next_delay())
+            },
             Err(error)=>{
-                if !error.downcast_ref::<ClientError>().is_some_and(|e|e.transient()) {
+                let transient=error.downcast_ref::<ClientError>().is_some_and(|e|e.transient());
+                if !transient {
                     eprintln!("Local checkout {}/{}: {error:#}",copy.project,copy.path);
                     sender.send(Event::LocalSyncFailure(copy.project,error.to_string()));
                 }
-                if pending_report.is_none() {
-                    report.phase=if error.downcast_ref::<ClientError>().is_some_and(|e|e.transient()) {
+                if unavailable && transient {
+                    // A transport interruption cannot resolve the checkout error.
+                    publish=false;
+                } else if pending_report.is_none() {
+                    unavailable=!transient;
+                    report.phase=if transient {
                         project_sync::TargetPhase::Waiting
                     } else {project_sync::TargetPhase::Unavailable};
                     report.auto_submit_at_ms=None;
                     let error=(report.phase==project_sync::TargetPhase::Unavailable).then(||format!("{error:#}"));
-                    pending_report=Some(project_sync::LocalTargetReport {report:report.clone(),error});
+                    let failed_report=project_sync::LocalTargetReport {report:report.clone(),error};
+                    if client.management_request("PUT",&format!("/v1/projects/{}/local-targets",copy.project),
+                        &serde_json::json!(&failed_report)).await.is_err() {
+                        pending_report=Some(failed_report);
+                    }
                 }
                 Some(std::time::Instant::now()+retry.next_delay())
             },
         };
-        sender.send(Event::LocalTarget(copy.project,report));
+        if publish {sender.send(Event::LocalTarget(copy.project,report));}
         tokio::select! {
             status=online.changed()=>{if status.is_err(){return;} sync_required=true;},
-            _=changed.notified()=>{sync_required=true;},
+            dirty=sync.wait_for_copy(copy.project,&changed,if failed {deadline} else {None})=>{sync_required|=dirty;},
             _=async {
                 if let Some(due)=deadline {tokio::time::sleep_until(due.into()).await;}
                 else {std::future::pending::<()>().await;}
-            }=>{},
+            }, if !failed=>{},
         }
     }
 }

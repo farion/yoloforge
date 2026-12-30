@@ -34,6 +34,7 @@ impl Cadence {
 pub(crate) struct Lease {
     presence:Option<crate::lifecycle::Task<()>>,
     ready: watch::Receiver<Option<Registration>>,
+    revoked: watch::Receiver<bool>,
     task: crate::lifecycle::Task<ClientError>,
     task_joined: bool,
     file_previews: Option<crate::lifecycle::Task<()>>,
@@ -44,6 +45,16 @@ pub(crate) struct Lease {
 }
 
 impl Lease {
+    pub(crate) fn revocation(&self) -> impl std::future::Future<Output = ()> + 'static {
+        let mut revoked = self.revoked.clone();
+        async move {
+            if revoked.wait_for(|removed| *removed).await.is_err() {
+                // Lease replacement and transient disconnects are not revocations.
+                std::future::pending::<()>().await;
+            }
+        }
+    }
+
     pub(crate) fn catalog(&self)->watch::Sender<Option<ClaudeCatalog>> {self.catalog.clone()}
     pub(crate) fn connection(&self) -> watch::Receiver<Option<Registration>> {
         self.ready.clone()
@@ -80,10 +91,12 @@ impl Lease {
         retry_delay: Duration,
     ) -> Self {
         let (status, ready) = watch::channel(None);
+        let (revoke, revoked) = watch::channel(false);
         let (usage, quota) = watch::channel(None);
         let (catalog,mut observed_catalog)=watch::channel(None::<ClaudeCatalog>);
         let (presence_state,mut presence_changed)=watch::channel(false);
         let presence=Some({
+            let revoke = revoke.clone();
             let client=client.clone();
             let presence_state=presence_state.clone();
             let registration=registration.registration_id;
@@ -96,6 +109,10 @@ impl Lease {
                             presence_state.send_replace(true);
                             stream.wait().await.map_err(anyhow::Error::from)
                         },
+                        Err(error) if access_revoked(&error) => {
+                            revoke.send_replace(true);
+                            return;
+                        }
                         Err(error)=>Err(anyhow::Error::from(error)),
                     };
                     presence_state.send_if_modified(|online| {
@@ -123,7 +140,7 @@ impl Lease {
                     _=sleep_until(next)=>false,
                     _=health_changed.changed()=>false,
                     _=resources_changed.changed()=>false,
-                    _=presence_changed.changed()=>{
+                    Ok(())=presence_changed.changed()=>{
                         let online=*presence_changed.borrow_and_update();
                         // Report recovery promptly without making this transport
                         // a prerequisite for heartbeat readiness.
@@ -184,6 +201,7 @@ impl Lease {
                         next = Instant::now() + retry_delay;
                     }
                     Err(error) => {
+                        if access_revoked(&error) { revoke.send_replace(true); }
                         // Stop advertising the lease before closing the channel.
                         // The caller handles registration loss and permanent errors.
                         status.send_replace(None);
@@ -192,7 +210,7 @@ impl Lease {
                 }
             }
         });
-        Self { presence, ready, task, task_joined: false, file_previews: None, diagnostics: None, usage_task: None, usage, catalog }
+        Self { presence, ready, revoked, task, task_joined: false, file_previews: None, diagnostics: None, usage_task: None, usage, catalog }
     }
 
     pub(crate) fn start_claude_usage(&mut self, settings: Option<PathBuf>) {
@@ -270,6 +288,12 @@ impl Drop for Lease {
         if let Some(task) = &self.usage_task { task.abort(); }
         self.task.abort();
     }
+}
+
+pub(crate) fn access_revoked(error: &ClientError) -> bool {
+    matches!(error, ClientError::Http {
+        status: reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN, ..
+    })
 }
 
 pub(crate) fn retryable(error: &ClientError) -> bool {

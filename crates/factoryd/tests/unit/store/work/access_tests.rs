@@ -29,7 +29,8 @@ fn stateless_control_authorization_reads_only_identity_and_keeps_the_purge_fence
         assert!(!source.contains(forbidden),"{forbidden}");
     }
     assert!(source.contains("COALESCE(a.continuation_root,c.id)"));
-    assert!(source.contains("input_purges::requested(db,access.root)?"));
+    assert!(source.contains("input_purges::requested_sql(\"COALESCE(a.continuation_root,c.id)\")"));
+    assert!(source.contains("if purging {return Err(StoreError::SessionPurging);}"));
     assert!(source.contains("ok_or(StoreError::NotFound)"));
     for source in [
         include_str!("../../../../src/store/controls.rs"),

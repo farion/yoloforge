@@ -2,6 +2,23 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn stateless_archive_report_groups_native_writes_and_keeps_message_identity() {
+    let storage=include_str!("../../../src/store/structured_storage.rs");
+    let insert=storage.split_once("fn insert_archive_batch(").unwrap().1
+        .split_once("fn update_archive_message(").unwrap().0;
+    assert!(insert.contains("WITH ORDINALITY"));
+    assert!(insert.contains("ORDER BY position"));
+    assert!(insert.contains("RETURNING message_id,sequence"));
+    assert!(insert.contains("sequences.remove(*mid)"));
+    assert!(insert.contains("native_archive_storage::insert_batch(tx,&rows)"));
+    let report=include_str!("../../../src/store/archive.rs").split_once("fn report_archive(").unwrap().1
+        .split_once("pub fn archive(").unwrap().0;
+    assert!(report.contains("insert_archive_batch("));
+    assert!(!report.contains("insert_archive_message("));
+    assert!(report.contains("DO UPDATE SET content_sequence=excluded.content_sequence"));
+}
+
+#[test]
 fn stateless_usage_headers_cover_the_numeric_slots_written_for_native_floats() {
     let columns=TABLES.iter().find(|table|table.name=="archive_native").unwrap().columns;
     for (name,value) in [("tokens_input",json!(2400.0)),("tokens_output",json!(600.0)),

@@ -618,7 +618,8 @@ async fn run(mut args: Args, departure: Departure, control:Option<&control::Cont
                     release_listener.start(&client, args.id, current.registration_id,
                         args.workspace_root.as_deref().expect("resolved runner workspace"), args.no_intents,&health).await?;
                 }
-                let command_result = lifecycle::scope(async {
+                let revoked = registration.as_ref().expect("active lease").revocation();
+                let work = lifecycle::scope(async {
                     let (stop, cancelled) = tokio::sync::oneshot::channel::<()>();
                     let registration_id = current.registration_id;
                     let connection = registration.as_ref().expect("active lease").connection();
@@ -692,9 +693,15 @@ async fn run(mut args: Args, departure: Departure, control:Option<&control::Cont
                     drop(stop);
                     drop(interrupt_stop);
                     result
-                }).await;
+                });
+                let command_result = tokio::select! {
+                    biased;
+                    _ = revoked => anyhow::bail!("Factory revoked runner access"),
+                    result = work => result,
+                };
                 if let Err(error) = command_result {
                     match error.downcast_ref::<ClientError>() {
+                        Some(client_error) if heartbeat::access_revoked(client_error) => return Err(error),
                         Some(client_error) if heartbeat::registration_lost(client_error) => {
                             eprintln!("Factory command registration expired; renewing runner registration, journal retained: {error:#}");
                             clear_registration(&mut registration, &mut release_listener).await?;

@@ -1,4 +1,26 @@
 #[tokio::test]
+async fn stateless_report_limit_applies_to_decoded_json() {
+    use std::io::Write;
+    let router=axum::Router::new().route("/report",axum::routing::put(
+        |axum::Json(value):axum::Json<String>|async move {value})
+        .layer::<_,std::convert::Infallible>(axum::extract::DefaultBodyLimit::max(2048))
+        .layer(tower_http::decompression::RequestDecompressionLayer::new()));
+    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url=format!("http://{}/report",listener.local_addr().unwrap());
+    let server=tokio::spawn(async move {axum::serve(listener,router).await.unwrap()});
+    for (size,status) in [(500,200),(4000,413)] {
+        let value="λ".repeat(size);
+        let mut gzip=flate2::write::GzEncoder::new(Vec::new(),flate2::Compression::fast());
+        gzip.write_all(&serde_json::to_vec(&value).unwrap()).unwrap();
+        let response=reqwest::Client::new().put(&url).header("Content-Encoding","gzip")
+            .header("Content-Type","application/json").body(gzip.finish().unwrap()).send().await.unwrap();
+        assert_eq!(response.status().as_u16(),status);
+        if status==200 {assert_eq!(response.text().await.unwrap(),value);}
+    }
+    server.abort();
+}
+
+#[tokio::test]
 async fn stateless_complete_intent_http_compression_preserves_all_native_content() {
     let original=serde_json::json!({"entries":(0..627).map(|id|
         serde_json::json!({"id":id,"text":"Original λ\u{0000}\nTool and subagent output.\n".repeat(32)})

@@ -19,16 +19,18 @@ fn stateless_identical_local_reports_do_not_become_sync_changes_as_they_age() {
     let source=include_str!("../../../../src/store/sync_targets.rs");
     let report=source.split("pub(crate) fn report_local_target(").nth(1).unwrap()
         .split("pub(crate) fn remove_local_target(").next().unwrap();
-    let comparison=report.split("let changed:bool=").nth(1).unwrap().split("db.execute(").next().unwrap();
-    for field in ["name=$3","path=$4","commit_oid IS NOT DISTINCT FROM $5","phase=$6",
-        "auto_submit_at_ms IS NOT DISTINCT FROM $7","error IS NOT DISTINCT FROM $8"] {
+    let comparison=report.split_once("WHERE (t.name,").unwrap().1.split_once("RETURNING 1").unwrap().0;
+    for field in ["excluded.name","excluded.path","excluded.commit_oid","excluded.phase",
+        "excluded.auto_submit_at_ms","excluded.error","IS DISTINCT FROM"] {
         assert!(comparison.contains(field),"Missing actual checkout input {field}");
     }
     assert!(!comparison.contains("seen_ms"));
     assert!(!comparison.contains("FRESHNESS"));
     let compact = report.split_whitespace().collect::<String>();
     let guarded = compact.split_once("ifchanged{").unwrap().1.split_once('}').unwrap().0;
-    for call in ["super::sync_targets::changed(&db,project)?;", "db.sync_project_on_commit(project);"] {
+    assert!(!report.contains("sync_targets::changed("),"Receipts must not wake the reporting checkout");
+    assert!(report.contains("path=$4 AND commit_oid IS NOT DISTINCT FROM $5"));
+    for call in ["publish_revision(&db,project,\"project.checkout\")?;", "ifgit_changed{db.sync_project_on_commit(project);"] {
         assert!(guarded.contains(call), "{call} must depend on changed checkout inputs");
         assert_eq!(compact.matches(call).count(), 1, "Duplicate sync trigger: {call}");
     }

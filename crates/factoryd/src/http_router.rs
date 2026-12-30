@@ -359,7 +359,8 @@ pub fn router_with_shutdown(
             "/v1/runners/{runner}/commands/{id}/archive",
             axum::routing::put(archive_routes::write)
                 .get(archive_routes::runner_read)
-                .layer(axum::extract::DefaultBodyLimit::max(9 * 1024 * 1024)),
+                .layer::<_,std::convert::Infallible>(axum::extract::DefaultBodyLimit::max(9 * 1024 * 1024))
+                .layer(tower_http::decompression::RequestDecompressionLayer::new()),
         )
         .route("/v1/knowledge", post(knowledge_routes::create))
         .route("/v1/knowledge/{id}", get(knowledge_routes::read))
@@ -393,7 +394,8 @@ pub fn router_with_shutdown(
         .route("/v1/commands/{id}/excerpt", get(command_excerpt))
         .route(
             "/v1/runners/{runner}/commands/{command}/excerpt",
-            axum::routing::put(report_excerpt),
+            axum::routing::put(report_excerpt)
+                .layer(tower_http::decompression::RequestDecompressionLayer::new()),
         )
         .route(
             "/v1/projects/{id}",

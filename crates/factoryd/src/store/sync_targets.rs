@@ -13,9 +13,13 @@ pub(super) fn observe_merger_worker(db:&Transaction<'_>,runner:RunnerId,ready:bo
 }
 
 pub(super) fn changed(db: &Transaction<'_>, project: ProjectId) -> Result<()> {
+    publish_revision(db,project,"project.sync")
+}
+
+fn publish_revision(db:&Transaction<'_>,project:ProjectId,kind:&str)->Result<()> {
     let revision:u64=db.query_row("UPDATE project_sync SET revision=revision+1 WHERE project_id=$1 RETURNING revision::text",
         [project.to_string()],decode_revision)?;
-    append_event(db,"project.sync",&project.to_string(),&revision)?;
+    append_event(db,kind,&project.to_string(),&revision)?;
     Ok(())
 }
 
@@ -181,7 +185,7 @@ impl Store {
         let now=super::super::unix_ms();
         // Transport presence is maintained by SyncWork. Aging an unchanged Git
         // report must never manufacture another synchronization input event.
-        let changed=db.query_row("WITH written AS (
+        let (changed,git_changed)=db.query_row("WITH written AS (
             INSERT INTO project_local_targets AS t(project_id,desktop_id,name,path,commit_oid,phase,seen_ms,auto_submit_at_ms,error)
             SELECT id,$2,$3,$4,$5,$6,$7,$8,$9 FROM active_projects WHERE id=$1
             ON CONFLICT(project_id,desktop_id) DO UPDATE SET
@@ -189,15 +193,21 @@ impl Store {
             phase=excluded.phase,seen_ms=excluded.seen_ms,auto_submit_at_ms=excluded.auto_submit_at_ms,error=excluded.error
             WHERE (t.name,t.path,t.commit_oid,t.phase,t.auto_submit_at_ms,t.error)
                 IS DISTINCT FROM (excluded.name,excluded.path,excluded.commit_oid,excluded.phase,excluded.auto_submit_at_ms,excluded.error)
-            RETURNING 1) SELECT EXISTS(SELECT 1 FROM written) FROM active_projects WHERE id=$1",
+            RETURNING 1) SELECT EXISTS(SELECT 1 FROM written),
+                NOT EXISTS(SELECT 1 FROM project_local_targets
+                    WHERE project_id=$1 AND desktop_id=$2 AND path=$4 AND commit_oid IS NOT DISTINCT FROM $5)
+                FROM active_projects WHERE id=$1",
             params![project.to_string(),desktop.to_string(),input.name,input.path,input.commit,phase,now,input.auto_submit_at_ms,error],
-            |r|r.get::<_,bool>(0)).optional()?.ok_or(StoreError::NotFound)?;
+            |r|Ok((r.get::<_,bool>(0)?,r.get::<_,bool>(1)?))).optional()?.ok_or(StoreError::NotFound)?;
         if phase=="current" && error.is_none() {
             super::chat_checkout_sync::record_deliveries(&db,project)?;
         }
         if changed {
-            super::sync_targets::changed(&db,project)?;
-            db.sync_project_on_commit(project);
+            // A report is an observation, not an instruction to the same
+            // desktop to attempt the same merge again. Only changed Git inputs
+            // need the background distance calculation.
+            publish_revision(&db,project,"project.checkout")?;
+            if git_changed {db.sync_project_on_commit(project);}
         }
         db.commit()?;
         Ok(())

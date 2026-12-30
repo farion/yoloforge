@@ -543,18 +543,13 @@ impl Dialog {
                 Self::LocalFactory => unreachable!("Local startup has a fixed footer"),
                 Self::RemoveLocalRunner { id, name } => {
                     ui.label(crate::tr!("„{name}“ stoppen und aus den gespeicherten lokalen Runnern entfernen?", name = name));
-                    ui.label(crate::tr!("Der Runner wird beim nächsten GUI-Start nicht mehr gestartet. Journale und Arbeitsdaten bleiben erhalten."));
-                    let busy = app.snapshot.as_ref().is_none_or(|s| crate::local_runners::busy(s, *id));
-                    if busy {
-                        ui.label(crate::tr!("Dieser Runner hat noch nicht abgeschlossene Aufträge. Diese zuerst abschließen."));
-                    }
+                    ui.label(crate::tr!("Alle laufenden und wartenden Aufträge auf diesem Runner werden abgebrochen. Der Zugang wird widerrufen. Arbeitsdaten bleiben erhalten."));
                     ui.horizontal(|ui| {
                          if design::button(ui, egui::Button::new(crate::tr!("Runner entfernen")),
                              design::offline(app.online).or(design::pending(app.local_runners_busy))
                                  .or(design::incompatible(crate::infrastructure::runner_management_incompatible(app)))
                                  .or((!app.access.as_ref().is_some_and(|access| access.role == DeviceRole::Admin))
-                                     .then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")))
-                                  .or(busy.then_some(crate::tr!("Dieser Runner hat noch nicht abgeschlossene Aufträge. Diese zuerst abschließen.")))).clicked() {
+                                     .then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")))).clicked() {
                             app.manage_local_runners(crate::local_runners::Action::Remove(*id));
                             close = true;
                         }

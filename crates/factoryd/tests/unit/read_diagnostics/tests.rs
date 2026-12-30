@@ -1,4 +1,21 @@
 use super::*;
+
+#[tokio::test]
+async fn stateless_http_timing_preserves_stream_frames_and_length() {
+    use http_body::Body as _;
+    let timed=|inner|TimedBody {inner,started:Instant::now(),headers:Duration::ZERO,route:None,status:200};
+    let fixed=timed(axum::body::Body::from("hello"));
+    assert_eq!(fixed.size_hint().exact(),Some(5));
+    let (send,receive)=tokio::sync::oneshot::channel::<bytes::Bytes>();
+    let stream=futures_util::stream::once(receive);
+    let mut body=timed(axum::body::Body::from_stream(stream));
+    assert!(!body.is_end_stream());
+    let frame=futures_util::future::poll_fn(|cx|std::pin::Pin::new(&mut body).poll_frame(cx));
+    tokio::pin!(frame);
+    assert!(futures_util::poll!(&mut frame).is_pending());
+    send.send(bytes::Bytes::from_static(b"chunk")).unwrap();
+    assert_eq!(frame.await.unwrap().unwrap().into_data().unwrap(),"chunk");
+}
 #[test]
 fn stateless_slow_reads_are_measured_without_verbose_logging_or_user_text() {
     assert!(!should_report(false,Duration::from_millis(99)));

@@ -33,12 +33,16 @@ pub(super) fn remember(tx: &Transaction<'_>, ticket: TicketId, command: CommandI
     Ok(())
 }
 
-pub(super) fn requested(tx: &Connection, root: CommandId) -> Result<bool> {
-    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM (
-            SELECT id FROM commands WHERE id=$1
-            UNION ALL SELECT command_id FROM command_agents WHERE continuation_root=$1
+pub(super) fn requested_sql(root:&'static str)->String {
+    format!("EXISTS(SELECT 1 FROM (
+            SELECT id FROM commands WHERE id={root}
+            UNION ALL SELECT command_id FROM command_agents WHERE continuation_root={root}
         ) family JOIN input_purge_commands p ON p.command_id=family.id
-        JOIN input_purges i ON i.ticket_id=p.ticket_id WHERE i.prepared=1)",
+        JOIN input_purges i ON i.ticket_id=p.ticket_id WHERE i.prepared=1)")
+}
+
+pub(super) fn requested(tx: &Connection, root: CommandId) -> Result<bool> {
+    Ok(tx.query_row(&format!("SELECT {}",requested_sql("$1")),
         [root.to_string()], |row| row.get(0))?)
 }
 
