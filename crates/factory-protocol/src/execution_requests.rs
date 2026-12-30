@@ -9,6 +9,7 @@ pub struct RetryTask {
 }
 
 pub const INTENT_ACTION_CAPABILITY: &str = "intent-actions-v1";
+pub const UNARCHIVE_CAPABILITY: &str = "chat-intent-unarchive-v1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -18,6 +19,8 @@ pub enum IntentAction {
     Validate,
     Merge,
     Accept,
+    Unarchive,
+    Archive,
 }
 impl IntentAction {
     /// State permission is shared by server and clients. Connection, revision,
@@ -29,6 +32,7 @@ impl IntentAction {
             Self::Validate=>state.permits("validate"),
             Self::Merge=>state.permits("approve"),
             Self::Accept=>state.permits("accept"),
+            Self::Archive | Self::Unarchive => state.permits("reopen"),
         }
     }
 }

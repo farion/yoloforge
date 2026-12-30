@@ -329,6 +329,8 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
         "implementation.restart" => line("Folgeprompt zur Umsetzung eingereiht.", Info),
         "intent.action" => line(match row.action.as_deref()? {
             "requeue" => "Intent erneut eingereiht",
+            "unarchive" => "Intent aus dem Archiv geholt",
+            "archive" => "Intent archiviert",
             "implement" => "Implementierung ohne Orchestrator eingereiht",
             "validate" => "Validierung manuell eingereiht",
             "merge" => "Manuell freigegebener Stand ist beim Merger eingereiht",

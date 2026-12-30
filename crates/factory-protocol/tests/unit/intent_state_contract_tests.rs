@@ -52,7 +52,7 @@ fn intent_runner_selection_distinguishes_legacy_auto_and_fixed() {
 }
 
 fn row(state:TicketState)->IntentRow {
-    IntentRow {id:TicketId::new(),project_id:ProjectId::new(),revision:Revision(1),
+    IntentRow {keep_active:false,id:TicketId::new(),project_id:ProjectId::new(),revision:Revision(1),
         key:"STATE-1".into(),title:"One canonical state".into(),intent_title:None,
         has_prompt:false,preview:String::new(),status:state,draft:state==TicketState::Draft,
         execution_command:None,requested_session:None,requested_runner:None,routing_note:String::new(),priority:1,
@@ -132,6 +132,10 @@ fn discussion_decision_permissions_are_identical_for_all_callers() {
         assert_eq!(IntentAction::Merge.permitted_by(state),state.permits("approve"));
         assert_eq!(IntentAction::Accept.permitted_by(state),
             matches!(state,TicketState::TargetMainConfirmed|TicketState::WaitingAcceptance));
+        for action in [IntentAction::Archive, IntentAction::Unarchive] {
+            assert_eq!(action.permitted_by(state), matches!(state,TicketState::Done|TicketState::Cancelled|
+                TicketState::DiscussionClosed|TicketState::Accepted), "{state:?}");
+        }
     }
 }
 

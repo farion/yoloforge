@@ -84,6 +84,20 @@ pub(in super::super) fn save_question(tx: &Transaction<'_>, q: &Question) -> Res
 }
 
 pub(in super::super) fn query_questions(db: &Connection, sql: &str, values: impl pg::Params) -> Result<Vec<Question>> {
+    read_questions(db,sql,values,None)
+}
+
+pub(in super::super) fn runner_questions(tx:&Transaction<'_>,sources:Vec<String>,
+    cache:&super::super::questions::Bodies)->Result<Vec<Question>> {
+    // Called before any writes. Keep the revision and its normalized children
+    // together under READ COMMITTED, including concurrent answer submissions.
+    read_questions(tx,&format!("SELECT {QUESTION_HEADER_COLS} FROM questions q
+        WHERE q.command_id=ANY($1::text[]) ORDER BY q.rowid NULLS FIRST FOR NO KEY UPDATE OF q"),
+        params![sources],Some(cache))
+}
+
+fn read_questions(db:&Connection,sql:&str,values:impl pg::Params,
+    cache:Option<&super::super::questions::Bodies>)->Result<Vec<Question>> {
     let mut stmt = db.prepare(sql)?;
     let mut items = stmt.query_map(values, |r| {
         let rev: String = r.get("revision")?;
@@ -108,9 +122,11 @@ pub(in super::super) fn query_questions(db: &Connection, sql: &str, values: impl
     if items.is_empty() {
         return Ok(items);
     }
-    let ids = items.iter().map(|q| q.id.to_string()).collect::<Vec<_>>();
     let mut idx = BTreeMap::new();
-    for (i, q) in items.iter().enumerate() { idx.insert(q.id.to_string(), i); }
+    for (i, q) in items.iter_mut().enumerate() {
+        if !cache.is_some_and(|c|c.restore(q)) {idx.insert(q.id.to_string(), i);}
+    }
+    let ids=idx.keys().cloned().collect::<Vec<_>>();
 
     let payloads=super::super::question_payloads::load(db,ids.clone())?;
     for (qid,payload) in payloads {
@@ -121,6 +137,9 @@ pub(in super::super) fn query_questions(db: &Connection, sql: &str, values: impl
     for (qid,answer) in super::super::question_answers::load(db,ids)? {
         let i=*idx.get(&qid).ok_or(StoreError::Internal)?;
         items[i].answer=Some(serde_json::to_value(answer)?);
+    }
+    if let Some(cache)=cache {
+        for &i in idx.values() {cache.remember(&items[i]);}
     }
     attach_created_intents(db, &mut items)?;
     Ok(items)

@@ -599,6 +599,7 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
     snapshot.server_capabilities.push(factory_protocol::project_sync::RUNNER_CHECKOUT_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_core::INTENT_STATE_CAPABILITY.into());
     snapshot.server_capabilities.push(INTENT_RUNNER_CAPABILITY.into());
+    snapshot.server_capabilities.push(UNARCHIVE_CAPABILITY.into());
     snapshot.server_capabilities.push(INTENT_GRILL_ME_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::subagents::CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::directs::FOLLOW_UP_CAPABILITY.into());

@@ -105,7 +105,7 @@ internal fun IntentFlow.projectStatusDescription(ticket: JSONObject?): String? {
 internal fun IntentFlow.projectBucket(ticket: JSONObject?): Int {
     val state: IntentState = state(ticket)
     if (state == IntentState.Draft) return DRAFT
-    if (state.permits("accept")) return CURRENT
+    if (state.permits("accept") || ticket?.optBoolean("keep_active") == true) return CURRENT
     return if ("done" == state.lifecycle || "cancelled" == state.lifecycle) ARCHIVE else CURRENT
 }
 

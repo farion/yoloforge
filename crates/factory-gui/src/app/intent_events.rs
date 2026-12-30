@@ -1,6 +1,13 @@
 use super::*;
 
 impl App {
+    pub(super) fn observe_archive_membership(&mut self, row: &factory_protocol::desktop_reads::IntentRow) {
+        if self.snapshot.as_ref().is_some_and(|s| s.tickets.iter().any(|t|
+            t.id == row.id && t.revision.0 > row.revision.0)) { return; }
+        if row.keep_active { self.kept_active_intents.insert(row.id, row.revision); }
+        else { self.kept_active_intents.remove(&row.id); }
+    }
+
     pub(super) fn receive_task_payload(&mut self, id: TicketId, revision: Revision, request: u64, result: Result<Ticket, String>) {
                     if self.task_loading.get(&id) != Some(&request) {
                         return;
@@ -31,6 +38,7 @@ impl App {
                     self.intent_context_pending.remove(&id);
                     match result {
                         Ok(context) => {
+                            self.observe_archive_membership(&context.intent);
                             self.session_workspaces.extend(context.workspaces);
                             if context.integration_pending {self.intent_integration_pending.insert(id);}
                             else if context.integration.is_some() {self.intent_integration_pending.remove(&id);}

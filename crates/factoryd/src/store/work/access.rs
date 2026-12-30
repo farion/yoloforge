@@ -24,7 +24,7 @@ pub(in crate::store) fn command_access(db:&Connection,id:CommandId,runner:Runner
     authorized(db,id,runner,epoch,current,"false").map(|(access,_)|access)
 }
 
-pub(in crate::store) enum Inventory { Navigation, Questions, Deleting }
+pub(in crate::store) enum Inventory { Navigation, Questions, Deleting, Control, Termination }
 
 // Empty inventories are common on reconnect. Check membership in the same
 // statement as ownership and purge fences; no writer or extra snapshot needed.
@@ -33,6 +33,8 @@ pub(in crate::store) fn inventory_access(db:&Connection,id:CommandId,runner:Runn
     let root="COALESCE(a.continuation_root,c.id)";
     let family=format!("SELECT {root} UNION ALL SELECT child.command_id FROM command_agents child WHERE child.continuation_root={root}");
     let probe=match inventory {
+        Inventory::Control=>"EXISTS(SELECT 1 FROM controls ctrl WHERE ctrl.stream_id=c.stream_id)".into(),
+        Inventory::Termination=>"EXISTS(SELECT 1 FROM runtime_terminations t WHERE t.command_id=c.id)".into(),
         Inventory::Navigation=>format!("EXISTS(SELECT 1 FROM archive_subagents x WHERE x.command_id IN ({family}))
             OR EXISTS(SELECT 1 FROM native_shells n WHERE n.root_command_id={root} COLLATE \"default\"
                 AND (n.status='running' OR n.output_cursor<n.output_size))"),

@@ -120,7 +120,7 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                                                         "Session-Einstellungen wurden nicht gespeichert: " + failure.message
                                                     else
                                                         if (directArchive)
-                                                            "Chat konnte nicht archiviert werden: " + failure.message
+                                                            "Chat-Archiv konnte nicht geändert werden: " + failure.message
                                                         else
                                                             if ("DELETE" == method && path.startsWith(
                                                                     "/v1/directs/"
@@ -438,7 +438,7 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                         live.update(intentFlow(), live.run, null, result)
                         live.requestSnapshot()
                     }
-                    toast("Chat archiviert.")
+                    toast(if (result.optString("state") == "open") "Chat aus dem Archiv geholt." else "Chat archiviert.")
                 })
                 return@background
             }

@@ -206,6 +206,15 @@ class IntentOverviewProjectionTest {
                 state.permits("accept"),
                 IntentAction.Accept.permittedBy(state)
             )
+            for (action in listOf(IntentAction.Archive, IntentAction.Unarchive)) {
+                assertEquals(state.code, bucket == IntentFlow.ARCHIVE, action.permittedBy(state))
+            }
+            if (bucket == IntentFlow.ARCHIVE) {
+                ticket.put("keep_active", true)
+                assertEquals(IntentFlow.CURRENT, flow.bucket(ticket))
+                assertEquals(state, IntentFlow.state(ticket))
+                ticket.remove("keep_active")
+            }
             // Explanations, stale legacy flags and command phases never override the server fact.
             ticket.put("draft", state != IntentState.Draft).put("routing_note", "Diskussion offen")
             assertEquals(state.label(true), flow.status(ticket))

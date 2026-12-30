@@ -1,8 +1,8 @@
 use super::*;
 #[test]
 fn stateless_current_archive_membership_uses_only_canonical_state_and_retains_context() {
-    let sql=include_str!("../../../../postgres/current/indexes.sql");
-    let view=sql.split_once("CREATE VIEW archived_intents AS").unwrap().1;
+    let view=include_str!("../../../../postgres/current/archived_intents.sql");
+    assert!(view.contains("NOT t.keep_active"));
     for required in ["deleted_intents","execution_command IS NOT NULL","requested_session IS NOT NULL",
         "stream_tickets","'cancelled','done','accepted','discussion_closed'"] {
         assert!(view.contains(required),"{required}");

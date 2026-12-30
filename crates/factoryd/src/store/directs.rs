@@ -229,11 +229,9 @@ pub(super) fn queue_followup(tx: &Transaction<'_>, direct: &mut Direct, input: &
 
 fn requested_archive_state(state: DirectState, archived: bool, release_agent: bool) -> Result<DirectState> {
     if release_agent { return Err(StoreError::Invalid("Project Engineer cannot be archived here")); }
-    match (state, archived) {
-        (_, true) => Ok(DirectState::Archived),
-        (DirectState::Archiving, false) => Ok(DirectState::Open),
-        (DirectState::Archived, false) => Err(StoreError::Invalid("Archived chats are read-only")),
-        _ => Ok(state),
+    if archived { return Ok(DirectState::Archived); }
+    match state {
+        DirectState::Open | DirectState::Archiving | DirectState::Archived => Ok(DirectState::Open),
     }
 }
 

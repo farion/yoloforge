@@ -318,6 +318,9 @@ impl Store {
         epoch: u64,
     ) -> Result<Option<StreamControl>> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        if !super::work::inventory_access(&db,id,runner,epoch,super::work::Inventory::Control)?.1 {
+            return Ok(None);
+        }
         let tx = db.read_transaction()?;
         let command = super::work::command_access(&tx, id, runner, epoch,true)?;
         load(&tx, command.stream_id)

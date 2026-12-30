@@ -269,6 +269,7 @@ mod events;
 pub(super) use questions::read_question_state;
 pub(super) use questions::save_question;
 pub(super) use questions::query_questions;
+pub(super) use questions::runner_questions;
 pub(super) use questions::load_question;
 pub(super) use questions::list_questions_metadata;
 #[cfg(test)]

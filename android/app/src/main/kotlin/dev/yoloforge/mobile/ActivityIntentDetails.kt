@@ -261,6 +261,14 @@ internal fun MainActivity.intentActionMenu(
         "Auf anderem Runner neu starten …",
         Runnable { confirmOfflineRestart(ticket) })
     for (action in IntentAction.entries) {
+        if (action == IntentAction.Archive || action == IntentAction.Unarchive) {
+            if (action.permittedBy(IntentFlow.state(ticket)) &&
+                (action == IntentAction.Archive) == ticket.optBoolean("keep_active")) {
+                menu.action(action.label, 0, intentActionBlocker(flow, ticket, action),
+                    Runnable { sendIntentAction(ticket, action) })
+            }
+            continue
+        }
         if (action == IntentAction.Accept) {
             if (includeAccept && IntentFlow.permits(ticket, "accept")) menu.action(
                 action.label,

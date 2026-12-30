@@ -13,6 +13,8 @@ fn stateless_navigation_empty_inventory_checks_family_and_ownership_before_loadi
         (navigation,"navigation_cache","Navigation","db.read_transaction()"),
         (navigation,"report_navigation","Deleting","self.0.get()"),
         (questions,"sync_runner_questions","Questions","self.0.get()"),
+        (include_str!("../../../../src/store/controls.rs"),"runner_control","Control","db.read_transaction()"),
+        (include_str!("../../../../src/store/termination.rs"),"runner_termination","Termination","db.read_transaction()"),
     ] {
         let body=source.split_once(&format!("fn {method}(")).unwrap().1;
         let before=body.split_once(full).unwrap().0;

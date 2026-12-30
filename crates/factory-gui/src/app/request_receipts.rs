@@ -197,6 +197,12 @@ if let Some(request) = self
                                     && (action.action != IntentAction::Accept || ticket.status == TicketState::Accepted));
                             if let Some((action, ticket)) = receipt {
                                 if let Some(snapshot) = self.snapshot.as_mut().filter(|_| request.server == self.server) {
+                                    if matches!(action.action, IntentAction::Unarchive | IntentAction::Archive)
+                                        && !snapshot.tickets.iter().any(|t| t.id == ticket.id && t.revision.0 > ticket.revision.0) {
+                                        if action.action == IntentAction::Unarchive {
+                                            self.kept_active_intents.insert(ticket.id, ticket.revision);
+                                        } else { self.kept_active_intents.remove(&ticket.id); }
+                                    }
                                     if let Some(current) = std::sync::Arc::make_mut(snapshot).tickets.iter_mut()
                                         .find(|t| t.id == ticket.id && t.revision.0 < ticket.revision.0)
                                     { *current = ticket; }
@@ -207,6 +213,8 @@ if let Some(request) = self
                                     IntentAction::Validate => crate::tr!("Validierung eingereiht."),
                                     IntentAction::Merge => crate::tr!("Merge-Auftrag eingereiht."),
                                     IntentAction::Accept => crate::tr!("Intent abgenommen."),
+                                    IntentAction::Unarchive => crate::tr!("Intent aus dem Archiv geholt."),
+                                    IntentAction::Archive => crate::tr!("Intent archiviert."),
                                 }.into());
                             } else {
                                 result = Err(Failure { message: "Unexpected intent action receipt".into(), uncertain: true });
@@ -568,9 +576,10 @@ if let Some(request) = self
                                           } else if request.server == self.server {
                                               crate::directs::discard_unused_chat(self, &direct);
                                           }
-                                     } else if request.path == format!("/v1/directs/{}/archive", direct.id)
-                                         && direct.state == directs::DirectState::Archived {
-                                         task_notice = Some(crate::tr!("Chat archiviert.").into());
+                                     } else if request.path == format!("/v1/directs/{}/archive", direct.id) {
+                                         task_notice = Some(if direct.state == directs::DirectState::Open {
+                                             crate::tr!("Chat aus dem Archiv geholt.")
+                                         } else { crate::tr!("Chat archiviert.") }.into());
                                      } else if request.path.ends_with("/prompt") {
                                         if request.server == self.server {
                                              if let Some(prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {

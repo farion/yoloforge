@@ -99,6 +99,8 @@ pub(crate) fn intent_action_label(action: IntentAction) -> &'static str {
         IntentAction::Validate => crate::tr!("Jetzt validieren"),
         IntentAction::Merge => crate::tr!("Jetzt mergen"),
         IntentAction::Accept => crate::tr!("Intent abnehmen"),
+        IntentAction::Unarchive => crate::tr!("Aus Archiv holen"),
+        IntentAction::Archive => crate::tr!("Intent archivieren"),
     }
 }
 

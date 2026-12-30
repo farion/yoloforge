@@ -41623,7 +41623,9 @@
           "implement",
           "validate",
           "merge",
-          "accept"
+          "accept",
+          "unarchive",
+          "archive"
         ],
         "x-rust-source": "crates/factory-protocol/src/execution_requests.rs"
       },
@@ -45378,6 +45380,9 @@
       "protocol.desktop_reads.IntentRow": {
         "type": "object",
         "properties": {
+          "keep_active": {
+            "type": "boolean"
+          },
           "id": {
             "$ref": "#/components/schemas/core.TicketId"
           },

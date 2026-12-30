@@ -213,6 +213,9 @@ impl Store {
         epoch: u64,
     ) -> Result<Option<RuntimeTermination>> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        if !super::work::inventory_access(&db,id,runner,epoch,super::work::Inventory::Termination)?.1 {
+            return Ok(None);
+        }
         let tx = db.read_transaction()?;
         super::work::command_access(&tx, id, runner, epoch,true)?;
         load(&tx, id)

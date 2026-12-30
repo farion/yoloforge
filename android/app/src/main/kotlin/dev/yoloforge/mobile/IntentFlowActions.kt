@@ -70,6 +70,9 @@ internal fun IntentFlow.projectActionBlocker(ticket: JSONObject?, action: Intent
     if (!supports(IntentState.CAPABILITY)) return IncompatibleServer().message
     if (!action.permittedBy(state(ticket))) return "Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt."
     if (action == IntentAction.Accept) return null
+    if (action == IntentAction.Archive || action == IntentAction.Unarchive) {
+        return if (!supports(UNARCHIVE_CAPABILITY)) "Factory aktualisieren." else null
+    }
     if (state(ticket) == IntentState.Draft) return "Gib den Entwurf zuerst frei."
     val execution = find("commands", field(ticket, "execution_command"))
     if (execution != null) {

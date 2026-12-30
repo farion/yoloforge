@@ -241,6 +241,7 @@ fn upsert_ticket_header(tx:&Transaction<'_>,ticket:&mut Ticket)->Result<()> {
             execution_command=EXCLUDED.execution_command,requested_session=EXCLUDED.requested_session,
             session_prompt_request=EXCLUDED.session_prompt_request,routing_note=EXCLUDED.routing_note,
              created_ms=EXCLUDED.created_ms,updated_ms=EXCLUDED.updated_ms,requested_runner=EXCLUDED.requested_runner,
+            keep_active=tickets.keep_active AND tickets.status=EXCLUDED.status,
             state_changed_ms=CASE WHEN tickets.status IS DISTINCT FROM EXCLUDED.status
                 THEN EXCLUDED.updated_ms ELSE tickets.state_changed_ms END
         WHERE tickets.revision=EXCLUDED.revision-1 RETURNING state_changed_ms",

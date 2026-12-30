@@ -398,6 +398,16 @@ internal fun MainActivity.bindSessionMenu(header: LinearLayout, live: ActivityCo
         }
         if (live.direct != null && "archived" == live.direct!!.optString("state")) {
             val direct = live.direct
+            if (direct?.optBoolean("release_agent") == false) {
+                val blocked = when {
+                    !online -> "Keine Verbindung zur Factory."
+                    !intentFlow().supports(UNARCHIVE_CAPABILITY) -> "Factory aktualisieren."
+                    else -> pendingIntentWriteBlocker()
+                }
+                menu.action("Aus Archiv holen", 0, blocked, Runnable {
+                    write("/v1/directs/${direct.getString("id")}/archive", newRequest().put("archived", false))
+                })
+            }
             val merger = find("commands", IntentFlow.field(direct, "current_command_id"))
             if ("merger" == IntentFlow.field(
                     IntentFlow.spec(merger),

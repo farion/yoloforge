@@ -72,7 +72,7 @@ const INTENT_COUNTS_SQL: &str = "SELECT
 const SEARCH_SQL: &str = "to_tsvector('simple',
     t.key||' '||t.title||' '||COALESCE(t.intent_title,'')||' '||
     COALESCE(t.prompt,'')||' '||t.description)";
-const ROW_SQL: &str = "t.id,t.project_id,t.revision,t.key,
+const ROW_SQL: &str = "t.id,t.project_id,t.revision,t.key,t.keep_active,
     CASE WHEN char_length(t.title)>160 THEN left(t.title,159)||'…' ELSE t.title END AS title,
     CASE WHEN char_length(t.intent_title)>160 THEN left(t.intent_title,159)||'…'
         ELSE t.intent_title END AS intent_title,
@@ -90,6 +90,7 @@ const ROW_SQL: &str = "t.id,t.project_id,t.revision,t.key,
 fn intent_row(row: &pg::Row) -> pg::Result<IntentRow> {
     let routing_note: String = row.get("routing_note")?;
     Ok(IntentRow {
+        keep_active:row.get("keep_active")?,
         id:row.get::<_,String>("id")?.parse().map_err(|_|pg::Error::Conversion)?,
         project_id:row.get::<_,String>("project_id")?.parse().map_err(|_|pg::Error::Conversion)?,
         revision:Revision(row.get("revision")?),key:row.get("key")?,title:row.get("title")?,

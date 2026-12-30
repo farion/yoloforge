@@ -126,6 +126,7 @@ fn session_context_workspace_projection_is_optional_and_roundtrips_unicode_paths
 fn maximum_list_page_has_no_detail_fields_and_fits_uncompressed_budget() {
     let rows = (0..PAGE_SIZE)
         .map(|i| IntentRow {
+            keep_active:false,
             id: TicketId::new(),
             project_id: ProjectId::new(),
             revision: Revision(1),

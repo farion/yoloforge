@@ -162,6 +162,21 @@ impl App {
         if let Some(direct) = direct {
             crate::directs::follow_up_menu(ui,self,index,&direct);
             if direct.state==factory_protocol::directs::DirectState::Archived {
+                if !direct.release_agent {
+                    let path = format!("/v1/directs/{}/archive", direct.id);
+                    let blocked = design::offline(self.online)
+                        .or(design::incompatible(!self.snapshot.as_ref().is_some_and(|s|
+                            server_supports(s, factory_protocol::UNARCHIVE_CAPABILITY))))
+                        .or(design::pending(self.settings.pending.iter().any(|r| r.server == self.server && r.path == path)));
+                    let item = session_menu_item(ui, crate::tr!("Aus Archiv holen"), blocked);
+                    #[cfg(test)]
+                    ui.data_mut(|d| d.insert_temp(egui::Id::new("test-chat-unarchive"), item.rect));
+                    if item.clicked() {
+                        self.write(crate::tr!("Aus Archiv holen"), "POST", path,
+                            json!(factory_protocol::directs::SetDirectArchived { request_id: RequestId::new(), archived: false }));
+                        return true;
+                    }
+                }
                 if session_menu_item(ui,crate::tr!("Verknüpften Intent öffnen"),design::offline(self.online)).clicked() {
                     self.read(crate::tr!("Verknüpften Intent öffnen"),format!("/v1/directs/{}/result-intent",direct.id));
                 }
@@ -194,6 +209,22 @@ impl App {
             let supported = server_supports(s, INTENT_ACTION_CAPABILITY);
             let base = design::offline(self.online).or(design::incompatible(!supported)).or(design::pending(pending));
             ui.separator();
+            if IntentAction::Unarchive.permitted_by(ticket.status) {
+                let action = if self.kept_active_intents.get(&ticket.id) == Some(&ticket.revision) {
+                    IntentAction::Archive
+                } else { IntentAction::Unarchive };
+                let label = intent_action_label(action);
+                let item = session_menu_item(ui, label, base.or(design::incompatible(
+                    !server_supports(s, factory_protocol::UNARCHIVE_CAPABILITY))));
+                #[cfg(test)]
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("test-intent-archive-toggle"), item.rect));
+                if item.clicked() {
+                    self.write(label, "POST", path, json!(RunIntentAction {
+                        request_id: RequestId::new(), expected_revision: ticket.revision, action,
+                    }));
+                    return true;
+                }
+            }
             if let Some(revision) = self.offline_restart_revisions.get(&ticket.id).copied()
                 .filter(|revision| s.tickets.iter().any(|row| row.id == ticket.id && row.revision == *revision))
             {
@@ -228,7 +259,7 @@ impl App {
                         IntentAction::Implement => crate::tr!("Der Implementer erhält einen neuen Auftrag mit Vorrang, ohne erneute Orchestrierung. Bisherige Arbeitsstände bleiben erhalten; Runner und Projektvorgaben gelten weiterhin."),
                         IntentAction::Validate => crate::tr!("Der Reviewer prüft den gespeicherten Arbeitsstand erneut. Ein früheres Review wird dafür nicht übernommen."),
                         IntentAction::Merge => crate::tr!("Deine Bestätigung ersetzt die Reviewer-Freigabe für diesen Git-Snapshot. Der Merger übernimmt ihn in den Zielbranch, sobald die Git-Prüfungen erfolgreich sind."),
-                        IntentAction::Accept => unreachable!("acceptance is a header action"),
+                        IntentAction::Accept | IntentAction::Archive | IntentAction::Unarchive => unreachable!("not a work action"),
                     };
                     let title = if action != IntentAction::Merge || ticket.key.is_empty() {
                         intent_action_label(action).to_owned()

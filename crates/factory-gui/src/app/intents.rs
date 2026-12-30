@@ -286,6 +286,7 @@ impl App {
     pub(crate) fn retain_indexed_contexts(&mut self) {
         self.indexed_contexts.retain(|id|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
         self.intent_phase_poll.retain(|id,_|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
+        self.kept_active_intents.retain(|id,_|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
         self.intent_context_errors.retain(|id,_|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
         self.offline_restart_revisions.retain(|id,_|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
         self.intent_context_next.retain(|id,_|self.tabs.iter().any(|tab|tab.intent==Some(*id)));

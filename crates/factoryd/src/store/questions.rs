@@ -1,5 +1,31 @@
 use super::*;
 
+// Only native content is revision-bound. Draft links and delivery images are
+// separate relations and must always come from the current transaction.
+#[derive(Clone)]
+pub(super) struct Bodies(moka::sync::Cache<(QuestionId,u64),Arc<(serde_json::Value,Option<serde_json::Value>)>>);
+
+impl Default for Bodies {
+    fn default() -> Self {
+        Self(moka::sync::Cache::builder().max_capacity(128)
+            .time_to_idle(std::time::Duration::from_secs(60)).build())
+    }
+}
+
+impl Bodies {
+    pub(super) fn restore(&self, question:&mut Question) -> bool {
+        let Some(body)=self.0.get(&(question.id,question.update_seq.0)) else {return false};
+        question.external.payload=body.0.clone();
+        question.answer=body.1.clone();
+        true
+    }
+
+    pub(super) fn remember(&self, question:&Question) {
+        self.0.insert((question.id,question.update_seq.0),
+            Arc::new((question.external.payload.clone(),question.answer.clone())));
+    }
+}
+
 /// Keep submitted strings unchanged; form answers may contain custom text.
 fn record_queued_answer(question: &mut Question, body: &AnswerQuestion) {
     // A replacement answer must not inherit the previous automatic decision.
@@ -243,9 +269,11 @@ impl Store {
         if command.kind != CommandKind::RunAgent {
             return Err(StoreError::WorkConflict);
         }
+        let cache=self.4.lock().map_err(|_|StoreError::Internal)?.question_bodies.clone();
         if matches!(command.state,CommandState::Succeeded|CommandState::Failed)
             && !body.family {
-            return Ok(terminal_handoff_replies(command.state,list(&tx,id)?).unwrap());
+            let items=super::structured_storage::runner_questions(&tx,vec![id.to_string()],&cache)?;
+            return Ok(terminal_handoff_replies(command.state,items).unwrap());
         }
         if command.state == CommandState::Pending {
             return Err(StoreError::WorkConflict);
@@ -255,9 +283,7 @@ impl Store {
         }
         let mut seen = std::collections::HashSet::new();
         let sources=super::session_navigation::sources_for_root(&tx,command.session_root())?;
-        let mut existing = super::structured_storage::query_questions(&tx,&format!(
-            "SELECT {} FROM questions q WHERE q.command_id=ANY($1::text[]) ORDER BY q.rowid NULLS FIRST",
-            super::structured_storage::QUESTION_HEADER_COLS),params![sources])?;
+        let mut existing = super::structured_storage::runner_questions(&tx,sources.clone(),&cache)?;
         let mut can_check = None;
         let mut execution=None;
         for external in &body.questions {

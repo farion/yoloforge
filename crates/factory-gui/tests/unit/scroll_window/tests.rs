@@ -9,6 +9,7 @@ fn id(index: u64) -> TicketId {
 pub(crate) fn page(snapshot: &factory_protocol::Snapshot, high: u64) -> ViewResponse {
     let project=ProjectId::new();
     let rows=(high-24..=high).rev().map(|n|IntentRow {
+        keep_active:false,
         id:id(n),project_id:project,revision:Revision(1),key:format!("TEST-{n}"),
         title:format!("Intent {n}"),intent_title:None,has_prompt:false,preview:"Preview".into(),
          status:TicketState::Done,draft:false,execution_command:None,requested_session:None,requested_runner:None,

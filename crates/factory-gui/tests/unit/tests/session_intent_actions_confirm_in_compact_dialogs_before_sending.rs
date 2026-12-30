@@ -1,4 +1,67 @@
 #[test]
+fn archive_menu_restores_chats_and_moves_closed_intents_without_requeueing() {
+    use crate::backend::Event;
+    use factory_protocol::directs::{Direct, DirectState};
+    for chat in [true,false] {
+        let mut app = fixture();
+        app.online = true;
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.server_capabilities.extend([INTENT_ACTION_CAPABILITY.into(),factory_protocol::UNARCHIVE_CAPABILITY.into()]);
+        s.questions.clear();
+        let root = s.commands[0].id;
+        s.commands[0].state = CommandState::Succeeded;
+        s.tickets[0].status = TicketState::Done;
+        s.tickets[0].execution_command = Some(root);
+        let mut ticket = s.tickets[0].clone();
+        let mut direct = Direct { deferred_release_command_id: None, follow_ups: Default::default(), checkout_sync: None,
+            queue_wait: None, decision_pending: false, id: CommandId::new(), project_id: ticket.project_id,
+            state: DirectState::Archived, stream_id: Some(s.commands[0].stream_id), created_unix_ms: 1,
+            root_command_id: Some(root), current_command_id: Some(root), reference: None,
+            selection: None, preparation_failed: false, release_agent: false };
+        if chat {
+            s.commands[0].agent_spec.as_mut().unwrap().role = factory_protocol::directs::ROLE.into();
+            s.directs.push(direct.clone());
+            app.open_direct(&direct);
+        } else { app.view_intent(ticket.id); }
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, events| {
+            let _ = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0,900.0))),
+                events, ..Default::default()
+            }, |ctx| app.draw_shell(ctx));
+        };
+        let click = |app: &mut App, name: &str| {
+            for _ in 0..3 { draw(app,vec![]); }
+            let rect = || ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(name))).unwrap();
+            draw(app,vec![egui::Event::PointerMoved(rect().center())]);
+            draw(app,click_events(rect().center()));
+        };
+        click(&mut app,"test-session-more");
+        click(&mut app,if chat {"test-chat-unarchive"} else {"test-intent-archive-toggle"});
+        let request = app.settings.pending.last().unwrap();
+        let id = request.id;
+        if chat {
+            assert_eq!(request.path,format!("/v1/directs/{}/archive",direct.id));
+            assert_eq!(request.body["archived"],json!(false));
+            direct.state = DirectState::Open;
+            app.backend.emit_for_test(Event::Request(id,Ok(json!(direct))));
+            app.receive();
+            assert!(app.snapshot.as_ref().unwrap().directs.iter().any(|d|d.id == direct.id && d.state == DirectState::Open));
+        } else {
+            assert_eq!(request.path,format!("/v1/tasks/{}/action",ticket.id));
+            assert_eq!(request.body["action"],"unarchive");
+            assert_eq!(request.body["expected_revision"],json!(ticket.revision));
+            ticket.revision.0 += 1;
+            app.backend.emit_for_test(Event::Request(id,Ok(json!(ticket))));
+            app.receive();
+            click(&mut app,"test-session-more");
+            click(&mut app,"test-intent-archive-toggle");
+            assert_eq!(app.settings.pending.last().unwrap().body["action"],"archive");
+        }
+    }
+}
+
+#[test]
 fn session_intent_actions_confirm_in_compact_dialogs_before_sending() {
     for size in [egui::vec2(680.0, 480.0), egui::vec2(1440.0, 1000.0)] {
         for action in [IntentAction::Requeue, IntentAction::Implement, IntentAction::Validate, IntentAction::Merge] {

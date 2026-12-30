@@ -198,6 +198,7 @@ pub struct App {
     pub task_payloads: BTreeMap<TicketId, std::sync::Arc<Ticket>>,
     pub(crate) intent_archive: crate::intent_archive::Archive,
     pub(crate) intent_archive_refs: BTreeSet<TicketId>,
+    pub(crate) kept_active_intents: BTreeMap<TicketId, Revision>,
     pub(crate) desktop_view_error: Option<(factory_protocol::desktop_reads::ViewQuery, String)>,
     pub(crate) desktop_window: Option<(factory_protocol::desktop_reads::ViewQuery, Option<factory_protocol::desktop_reads::PageCursor>,
         Option<u64>, Vec<factory_protocol::desktop_reads::IntentCounts>, Option<factory_protocol::desktop_reads::PageCursor>)>,
@@ -339,6 +340,9 @@ impl App {
                     self.desktop_cached_pages=pages.len();
                     self.desktop_pages=pages;
                     if let Some(id) = query.intent {
+                        if let Some(row) = view.rows.iter().find(|row| row.id == id) {
+                            self.observe_archive_membership(row);
+                        }
                         self.offline_restart_revisions.remove(&id);
                         if let Some(row) = view.rows.iter().find(|row| row.id == id && view.runner_offline) {
                             self.offline_restart_revisions.insert(id, row.revision);

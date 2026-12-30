@@ -117,6 +117,7 @@ impl App {
             task_payloads: BTreeMap::new(),
             intent_archive: Default::default(),
             intent_archive_refs: BTreeSet::new(),
+            kept_active_intents: BTreeMap::new(),
             desktop_window: None,
             desktop_view_error: None,
             activity_counts: None,
@@ -338,6 +339,7 @@ impl App {
         self.task_payloads.clear();
         self.intent_archive = Default::default();
         self.intent_archive_refs.clear();
+        self.kept_active_intents.clear();
         self.desktop_window=None;
         self.desktop_view_error=None;
         self.activity_counts=None;

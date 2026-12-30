@@ -119,6 +119,8 @@ pub struct IntentQuery {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntentRow {
+    #[serde(default)]
+    pub keep_active: bool,
     pub id: TicketId,
     pub project_id: ProjectId,
     pub revision: Revision,
@@ -158,6 +160,7 @@ impl IntentRow {
             }
         }
         Self {
+            keep_active: false,
             id: ticket.id,
             project_id: ticket.project_id,
             revision: ticket.revision,

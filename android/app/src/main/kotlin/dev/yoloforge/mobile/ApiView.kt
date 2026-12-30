@@ -9,6 +9,13 @@ internal class ApiView(val response: JSONObject, query: JSONObject) {
     val snapshot: JSONObject get() = response.getJSONObject("snapshot")
     // Loaded only by the existing explicit detail read, never synthesized from rows.
     var fullIntent: JSONObject? = null
+        set(value) {
+            val row = value?.let { detail -> IntentFlow.records(rows).firstOrNull {
+                it.optString("id") == detail.optString("id") && it.optLong("revision") == detail.optLong("revision")
+            } }
+            if (row?.has("keep_active") == true) value.put("keep_active", row.getBoolean("keep_active"))
+            field = value
+        }
     val rows: JSONArray? get() = response.optJSONArray("rows")
     val navigation: JSONObject? get() = response.optJSONObject("navigation")
     val projectPicker: JSONObject? get() = response.optJSONObject("project_picker")

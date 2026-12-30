@@ -41,6 +41,15 @@ class ApiViewTest {
         assertNull(view.flow().find("tickets", "stale"))
     }
 
+    @Test fun activeMembershipFollowsOnlyTheMatchingDetailRevision() {
+        val metadata = row().put("status","done").put("revision", 2).put("keep_active",true)
+        val view = ApiView(response(JSONArray().put(metadata)), JSONObject().put("view","intent"))
+        view.fullIntent = JSONObject().put("id","intent").put("status","done").put("revision",2)
+        assertEquals(IntentFlow.CURRENT, view.flow().bucket(view.intents().single()))
+        view.fullIntent = JSONObject().put("id","intent").put("status","done").put("revision",3)
+        assertEquals(IntentFlow.ARCHIVE, view.flow().bucket(view.intents().single()))
+    }
+
     @Test fun selectedIntentAlsoUsesMetadataUntilTheExistingDetailReadCompletes() {
         val response = response()
         val view = ApiView(response, JSONObject().put("view", "intent").put("intent", "intent"))

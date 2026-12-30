@@ -60,6 +60,7 @@ pub(super) const SQL: &str = concat!(
     include_str!("../../../postgres/current/model_reasoning.sql"),
     include_str!("../../../postgres/current/chat_checkout_sync.sql"),
     include_str!("../../../postgres/current/indexes.sql"),
+    include_str!("../../../postgres/current/archived_intents.sql"),
     include_str!("../../../postgres/current/integration_lookup.sql"),
 );
 

@@ -1,7 +1,7 @@
--- Schema 201. Manually consolidated from the shipped relational definitions.
+-- Schema 202. Manually consolidated from the shipped relational definitions.
 -- Installation creates final relations directly; no document or upgrade phase.
 CREATE TABLE factory_schema(version bigint NOT NULL);
-INSERT INTO factory_schema VALUES(201);
+INSERT INTO factory_schema VALUES(202);
 CREATE TABLE input_blobs(
     digest text COLLATE "C" PRIMARY KEY CHECK(length(digest)=64),
     content bytea NOT NULL
@@ -40,6 +40,7 @@ CREATE TABLE tickets(
     session_prompt_request text COLLATE "C", routing_note text NOT NULL,
     created_ms bigint NOT NULL CHECK(created_ms>=0), updated_ms bigint NOT NULL CHECK(updated_ms>=0),
     state_changed_ms bigint NOT NULL DEFAULT 0 CHECK(state_changed_ms>=0),
+    keep_active boolean NOT NULL DEFAULT false,
     project_knowledge_enabled boolean NOT NULL DEFAULT true,
     title_input_event bigint,
     CONSTRAINT tickets_canonical_draft CHECK(draft=(status='draft'))

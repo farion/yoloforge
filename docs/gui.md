@@ -533,7 +533,13 @@ selben Durchlauf zu, sofern kein Stopp oder keine Pause für diesen Chat vorlieg
 
 Das Tab-X schließt nur die Ansicht. Der Chat bleibt für weitere Prompts
 verfügbar, solange er nicht archiviert oder gelöscht ist. Archivierte Chats
-bleiben als Verlauf lesbar.
+bleiben als Verlauf lesbar. Über **… → Aus Archiv holen** wird derselbe Chat
+wieder beschreibbar. Beim Archivieren gestoppte Aufträge werden nicht erneut gesendet.
+
+Bei abgeschlossenen oder abgebrochenen Intents verschiebt **… → Aus Archiv holen**
+den Eintrag in die aktive Liste. Status und Verlauf bleiben erhalten, es startet
+kein neuer Lauf. **… → Intent archivieren** macht die Änderung rückgängig.
+Nach einem neuen Statuswechsel gilt wieder die automatische Archivierung.
 
 ### Projekte
 

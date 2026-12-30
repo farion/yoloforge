@@ -3,6 +3,28 @@ use axum::{body::Body, extract::FromRequest, http::Request, Json};
 use serde_json::{json, Value};
 
 #[test]
+fn stateless_runner_question_bodies_follow_identity_and_revision_only() {
+    let fixture:Value=serde_json::from_str(include_str!(
+        "../../../../../../shared/question-answer-utf8.json")).unwrap();
+    let stored:Question=serde_json::from_value(fixture["question"].clone()).unwrap();
+    let cache=Bodies::default();
+    cache.remember(&stored);
+    let mut current=stored.clone();
+    current.external.payload=Value::Null;
+    current.answer=None;
+    current.orchestration_note="current header".into();
+    assert!(cache.restore(&mut current));
+    assert_eq!(current.external.payload,stored.external.payload);
+    assert_eq!(current.answer,stored.answer);
+    assert_eq!(current.orchestration_note,"current header");
+    current.update_seq.0+=1;
+    assert!(!cache.restore(&mut current));
+    current.update_seq=stored.update_seq;
+    current.id=QuestionId::new();
+    assert!(!cache.restore(&mut current));
+}
+
+#[test]
 fn stateless_terminal_maintenance_reads_only_saved_handoff_replies() {
     let fixture: Value = serde_json::from_str(include_str!(
         "../../../../../../shared/question-answer-utf8.json")).unwrap();

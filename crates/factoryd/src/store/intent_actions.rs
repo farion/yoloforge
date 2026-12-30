@@ -38,7 +38,9 @@ impl Store {
         let action = body.action;
         let result = self.mutate(body.request_id, &format!("intent.action/{id}"), &body,
             |tx| Self::run_intent_action_in(tx, id, &body, device));
-        if result.is_ok() && action != IntentAction::Accept { self.wake_scheduler(); }
+        if result.is_ok() && !matches!(action, IntentAction::Accept | IntentAction::Archive | IntentAction::Unarchive) {
+            self.wake_scheduler();
+        }
         result
     }
 
@@ -60,6 +62,20 @@ impl Store {
             }
             if !body.action.permitted_by(ticket.status) {
                 return Err(StoreError::Invalid("Aktion ist im aktuellen Intent-Zustand nicht erlaubt"));
+            }
+            // List membership is independent of execution and state transition clocks.
+            if matches!(body.action, IntentAction::Archive | IntentAction::Unarchive) {
+                let keep = body.action == IntentAction::Unarchive;
+                ticket.revision.0 += 1;
+                ticket.updated_unix_ms = crate::unix_ms();
+                if tx.execute("UPDATE tickets SET keep_active=$1,revision=$2,updated_ms=$3
+                    WHERE id=$4 AND revision=$5 AND keep_active<>$1",
+                    params![keep,ticket.revision.0,ticket.updated_unix_ms,id.to_string(),body.expected_revision.0])? != 1 {
+                    return Err(StoreError::WorkConflict);
+                }
+                event(tx, "ticket.updated", id.to_string(), &ticket)?;
+                log_action(tx, &ticket, body, ticket.execution_command, device)?;
+                return Ok(ticket);
             }
             // Acceptance records a user's decision, not a new job. It also
             // works when the project is paused and never touches Git or queues.
@@ -108,7 +124,7 @@ impl Store {
             }
 
             match body.action {
-                IntentAction::Accept => unreachable!("handled before work actions"),
+                IntentAction::Accept | IntentAction::Archive | IntentAction::Unarchive => unreachable!("handled before work actions"),
                 IntentAction::Requeue | IntentAction::Implement => {
                     agent_policy::authorize(tx,agent_policy::Repair::Intent(id))?;
                     clear_assignment(tx, &mut ticket)?;

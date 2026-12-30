@@ -261,6 +261,7 @@ fn lazy_scroll_archive_returns_before_loading_execution_or_project_detail_contex
 #[test]
 fn lazy_scroll_reverse_lookahead_keeps_the_nearest_page_and_equal_time_id_cursor() {
     let rows=(1..=26).rev().map(|n|IntentRow {
+        keep_active:false,
         id:format!("00000000-0000-0000-0000-{n:012x}").parse().unwrap(),
         project_id:ProjectId::new(),revision:Revision(1),key:format!("TEST-{n}"),title:"Title".into(),
         intent_title:None,has_prompt:false,preview:"Preview".into(),status:TicketState::Done,state_changed_unix_ms:1,draft:false,
