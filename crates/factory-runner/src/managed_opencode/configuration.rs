@@ -75,7 +75,7 @@ pub(super) async fn write_config(settings: &Settings, output: &Path, factory_url
         }
     }
     content["plugins"].as_array_mut().unwrap().push(serde_json::json!(cache_plugin));
-    factory_opencode::token_saving::configure(&mut content, output.parent().context("Missing configuration directory")?, Some(rtk))?;
+    factory_opencode::token_saving::configure_runner(&mut content, output.parent().context("Missing configuration directory")?, rtk)?;
     let content = serde_json::to_vec(&content)?;
     if fs::read(output).is_ok_and(|existing| existing == content) {
         return Ok(());
@@ -83,11 +83,23 @@ pub(super) async fn write_config(settings: &Settings, output: &Path, factory_url
     replace_private(output, &content)
 }
 
+pub(super) fn build_cache_path(root: &Path, runner: factory_core::RunnerId, project: factory_core::ProjectId) -> PathBuf {
+    // Desktop runners already have a private UUID directory. Keep the cache
+    // beside even legacy workspaces there, outside any Git checkout.
+    let base = root.parent().filter(|parent| {
+        parent.file_name() == Some(std::ffi::OsStr::new(&runner.to_string()))
+            && (root.ends_with("w") || root.ends_with(format!("workspaces-{runner}")))
+    }).unwrap_or(root);
+    let key = Sha256::digest(format!("{runner}/{project}").as_bytes());
+    base.join(".build-cache").join(format!("{key:x}")[..32].to_owned())
+}
+
 pub(crate) fn register_build_cache(args: &crate::Args, project: factory_core::ProjectId, worktree: &Path) -> Result<()> {
     if args.managed_opencode.is_none() { return Ok(()); }
     let root = args.workspace_root.as_deref().context("Missing runner workspace root")?;
-    let cache = owned_dir(&owned_dir(&root.join(".build-cache"))?.join(args.id.to_string()))?;
-    let cache = owned_dir(&cache.join(project.to_string()))?;
+    let path = build_cache_path(root, args.id, project);
+    owned_dir(path.parent().context("Missing cache parent")?)?;
+    let cache = owned_dir(&path)?;
     let registration = args.opencode_registration.as_deref().context("Missing managed OpenCode registration")?;
     let entries = registration.parent().context("Missing managed runtime directory")?
         .join("config/opencode/yoloforge-build-cache/worktrees");

@@ -7,12 +7,13 @@ const source = await readFile(new URL("../src/token_saving.js", import.meta.url)
 const { registerTokenSaving, guidance } = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`)
 
 async function fixture(rewriteCommand = async () => { throw new Error("RTK unavailable") }, {
-  permission = async () => {}, binary = "/private/rtk", get = async () => ({}),
+  permission = async () => {}, binary = "/private/rtk", get = async () => ({}), models = [], inputBudget,
 } = {}) {
   let before, context, skill, shell
   await registerTokenSaving({
     location: { directory: "/workspace" },
-    options: { rtk: binary },
+    options: { rtk: binary, inputBudget },
+    model: { transform: callback => callback({ list: () => models }) },
     shell: { hook: (_, callback) => { shell = callback } },
     permission: { assert: permission },
     skill: { transform: callback => callback({ add: value => { skill = value } }) },
@@ -23,9 +24,25 @@ async function fixture(rewriteCommand = async () => { throw new Error("RTK unava
   return { before, context, skill, shell }
 }
 
+test("native compaction uses a smaller input budget only on large known windows", async () => {
+  const models = [
+    { limit: { input: 1000000, context: 1050000, output: 64000 }, variant: "high" },
+    { limit: { context: 400000 } },
+    { limit: { input: 128000, context: 400000 } },
+    { limit: { input: 400000, context: 64000 } },
+    { limit: { output: 8000 } }, {},
+  ]
+  const original = structuredClone(models)
+  await fixture(undefined, { models })
+  assert.deepEqual(models, original)
+  await fixture(undefined, { models, inputBudget: 220000 })
+  original[0].limit.input = original[1].limit.input = 220000
+  assert.deepEqual(models, original)
+})
+
 test("small defaults preserve explicit limits, offsets and unrelated tools", async () => {
   const { before } = await fixture()
-  for (const [tool, limit] of [["read", 160], ["grep", 40], ["glob", 60]]) {
+  for (const [tool, limit] of [["read", 100], ["grep", 25], ["glob", 40]]) {
     const event = { tool, input: { path: "file", offset: 75 } }
     await before(event)
     assert.deepEqual(event.input, { path: "file", offset: 75, limit })

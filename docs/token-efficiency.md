@@ -3,13 +3,19 @@
 ## Aktuelle Regeln
 
 - ChatGPT läuft direkt über OpenCodes nativen OpenAI-Provider. Die Factory
-  vermittelt nur Zugangsfreigaben, keine Modellanfragen. Native Modelllimits,
+  vermittelt nur Zugangsfreigaben, keine Modellanfragen. Native Ausgabelimits,
   Varianten, Freeform-Tools, Session-Affinität und WebSocket-Transport bleiben
   erhalten. OAuth-Refresh übernimmt ausschließlich das zentrale native OpenCode.
   Einzelheiten und Stand anderer Provider: [Verwaltetes OpenCode](managed-opencode.md).
 - Auch Copilot, Gemini, Anthropic, OpenRouter, LiteLLM und Ollama senden direkt.
   Copilot-/Ollama-Discovery und Copilot-Header kommen aus den gepinnten nativen
-  Plugins; Kataloglimits werden nicht durch pauschale Factory-Limits ersetzt.
+  Plugins; der Katalog liefert die verfügbaren Modellfenster.
+- Verwaltete Runner begrenzen bei großen Modellfenstern das Eingabebudget
+  (`limit.input`) auf 220.000 Tokens. Mit OpenCodes Standardreserve von 15 %
+  beginnt die automatische Zusammenfassung bei etwa 187.000 Tokens. Kleinere
+  oder unbekannte Fenster und explizite `compaction`-Einstellungen in der
+  Runner-Konfiguration bleiben unverändert. Das gilt für Chats und Intents
+  auf dem Runner. Das gespeicherte Archiv bleibt vollständig.
 - Ein neuer Intent erhält eine frische Implementer-Session. Nur ausdrücklich an
   eine Session gesendete Fortsetzungen, Nutzerantworten und Nacharbeiten bleiben
   im bisherigen Kontext. Die Titelvergabe bestimmt nicht die Session-Zuordnung.
@@ -32,8 +38,8 @@
   entfernt. RTK kann mit `rtk bypass …` umgangen werden; vollständige Ausgaben
   bleiben über die von RTK angebotene Wiederherstellung erreichbar.
   Ein fehlgeschlagenes Rewrite führt den ursprünglichen Befehl aus.
-- Ohne explizites Limit lesen `read`, `grep` und `glob` höchstens 160 Zeilen,
-  40 Treffer beziehungsweise 60 Pfade. Explizite Limits und Offsets bleiben
+- Ohne explizites Limit lesen `read`, `grep` und `glob` höchstens 100 Zeilen,
+  25 Treffer beziehungsweise 40 Pfade. Explizite Limits und Offsets bleiben
   unverändert. Große Testläufe sollen vollständige Logs in Dateien schreiben
   und nur Ergebnis, Fehler und Logpfad zurückgeben; Exitcodes bleiben erhalten.
 - Modell und Reasoning werden durch diese Optimierungen nicht verändert.

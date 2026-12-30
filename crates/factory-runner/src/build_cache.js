@@ -37,7 +37,7 @@ export default Plugin.define({
           .catch(error => { if (error.code !== "ENOENT") throw error; return Buffer.alloc(0) })
         key.update(`\0${name}\0${digest(content)}`)
       }
-      const cargo = path.join(cache, "cargo", key.digest("hex"))
+      const cargo = path.join(cache, "c", key.digest("hex").slice(0, 32))
       await mkdir(cargo, { recursive: true })
       env.CARGO_TARGET_DIR = cargo
     })

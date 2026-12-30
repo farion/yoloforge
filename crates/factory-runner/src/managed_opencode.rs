@@ -231,6 +231,21 @@ fn retain_process_consent(settings: &mut Settings, config: &Path) -> Result<()> 
     Ok(())
 }
 
+pub(crate) fn default_workspace(journal: &Path, runner: factory_core::RunnerId) -> Result<PathBuf> {
+    let parent = journal.parent().unwrap_or_else(|| Path::new("."));
+    let legacy = parent.join(format!("workspaces-{runner}"));
+    // Keep absolute paths of existing checkouts and Git worktrees stable.
+    if legacy.try_exists()? {
+        return Ok(legacy);
+    }
+    let id = runner.to_string();
+    Ok(if parent.file_name() == Some(std::ffi::OsStr::new(&id)) {
+        parent.join("w")
+    } else {
+        parent.join(format!("w-{id}"))
+    })
+}
+
 pub(crate) fn registration(journal: &Path, runner: factory_core::RunnerId) -> PathBuf {
     journal
         .parent()
@@ -347,6 +362,13 @@ pub(crate) async fn start(
     let runtime = owned_dir(&root.join("runtime"))?;
     let tmp = owned_dir(&root.join("tmp"))?;
     let base = owned_dir(&root.join("workspace"))?;
+    #[cfg(windows)]
+    let [home, config_dir, data, tmp] = [
+        workspace_policy::profile_path(&home)?,
+        workspace_policy::profile_path(&config_dir)?,
+        workspace_policy::profile_path(&data)?,
+        workspace_policy::profile_path(&tmp)?,
+    ];
     let override_path = std::env::var_os("FACTORY_OPENCODE_BIN").map(PathBuf::from);
     let binary = distribution::binary(&root, settings.binary.as_deref().or(override_path.as_deref())).await?;
     let rtk = factory_opencode::rtk::binary(&root).await?;
@@ -380,6 +402,7 @@ pub(crate) async fn start(
             // incremental state independently for every job.
             .envs(cargo_build_env(std::env::var_os("CARGO_TARGET_DIR")))
             .envs(build_budget_env(|key| std::env::var_os(key)))
+            .envs(workspace_policy::toolchain_env(|key| std::env::var_os(key)))
             .envs(rustup_env(|key| std::env::var_os(key)))
             .env("OPENCODE_PASSWORD", &password)
             .current_dir(&base)

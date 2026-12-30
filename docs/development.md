@@ -445,8 +445,13 @@ Den Runner mit der bestehenden ID und seinem bestehenden Journal starten:
   --workspace-root /home/USER/factory-workspaces
 ```
 
-Der Runner liest die Zuordnungsdatei bei jeder Vorbereitung neu. Standardmäßig
-liegen die Worktrees in `workspaces-<RUNNER-ID>/<STREAM-ID>` neben dem Journal.
+Der Runner liest die Zuordnungsdatei bei jeder Vorbereitung neu. Neue Worktrees
+liegen neben dem Journal unter `w/<STREAM-ID>`, wenn das Journalverzeichnis
+bereits die Runner-ID als Namen trägt, sonst unter `w-<RUNNER-ID>/<STREAM-ID>`.
+Vorhandene Verzeichnisse `workspaces-<RUNNER-ID>` werden unverändert weiterverwendet.
+Der Desktop-Runner legt den Build-Cache neben diesen Arbeitsverzeichnissen ab.
+Runner und Projekt bestimmen das Cache-Verzeichnis, Worktree, Plattform,
+Toolchain-Dateien und Lockfile zusätzlich den Cargo-Zielpfad.
 Mit `--workspace-root` liegen sie direkt unter `<ROOT>/<STREAM-ID>`. Ein bereits
 geplanter Stream behält Repository, Root, Branch und Ausgangs-Commit; geänderte
 Zuordnungen führen zum Fehler statt zur stillen Verschiebung.

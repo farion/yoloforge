@@ -240,6 +240,22 @@ pub(super) fn build_budget_env(mut get: impl FnMut(&str) -> Option<std::ffi::OsS
         .filter_map(|key|get(key).map(|value|(key.into(),value))).collect()
 }
 
+pub(super) fn toolchain_env(mut get: impl FnMut(&str) -> Option<std::ffi::OsString>)
+    -> Vec<(&'static str, std::ffi::OsString)> {
+    // Restrict inheritance to SDK discovery and compiler search paths.
+    ["JAVA_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT",
+     "INCLUDE", "LIB", "LIBPATH", "WindowsSdkDir", "WindowsSDKVersion", "VCToolsInstallDir",
+     "SystemDrive", "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"]
+        .into_iter().filter_map(|key| get(key).filter(|v| !v.is_empty()).map(|v| (key, v))).collect()
+}
+
+// Python and compiler subprocesses can misinterpret a canonical \\?\ prefix
+// in profile variables. Use the same drive and UNC conversion as native Git.
+#[cfg(windows)]
+pub(super) fn profile_path(path: &Path) -> Result<PathBuf> {
+    Ok(PathBuf::from(factory_platform::git_path(path)?.replace('/', "\\")))
+}
+
 pub(super) fn rustup_env(mut get: impl FnMut(&str) -> Option<std::ffi::OsString>)
     -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     // PATH still points at the runner's rustup proxies. Resolve their toolchain
