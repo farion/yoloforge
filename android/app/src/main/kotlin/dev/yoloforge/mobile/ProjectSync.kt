@@ -13,6 +13,7 @@ import dev.yoloforge.mobile.IntentFlow.Companion.field
 import java.util.Collections
 import java.util.UUID
 import org.json.JSONObject
+import org.json.JSONArray
 
 /** Projects the Factory's verification receipts, not an inferred Git checkout state. */
 internal class ProjectSync private constructor(
@@ -20,6 +21,7 @@ internal class ProjectSync private constructor(
     @JvmField val requiresInput: Boolean, @JvmField val comparison: JSONObject?,
     @JvmField val copies: JSONObject?, @JvmField val copiesReadFailed: Boolean,
     runnerCheckouts: List<JSONObject>,
+    private val connectedDesktops: JSONArray? = null,
 ) {
     enum class Status(@JvmField val label: String) {
         NEEDS_INPUT("Nutzeraktion für Sync erforderlich"), RETRYING("Synchronisation blockiert"),
@@ -127,23 +129,21 @@ internal class ProjectSync private constructor(
         if (!online) return Status.OFFLINE
         // Candidate validation and its repairs belong to the Integrator, not
         // synchronization of the confirmed reference and registered checkouts.
-        val copies = child(state, "local_targets")
         val copyStatuses = IntentFlow(this.copies).list("entries").map { copyStatus(it, online) }
         return when {
-            flag(copies, "blocked") -> Status.NEEDS_INPUT
-            flag(copies, "working") || rows.any { it.status == Status.RUNNING } ||
+            rows.any { it.status == Status.RUNNING } ||
                 Status.RUNNING in copyStatuses -> Status.RUNNING
             conflict || rows.any { it.status in listOf(Status.RETRYING, Status.UNAVAILABLE) } ||
                 Status.UNAVAILABLE in copyStatuses -> Status.RETRYING
             rows.any { it.status == Status.CONNECTION_WAITING } -> Status.CONNECTION_WAITING
             rows.any { it.connected && it.status == Status.QUEUED } -> Status.QUEUED
             // A concrete pending upload is more informative than a passive checkout wait.
-            flag(copies, "local_changes") || Status.LOCAL_CHANGES in copyStatuses ||
+            Status.LOCAL_CHANGES in copyStatuses ||
                 rows.any { it.status == Status.CHECKOUT_CHANGES } -> Status.LOCAL_CHANGES
             Status.INTEGRATION_WAITING in copyStatuses || Status.QUEUED in copyStatuses ||
                 rows.any { it.status == Status.CHECKOUT_WAITING } -> Status.INTEGRATION_WAITING
             rows.any { it.connected && it.status == Status.UNKNOWN } -> Status.UNKNOWN
-            (copies?.optLong("waiting") ?: 0) > 0 -> Status.LOCAL_BEHIND
+            Status.LOCAL_BEHIND in copyStatuses -> Status.LOCAL_BEHIND
             head.isNotEmpty() && rows.filter { it.connected }.all { it.status == Status.CURRENT } -> Status.CURRENT
             else -> Status.UNKNOWN
         }
@@ -180,14 +180,17 @@ internal class ProjectSync private constructor(
     }
 
     fun copyStatus(copy: JSONObject, online: Boolean): Status {
-        if (!online || !copy.optBoolean("fresh")) return Status.COPY_OFFLINE
+        val connected = connectedDesktops?.let { desktops ->
+            (0 until desktops.length()).any { desktops.optString(it) == field(copy, "desktop") }
+        } ?: if (copy.has("connected")) copy.optBoolean("connected") else copy.optBoolean("fresh")
+        if (!online || !connected) return Status.COPY_OFFLINE
         return when (field(copy, "phase")) {
             "syncing" -> Status.RUNNING
             "unavailable" -> Status.UNAVAILABLE
             "local_changes" -> Status.LOCAL_CHANGES
-            "waiting" -> if (field(copy, "commit").isNotEmpty()) Status.INTEGRATION_WAITING else Status.QUEUED
+            "waiting" -> Status.INTEGRATION_WAITING
             else -> if (field(copy, "commit").isNotEmpty() && head == field(copy, "commit"))
-                Status.CURRENT else Status.QUEUED
+                Status.CURRENT else Status.LOCAL_BEHIND
         }
     }
 
@@ -253,10 +256,11 @@ internal class ProjectSync private constructor(
             return try { path == targetRemovalPath(parts[3], parts[5]) } catch (_: IllegalArgumentException) { false }
         }
 
-        @JvmStatic fun fromStatus(response: JSONObject?, project: String?, online: Boolean) =
+        @JvmStatic fun fromStatus(response: JSONObject?, project: String?, online: Boolean,
+            connectedDesktops: JSONArray? = null) =
             ProjectSync(child(response, "state"), IntentFlow(response).list("runners"), project, online,
                 flag(response, "requires_input"), child(response, "comparison"), child(response, "copies"),
-                flag(response, "copies_read_failed"), IntentFlow(response).list("runner_checkouts"))
+                flag(response, "copies_read_failed"), IntentFlow(response).list("runner_checkouts"), connectedDesktops)
 
         private fun flag(value: JSONObject?, name: String) = value?.optBoolean(name) == true
     }

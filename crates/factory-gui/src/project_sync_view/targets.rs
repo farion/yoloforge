@@ -7,32 +7,43 @@ pub(super) fn target_label(phase: wire::TargetPhase, current: bool, connected: b
         wire::TargetPhase::Syncing=>crate::tr!("Synchronisieren"),
         wire::TargetPhase::LocalChanges=>crate::tr!("Lokale Änderungen vorhanden"),
         wire::TargetPhase::Unavailable=>crate::tr!("Warte auf Sync · Kopie nicht verfügbar"),
-        wire::TargetPhase::Waiting if !current && has_commit=>crate::tr!("Warte auf Integration"),
-        _ if current=>crate::tr!("Synchron"),
+        wire::TargetPhase::Waiting if has_commit=>crate::tr!("Warte auf Integration"),
+        wire::TargetPhase::Current if current=>crate::tr!("Synchron"),
         _=>crate::tr!("Warte auf Sync"),
     }
 }
 
 pub(super) fn local_targets(app: &App, project: ProjectId) -> Vec<wire::LocalTarget> {
     let own=app.settings.local_copies.iter().find(|c|c.server==app.server && c.project==project).cloned();
-    let mut targets=app.sync_details.targets.as_ref()
+    let mut targets=current_view(app,project).and_then(|view|view.copies.as_ref()).or_else(||app.sync_details.targets.as_ref()
         .filter(|_| app.sync_details.project == Some(project)
             && app.sync_details.generation == app.backend.generation
-            && app.sync_details.boot == app.snapshot.as_ref().map(|snapshot| snapshot.boot_id))
+            && app.sync_details.boot == app.snapshot.as_ref().map(|snapshot| snapshot.boot_id)))
         .map(|p|p.entries.clone()).unwrap_or_default();
     if let (Some(copy),Some(desktop))=(&own,app.backend.desktop_id) {
         let report=app.local_copy_status.get(&project).filter(|report| report.path == copy.path);
+        let seen_ms=targets.iter().find(|target|target.desktop==desktop).map_or(0,|target|target.seen_ms);
         targets.retain(|t|t.desktop!=desktop);
-        targets.insert(0,wire::LocalTarget {auto_submit_at_ms:report.and_then(|r|r.auto_submit_at_ms),desktop,name:report.map_or_else(|| crate::tr!("Dieses Gerät").into(), |r| r.name.clone()),
+        targets.insert(0,wire::LocalTarget {connected:Some(app.online),auto_submit_at_ms:report.and_then(|r|r.auto_submit_at_ms),desktop,name:report.map_or_else(|| crate::tr!("Dieses Gerät").into(), |r| r.name.clone()),
             path:copy.path.clone(),commit:report.and_then(|r|r.commit.clone()),
-            phase:report.map_or(wire::TargetPhase::Waiting,|r|r.phase),seen_ms:crate::overview::now_ms(),
+            phase:report.map_or(wire::TargetPhase::Waiting,|r|r.phase),seen_ms,
             operating_system:Some(factory_protocol::client_operating_system().into())});
     }
     targets
 }
 
-pub(super) fn target_status(target: &wire::LocalTarget, state: &wire::State, online: bool, now: u64) -> Status {
-    if !online || now.saturating_sub(target.seen_ms) > wire::LOCAL_TARGET_FRESHNESS_MS {
+pub(super) fn target_connected(app: &App, target: &wire::LocalTarget) -> bool {
+    app.online && if app.backend.desktop_id == Some(target.desktop) {
+        true
+    } else if let Some(desktops)=app.header_presence.as_ref().and_then(|presence|presence.connected_desktops.as_ref()) {
+        desktops.contains(&target.desktop)
+    } else {
+        target.connected.unwrap_or_else(||crate::overview::now_ms().saturating_sub(target.seen_ms)<=wire::LOCAL_TARGET_FRESHNESS_MS)
+    }
+}
+
+pub(super) fn target_status(target: &wire::LocalTarget, state: &wire::State, connected: bool) -> Status {
+    if !connected {
         return Status::Offline;
     }
     match target.phase {
@@ -48,21 +59,23 @@ pub(super) fn target_status(target: &wire::LocalTarget, state: &wire::State, onl
 pub(super) fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, state: &wire::State) {
     let own=app.settings.local_copies.iter().find(|c|c.server==app.server && c.project==project).cloned();
     let targets = local_targets(app, project);
-    let comparison = app.sync_details.targets.as_ref().and_then(|page| page.comparison.clone());
+    let page=current_view(app,project).and_then(|view|view.copies.as_ref()).or(app.sync_details.targets.as_ref());
+    let comparison = page.and_then(|page| page.comparison.clone());
+    let loaded=page.is_some();
     if let Some(error) = &app.sync_details.targets_error {
         show_read_error(ui, app.online, crate::tr!("Lokale Kopien konnten nicht geladen werden."), error);
-    } else if app.sync_details.targets.is_none() && app.online && targets.is_empty() {
+    } else if !loaded && app.online && targets.is_empty() {
         crate::skeleton::show(ui, crate::skeleton::Kind::Rows);
-    } else if targets.is_empty() && app.sync_details.targets.is_none() {
+    } else if targets.is_empty() && !loaded {
         ui.label(Status::Offline.label());
-    } else if targets.is_empty() && app.sync_details.targets.is_some() && app.sync_details.target_after.is_none() {
+    } else if targets.is_empty() && loaded && app.sync_details.target_after.is_none() {
         ui.label(crate::tr!("Im Projektmenü eine lokale Kopie einrichten."));
     }
     for target in targets {
         ui.push_id(target.desktop,|ui| {
             let current=target.commit.is_some() && target.commit==state.head;
-            let connected=app.online && crate::overview::now_ms().saturating_sub(target.seen_ms)<=wire::LOCAL_TARGET_FRESHNESS_MS;
-            let status = target_status(&target, state, app.online, crate::overview::now_ms());
+            let connected=target_connected(app,&target);
+            let status = target_status(&target, state, connected);
             let color = status.color();
             let working = connected && target.phase == wire::TargetPhase::Syncing;
             let os = target.operating_system.as_deref().unwrap_or(crate::tr!("OS nicht gemeldet"));
@@ -124,6 +137,7 @@ pub(super) fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: Proj
             }
         });
     }
+    if current_view(app,project).is_some_and(|view|view.copies.is_some()) {return;}
     let next = app.sync_details.targets.as_ref().and_then(|p| p.next.clone());
     if app.sync_details.target_after.is_none() && next.is_none() { return; }
     let pagination_blocker = design::offline(app.online).or(design::pending(app.sync_details.pending()));

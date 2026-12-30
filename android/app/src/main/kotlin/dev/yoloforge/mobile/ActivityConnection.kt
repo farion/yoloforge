@@ -80,6 +80,8 @@ internal fun MainActivity.probeConnection() {
             setOnline(result, !result && reason?.startsWith("HTTP ") != true, reason)
             if (result) {
                 refreshProjectSync()
+                renderSyncIndicator()
+                if (flyout == null && screenTitle == "Synchronisierung") renderProjectSync()
                 if (observedUsage != null) observeProviderUsage(observedUsage)
             }
             if (changed) {

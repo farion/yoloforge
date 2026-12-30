@@ -149,8 +149,17 @@ pub(super) async fn status(State(app): State<App>, Path(project): Path<ProjectId
     db_call(RequestId::new(), move || {
         let (state, overview, requires_input) = app.store.project_sync_status(project)?;
         let runner_checkouts=app.store.runner_checkouts(Some(project),None)?;
-        let runners: Vec<_> = app.registry.blocking_read().entries.iter()
+        let mut copies=app.store.all_local_targets(project)?;
+        let registry=app.registry.blocking_read();
+        for row in &mut copies.entries {
+            let id=row.desktop.to_string();
+            row.operating_system=registry.clients.values()
+                .filter(|client|client.id.rsplit_once(':').is_some_and(|(_,desktop)|desktop==id))
+                .max_by_key(|client|client.observed_unix_ms).and_then(|client|client.operating_system.clone());
+        }
+        let runners: Vec<_> = registry.entries.iter()
             .map(|(id, entry)| entry.view(*id, Some(&overview))).collect();
+        drop(registry);
         let online=runners.iter().filter(|runner|runner.connection==ConnectionState::Online)
             .map(|runner|runner.id).collect::<std::collections::BTreeSet<_>>();
         let comparison = state.as_ref().filter(|state| query.compare && state.conflict.is_empty())
@@ -158,8 +167,10 @@ pub(super) async fn status(State(app): State<App>, Path(project): Path<ProjectId
             .map(|head| app.store.sync_comparison(project, head, runners.iter().filter(|runner|online.contains(&runner.id))
                 .filter_map(|runner| runner.project_sync_status.get(&project)?.applied.as_deref())
                 .chain(runner_checkouts.iter().filter(|row|online.contains(&row.runner))
-                    .filter_map(|row|row.report.commit.as_deref()))));
-        Ok(wire::StatusView { boot_id: app.boot_id, state, runners, runner_checkouts, requires_input, comparison })
+                    .filter_map(|row|row.report.commit.as_deref()))
+                .chain(copies.entries.iter().filter_map(|row|row.commit.as_deref()))));
+        copies.comparison=comparison.clone();
+        Ok(wire::StatusView { copies:Some(copies), boot_id: app.boot_id, state, runners, runner_checkouts, requires_input, comparison })
     }).await
 }
 

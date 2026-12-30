@@ -61,6 +61,7 @@ fn integrator_questions_and_checks_do_not_override_status_view_checkout_receipts
     let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.server_capabilities.push(wire::STATUS_CAPABILITY.into());
     let mut view=wire::StatusView {
+        copies:None,
         boot_id:snapshot.boot_id,state:snapshot.project_sync.get(&project).cloned(),
         runners:snapshot.runners.clone(),runner_checkouts:vec![],requires_input:true,comparison:None,
     };
@@ -91,6 +92,7 @@ fn integrator_questions_and_checks_do_not_override_status_view_checkout_receipts
 fn pending_local_checkout_keeps_navigation_status_without_the_top_warning() {
     let mut app=fixture();
     let project=app.settings.project.unwrap();
+    register_test_copy(&mut app,project);
     app.local_copy_status.insert(project,wire::TargetReport {auto_submit_at_ms:None,
         name:"Desktop".into(),path:"/checkout".into(),commit:Some("b".repeat(40)),
         phase:wire::TargetPhase::LocalChanges,
@@ -117,7 +119,14 @@ fn pending_local_checkout_keeps_navigation_status_without_the_top_warning() {
     assert_eq!(summary(&app),Status::Current);
     Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap()
         .local_targets=wire::LocalTargetActivity {waiting:1,local_changes:true,..Default::default()};
-    assert_eq!(summary(&app),Status::LocalChanges,"Other desktops must also report the pending upload");
+    assert_eq!(summary(&app),Status::Current,"A stale aggregate is not an additional checkout");
+}
+
+fn register_test_copy(app:&mut App,project:ProjectId) {
+    app.backend.desktop_id=Some(RequestId::new());
+    app.settings.local_copies.push(crate::persistence::LocalCopy {
+        server:app.server.clone(),project,path:"/checkout".into(),import_existing:false,
+    });
 }
 
 fn frame(app: &mut App, size: egui::Vec2, events: Vec<egui::Event>) -> egui::FullOutput {
@@ -155,6 +164,7 @@ fn personal_header_requires_a_matching_checkout_and_confirmed_factory_commit() {
     assert_eq!(personal_status(&app, project).0, SyncBar::Technical);
     let head=app.snapshot.as_ref().unwrap().project_sync[&project].head.clone();
     app.header_presence = Some(crate::connection_info::HeaderPresence {
+        connected_desktops:None,
         activity: None,
         work: None,
         runners: vec![],
@@ -417,7 +427,7 @@ fn sync_menu_stays_green_in_intents_and_sync_with_offline_runner_history() {
     state.blocked.insert(offline.to_string(), "Earlier Git attempt".into());
     state.observed.insert(format!("{offline}/cache"),"b".repeat(40));
     state.repairs.insert(offline.to_string(), RequestId::new());
-    let mut view = wire::StatusView { boot_id: snapshot.boot_id, state: Some(state), runners: snapshot.runners.clone(), runner_checkouts:vec![], requires_input: false, comparison: None };
+    let mut view = wire::StatusView { copies:None, boot_id: snapshot.boot_id, state: Some(state), runners: snapshot.runners.clone(), runner_checkouts:vec![], requires_input: false, comparison: None };
     for runner in &mut snapshot.runners { runner.project_sync_status.clear(); }
     app.sync_status.scope = scope(&app);
     receive_status(&mut app, project, 0, Some(view.clone()));
@@ -477,6 +487,7 @@ fn menu_uses_check_clock_warning_and_upload_for_the_actual_project_status() {
         matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == icon && t.fallback_color == color));
     assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CHECK_CIRCLE, GREEN));
     let warning = egui_phosphor::regular::WARNING_CIRCLE;
+    register_test_copy(&mut app,project);
     app.local_copy_status.insert(project, wire::TargetReport {auto_submit_at_ms:None,
         name: "Desktop".into(), path: "/checkout".into(), commit: Some("b".repeat(40)),
         phase: wire::TargetPhase::LocalChanges,
@@ -485,18 +496,19 @@ fn menu_uses_check_clock_warning_and_upload_for_the_actual_project_status() {
     app.local_copy_status.get_mut(&project).unwrap().phase = wire::TargetPhase::Unavailable;
     assert!(contains(&draw(&app, 0.0), warning, RED));
     app.local_copy_status.remove(&project);
+    app.settings.local_copies.clear();
 
     let targets = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets;
     *targets = wire::LocalTargetActivity {waiting: 1, ..Default::default()};
-    assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CLOCK, BLUE));
+    assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CHECK_CIRCLE, GREEN));
     Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets = Default::default();
     assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CHECK_CIRCLE, GREEN));
 
     let targets = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets;
     *targets = wire::LocalTargetActivity {waiting: 1, local_changes: true, ..Default::default()};
-    assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::BOX_ARROW_UP, AMBER));
+    assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CHECK_CIRCLE, GREEN));
     Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets.blocked = true;
-    assert!(contains(&draw(&app, 0.0), warning, crate::app::PURPLE));
+    assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CHECK_CIRCLE, GREEN));
     Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets = Default::default();
 
     let evidence = Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].project_sync_status.get_mut(&project).unwrap();
@@ -530,6 +542,7 @@ fn sync_conflict_remains_an_error_while_unrelated_integration_work_runs() {
     state.conflict.push("b".repeat(40));
     state.integration.blocked = true;
     let mut view = wire::StatusView {
+        copies:None,
         boot_id: snapshot.boot_id, state: Some(state), runners: snapshot.runners.clone(),
         runner_checkouts:vec![], requires_input: false, comparison: None,
     };
@@ -559,6 +572,7 @@ fn sync_conflict_remains_an_error_while_unrelated_integration_work_runs() {
 fn user_blockers_take_priority_but_automatic_retries_do_not_hide_sync() {
     let mut app = fixture();
     let project = app.settings.project.unwrap();
+    register_test_copy(&mut app,project);
     app.local_copy_status.insert(project, wire::TargetReport {auto_submit_at_ms:None,
         name: "Desktop".into(), path: "/checkout".into(), commit: Some("b".repeat(40)),
         phase: wire::TargetPhase::LocalChanges,
@@ -572,8 +586,7 @@ fn user_blockers_take_priority_but_automatic_retries_do_not_hide_sync() {
     Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().integration.blocked = true;
     assert_eq!(summary(&app), Status::LocalChanges);
     Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets.blocked = true;
-    assert_eq!(summary(&app), Status::NeedsInput);
-    assert_eq!(Status::NeedsInput.color(), crate::app::PURPLE);
+    assert_eq!(summary(&app), Status::LocalChanges, "Aggregates must not override the visible copy");
     assert_eq!(Status::Retrying.color(), RED);
     assert_eq!(Status::Syncing.color(), BLUE);
     assert_eq!(Status::LocalChanges.icon(), egui_phosphor::regular::BOX_ARROW_UP);

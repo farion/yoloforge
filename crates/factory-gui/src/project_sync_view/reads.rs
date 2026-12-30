@@ -155,6 +155,7 @@ pub(super) fn detail_endpoints(snapshot: &Snapshot) -> (bool, bool) {
 }
 
 pub(super) fn request_details(app: &mut App, project: ProjectId, (integrations, targets): (bool, bool)) {
+    let targets=targets && current_view(app,project).is_none_or(|view|view.copies.is_none());
     let details = &mut app.sync_details;
     if details.pending() || !app.online || !app.backend.is_connected() || (!integrations && !targets) { return; }
     details.refresh = false;

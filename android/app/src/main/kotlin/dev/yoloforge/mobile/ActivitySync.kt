@@ -8,7 +8,8 @@ import kotlin.math.max
 
 internal fun MainActivity.projectSyncStatus(project: String?): ProjectSync =
     if (!separateSyncStatus()) ProjectSync(snapshot, project, online)
-    else ProjectSync.fromStatus(syncStatus.status(project), project, online)
+    else ProjectSync.fromStatus(syncStatus.status(project), project, online,
+        infrastructureObservations.latest?.optJSONArray("connected_desktops"))
 
 internal fun MainActivity.refreshProjectSync() {
     if (!online || !separateSyncStatus()) return
@@ -23,7 +24,7 @@ internal fun MainActivity.refreshProjectSync() {
         val path = "/v1/projects/" + read.scope().project()
         try { response = api().request("GET", "$path/sync-status?compare=$compare", null) }
         catch (failure: Exception) { Log.d("YoloForge", "Project sync status unavailable", failure) }
-        if (loadCopies && response != null) {
+        if (loadCopies && response != null && !response.has("copies")) {
             try {
                 val copies = api().request("GET", path + "/local-targets" +
                     if (cursor.isEmpty()) "" else "?after=$cursor", null)
@@ -40,7 +41,8 @@ internal fun MainActivity.refreshProjectSync() {
                 }
                 val now = System.currentTimeMillis()
                 for (copy in records(copies.optJSONArray("entries"))) {
-                    copy.put("fresh", max(0, now - copy.optLong("seen_ms")) <= 30000)
+                    copy.put("fresh", if (copy.has("connected")) copy.optBoolean("connected")
+                        else max(0, now - copy.optLong("seen_ms")) <= 30000)
                     copy.remove("seen_ms")
                 }
                 response.put("copies", copies)

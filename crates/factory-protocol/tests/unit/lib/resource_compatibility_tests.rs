@@ -21,6 +21,7 @@ fn telemetry_samples_remain_optional_when_no_sample_is_available() {
 fn presence_preserves_global_project_sync_and_distinguishes_empty_from_missing() {
     let project = ProjectId::new();
     let mut presence = DesktopPresence {
+        connected_desktops:None,
         server_resources: None, runners: vec![], instances: vec![], clients: vec![],
         runner_activity: Some(Default::default()),
         runner_work: Some(Default::default()),
@@ -28,6 +29,10 @@ fn presence_preserves_global_project_sync_and_distinguishes_empty_from_missing()
     };
     assert_eq!(serde_json::to_value(&presence).unwrap()["project_sync"], serde_json::json!({}));
     assert_eq!(serde_json::to_value(&presence).unwrap()["runner_activity"], serde_json::json!({}));
+    assert!(serde_json::to_value(&presence).unwrap().get("connected_desktops").is_none());
+    presence.connected_desktops=Some(vec![]);
+    assert_eq!(serde_json::to_value(&presence).unwrap()["connected_desktops"],serde_json::json!([]));
+    presence.connected_desktops=Some(vec![RequestId::new()]);
     presence.runner_activity.as_mut().unwrap().insert(RunnerId::new(), RunnerActivity {
         running: 2, waiting: 1, queued: 0,
     });
@@ -38,4 +43,5 @@ fn presence_preserves_global_project_sync_and_distinguishes_empty_from_missing()
     let decoded: DesktopPresence = serde_json::from_value(serde_json::to_value(&presence).unwrap()).unwrap();
     assert_eq!(decoded.project_sync, presence.project_sync);
     assert_eq!(decoded.runner_activity, presence.runner_activity);
+    assert_eq!(decoded.connected_desktops,presence.connected_desktops);
 }

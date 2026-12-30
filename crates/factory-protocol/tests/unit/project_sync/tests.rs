@@ -27,13 +27,28 @@ fn sync_card_metadata_is_optional_for_older_factories() {
             "phase": "waiting", "seen_ms": 1}]
     })).unwrap();
     assert!(view.comparison.is_none());
+    assert!(view.copies.is_none());
     assert!(page.comparison.is_none());
     assert!(page.entries[0].operating_system.is_none());
+    assert!(page.entries[0].connected.is_none());
+}
+
+#[test]
+fn sync_transport_presence_round_trips_independently_of_git_report_time() {
+    let view:StatusView=serde_json::from_value(serde_json::json!({
+        "boot_id":factory_core::BootId::new(),"state":null,"runners":[],
+        "copies":{"entries":[{"desktop":RequestId::new(),"name":"Desktop","path":"/checkout",
+            "phase":"current","seen_ms":1,"connected":true}],"next":null}
+    })).unwrap();
+    let encoded=serde_json::to_value(&view).unwrap();
+    let copy=&encoded["copies"]["entries"][0];
+    assert_eq!(copy["seen_ms"],1);
+    assert_eq!(copy["connected"],true);
 }
 
 #[test]
 fn maximum_target_page_stays_below_uncompressed_desktop_limit() {
-    let page=TargetPage {entries:(0..TARGET_PAGE_SIZE).map(|_|LocalTarget {auto_submit_at_ms:None,
+    let page=TargetPage {entries:(0..TARGET_PAGE_SIZE).map(|_|LocalTarget {connected:None,auto_submit_at_ms:None,
         desktop:RequestId::new(),name:"\\".repeat(240),path:"\\".repeat(4096),
         commit:Some("a".repeat(64)),phase:TargetPhase::LocalChanges,seen_ms:u64::MAX,operating_system:None,
     }).collect(),next:Some(RequestId::new().to_string()),comparison:None};

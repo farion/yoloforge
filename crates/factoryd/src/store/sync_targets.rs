@@ -192,13 +192,24 @@ impl Store {
     }
 
     pub(crate) fn local_targets(&self, project: ProjectId, query: wire::TargetQuery) -> Result<wire::TargetPage> {
+        let mut entries = self.local_target_entries(project, query.after, Some(17))?;
+        let next=if entries.len()>wire::TARGET_PAGE_SIZE {entries.pop();entries.last().map(|t|t.desktop.to_string())} else {None};
+        Ok(wire::TargetPage {entries,next,comparison:None})
+    }
+
+    pub(crate) fn all_local_targets(&self, project: ProjectId) -> Result<wire::TargetPage> {
+        Ok(wire::TargetPage {entries:self.local_target_entries(project,None,None)?,next:None,comparison:None})
+    }
+
+    fn local_target_entries(&self, project: ProjectId, after: Option<String>, limit: Option<i64>) -> Result<Vec<wire::LocalTarget>> {
         let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
         let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
-        let mut entries=db.prepare("SELECT desktop_id,name,path,commit_oid,phase,
-            CASE WHEN desktop_id=ANY($3::text[]) THEN $4 ELSE seen_ms END,auto_submit_at_ms
-            FROM project_local_targets WHERE project_id=$1 AND desktop_id>$2 ORDER BY desktop_id LIMIT 17")?
-            .query_map(params![project.to_string(),query.after.unwrap_or_default(),
-                db.connected_sync_desktops(),crate::unix_ms()],|row|Ok(wire::LocalTarget {
+        let entries=db.prepare("SELECT desktop_id,name,path,commit_oid,phase,
+            seen_ms,auto_submit_at_ms,desktop_id=ANY($3::text[])
+            FROM project_local_targets WHERE project_id=$1 AND desktop_id>$2 ORDER BY desktop_id LIMIT $4")?
+            .query_map(params![project.to_string(),after.unwrap_or_default(),
+                db.connected_sync_desktops(),limit],|row|Ok(wire::LocalTarget {
+                connected:Some(row.get(7)?),
                 auto_submit_at_ms:row.get(6)?,
                 desktop: row.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
                 name:row.get(1)?,path:row.get(2)?,commit:row.get(3)?,
@@ -208,8 +219,7 @@ impl Store {
                     "unavailable"=>wire::TargetPhase::Unavailable,_=>return Err(pg::Error::Conversion),
                 },seen_ms:row.get(5)?,operating_system:None,
             }))?.collect::<pg::Result<Vec<_>>>()?;
-        let next=if entries.len()>wire::TARGET_PAGE_SIZE {entries.pop();entries.last().map(|t|t.desktop.to_string())} else {None};
-        Ok(wire::TargetPage {entries,next,comparison:None})
+        Ok(entries)
     }
 }
 

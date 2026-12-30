@@ -4,6 +4,7 @@ fn navigation_and_remote_copy_use_the_same_status_color_and_wait_icon() {
     let project = app.settings.project.unwrap();
     let state = state(&app, project).unwrap().clone();
     let target = wire::LocalTarget {
+        connected: None,
         desktop: RequestId::new(), name: "Remote desktop".into(), path: "/remote".into(),
         commit: Some("b".repeat(40)), phase: wire::TargetPhase::Waiting,
         seen_ms: crate::overview::now_ms(), operating_system: Some("Windows".into()),
@@ -55,12 +56,57 @@ fn navigation_and_remote_copy_use_the_same_status_color_and_wait_icon() {
 }
 
 #[test]
-fn aggregate_checkout_wait_is_blue_without_claiming_active_work() {
+fn stale_aggregate_wait_cannot_make_navigation_blue_without_a_blue_row() {
     let mut app = fixture();
     let project = app.settings.project.unwrap();
     Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap()
         .local_targets.waiting = 1;
-    assert_eq!(summary(&app), Status::LocalBehind);
+    assert_eq!(summary(&app), Status::Current);
     assert!(matches!(rail_indicator(&app), design::RowIndicator::Status(icon, color, _)
-        if icon == egui_phosphor::regular::CLOCK && color == BLUE));
+        if icon == egui_phosphor::regular::CHECK_CIRCLE && color == GREEN));
+}
+
+#[test]
+fn transport_presence_keeps_unchanged_remote_copy_online_and_updates_both_projections() {
+    let mut app=fixture();
+    let project=app.settings.project.unwrap();
+    let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.server_capabilities.push(wire::STATUS_CAPABILITY.into());
+    let desktop=RequestId::new();
+    let mut view=wire::StatusView {
+        boot_id:snapshot.boot_id,state:snapshot.project_sync.get(&project).cloned(),
+        runners:snapshot.runners.clone(),runner_checkouts:vec![],requires_input:false,comparison:None,
+        copies:Some(wire::TargetPage {entries:vec![wire::LocalTarget {
+            connected:Some(true),desktop,name:"Remote".into(),path:"/remote".into(),
+            commit:Some("b".repeat(40)),phase:wire::TargetPhase::Waiting,seen_ms:1,
+            operating_system:Some("Windows".into()),auto_submit_at_ms:None,
+        }],next:None,comparison:None}),
+    };
+    app.sync_status.scope=scope(&app);
+    receive_status(&mut app,project,0,Some(view.clone()));
+    assert_eq!(summary(&app),Status::IntegrationWaiting);
+    let state=state(&app,project).unwrap().clone();
+    assert!(target_connected(&app,&local_targets(&app,project)[0]));
+    let ctx=app.backend.context().clone();
+    let _=ctx.run(egui::RawInput::default(),|ctx| {
+        egui::CentralPanel::default().show(ctx,|ui| {
+            navigation(ui,&app,false);
+            show_local_targets(ui,&mut app,project,&state);
+        });
+    });
+    assert_eq!(ctx.data(|d|d.get_temp::<(egui::Rect,Color32)>(
+        egui::Id::new(("test-sync-tile","Remote (Windows)")))).unwrap().1,BLUE);
+    // The existing infrastructure observation supplies current transport state,
+    // without another Git report, status read, or time-based expiry in the UI.
+    app.header_presence=Some(crate::connection_info::HeaderPresence {
+        connected_desktops:Some(vec![]),runners:vec![],projects:None,activity:None,work:None,
+    });
+    assert!(!target_connected(&app,&local_targets(&app,project)[0]));
+    assert_eq!(summary(&app),Status::Current);
+    app.header_presence.as_mut().unwrap().connected_desktops=Some(vec![desktop]);
+    assert_eq!(summary(&app),Status::IntegrationWaiting);
+    view.copies.as_mut().unwrap().entries[0].phase=wire::TargetPhase::Current;
+    view.copies.as_mut().unwrap().entries[0].commit=state.head.clone();
+    receive_status(&mut app,project,0,Some(view));
+    assert_eq!(summary(&app),Status::Current);
 }

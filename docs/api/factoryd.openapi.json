@@ -41153,6 +41153,19 @@
       "protocol.DesktopPresence": {
         "type": "object",
         "properties": {
+          "connected_desktops": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/core.RequestId"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "server_resources": {
             "anyOf": [
               {
@@ -48951,6 +48964,16 @@
       "protocol.project_sync.LocalTarget": {
         "type": "object",
         "properties": {
+          "connected": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "auto_submit_at_ms": {
             "anyOf": [
               {
@@ -50141,6 +50164,16 @@
       "protocol.project_sync.StatusView": {
         "type": "object",
         "properties": {
+          "copies": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.project_sync.TargetPage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "runner_checkouts": {
             "type": "array",
             "items": {

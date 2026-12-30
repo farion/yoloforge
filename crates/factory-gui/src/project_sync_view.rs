@@ -142,6 +142,10 @@ pub(crate) fn local_target_removal(method: &str, path: &str) -> Option<(ProjectI
 }
 
 pub(crate) fn target_removed(app: &mut App, project: ProjectId, desktop: RequestId) {
+    if let Some(page)=app.sync_status.view.as_mut()
+        .filter(|_|app.sync_status.scope.is_some_and(|(_,_,id)|id==project)).and_then(|view|view.copies.as_mut()) {
+        page.entries.retain(|entry|entry.desktop!=desktop);
+    }
     let details = &mut app.sync_details;
     if details.project != Some(project) { return; }
     if let Some(page) = &mut details.targets {
@@ -155,7 +159,7 @@ pub(crate) fn target_removed(app: &mut App, project: ProjectId, desktop: Request
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Status { NeedsInput, Retrying, CheckFailed, ConnectionWaiting, IntegrationWaiting, LocalChanges, LocalBehind, Syncing, Current, Offline, Queued, Unknown }
+enum Status { Retrying, CheckFailed, ConnectionWaiting, IntegrationWaiting, LocalChanges, LocalBehind, Syncing, Current, Offline, Queued, Unknown }
 
 impl Status {
     fn runner_label(self) -> &'static str {
@@ -165,7 +169,6 @@ impl Status {
 
     fn label(self) -> &'static str {
         match self {
-            Self::NeedsInput => crate::tr!("Nutzeraktion für Sync erforderlich"),
             Self::Retrying => crate::tr!("Synchronisation blockiert"),
             Self::CheckFailed => crate::tr!("Integrationsprüfung fehlgeschlagen"),
             Self::IntegrationWaiting => crate::tr!("Warte auf Integration"),
@@ -181,7 +184,6 @@ impl Status {
     }
     fn color(self) -> Color32 {
         match self {
-            Self::NeedsInput => crate::app::PURPLE,
             Self::Retrying | Self::CheckFailed => RED,
             Self::LocalChanges => AMBER,
             Self::Syncing | Self::Queued | Self::IntegrationWaiting | Self::LocalBehind | Self::ConnectionWaiting => BLUE,
@@ -192,7 +194,7 @@ impl Status {
     fn icon(self) -> &'static str {
         use egui_phosphor::regular as icons;
         match self {
-            Self::NeedsInput | Self::Retrying | Self::CheckFailed => icons::WARNING_CIRCLE, Self::Current => icons::CHECK_CIRCLE,
+            Self::Retrying | Self::CheckFailed => icons::WARNING_CIRCLE, Self::Current => icons::CHECK_CIRCLE,
             Self::Syncing => icons::GEAR_SIX,
             Self::LocalChanges => icons::BOX_ARROW_UP,
             Self::Offline => icons::CLOUD_SLASH,
@@ -375,55 +377,34 @@ fn summary(app: &App) -> Status {
     if !app.online { return Status::Offline; }
     let state = state(app, project);
     let targets: Vec<_> = state.map_or_else(Vec::new, |state| local_targets(app, project).iter()
-        .map(|target| target_status(target, state, app.online, crate::overview::now_ms())).collect());
-    let local_phase = app.local_copy_status.get(&project).map(|copy| copy.phase);
-    // Candidate validation and its repairs belong to the Integrator. They do
-    // not synchronize the confirmed reference or any registered checkout.
-    if state.is_some_and(|s| s.local_targets.blocked) {
-        return Status::NeedsInput;
-    }
+        .map(|target| target_status(target, state, target_connected(app,target))).collect());
+    // Reduce only the statuses rendered by the detail view. Cached aggregate
+    // counters and unregistered local reports are not additional hidden rows.
     if let Some(progress) = progress(app, project, &rows) {
         return if progress.working() { Status::Syncing } else { Status::Queued };
     }
-    if state.is_some_and(|s| s.local_targets.working)
-        || local_phase == Some(wire::TargetPhase::Syncing)
-        || rows.iter().any(|r|r.status==Status::Syncing)
+    if rows.iter().any(|r|r.status==Status::Syncing)
         || targets.contains(&Status::Syncing) { return Status::Syncing; }
     if state.is_some_and(|s| !s.conflict.is_empty())
         || rows.iter().any(|r| r.status == Status::Retrying)
-         || targets.contains(&Status::Retrying)
-         || local_phase == Some(wire::TargetPhase::Unavailable) { return Status::Retrying; }
+          || targets.contains(&Status::Retrying) { return Status::Retrying; }
     if rows.iter().any(|row|row.status==Status::ConnectionWaiting) {return Status::ConnectionWaiting;}
     if rows.iter().any(|row| row.connected && row.status == Status::Queued) { return Status::Queued; }
     // A concrete pending upload is more informative than a passive checkout wait.
-    if state.is_some_and(|s| s.local_targets.local_changes)
-        || local_phase == Some(wire::TargetPhase::LocalChanges)
-        || targets.contains(&Status::LocalChanges) { return Status::LocalChanges; }
+    if targets.contains(&Status::LocalChanges)
+        || rows.iter().any(|row|row.status==Status::LocalChanges) { return Status::LocalChanges; }
     if targets.contains(&Status::IntegrationWaiting)
-        || local_phase == Some(wire::TargetPhase::Waiting)
         || rows.iter().any(|row| row.status == Status::IntegrationWaiting) {
         return Status::IntegrationWaiting;
     }
     if rows.iter().any(|row| row.connected && row.status == Status::Unknown) { return Status::Unknown; }
-    if local_copy_behind(app,project) || targets.contains(&Status::LocalBehind) {return Status::LocalBehind;}
-    if local_phase == Some(wire::TargetPhase::Current)
-        && app.local_copy_status.get(&project).and_then(|copy| copy.commit.as_ref()) != state.and_then(|s| s.head.as_ref()) {
-        return Status::Unknown;
-    }
-    if local_phase.is_none() && app.settings.local_copies.iter().any(|copy|
-        copy.server==app.server && copy.project==project) {return Status::Unknown;}
+    if targets.contains(&Status::LocalBehind) {return Status::LocalBehind;}
     // Historical offline rows (including queued repairs) belong in the detail
     // view, not in the health of the checkouts that can currently sync.
     if state.is_some_and(|s| s.head.is_some()) && rows.iter().filter(|r| r.connected).all(|r| r.status == Status::Current) {
         return Status::Current;
     }
     Status::Unknown
-}
-
-fn local_copy_behind(app: &App, project: ProjectId) -> bool {
-    let Some(state)=state(app,project).filter(|s|s.head.is_some()) else {return false;};
-    state.local_targets.waiting>0 || app.local_copy_status.get(&project).is_some_and(|copy|
-        copy.commit.as_ref()!=state.head.as_ref())
 }
 
 pub(crate) fn navigation(ui: &mut egui::Ui, app: &App, selected: bool) -> egui::Response {
@@ -514,7 +495,7 @@ fn show_progress(ui: &mut egui::Ui, progress: Progress) {
         if progress.working() {
             ui.add(egui::Spinner::new().size(18.0).color(BLUE));
         } else {
-            ui.label(RichText::new(egui_phosphor::regular::CLOCK).color(AMBER));
+            ui.label(RichText::new(egui_phosphor::regular::CLOCK).color(BLUE));
         }
         ui.label(RichText::new(progress.reason()).strong());
     });
@@ -550,7 +531,8 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
             app.sync_details.refresh = true;
         }
     }
-    let endpoints = detail_endpoints(&snapshot);
+    let (integrations,targets) = detail_endpoints(&snapshot);
+    let endpoints=(integrations,targets && current_view(app,project).is_none_or(|view|view.copies.is_none()));
     if app.sync_details.source_cursor!=Some(snapshot.event_cursor) {
         app.sync_details.refresh=true;
     }

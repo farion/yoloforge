@@ -13,6 +13,7 @@ fn runner_checkout_and_registration_render_once_with_errors_and_both_actions() {
     let mut state = snapshot.project_sync[&project].clone();
     state.blocked.insert(runner.to_string(), "cache repair failed".into());
     let view = wire::StatusView {
+        copies:None,
         boot_id: snapshot.boot_id, state: Some(state), runners: snapshot.runners.clone(),
         requires_input: false, comparison: None,
         runner_checkouts: vec![wire::RunnerCheckout {
@@ -76,6 +77,7 @@ fn runner_checkout_states_render_takeover_only_for_pending_local_work() {
         let available = connected && checkout_takeover_available(&checkout);
         let reason = checkout_wait_reason(&checkout, connected, Some("head"));
         let view = wire::StatusView {
+            copies:None,
             boot_id: snapshot.boot_id, state: snapshot.project_sync.get(&project).cloned(),
             runners: snapshot.runners.clone(), runner_checkouts: vec![checkout],
             requires_input: false, comparison: None,
@@ -117,7 +119,7 @@ fn online_remote_runner_checkout_action_does_not_depend_on_a_local_runner() {
         remote.id=runner;
         remote.name="Remote Runner".into();
         remote.connection=ConnectionState::Online;
-        let view=wire::StatusView {boot_id:snapshot.boot_id,state:snapshot.project_sync.get(&project).cloned(),
+        let view=wire::StatusView {copies:None,boot_id:snapshot.boot_id,state:snapshot.project_sync.get(&project).cloned(),
             runners:vec![remote],requires_input:false,comparison:None,runner_checkouts:vec![wire::RunnerCheckout {
                 project,runner,seen_ms:0,request:None,error:None,repair_command:None,
                 report:wire::TargetReport {name:"Remote Runner".into(),path:"/runner/project".into(),commit:Some("b".repeat(40)),
@@ -206,7 +208,7 @@ fn sync_skeleton_stops_on_failure_and_preserves_a_matching_background_view() {
     let project=app.settings.project.unwrap();
     let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.server_capabilities.push(wire::STATUS_CAPABILITY.into());
-    let view=wire::StatusView {boot_id:snapshot.boot_id,state:snapshot.project_sync.get(&project).cloned(),
+    let view=wire::StatusView {copies:None,boot_id:snapshot.boot_id,state:snapshot.project_sync.get(&project).cloned(),
         runners:vec![],runner_checkouts:vec![],requires_input:false,comparison:None};
     app.sync_status.scope=scope(&app);
     receive_status(&mut app,project,0,None);
@@ -231,7 +233,7 @@ fn integrator_header_uses_authoritative_input_requirement() {
     let mut state = snapshot.project_sync.remove(&project).unwrap();
     state.integration.working = true;
     state.integration.blocked = true;
-    let mut view = wire::StatusView { boot_id: snapshot.boot_id, state: Some(state),
+    let mut view = wire::StatusView { copies:None, boot_id: snapshot.boot_id, state: Some(state),
         runners: vec![], runner_checkouts:vec![], requires_input: false, comparison: None };
     app.sync_status.scope = scope(&app);
     receive_status(&mut app, project, 0, Some(view.clone()));
@@ -252,7 +254,7 @@ fn sync_read_failures_are_inline_preserve_data_and_clear_after_retry() {
         project: Some(project), generation: app.backend.generation, boot: Some(snapshot.boot_id),
         request: 1, loading: true, targets_loading: true, head: Some("a".repeat(40)),
         page: Some(serde_json::from_value(serde_json::json!({"entries": [], "next_before": 42})).unwrap()),
-        targets: Some(wire::TargetPage { entries: vec![wire::LocalTarget {auto_submit_at_ms:None,
+        targets: Some(wire::TargetPage { entries: vec![wire::LocalTarget {connected:None,auto_submit_at_ms:None,
             desktop: RequestId::new(), name: "My PC".into(), path: r"C:\work\repo".into(),
             commit: None, phase: wire::TargetPhase::Waiting, seen_ms: 0, operating_system: Some("Windows".into()),
         }], next: None, comparison: None }),
@@ -352,9 +354,9 @@ fn local_copy_details_remove_only_the_selected_registration_after_confirmation()
             app.sync_details=Details {project:Some(project),generation:app.backend.generation,
                 boot:Some(app.snapshot.as_ref().unwrap().boot_id),
                 targets:Some(wire::TargetPage {entries:vec![
-                    wire::LocalTarget {auto_submit_at_ms:None,desktop:old,name:"Old desktop".into(),path:"/old/checkout".into(),
+                    wire::LocalTarget {connected:None,auto_submit_at_ms:None,desktop:old,name:"Old desktop".into(),path:"/old/checkout".into(),
                         commit:Some("b".repeat(40)),phase:wire::TargetPhase::Current,seen_ms:0,operating_system:None},
-                    wire::LocalTarget {auto_submit_at_ms:None,desktop:current,name:"Current desktop".into(),path:"/current/checkout".into(),
+                    wire::LocalTarget {connected:None,auto_submit_at_ms:None,desktop:current,name:"Current desktop".into(),path:"/current/checkout".into(),
                         commit:Some("a".repeat(40)),phase:wire::TargetPhase::Current,seen_ms:0,operating_system:Some("Linux".into())},
                 ],next:None,comparison:None}),..Default::default()};
             for _ in 0..3 {frame(&mut app,size,vec![]);}
@@ -440,7 +442,7 @@ fn factory_then_local_copy_then_runner_with_ip_and_normal_runner_click() {
         project: Some(project), generation: app.backend.generation,
         boot: Some(app.snapshot.as_ref().unwrap().boot_id),
         targets: Some(wire::TargetPage {
-            entries: vec![wire::LocalTarget {auto_submit_at_ms:None,
+            entries: vec![wire::LocalTarget {connected:None,auto_submit_at_ms:None,
                 desktop: RequestId::new(), name: "Other PC".into(), path: "/other/checkout".into(),
                 commit: None, phase: wire::TargetPhase::Waiting, seen_ms: 0, operating_system: Some("Linux".into()),
             }], next: None, comparison: None,
@@ -647,7 +649,7 @@ fn merger_activity_does_not_drive_navigation_but_local_blockers_do() {
     let state=Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap();
     state.integration=Default::default();
     state.local_targets=wire::LocalTargetActivity {waiting:1,blocked:true,..Default::default()};
-    assert_eq!(summary(&app),Status::NeedsInput);
+    assert_eq!(summary(&app),Status::Current);
     assert!(app.sync_details.page.is_none(),"Navigation does not fetch integration history");
 }
 
@@ -660,7 +662,7 @@ fn merger_input_and_pause_do_not_hide_actual_transfers_or_sync_errors() {
     snapshot.projects.iter_mut().find(|p|p.id==project).unwrap().paused=true;
     let mut state=snapshot.project_sync.remove(&project).unwrap();
     state.integration=wire::IntegrationActivity {waiting:1,working:true,blocked:true,..Default::default()};
-    let mut view=wire::StatusView {boot_id:snapshot.boot_id,state:Some(state),
+    let mut view=wire::StatusView {copies:None,boot_id:snapshot.boot_id,state:Some(state),
         runners:snapshot.runners.clone(),runner_checkouts:vec![],requires_input:true,comparison:None};
     app.sync_status.scope=scope(&app);
     receive_status(&mut app,project,0,Some(view.clone()));
@@ -675,11 +677,11 @@ fn merger_input_and_pause_do_not_hide_actual_transfers_or_sync_errors() {
     view.state.as_mut().unwrap().blocked.clear();
     view.state.as_mut().unwrap().local_targets.working=true;
     receive_status(&mut app,project,0,Some(view.clone()));
-    assert_eq!(summary(&app),Status::Syncing);
+    assert_eq!(summary(&app),Status::Current);
     view.state.as_mut().unwrap().local_targets.working=false;
     view.state.as_mut().unwrap().local_targets.blocked=true;
     receive_status(&mut app,project,0,Some(view.clone()));
-    assert_eq!(summary(&app),Status::NeedsInput);
+    assert_eq!(summary(&app),Status::Current);
     view.state.as_mut().unwrap().local_targets.blocked=false;
     view.state.as_mut().unwrap().head=Some("b".repeat(40));
     receive_status(&mut app,project,0,Some(view));
