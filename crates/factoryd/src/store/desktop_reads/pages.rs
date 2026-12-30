@@ -131,13 +131,10 @@ pub(super) fn intent_integration_source(db: &crate::database::Transaction<'_>, t
 
 pub(super) fn integration_detail(db:&crate::database::Transaction<'_>,project:ProjectId,sequence:u64,paused:bool)
     ->Result<IntentIntegration> {
-    let progress = super::super::project_integrations::integration_progress(db,project,paused,None,Some(sequence))?
-        .ok_or(StoreError::Internal)?;
     // Keep logical merge steps, not repository setup or ancestry probes that
     // returned false. A successful ancestry check also covers fast-forwards.
     // commands.created_ms is NUMERIC(20,0), so UNION promotes every timestamp
     // to NUMERIC. Sort numerically but read the full unsigned value as text.
-    let prefix = format!("{PERSONAL_MERGER_PREFIX}{sequence} ").into_bytes();
     let mut steps = db.prepare("WITH timeline AS (
         SELECT g.finished_ms AS at_ms, 0 AS rank, g.sequence AS serial, 'git' AS kind,
             arg.value AS detail, g.exit_code, g.spawn_failed,
@@ -157,17 +154,16 @@ pub(super) fn integration_detail(db:&crate::database::Transaction<'_>,project:Pr
         UNION ALL
         SELECT c.created_ms,2,c.rowid,'agent',
              CASE WHEN c.state='accepted' AND NOT e.prompt_admitted THEN 'pending' ELSE c.state END,NULL,false,NULL,NULL,NULL,NULL,false
-        FROM factory_merger_executions e JOIN command_agents a ON a.command_id=e.command_id
+        FROM integration_merger_commands own JOIN factory_merger_executions e ON e.command_id=own.command_id
             JOIN commands c ON c.id=e.command_id
-        WHERE e.project_id=$2 AND a.role='merger'
-            AND substring(a.prompt_utf8 from 1 for octet_length($3::bytea))=$3
+        WHERE e.project_id=$2 AND own.integration=$1
         UNION ALL
          SELECT COALESCE(v.finished_ms,GREATEST(v.queued_ms,v.started_ms)),4,v.sequence,v.state,v.commit_oid,NULL,false,
              substring(v.log_utf8 FROM 1 FOR 4096),CASE WHEN octet_length(v.log_utf8)>4096 THEN v.id END,NULL,NULL,false
         FROM project_validation_runs v WHERE v.integration=$1
       ) SELECT at_ms::text AS at_ms_text,kind,detail,exit_code,spawn_failed,log,validation_log_run,git_log_sequence,stderr,cut FROM timeline
         ORDER BY at_ms DESC,rank DESC,serial DESC LIMIT 64")?
-        .query_map(params![sequence,project.to_string(),prefix], |r| {
+        .query_map(params![sequence,project.to_string()], |r| {
             use IntentIntegrationEvent::*;
             let kind:String = r.get(1)?;
             let detail:String = r.get(2)?;
@@ -197,8 +193,10 @@ pub(super) fn integration_detail(db:&crate::database::Transaction<'_>,project:Pr
              Ok(IntentIntegrationStep {at_ms,event,log,validation_log_run,git_log_sequence:r.get(7)?})
         })?.collect::<pg::Result<Vec<_>>>()?;
     steps.reverse();
-    let timeline=Some(super::super::project_merger::integration_view(db,project,sequence)?);
-    Ok(IntentIntegration {progress,steps,timeline})
+    let timeline=super::super::project_merger::integration_view(db,project,sequence,paused)?;
+    let progress=timeline.tasks.iter().find(|task|task.integration==sequence)
+        .ok_or(StoreError::Internal)?.progress.clone();
+    Ok(IntentIntegration {progress,steps,timeline:Some(timeline)})
 }
 
 pub(super) fn integration_log_preview(bytes: &[u8]) -> String {

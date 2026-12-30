@@ -29,12 +29,29 @@ impl Store {
         let tx=db.read_transaction()?;
         let mut owners=BTreeMap::new();
         let mut windows=BTreeMap::new();
-        for id in ids {
-            for source in engineer_archive_sources(&tx,*id)? {owners.insert(source,*id);}
-            windows.insert(*id,ArchiveWindow {status:super::super::archive_state_storage::status(&tx,*id)?,
+        if ids.is_empty() {return Ok(windows);}
+        // Preserve the request's last-owner precedence for shared Engineer
+        // histories without opening two statements per command.
+        let sources_sql=ENGINEER_ARCHIVE_SOURCES.replace("$1","requested_id");
+        let sql=format!("SELECT requested_id,source.id,s.session_id,s.revision::text,s.captured_ms::text,s.final_scan_complete
+            FROM unnest($1::text[]) WITH ORDINALITY AS inputs(requested_id,ord)
+            LEFT JOIN archive_status s ON s.command_id=requested_id
+            CROSS JOIN LATERAL ({sources_sql}) source ORDER BY ord");
+        for row in tx.prepare(&sql)?.query_map([ids.iter().map(ToString::to_string).collect::<Vec<_>>()],|r|{
+            let status=match r.get::<_,Option<String>>(2)? {
+                None=>None,
+                Some(session_id)=>Some(ArchiveStatus {session_id,
+                    revision:r.get::<_,String>(3)?.parse().map_err(|_|pg::Error::Conversion)?,
+                    captured_unix_ms:r.get::<_,String>(4)?.parse().map_err(|_|pg::Error::Conversion)?,
+                    final_scan_complete:r.get(5)?}),
+            };
+            Ok((r.get::<_,String>(0)?.parse::<CommandId>().map_err(|_|pg::Error::Conversion)?,r.get::<_,String>(1)?,status))
+        })? {
+            let (id,source,status)=row?;
+            owners.insert(source,id);
+            windows.entry(id).or_insert_with(||ArchiveWindow {status,
                 entries:vec![],positions:BTreeMap::new(),next_after:0,next_before:None,latest_sequence:0,more_newer:false});
         }
-        if ids.is_empty() {return Ok(windows);}
         let sources=owners.keys().cloned().collect::<Vec<_>>();
         let latest=latest_archive_sequence(&tx,&sources,None)?;
         let (rows,latest)=super::super::conversation_order::headers(&tx,&sources,None,None,None,latest,true)?;

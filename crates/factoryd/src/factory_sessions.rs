@@ -8,6 +8,7 @@ use factory_protocol::{ReportArchive,QuestionSnapshot,AnswerDelivery,queued_prom
 use factory_opencode::OpenCodeClient;
 use factoryd::store::{Store,factory_merger::Execution};
 use std::{path::Path,sync::{Arc,atomic::{AtomicBool,Ordering}},time::Duration};
+mod project_git;
 
 fn store_error(error: impl std::fmt::Debug) -> anyhow::Error {anyhow::anyhow!("{error:?}")}
 
@@ -152,9 +153,8 @@ fn assistant_text(message: &serde_json::Value) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-fn git(store: &Store, execution: &Execution, path: &Path, args: &[&str]) -> Result<String> {
-    let project=execution.command.workspace_spec.as_ref().context("Merger workspace missing")?.project_id;
-    let (ok,text)=store.factory_merger_git(project,&execution.command,path,args).map_err(store_error)?;
+fn git(path: &Path, args: &[&str]) -> Result<String> {
+    let (ok,text)=Store::factory_merger_git(path,args).map_err(store_error)?;
     if let ["merge-base","--is-ancestor",required,head]=args {
         ensure!(ok,"Git konnte {required} nicht als Vorfahren von HEAD {head} bestätigen");
     }
@@ -165,7 +165,7 @@ fn git(store: &Store, execution: &Execution, path: &Path, args: &[&str]) -> Resu
 fn prepare(store: &Store, execution: &Execution) -> Result<Workspace> {
     let spec=execution.command.workspace_spec.as_ref().context("Merger workspace missing")?;
     store.capture_factory_merger_git(spec.project_id,&execution.command,|| {
-        prepare_with(spec,&execution.repository,&execution.directory,|path,args|git(store,execution,path,args))
+        prepare_with(spec,&execution.repository,&execution.directory,git)
     }).map_err(store_error)?
 }
 
@@ -179,16 +179,12 @@ fn prepare_with(spec: &WorkspaceSpec, repository: &Path, directory: &Path,
     factory_platform::private_dir(parent)?;
     if !directory.join(".git").exists() {
         ensure!(!directory.exists(),"Merger workspace occupied; preserve it before retrying");
-        let stage=tempfile::Builder::new().prefix(".prepare-").tempdir_in(parent)?;
-        git(parent,&["clone","--no-hardlinks","--no-checkout","--",
-            repository.to_str().context("Git path encoding")?,stage.path().to_str().context("Git path encoding")?])?;
-        git(stage.path(),&["config","user.name","YoloForge"])?;
-        git(stage.path(),&["config","user.email","factory@yoloforge.invalid"])?;
-        git(stage.path(),&["config","core.hooksPath","/dev/null"])?;
-        git(stage.path(),&["checkout","-b",&spec.branch,&source])?;
-        factory_platform::rename_noreplace(stage.path(),directory)?;
+        project_git::configure(repository,&mut git)?;
+        git(repository,&["worktree","add","-b",&spec.branch,"--",
+            directory.to_str().context("Git path encoding")?,&source])?;
         factory_platform::sync_dir(parent)?;
     }
+    project_git::ensure_shared(repository,directory,&spec.branch,&mut git)?;
     let branch=git(directory,&["symbolic-ref","--short","HEAD"])?;
     ensure!(branch==spec.branch,"Merger workspace branch differs; no reset applied");
     let base=git(directory,&["rev-parse","HEAD"])?;
@@ -415,14 +411,10 @@ async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &E
             }
         }
         tokio::task::block_in_place(|| -> Result<()> {
-            for oid in commits {
-                git(store,execution,&execution.directory,&["fetch","--no-tags","--no-write-fetch-head","--",
-                    execution.repository.to_str().context("Factory Git path encoding")?,
-                    &format!("{oid}:refs/factory/inputs/{oid}")])?;
-            }
+            project_git::ensure_shared(&execution.repository,&execution.directory,&spec.branch,&mut git)?;
             if let Some(base)=project_merger_base(command) {
-                advance_maintenance_base(&execution.directory,&spec.branch,base,
-                    |path,args|git(store,execution,path,args))?;
+                store.capture_factory_merger_git(project,command,||
+                    advance_maintenance_base(&execution.directory,&spec.branch,base,git)).map_err(store_error)??;
             }
             Ok(())
         })?;
@@ -503,26 +495,26 @@ async fn run_command_inner(store: &Store, client: &OpenCodeClient, execution: &E
     }
     let success=turn==InteractiveTurn::Succeeded;
     let result=if success {
-        let result=tokio::task::block_in_place(|| -> Result<String> {
-            ensure!(git(store,execution,&execution.directory,&["symbolic-ref","--short","HEAD"])?==spec.branch,
+        let result=tokio::task::block_in_place(|| store.capture_factory_merger_git(project,command,|| -> Result<String> {
+            project_git::ensure_shared(&execution.repository,&execution.directory,&spec.branch,&mut git)?;
+            ensure!(git(&execution.directory,&["symbolic-ref","--short","HEAD"])?==spec.branch,
                 "Merger changed its workspace branch; no publication performed");
-            ensure!(git(store,execution,&execution.directory,&["status","--porcelain=v1","--untracked-files=all"])?.is_empty(),
+            ensure!(git(&execution.directory,&["status","--porcelain=v1","--untracked-files=all"])?.is_empty(),
                 "Merger left uncommitted changes; preserve work and continue in the Merger tab");
-            let oid=git(store,execution,&execution.directory,&["rev-parse","HEAD"])?;
+            let oid=git(&execution.directory,&["rev-parse","HEAD"])?;
             ensure!(valid_git_oid(&oid),"Invalid Merger commit");
             if let Some((sequence,base,source))=personal_merger(command) {
-                git(store,execution,&execution.directory,&["merge-base","--is-ancestor",base,&oid])?;
-                git(store,execution,&execution.directory,&["merge-base","--is-ancestor",source,&oid])?;
+                git(&execution.directory,&["merge-base","--is-ancestor",base,&oid])?;
+                git(&execution.directory,&["merge-base","--is-ancestor",source,&oid])?;
                 for repair in store.engineer_repair_commits(project,sequence).map_err(store_error)? {
-                    git(store,execution,&execution.directory,&["merge-base","--is-ancestor",&repair,&oid])?;
+                    git(&execution.directory,&["merge-base","--is-ancestor",&repair,&oid])?;
                 }
             } else if let Some(base)=project_merger_base(command) {
-                git(store,execution,&execution.directory,&["merge-base","--is-ancestor",base,&oid])?;
+                git(&execution.directory,&["merge-base","--is-ancestor",base,&oid])?;
             }
-            git(store,execution,&execution.repository,&["fetch","--no-tags","--no-write-fetch-head","--",path,
-                &format!("{oid}:refs/factory/commits/{oid}")])?;
+            git(&execution.repository,&["update-ref",&format!("refs/factory/commits/{oid}"),&oid])?;
             Ok(oid)
-        });
+        }).map_err(store_error).and_then(|result|result));
         match result {
             Ok(oid)=>Some(oid),
             Err(error)=>{
@@ -604,6 +596,16 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
                 &mcp_gateway,&config_directory,true).await;
         })
     };
+    tokio::task::block_in_place(||match store.idle_merger_directories() {
+        Ok(rows)=>for (repo,dir,branch) in rows {
+            if dir.join(".git").is_dir() {
+                if let Err(error)=project_git::ensure_shared(&repo,&dir,&branch,&mut git) {
+                    eprintln!("Factory Git migration {}: {error:#}",dir.display());
+                }
+            }
+        },
+        Err(error)=>eprintln!("Factory Git migration discovery: {error:?}"),
+    });
     run_lane(&store,&client,&api,&stopping,claude.as_deref(),&gateway,
         &mcp_gateway,&config_directory,false).await;
     let _ = orchestrator.await;

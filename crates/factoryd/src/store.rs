@@ -38,7 +38,7 @@ pub enum StoreError {
     ReadProjectionPending,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 198;
+pub const SCHEMA_VERSION: u32 = 200;
 impl From<pg::Error> for StoreError {
     fn from(_error: pg::Error) -> Self {
         eprintln!("Store database operation failed: {_error:?}");
@@ -483,7 +483,7 @@ impl Store {
     pub fn runner_presence_candidates(&self, runner: RunnerId) -> Result<Vec<RunnerCommand>> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
-        let commands = command_storage::list_select(
+        let commands = command_storage::presence(
             &tx,
             "WITH agents AS (
                 SELECT c.id,c.rowid,COALESCE(a.continuation_root,c.id) AS root,

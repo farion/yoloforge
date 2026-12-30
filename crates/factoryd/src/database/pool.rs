@@ -58,7 +58,6 @@ impl Drop for Runtime {
 
 pub struct Lease {
     connection: Connection<'static>,
-    writer: bool,
     // Keeps the runtime schema and embedded server alive through cleanup.
     _runtime: Arc<Runtime>,
 }
@@ -71,20 +70,13 @@ impl std::ops::DerefMut for Lease {
 }
 impl Drop for Lease {
     fn drop(&mut self) {
-        if std::thread::panicking() {
-            self.connection.broken.store(true, std::sync::atomic::Ordering::Release);
-            return;
-        }
-        // The native transaction's queued rollback precedes this barrier.
-        // Also fence forgotten guards or raw savepoint errors. Release *all*
-        // session locks so no recursive acquisition can survive pool return.
-        let cleanup = if self.writer {
-            "ROLLBACK; SELECT pg_advisory_unlock_all(); RESET lock_timeout"
-        } else { "ROLLBACK; SELECT pg_advisory_unlock_all()" };
-        if self.connection.execute_batch(cleanup).is_err() {
+        // A forgotten transaction retains its connection view. Discard its
+        // native client instead of handing an open transaction to the pool.
+        if std::thread::panicking() || Arc::strong_count(&self.connection.broken) != 1 {
             self.connection.broken.store(true, std::sync::atomic::Ordering::Release);
         }
-        self.connection.sync_projects.lock().unwrap().clear();
+        // All locks and SET LOCAL options are transaction scoped. The native
+        // driver queues rollback before any subsequent borrower's first query.
     }
 }
 
@@ -102,7 +94,7 @@ fn capacity(value: std::result::Result<String, std::env::VarError>) -> Result<us
     let size = match value {
         Ok(value) => value.parse().map_err(|_| Error::Configuration(
             "FACTORY_DB_POOL_SIZE must be an integer between 2 and 64".into()))?,
-        Err(std::env::VarError::NotPresent) => 8,
+        Err(std::env::VarError::NotPresent) => 16,
         Err(_) => return Err(Error::Configuration("Invalid FACTORY_DB_POOL_SIZE".into())),
     };
     if !(2..=64).contains(&size) {
@@ -156,18 +148,18 @@ impl Pool {
         }
         Ok(pool)
     }
-    fn lease(&self, client: deadpool_postgres::Object, writer: bool) -> Lease {
+    fn lease(&self, client: deadpool_postgres::Object) -> Lease {
         let mut connection = Connection::from_client(client, self.runtime.url.clone());
         connection.work_wakeups = Some(self.work_wakeups.clone());
-        Lease { connection, writer, _runtime: self.runtime.clone() }
+        Lease { connection, _runtime: self.runtime.clone() }
     }
     pub fn get(&self) -> Result<Lease> {
-        Ok(self.lease(driver::wait(self.general.get()).map_err(acquisition_error)?,true))
+        Ok(self.lease(driver::wait(self.general.get()).map_err(acquisition_error)?))
     }
     pub(crate) fn background(&self, kind: &str) -> Result<Lease> {
         let pool=self.background.get(kind).ok_or_else(|| Error::Configuration(
             format!("Unknown background consumer {kind}")))?;
-        Ok(self.lease(acquire_projection(pool)?,true))
+        Ok(self.lease(acquire_projection(pool)?))
     }
     /// Background maintenance does not wait behind foreground writers.
     pub fn try_write(&self) -> Result<Option<Lease>> {
@@ -178,7 +170,7 @@ impl Pool {
             Err(deadpool_postgres::PoolError::Timeout(deadpool_postgres::TimeoutType::Wait)) => return Ok(None),
             Err(error) => return Err(acquisition_error(error)),
         };
-        Ok(Some(self.lease(client,true)))
+        Ok(Some(self.lease(client)))
     }
     pub(crate) fn reader_capacity(&self) -> usize {
         self.readers.status().max_size
@@ -186,15 +178,15 @@ impl Pool {
     /// Callers establish their snapshot using the native read transaction.
     pub fn read(&self) -> Result<Lease> {
         let _timing = crate::read_diagnostics::span(crate::read_diagnostics::Phase::Pool);
-        driver::wait(self.readers.get()).map(|client| self.lease(client, false)).map_err(acquisition_error)
+        driver::wait(self.readers.get()).map(|client| self.lease(client)).map_err(acquisition_error)
     }
     pub(crate) fn observation(&self) -> Result<Lease> {
-        driver::wait(self.observations.get()).map(|client| self.lease(client, false)).map_err(acquisition_error)
+        driver::wait(self.observations.get()).map(|client| self.lease(client)).map_err(acquisition_error)
     }
     pub(crate) fn try_desktop_observation(&self) -> Option<Lease> {
         driver::wait(self.desktop_observations.timeout_get(&Timeouts {
             wait: Some(Duration::ZERO), ..self.desktop_observations.timeouts()
-        })).ok().map(|client| self.lease(client, false))
+        })).ok().map(|client| self.lease(client))
     }
 }
 

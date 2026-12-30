@@ -425,7 +425,8 @@ impl Store {
                             return Err(StoreError::Invalid("Claude Agent benötigt den zugeordneten lokalen Runner und das ausgewählte Modell."));
                         }
                     }
-                    super::tasks::require_no_publication_recovery(tx, stream(tx, value.stream_id)?.project_id)?;
+                    let mut owner=stream(tx,value.stream_id)?;
+                    super::tasks::require_no_publication_recovery(tx, owner.project_id)?;
                     if let Some(spec) = value.workspace_spec.as_ref().filter(|_| sync_first_turn(&value)) {
                         if spec.setup.as_ref().and_then(|s| sync_commit(&s.repository_source)).is_some() {
                             let scheduled_first: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs WHERE COALESCE(agent_id,prepare_id)=$1)",
@@ -441,13 +442,11 @@ impl Store {
                     if let Some(setup) = value.workspace_spec.as_ref().and_then(|spec| spec.setup.as_ref())
                         .filter(|setup| setup.repository_source == CHECKPOINT_RETURN)
                     {
-                        let owner = stream(tx, value.stream_id)?;
                         if !super::checkpoints::portable_return_is_current(tx, &owner, &setup.repository_path)? {
                             return Err(StoreError::WorkConflict);
                         }
                     }
                      if value.kind == CommandKind::RunAgent {
-                         let owner=stream(tx,value.stream_id)?;
                          if let Some(agent) = &value.agent_spec {
                              if !agent.read_only && !super::checkpoints::offline_seed_is_current(tx, &owner)? {
                                  return Err(StoreError::WorkConflict);
@@ -460,7 +459,6 @@ impl Store {
                     // Directs and the Project Engineer are started by the user, not
                     // by the Factory scheduler. They neither need nor take its slots.
                     if is_implementer(&value) || uses_factory_session_slot(value.kind, value.agent_spec.as_ref().map(|a| (a.role.as_str(), a.read_only))) {
-                        let owner=stream(tx,value.stream_id)?;
                         if !super::scheduler::capacity_available(tx, owner.project_id, Some(owner.id))? {
                             return Err(StoreError::WorkBusy("Factory session capacity is occupied; admission will be retried after a slot is released"));
                         }
@@ -468,7 +466,6 @@ impl Store {
                     value.state = CommandState::Accepted;
                     super::command_storage::save_observation(tx,&value)?;
                     event(tx,"command.updated",value.id.to_string(),&value)?;
-                    let mut owner = stream(tx, value.stream_id)?;
                     save_stream(tx, &mut owner, StreamState::Running)?;
                 }
                 Ok(value)

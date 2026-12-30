@@ -145,7 +145,7 @@ impl Drop for Transaction<'_> {
             *self.connection.sync_projects.lock().unwrap() = std::mem::take(&mut self.sync_before);
         }
         // Native Transaction::drop enqueues ROLLBACK (or rollback to savepoint).
-        // The lease cleanup barrier completes it before the object is recycled.
+        // PostgreSQL processes it in order before the next request.
     }
 }
 

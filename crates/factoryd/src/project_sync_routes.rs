@@ -7,7 +7,7 @@ pub(super) struct SyncEventQuery { after: Option<RequestId> }
 
 async fn wait_sync_event(app: App, after: Option<RequestId>) -> Response {
     let mut events = app.store.sync_events();
-    if Some(*events.borrow_and_update()) == after {
+    if Some(*events.borrow_and_update()) == after && !app.stopping.load(std::sync::atomic::Ordering::Acquire) {
         // A transport keepalive must never cause a Git check on either side.
         let _ = tokio::time::timeout(std::time::Duration::from_secs(20), events.changed()).await;
     }

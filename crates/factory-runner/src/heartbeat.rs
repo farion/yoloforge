@@ -115,6 +115,7 @@ impl Lease {
         let mut next=Instant::now();
         let task = crate::lifecycle::spawn(async move {
             let mut retrying = false;
+            let mut missing_since=None;
             let mut presence_seen = false;
             let mut pending_catalog=None;
             loop {
@@ -155,6 +156,7 @@ impl Lease {
                     .await
                 {
                     Ok(current) => {
+                        missing_since=None;
                         pending_catalog=None;
                         registration = current;
                         if retrying {
@@ -167,7 +169,13 @@ impl Lease {
                         status.send_replace(Some(registration.clone()));
                         next = started + cadence.interval(&registration);
                     }
-                    Err(error) if retryable(&error) => {
+                    // During container replacement Traefik can briefly have
+                    // no route at all. Keep the existing identity, withhold
+                    // work, and bound retries of an unstructured proxy 404.
+                    Err(error) if retryable(&error) || (matches!(&error,ClientError::Http {
+                        status:reqwest::StatusCode::NOT_FOUND,code:None,..
+                    }) && missing_since.get_or_insert_with(Instant::now).elapsed()
+                        < Duration::from_millis(factory_core::RUNNER_LEASE_MS)) => {
                         if !retrying {
                             eprintln!("Runner {runner} heartbeat failed; retrying: {error}");
                             status.send_replace(None);

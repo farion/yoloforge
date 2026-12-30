@@ -79,6 +79,12 @@ fn stateless_runner_presence_query_selects_latest_per_session_without_quadratic_
     assert!(query.contains("rowid=latest OR rowid IS NULL"));
     assert!(query.contains("session_closures sc WHERE sc.root_command_id=a.root"));
     assert!(!query.contains("FROM commands newer"));
+    assert!(query.contains("command_storage::presence("));
+    let presence=include_str!("../../../../src/store/command_storage/list.rs")
+        .split("fn presence(").nth(1).unwrap().split("fn for_ids").next().unwrap();
+    assert!(presence.contains("read_metadata("));
+    assert!(presence.contains("read_agents("));
+    assert!(!presence.contains("read_previews("));
 }
 
 fn sample(command: CommandId, root: CommandId, message: &str, time: i64, tokens: Option<u64>) -> Sample {

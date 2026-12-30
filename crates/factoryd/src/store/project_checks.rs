@@ -73,6 +73,19 @@ fn legacy_lease_interruption(state:&str,exit:Option<i32>,log:&[u8])->bool {
     ].iter().any(|message|log.ends_with(format!("\nValidation execution error: {message}\n").as_bytes()))
 }
 
+// The orchestration deadline must consume expired leases even when no
+// runner is connected. Claim and deadline share the same atomic state fence.
+pub(super) fn expire_leases(db:&Transaction<'_>,project:Option<ProjectId>)->Result<()> {
+    let scope=crate::background::project_scope(project,"i.project_id");
+    let expired=db.prepare(&format!("UPDATE project_validation_runs v SET state='interrupted',finished_ms=$1
+        FROM project_integrations i WHERE i.sequence=v.integration AND {scope}
+        AND v.state='running' AND v.lease_until<$1 RETURNING v.integration,v.commit_oid"))?
+        .query_map([crate::unix_ms()],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?)))?
+        .collect::<pg::Result<Vec<_>>>()?;
+    for (integration,commit) in expired {queue(db,integration,&commit)?;}
+    Ok(())
+}
+
 pub(super) fn recover_lease_interruptions(db:&Transaction<'_>,project:Option<ProjectId>)->Result<()> {
     let scope=crate::background::project_scope(project,"i.project_id");
     let rows=db.prepare(&format!("SELECT v.id,i.sequence,i.project_id,v.commit_oid,v.state,v.exit_code,v.log_utf8,
@@ -332,11 +345,7 @@ impl Store {
         if !super::runner_identities::accepts_intents(&db,runner)? { return Ok(None); }
         // Restart/disconnect retries get a new run identity. A delayed result
         // from the old attempt can never authorize the new attempt.
-        let expired=db.prepare("UPDATE project_validation_runs SET state='interrupted',finished_ms=$1
-            WHERE state='running' AND lease_until<$1 RETURNING integration,commit_oid")?
-            .query_map([crate::unix_ms()],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?)))?
-            .collect::<pg::Result<Vec<_>>>()?;
-        for (integration,commit) in expired {queue(&db,integration,&commit)?;}
+        expire_leases(&db,None)?;
         let row=db.query_row(CLAIM_CHECK,
             [],|r|Ok(wire::Job {
                 id:r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,

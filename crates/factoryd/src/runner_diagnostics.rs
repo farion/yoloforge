@@ -108,7 +108,10 @@ pub(super) async fn poll(State(app): State<App>, Path(runner): Path<RunnerId>, h
                 .and_then(|p| p.job.take());
             drop(registry);
             if job.is_some() { return Ok::<_, Box<Response>>(job); }
-            changed.await;
+            tokio::select! {
+                _=changed=>{},
+                _=app.store.0.work_wakeups.shutdown.cancelled()=>return Ok(None),
+            }
         }
     };
     match tokio::time::timeout(Duration::from_secs(18), receive).await {

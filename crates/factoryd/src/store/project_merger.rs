@@ -119,25 +119,27 @@ pub(super) fn enqueue(db: &Transaction<'_>, project: ProjectId, prompt: String) 
     Ok(Some(command))
 }
 
-pub(super) fn integration_view(db:&Transaction<'_>,project:ProjectId,integration:u64) -> Result<wire::MergerView> {
-    view(db,project,None,&wire::MergerQuery {timeline:true,..Default::default()},Some(integration))
+pub(super) fn integration_view(db:&Transaction<'_>,project:ProjectId,integration:u64,paused:bool) -> Result<wire::MergerView> {
+    view(db,project,paused,&wire::MergerQuery {timeline:true,..Default::default()},Some(integration))
 }
 
-fn view(db: &Transaction<'_>, project: ProjectId, blocker: Option<String>, query: &wire::MergerQuery, integration:Option<u64>) -> Result<wire::MergerView> {
+fn view(db: &Transaction<'_>, project: ProjectId, paused: bool, query: &wire::MergerQuery, integration:Option<u64>) -> Result<wire::MergerView> {
     let requests=&query.requests;
-    let row=db.query_row("SELECT COALESCE(a.continuation_root,c.id),p.state IN ('pending','accepted'),c.runner_id,c.state
-        FROM project_mergers m JOIN commands p ON p.id=m.prepare_id
-        LEFT JOIN commands c ON c.id=m.command_id LEFT JOIN command_agents a ON a.command_id=c.id
-        WHERE m.project_id=$1",[project.to_string()],
-        |r|Ok((r.get::<_,Option<String>>(0)?,r.get::<_,bool>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<String>>(3)?)))
-        .optional()?.unwrap_or_default();
-    let (root,preparing,runner,state)=row;
+    // Historical timelines belong to their own repair, not to whichever
+    // command currently occupies the project's shared working directory.
+    let (root,preparing,runner,state,execution_blocker)=if integration.is_some() {
+        (None::<String>,false,None,None,None)
+    } else {
+        db.query_row("SELECT COALESCE(a.continuation_root,c.id),p.state IN ('pending','accepted'),c.runner_id,c.state,e.blocker
+            FROM project_mergers m JOIN commands p ON p.id=m.prepare_id
+            LEFT JOIN commands c ON c.id=m.command_id LEFT JOIN command_agents a ON a.command_id=c.id
+            LEFT JOIN factory_merger_executions e ON e.command_id=COALESCE(m.command_id,m.prepare_id)
+            WHERE m.project_id=$1",[project.to_string()],
+            |r|Ok((r.get(0)?,r.get(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<String>>(3)?,r.get(4)?)))
+            .optional()?.unwrap_or_default()
+    };
     let root=root.map(|id|id.parse().map_err(|_|StoreError::Internal)).transpose()?;
-    let paused:bool=db.query_row("SELECT paused FROM active_projects WHERE id=$1",[project.to_string()],|r|r.get(0))?;
-    let execution_blocker=db.query_row("SELECT e.blocker FROM factory_merger_executions e
-        JOIN project_mergers m ON e.command_id=COALESCE(m.command_id,m.prepare_id) WHERE m.project_id=$1",
-        [project.to_string()],|r|r.get::<_,Option<String>>(0)).optional()?.flatten();
-    let blocker=blocker.or_else(||paused.then(||"paused".into()))
+    let blocker=paused.then(||"paused".into())
         .or_else(||runner.filter(|id|id!=FACTORY_EXECUTOR_ID).map(|_|"legacy_takeover_required".into()))
         .or(execution_blocker)
         .or_else(||state.filter(|state|state=="failed").map(|_|"agent_failed".into()));
@@ -190,11 +192,13 @@ fn view(db: &Transaction<'_>, project: ProjectId, blocker: Option<String>, query
             LEFT JOIN commands origin ON origin.id=i.command_id
             LEFT JOIN LATERAL (
                 SELECT COALESCE(t.intent_title,t.title) AS title,t.key FROM tickets t
-                 JOIN commands c ON c.id=t.execution_command
-                 LEFT JOIN command_agents a ON a.command_id=c.id
-                 LEFT JOIN command_agents parent ON parent.command_id=a.merge_parent
                  WHERE t.project_id=i.project_id
-                   AND i.command_id IN (c.id,a.merge_source,parent.merge_source,a.approved_publication_source)
+                   AND t.execution_command=ANY(ARRAY(
+                       SELECT i.command_id
+                       UNION ALL SELECT command_id FROM command_agents WHERE merge_source=i.command_id
+                       UNION ALL SELECT command_id FROM command_agents WHERE approved_publication_source=i.command_id
+                       UNION ALL SELECT a.command_id FROM command_agents parent
+                           JOIN command_agents a ON a.merge_parent=parent.command_id WHERE parent.merge_source=i.command_id))
                   ORDER BY t.created_ms LIMIT 1) ticket ON true
             LEFT JOIN runner_identities r ON i.source='personal/'||r.id
             LEFT JOIN project_local_targets d ON d.project_id=i.project_id AND i.source='desktop/'||d.desktop_id
@@ -209,14 +213,17 @@ fn view(db: &Transaction<'_>, project: ProjectId, blocker: Option<String>, query
         if tasks.len()>32 {tasks.pop();view.tasks_next_before=tasks.last().map(|task|task.0);}
         // Same durable job relation as the Intent history; never timestamps or
         // the shared session root. Fetch ownership in bulk, including old repairs.
-        let jobs=db.prepare("SELECT own.integration,c.id FROM integration_merger_commands own
+        let jobs=db.prepare("SELECT own.integration,c.id,COALESCE(a.continuation_root,c.id) FROM integration_merger_commands own
             JOIN commands c ON c.id=own.command_id
-            WHERE own.integration=ANY($1::text[]::bigint[]) ORDER BY c.rowid")?
-            .query_map([tasks.iter().map(|task|task.0.to_string()).collect::<Vec<_>>()],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?)))?
+            JOIN streams s ON s.id=c.stream_id LEFT JOIN command_agents a ON a.command_id=c.id
+            WHERE own.integration=ANY($1::text[]::bigint[]) AND s.project_id=$2 ORDER BY c.rowid NULLS FIRST")?
+            .query_map(params![tasks.iter().map(|task|task.0.to_string()).collect::<Vec<_>>(),project.to_string()],
+                |r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?)))?
             .collect::<pg::Result<Vec<_>>>()?;
         let mut ownership=std::collections::BTreeMap::<u64,Vec<CommandId>>::new();
-        for (integration,command) in jobs {
-            ownership.entry(integration).or_default().push(command.parse().map_err(|_|StoreError::Internal)?);
+        for (id,command,root) in jobs {
+            if integration==Some(id) {view.root=Some(root.parse().map_err(|_|StoreError::Internal)?);}
+            ownership.entry(id).or_default().push(command.parse().map_err(|_|StoreError::Internal)?);
         }
         let mut progress_by_id=super::project_integrations::progress_for_integrations(db,project,paused,
             &tasks.iter().filter(|task|task.3!="integrated").map(|task|task.0).collect::<Vec<_>>())?;
@@ -248,7 +255,8 @@ impl Store {
         }
         let mut connection=self.0.read().map_err(|_|StoreError::Internal)?;
         let db=connection.read_transaction()?;
-        let result=view(&db,project,None,&query,None)?;
+        let paused=db.query_row("SELECT paused FROM active_projects WHERE id=$1",[project.to_string()],|r|r.get(0))?;
+        let result=view(&db,project,paused,&query,None)?;
         db.commit()?;
         Ok(result)
     }

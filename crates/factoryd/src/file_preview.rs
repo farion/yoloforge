@@ -135,7 +135,10 @@ pub(super) async fn poll(
             if next.is_some() {
                 return Ok::<_, Box<Response>>(next);
             }
-            changed.await;
+            tokio::select! {
+                _=changed=>{},
+                _=app.store.0.work_wakeups.shutdown.cancelled()=>return Ok(None),
+            }
         }
     };
     match tokio::time::timeout(Duration::from_secs(18), receive).await {

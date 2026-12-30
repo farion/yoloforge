@@ -171,6 +171,9 @@ pub(super) async fn take(
             crate::work_wakeup::receive_scheduled(&app.store.0.work_wakeups.background("mcp-probe"),
                 tokio::time::Instant::now()+Duration::from_secs(3600),
                 ||async {
+                    if app.stopping.load(std::sync::atomic::Ordering::Acquire) {
+                        return Err(error(StatusCode::SERVICE_UNAVAILABLE,ErrorCode::Internal,"Server stopping"));
+                    }
                     take_value(&app,runner,&headers,&principal).await.map(|probe|(probe,None))
                 },|probe,_|probe.is_some()).await
         });

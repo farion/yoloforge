@@ -8,6 +8,7 @@ mod agents;
 mod outputs;
 mod workspaces;
 mod list;
+pub(super) use list::presence;
 
 // Origin metadata only: do not read user prompt bodies into lists or histories.
 // Merger runs without an original user prompt were dispatched by the Factory.

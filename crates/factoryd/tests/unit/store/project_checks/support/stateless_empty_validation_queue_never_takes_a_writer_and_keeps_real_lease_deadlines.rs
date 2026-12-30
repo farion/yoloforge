@@ -9,4 +9,10 @@ fn stateless_empty_validation_queue_never_takes_a_writer_and_keeps_real_lease_de
     assert!(!sql.contains("FOR UPDATE"));
     assert!(sql.contains("i.resolution_oid=v.commit_oid"));
     assert!(sql.contains("min(lease_until+1)"));
+    let background=include_str!(concat!(env!("CARGO_MANIFEST_DIR"),"/src/background.rs"));
+    let integration=include_str!(concat!(env!("CARGO_MANIFEST_DIR"),"/src/store/project_integrations.rs"));
+    assert!(background.contains("SELECT v.lease_until+1 FROM project_validation_runs"));
+    assert!(integration.contains("project_checks::expire_leases(&db,project)?"));
+    assert!(validation_required(true,false,Some("interrupted")));
+    assert!(!validation_required(true,false,Some("queued")));
 }

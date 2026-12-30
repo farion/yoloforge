@@ -22,6 +22,13 @@ fn ownership_matches(command_runner:RunnerId,command_epoch:u64,owner_runner:Opti
 pub(in crate::store) fn command_access(db:&Connection,id:CommandId,runner:RunnerId,epoch:u64,current:bool)
     ->Result<CommandAccess> {
     if db.workflow {
+        // The scheduler already owns tickets when it takes the stream lock.
+        // Command events can transition those same tickets during admission.
+        db.prepare("SELECT t.id FROM commands c
+            JOIN stream_memberships m ON m.stream_id=c.stream_id
+            JOIN tickets t ON t.id=m.ticket_id
+            WHERE c.id=$1 ORDER BY t.id FOR NO KEY UPDATE OF t")?
+            .query_map([id.to_string()],|_|Ok(()))?.collect::<pg::Result<Vec<_>>>()?;
         db.query_row("SELECT c.id FROM commands c JOIN streams s ON s.id=c.stream_id
             WHERE c.id=$1 FOR NO KEY UPDATE OF s,c",[id.to_string()],|_|Ok(()))
             .optional()?.ok_or(StoreError::NotFound)?;

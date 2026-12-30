@@ -97,20 +97,21 @@ impl Capture {
             // Exact JSON escaping is measured only in the application. Persist
             // the typed byte bound, never a serialized command document.
             let response_bytes=response_bytes(&operation.directory,&operation.args)?;
-            let id:u64=db.query_row("INSERT INTO project_merger_git_operations
+            let id:u64=db.query_row("WITH operation AS (INSERT INTO project_merger_git_operations
                 (project_id,integration_sequence,started_ms,finished_ms,directory,exit_code,spawn_failed,response_bytes)
-                VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING sequence",
+                VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING sequence),
+                arguments AS (INSERT INTO project_merger_git_arguments(operation_sequence,position,value)
+                    SELECT sequence,(ordinality-1)::integer,value FROM operation
+                    CROSS JOIN unnest($9::text[]) WITH ORDINALITY AS a(value,ordinality))
+                INSERT INTO project_merger_git_output(operation_sequence,stdout,stderr,truncated)
+                    SELECT sequence,$10,$11,$12 FROM operation RETURNING operation_sequence",
                 params![project.to_string(),integration,operation.started,operation.finished,
-                    operation.directory,operation.exit,operation.spawn_failed,response_bytes],|r|r.get(0))?;
+                    operation.directory,operation.exit,operation.spawn_failed,response_bytes,
+                    operation.args,operation.stdout,operation.stderr,operation.truncated],|r|r.get(0))?;
             if integration.is_none() {
                 let root=*batch.get_or_insert(id);
                 db.execute("UPDATE project_merger_git_operations SET batch_sequence=$1 WHERE sequence=$2",params![root,id])?;
             }
-            db.execute("INSERT INTO project_merger_git_arguments(operation_sequence,position,value)
-                SELECT $1,(ordinality-1)::integer,value FROM unnest($2::text[]) WITH ORDINALITY AS a(value,ordinality)",
-                params![id,operation.args])?;
-            db.execute("INSERT INTO project_merger_git_output(operation_sequence,stdout,stderr,truncated)
-                VALUES ($1,$2,$3,$4)",params![id,operation.stdout,operation.stderr,operation.truncated])?;
         }
         Ok(())
     }
@@ -158,17 +159,8 @@ impl Store {
         Ok(result)
     }
 
-    pub fn factory_merger_git(&self, project: ProjectId, command: &RunnerCommand, directory: &Path, args: &[&str]) -> Result<(bool,String)> {
-        if CAPTURES.with(|captures|!captures.borrow().is_empty()) {
-            return super::project_sync::git(directory,args);
-        }
-        let capture=Capture::start();
-        let result=super::project_sync::git(directory,args);
-        let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
-        let db=connection.transaction()?;
-        capture.save(&db,project,personal_merger(command).map(|(integration,_,_)|integration))?;
-        db.commit()?;
-        result
+    pub fn factory_merger_git(directory: &Path, args: &[&str]) -> Result<(bool,String)> {
+        super::project_sync::git(directory,args)
     }
 }
 

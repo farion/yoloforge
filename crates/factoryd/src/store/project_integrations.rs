@@ -722,6 +722,7 @@ impl Store {
     fn personal_merger_tick(&self,project:Option<ProjectId>) -> Result<()> {
         let mut connection = self.0.background("orchestration")?;
         let db = connection.transaction()?;
+        super::project_checks::expire_leases(&db,project)?;
         super::project_checks::recover_lease_interruptions(&db,project)?;
         let now = super::super::unix_ms();
         let scope=crate::background::project_scope(project,"i.project_id");

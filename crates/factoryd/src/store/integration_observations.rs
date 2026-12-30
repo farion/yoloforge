@@ -4,7 +4,10 @@ use super::*;
 use factory_protocol::desktop_reads::IntentIntegration;
 use std::collections::{BTreeMap,BTreeSet};
 
-const BATCH:usize=8;
+// Amortize the shared desktop snapshot across historical timelines. Use the
+// outbox deadline for backfill only: real edits remain immediately eligible.
+const BATCH:usize=24;
+const BACKFILL_INTERVAL_MS:u64=500;
 pub(super) struct Sample {
     project:ProjectId,
     revision:u64,
@@ -81,9 +84,10 @@ impl Store {
         // acknowledge these newer revisions when finishing its previous batch.
         let mut db=self.0.background("desktop")?;
         let tx=db.transaction()?;
-        for project in projects {
-            tx.query_row("SELECT factory_background_enqueue('desktop',$1)",[project.to_string()],|_|Ok(()))?;
-        }
+        let deadline=crate::unix_ms()+BACKFILL_INTERVAL_MS;
+        tx.prepare("SELECT factory_background_enqueue('desktop',id,$2) FROM unnest($1::text[]) AS p(id)")?
+            .query_map(params![projects.iter().map(ToString::to_string).collect::<Vec<_>>(),deadline],|_|Ok(()))?
+            .collect::<pg::Result<Vec<_>>>()?;
         tx.commit()?;
         Ok(())
     }

@@ -87,6 +87,30 @@ pub(super) fn upgrade(tx: &Transaction<'_>, mut version: u32) -> anyhow::Result<
         version = 198;
         tx.execute("UPDATE factory_schema SET version=$1", [version])?;
     }
+    if version == 198 {
+        tx.execute_batch("DROP INDEX IF EXISTS project_merger_git_integration_preview;
+            DROP TRIGGER IF EXISTS integration_read_merger ON project_mergers;
+            DROP FUNCTION IF EXISTS factory_integration_read_merger();
+            DROP TRIGGER IF EXISTS integration_read_git_arguments ON project_merger_git_arguments;
+            DROP TRIGGER IF EXISTS integration_read_git_output ON project_merger_git_output;")?;
+        tx.execute_batch(include_str!("../../../postgres/current/integration_lookup.sql"))?;
+        // Older installations can have repair prompts predating explicit ownership.
+        tx.execute_batch("INSERT INTO integration_merger_commands(integration,command_id)
+            SELECT i.sequence,e.command_id FROM factory_merger_executions e
+            JOIN command_agents a ON a.command_id=e.command_id AND a.role='merger'
+            JOIN project_integrations i ON i.project_id=e.project_id
+              AND split_part(factory_native_text(substring(a.prompt_utf8 FROM 1 FOR 48)), ' ', 1)
+                    ='factory_personal_merge='||i.sequence::text
+            WHERE NOT EXISTS (SELECT 1 FROM integration_merger_commands own WHERE own.command_id=e.command_id)
+            ON CONFLICT(command_id) DO NOTHING")?;
+        version = 199;
+        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
+    }
+    if version == 199 {
+        tx.execute_batch(include_str!("../../../postgres/current/scoped_owners.sql"))?;
+        version = 200;
+        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
+    }
     anyhow::ensure!(version == CURRENT_SCHEMA, "Factory PostgreSQL bridge stopped at schema {version}");
     Ok(())
 }

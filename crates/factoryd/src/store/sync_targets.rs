@@ -88,9 +88,9 @@ impl Store {
         };
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
         let db=connection.transaction()?;
-        super::relational::load_project(&db,project)?;
-        let changed=db.execute("INSERT INTO project_runner_checkouts(project_id,runner_id,name,path,commit_oid,phase,seen_ms,auto_submit_at_ms,error,repair_required,repair_generation)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,CASE WHEN $10 THEN 1 ELSE 0 END)
+        let changed=db.query_row("WITH written AS (
+            INSERT INTO project_runner_checkouts(project_id,runner_id,name,path,commit_oid,phase,seen_ms,auto_submit_at_ms,error,repair_required,repair_generation)
+            SELECT id,$2,$3,$4,$5,$6,$7,$8,$9,$10,CASE WHEN $10 THEN 1 ELSE 0 END FROM active_projects WHERE id=$1
             ON CONFLICT(project_id,runner_id) DO UPDATE SET
             name=excluded.name,path=excluded.path,commit_oid=excluded.commit_oid,phase=excluded.phase,
             seen_ms=excluded.seen_ms,auto_submit_at_ms=excluded.auto_submit_at_ms,error=excluded.error,
@@ -101,10 +101,12 @@ impl Store {
                        IS DISTINCT FROM (excluded.path,excluded.commit_oid,excluded.error)) THEN 1 ELSE 0 END
             WHERE (project_runner_checkouts.name,project_runner_checkouts.path,project_runner_checkouts.commit_oid,
                 project_runner_checkouts.phase,project_runner_checkouts.auto_submit_at_ms,project_runner_checkouts.error,project_runner_checkouts.repair_required)
-                IS DISTINCT FROM (excluded.name,excluded.path,excluded.commit_oid,excluded.phase,excluded.auto_submit_at_ms,excluded.error,excluded.repair_required)",
+                IS DISTINCT FROM (excluded.name,excluded.path,excluded.commit_oid,excluded.phase,excluded.auto_submit_at_ms,excluded.error,excluded.repair_required)
+            RETURNING 1) SELECT EXISTS(SELECT 1 FROM written) FROM active_projects WHERE id=$1",
             params![project.to_string(),runner.to_string(),report.name,report.path,report.commit,phase,
-                crate::unix_ms(),report.auto_submit_at_ms,input.error,input.repair_required])?;
-        if changed>0 {
+                crate::unix_ms(),report.auto_submit_at_ms,input.error,input.repair_required],|r|r.get::<_,bool>(0))
+            .optional()?.ok_or(StoreError::NotFound)?;
+        if changed {
             super::sync_targets::changed(&db,project)?;
             if input.repair_required {
                 db.query_row("SELECT factory_background_enqueue('orchestration',$1)",
@@ -171,7 +173,6 @@ impl Store {
         }
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
         let db=connection.transaction()?;
-        super::relational::load_project(&db,project)?;
         let phase=match input.phase {
             wire::TargetPhase::Waiting=>"waiting", wire::TargetPhase::Syncing=>"syncing",
             wire::TargetPhase::Current=>"current", wire::TargetPhase::LocalChanges=>"local_changes",
@@ -180,17 +181,20 @@ impl Store {
         let now=super::super::unix_ms();
         // Transport presence is maintained by SyncWork. Aging an unchanged Git
         // report must never manufacture another synchronization input event.
-        let changed:bool=db.query_row("SELECT NOT EXISTS(SELECT 1 FROM project_local_targets
-            WHERE project_id=$1 AND desktop_id=$2 AND name=$3 AND path=$4 AND commit_oid IS NOT DISTINCT FROM $5 AND phase=$6
-            AND auto_submit_at_ms IS NOT DISTINCT FROM $7 AND error IS NOT DISTINCT FROM $8)",
-            params![project.to_string(),desktop.to_string(),input.name,input.path,input.commit,phase,
-                input.auto_submit_at_ms,error],|r|r.get(0))?;
-        db.execute("INSERT INTO project_local_targets(project_id,desktop_id,name,path,commit_oid,phase,seen_ms,auto_submit_at_ms,error)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(project_id,desktop_id) DO UPDATE SET
+        let changed=db.query_row("WITH written AS (
+            INSERT INTO project_local_targets AS t(project_id,desktop_id,name,path,commit_oid,phase,seen_ms,auto_submit_at_ms,error)
+            SELECT id,$2,$3,$4,$5,$6,$7,$8,$9 FROM active_projects WHERE id=$1
+            ON CONFLICT(project_id,desktop_id) DO UPDATE SET
             name=excluded.name,path=excluded.path,commit_oid=excluded.commit_oid,
-            phase=excluded.phase,seen_ms=excluded.seen_ms,auto_submit_at_ms=excluded.auto_submit_at_ms,error=excluded.error",
-            params![project.to_string(),desktop.to_string(),input.name,input.path,input.commit,phase,now,input.auto_submit_at_ms,error])?;
-        super::chat_checkout_sync::record_deliveries(&db,project)?;
+            phase=excluded.phase,seen_ms=excluded.seen_ms,auto_submit_at_ms=excluded.auto_submit_at_ms,error=excluded.error
+            WHERE (t.name,t.path,t.commit_oid,t.phase,t.auto_submit_at_ms,t.error)
+                IS DISTINCT FROM (excluded.name,excluded.path,excluded.commit_oid,excluded.phase,excluded.auto_submit_at_ms,excluded.error)
+            RETURNING 1) SELECT EXISTS(SELECT 1 FROM written) FROM active_projects WHERE id=$1",
+            params![project.to_string(),desktop.to_string(),input.name,input.path,input.commit,phase,now,input.auto_submit_at_ms,error],
+            |r|r.get::<_,bool>(0)).optional()?.ok_or(StoreError::NotFound)?;
+        if phase=="current" && error.is_none() {
+            super::chat_checkout_sync::record_deliveries(&db,project)?;
+        }
         if changed {
             super::sync_targets::changed(&db,project)?;
             db.sync_project_on_commit(project);

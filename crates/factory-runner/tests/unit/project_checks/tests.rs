@@ -70,9 +70,15 @@ fn validation_workspace_is_an_exact_isolated_commit_and_preserves_checkout_edits
     git(&["add","."]);git(&["commit","-qm","fixture"]);
     let oid=git(&["rev-parse","HEAD"]);
     std::fs::write(repo.join("value"),"uncommitted").unwrap();
-    let source=directory.path().join("validation");
-    prepare(&source,&repo,&oid).unwrap();
+    let before=git(&["worktree","list","--porcelain"]);
+    let checkout=prepare(&repo,&oid).unwrap();
+    let source=checkout.directory.path().join("source");
+    assert!(source.join(".git").is_file());
+    let common=["rev-parse","--path-format=absolute","--git-common-dir"];
+    assert_eq!(crate::workspace::git(&source,&common).unwrap(),git(&common));
     assert!(!source.join(".git/hooks").exists(), "Validation must not copy Git templates");
     assert_eq!(std::fs::read_to_string(source.join("value")).unwrap(),"committed");
     assert_eq!(std::fs::read_to_string(repo.join("value")).unwrap(),"uncommitted");
+    drop(checkout);
+    assert_eq!(git(&["worktree","list","--porcelain"]),before);
 }

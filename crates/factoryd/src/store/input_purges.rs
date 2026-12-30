@@ -34,10 +34,11 @@ pub(super) fn remember(tx: &Transaction<'_>, ticket: TicketId, command: CommandI
 }
 
 pub(super) fn requested(tx: &Connection, root: CommandId) -> Result<bool> {
-    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM input_purge_commands p JOIN commands c ON c.id=p.command_id
-        LEFT JOIN command_agents a ON a.command_id=c.id
-        JOIN input_purges i ON i.ticket_id=p.ticket_id WHERE i.prepared=1 AND
-        (c.id=$1 OR COALESCE(a.continuation_root,c.id)=$1))",
+    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM (
+            SELECT id FROM commands WHERE id=$1
+            UNION ALL SELECT command_id FROM command_agents WHERE continuation_root=$1
+        ) family JOIN input_purge_commands p ON p.command_id=family.id
+        JOIN input_purges i ON i.ticket_id=p.ticket_id WHERE i.prepared=1)",
         [root.to_string()], |row| row.get(0))?)
 }
 
