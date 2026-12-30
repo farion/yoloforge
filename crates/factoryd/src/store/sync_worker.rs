@@ -1,6 +1,10 @@
 use super::*;
 
 impl Store {
+    pub(crate) fn connected_sync_desktops(&self) -> Vec<RequestId> {
+        self.0.work_wakeups.sync.connected_desktops().into_iter()
+            .filter_map(|id| id.parse().ok()).collect()
+    }
     pub(crate) fn sync_events(&self) -> tokio::sync::watch::Receiver<RequestId> {
         self.0.work_wakeups.sync.subscribe()
     }

@@ -22,7 +22,8 @@ internal object Infrastructure {
         val keys = snapshot.keys()
         while (keys.hasNext()) {
             val key = keys.next()
-            if (("runner_activity" != key) && ("runner_work" != key) && ("server_resources" != key)) merged.put(key, snapshot.get(key))
+            if (("runner_activity" != key) && ("runner_work" != key) && ("server_resources" != key)
+                && ("connected_desktops" != key)) merged.put(key, snapshot.get(key))
         }
         val activity = presence.optJSONObject("runner_activity")
         if (activity != null) merged.put("runner_activity", activity)
@@ -30,6 +31,7 @@ internal object Infrastructure {
         if (work != null) merged.put("runner_work", work)
         val resources = presence.optJSONObject("server_resources")
         if (resources != null) merged.put("server_resources", resources)
+        presence.optJSONArray("connected_desktops")?.let { merged.put("connected_desktops", it) }
         return merged.put("runners", presence.getJSONArray("runners"))
     }
 

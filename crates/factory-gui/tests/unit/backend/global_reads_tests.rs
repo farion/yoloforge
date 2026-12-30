@@ -64,6 +64,7 @@ fn late_project_responses_cannot_overwrite_shared_infrastructure() {
     let snapshot = app.snapshot.as_ref().unwrap();
     let common = CommonReads::default();
     let presence = DesktopPresence {
+        connected_desktops:None,
         runners:Vec::new(), server_resources:None, runner_activity:Some(BTreeMap::new()),
         runner_work:Some(BTreeMap::new()), instances:Vec::new(), clients:Vec::new(), project_sync:None,
     };
@@ -216,6 +217,7 @@ fn view_errors_do_not_change_factory_reachability_but_shared_presence_does() {
     assert!(!app.online);
     assert!(app.header_presence.is_none());
     app.backend.emit_for_test(Event::Presence(DesktopPresence {
+        connected_desktops:None,
         runners:Vec::new(), server_resources:None, runner_activity:Some(BTreeMap::new()),
         runner_work:Some(BTreeMap::new()), instances:Vec::new(), clients:Vec::new(), project_sync:None,
     }));

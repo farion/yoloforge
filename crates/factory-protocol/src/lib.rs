@@ -344,6 +344,9 @@ pub struct RunnerWork {
 /// Infrastructure state, without loading the durable task snapshot.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DesktopPresence {
+    /// Active authenticated sync transports; an empty list means none connected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connected_desktops: Option<Vec<RequestId>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_resources: Option<factory_core::resources::ResourceUsage>,
     pub runners: Vec<RunnerView>,

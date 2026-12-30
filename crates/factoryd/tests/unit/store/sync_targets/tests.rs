@@ -29,6 +29,11 @@ fn stateless_identical_local_reports_do_not_become_sync_changes_as_they_age() {
     assert!(report.contains("if changed {super::sync_targets::changed("));
     let reads=include_str!("../../../../src/store/project_sync_storage.rs");
     assert!(reads.contains("db.connected_sync_desktops()"),"Presence remains transport-owned");
+    let local_reads=source.split("fn local_target_entries(").nth(1).unwrap();
+    assert!(local_reads.contains("desktop_id=ANY($3::text[])"));
+    assert!(local_reads.contains("connected:Some(row.get(7)?)"));
+    assert!(!local_reads.contains("CASE WHEN"),"Do not fabricate Git report timestamps to express presence");
+    assert!(!reads.contains("wire::LOCAL_TARGET_FRESHNESS_MS"),"Report age cannot establish a live connection");
 }
 #[test]
 fn sync_revision_decodes_full_unsigned_numeric_range() {

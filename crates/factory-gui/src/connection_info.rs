@@ -31,6 +31,7 @@ pub(crate) fn connecting_label() -> &'static str {
 }
 
 pub(crate) struct HeaderPresence {
+    pub connected_desktops: Option<Vec<factory_core::RequestId>>,
     pub runners: Vec<RunnerView>,
     pub projects: Option<BTreeMap<ProjectId, project_sync::HeaderProject>>,
     pub activity: Option<BTreeMap<RunnerId, RunnerActivity>>,

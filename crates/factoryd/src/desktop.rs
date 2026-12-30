@@ -232,6 +232,7 @@ pub(super) async fn presence(State(app): State<App>) -> Response {
     let runner_activity=observed.as_ref().map(|value|value.activity.counts.clone());
     let runner_work=observed.as_ref().map(|value|value.activity.work.clone());
     Json(DesktopPresence {
+        connected_desktops: Some(app.store.connected_sync_desktops()),
         server_resources: factory_platform::resources::latest(),
         runners: registry.entries.iter().map(|(id, entry)| {
             let mut runner = entry.view(*id, observed.as_ref().map(|value|&value.overview));

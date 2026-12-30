@@ -390,6 +390,7 @@ impl App {
                         snapshot.runners.clone_from(&presence.runners);
                     }
                     self.header_presence = Some(crate::connection_info::HeaderPresence {
+                        connected_desktops: presence.connected_desktops,
                         runners: presence.runners,
                         projects: presence.project_sync,
                         activity: presence.runner_activity,

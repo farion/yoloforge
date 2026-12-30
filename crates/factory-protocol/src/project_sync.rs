@@ -132,6 +132,9 @@ pub struct CheckoutRequest { pub request_id: RequestId }
 /// A project-scoped read, independent of the current list or session view.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StatusView {
+    /// The same complete checkout projection used by navigation and the list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copies: Option<TargetPage>,
     #[serde(default)]
     pub runner_checkouts: Vec<RunnerCheckout>,
     pub boot_id: factory_core::BootId,
@@ -165,7 +168,7 @@ pub struct CommitDistance {
     pub behind: u64,
 }
 pub const TARGET_PAGE_SIZE: usize = 16;
-/// A desktop checkout without a recent report is only shown as offline history.
+/// Legacy fallback for peers without transport-presence metadata.
 pub const LOCAL_TARGET_FRESHNESS_MS: u64 = 30_000;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,7 +203,7 @@ pub struct HeaderProject {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-/// Activity of local checkouts with a recent desktop report.
+/// Activity of checkouts whose owning desktop transport or Runner is connected.
 pub struct LocalTargetActivity {
     pub waiting: u64,
     pub working: bool,
@@ -217,6 +220,9 @@ pub type TargetPhase = factory_core::CheckoutPhase;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LocalTarget {
+    /// Transport presence, independent of the last Git report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connected: Option<bool>,
     /// Desktop-owned quiet-period deadline; clients count down without reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_submit_at_ms: Option<u64>,
@@ -233,7 +239,7 @@ pub struct LocalTarget {
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct TargetQuery { pub after: Option<String> }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TargetPage {
     pub entries: Vec<LocalTarget>,
     pub next: Option<String>,

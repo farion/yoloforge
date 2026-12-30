@@ -46,6 +46,7 @@ fn personal_header_icon_is_green_only_for_a_current_local_copy() {
         import_existing: false, server: app.server.clone(), project: project.id, path: path.clone(),
     });
     app.backend.emit_for_test(Event::Presence(DesktopPresence {
+        connected_desktops:None,
         runner_work: None, server_resources: None, instances: vec![], clients: vec![],
         runners: vec![], runner_activity: None,
         project_sync: Some([(project.id, project_sync::HeaderProject {
@@ -214,6 +215,7 @@ fn runner_header_work_survives_synchronization_without_using_scoped_commands() {
     sync.tickets.clear();
     let runner = overview.runners[0].id;
     let mut presence = DesktopPresence {
+        connected_desktops:None,
         runner_work: Some([(runner, vec![RunnerWork {
             kind: "run_agent".into(), role: Some("reviewer".into()), project: "Other project".into(),
             intent_key: Some("OTHER-42".into()), title: Some("Read me".into()),
@@ -260,6 +262,7 @@ fn runner_work_uses_presence_without_reconstructing_commands() {
     waiting.agent_progress.as_mut().unwrap().phase = AgentPhase::WaitingInput;
     infrastructure.commands = vec![other, waiting, command.clone()];
     app.header_presence = Some(HeaderPresence {
+        connected_desktops:None,
         runners: infrastructure.runners.clone(), projects: None, work: None,
         activity: Some([(runner, RunnerActivity { running: 1, ..Default::default() })].into()),
     });
@@ -321,6 +324,7 @@ fn runner_header_keeps_release_activity_separate_from_availability() {
     runners[0].release_running = true;
     runners[0].opencode = OpenCodeStatus::Unavailable;
     let release = DesktopPresence {
+        connected_desktops:None,
         runner_work: None,
         server_resources: None, instances: vec![], clients: vec![], runners, project_sync: None, runner_activity: None,
     };
@@ -412,6 +416,7 @@ fn runner_header_health_is_global_while_sync_bars_remain_project_scoped() {
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.commands.clear();
     let mut presence = DesktopPresence {
+        connected_desktops:None,
         runner_work: Some(BTreeMap::new()), server_resources: None, instances: vec![], clients: vec![],
         runners: snapshot.runners.clone(), runner_activity: Some(BTreeMap::new()),
         project_sync: Some([(blocked, project_sync::HeaderProject {
@@ -473,6 +478,7 @@ fn runner_header_health_is_global_while_sync_bars_remain_project_scoped() {
 fn runner_header_omits_technical_diagnostics_without_removing_them_from_runner_details() {
     let mut app = crate::tests::fixture();
     let mut presence = DesktopPresence {
+        connected_desktops:None,
         runner_work: None, server_resources: None, instances: vec![], clients: vec![],
         runners: app.snapshot.as_ref().unwrap().runners.clone(), project_sync: None, runner_activity: None,
     };
@@ -572,6 +578,7 @@ fn header_sync_survives_view_snapshots_without_mixing_projects() {
     });
     runners[0].project_sync_status.insert(other, project_sync::ProjectStatus { syncing: true, ..Default::default() });
     let mut presence = DesktopPresence {
+        connected_desktops:None,
         runner_work: None,
         server_resources: None, instances: vec![], clients: vec![], runners, runner_activity: None,
         project_sync: Some([

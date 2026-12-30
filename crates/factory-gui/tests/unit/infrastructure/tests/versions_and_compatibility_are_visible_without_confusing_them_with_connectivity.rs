@@ -410,6 +410,7 @@ fn topology_uses_global_server_counts_instead_of_counting_the_current_page() {
     let mut app = live_fixture();
     let s = app.snapshot.as_ref().unwrap();
     app.header_presence = Some(crate::connection_info::HeaderPresence {
+        connected_desktops:None,
         runners: s.runners.clone(), projects: None, work: None,
         activity: Some([(s.runners[0].id, factory_protocol::RunnerActivity {
             running: 2, waiting: 0, queued: 0,

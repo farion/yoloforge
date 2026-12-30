@@ -152,19 +152,19 @@ fn activity(db: &Connection,states: &mut BTreeMap<ProjectId,wire::State>) -> Res
             let (id,count,blocked)=row?;
             add_integrator_activity(selected(states,&id)?,count,false,blocked);
         }
-        // Offline checkouts remain visible in the target list but cannot keep
-        // the project waiting on a report from a desktop that is no longer active.
+        // Only transport presence establishes an active desktop. An unchanged
+        // Git receipt neither disconnects a live GUI nor keeps a closed one online.
         let mut statement=db.prepare("SELECT t.project_id,COUNT(*) FILTER(WHERE t.commit_oid IS DISTINCT FROM s.head),
             bool_or(t.phase='syncing'),
             bool_or(t.phase='unavailable'),bool_or(t.phase='local_changes')
             FROM (SELECT project_id,commit_oid,phase FROM project_local_targets
-                WHERE seen_ms >= $2 OR desktop_id=ANY($3::text[])
+                WHERE desktop_id=ANY($2::text[])
                 UNION ALL SELECT t.project_id,t.commit_oid,t.phase FROM project_runner_checkouts t
                     JOIN automatic_runner_contacts r ON r.runner_id=t.runner_id
-                    WHERE r.seen_ms >= $4) t
+                    WHERE r.seen_ms >= $3) t
             JOIN project_sync s ON s.project_id=t.project_id
             WHERE t.project_id=ANY($1::text[]) GROUP BY t.project_id")?;
-        for row in statement.query_map(params![keys,now.saturating_sub(wire::LOCAL_TARGET_FRESHNESS_MS),
+        for row in statement.query_map(params![keys,
             db.connected_sync_desktops(),now.saturating_sub(factory_core::RUNNER_LEASE_MS)],|r|Ok((r.get::<_,String>(0)?,
             wire::LocalTargetActivity {waiting:r.get(1)?,working:r.get(2)?,blocked:r.get(3)?,local_changes:r.get(4)?})))? {
             let (id,activity)=row?;selected(states,&id)?.local_targets=activity;
