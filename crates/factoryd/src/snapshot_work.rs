@@ -1,4 +1,4 @@
-//! Bound expensive snapshot construction independently of the database pool.
+//! Bound concurrent view construction, including encoding after the DB lease ends.
 //! The worker, not the HTTP future, owns the permit: disconnecting a client
 //! must not admit another build while the old blocking job is still running.
 use std::{sync::Arc, time::Duration};
@@ -7,12 +7,6 @@ use tokio::sync::Semaphore;
 #[derive(Clone)]
 pub(crate) struct Gate(Arc<Semaphore>);
 
-impl Default for Gate {
-    fn default() -> Self {
-        Self(Arc::new(Semaphore::new(1)))
-    }
-}
-
 #[derive(Debug)]
 pub(crate) enum Error {
     Busy,
@@ -20,6 +14,10 @@ pub(crate) enum Error {
 }
 
 impl Gate {
+    pub(crate) fn new(reader_capacity: usize) -> Self {
+        Self(Arc::new(Semaphore::new(reader_capacity)))
+    }
+
     pub(crate) async fn run<T: Send + 'static>(
         &self,
         work: impl FnOnce() -> T + Send + 'static,

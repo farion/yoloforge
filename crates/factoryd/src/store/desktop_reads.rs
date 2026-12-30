@@ -194,7 +194,7 @@ pub struct DesktopRead {
 
 impl Store {
 
-    pub fn desktop_view_with_online(&self, query: &ViewQuery, _online: &[String]) -> Result<DesktopRead> {
+    pub fn desktop_view(&self, query: &ViewQuery) -> Result<DesktopRead> {
         let mut timing = DbTiming::new("desktop_view");
         if query.q.chars().count()>1024 || query.q.contains('\0')
              || query.view!="overview" && query.page_size.is_some_and(|size|size==0 || size>PAGE_SIZE)
@@ -560,9 +560,6 @@ impl Store {
         super::relational::load_project(&db,id)
     }
 }
-
-#[cfg(test)]
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/desktop_reads/support/impl_Store.rs"));
 
 #[derive(Default)]
 struct DirectTurn {

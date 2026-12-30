@@ -85,7 +85,7 @@ class ReadBoundaries(unittest.TestCase):
             self.assertNotIn(forbidden, presence)
         self.assertIn("observed_desktop()", presence)
         path = "crates/factoryd/src/store/desktop_reads.rs"
-        view = function(path, "desktop_view_with_online")
+        view = function(path, "desktop_view")
         self.assertNotIn("navigation_counts(", view)
         self.assertNotIn("intent_counts(&db", view)
         self.assertNotIn("project_picker_sql()", view)
@@ -508,7 +508,7 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("WHERE command_id=$1 AND revision=$2", worker)
 
     def test_overview_and_comparison_use_observations(self):
-        body = function("crates/factoryd/src/store/desktop_reads.rs", "desktop_view_with_online")
+        body = function("crates/factoryd/src/store/desktop_reads.rs", "desktop_view")
         self.assertNotIn("validation_script(", body)
         self.assertIn("observed_script(", body)
         self.assertIn("delivery_metadata(", body)
@@ -518,8 +518,16 @@ class ReadBoundaries(unittest.TestCase):
 
     def test_byte_retry_does_not_repeat_database_work(self):
         body = function("crates/factoryd/src/lib.rs", "indexed_desktop_response")
-        self.assertEqual(body.count(".desktop_view_with_online("), 1)
-        self.assertLess(body.index(".desktop_view_with_online("), body.index("loop {"))
+        self.assertEqual(body.count(".desktop_view("), 1)
+        self.assertLess(body.index(".desktop_view("), body.index("loop {"))
+        self.assertNotIn("registry.blocking_read()", body)
+
+    def test_desktop_view_workers_follow_reader_pool_capacity(self):
+        router = function("crates/factoryd/src/http_router.rs", "router_with_shutdown")
+        self.assertIn("snapshot_work::Gate::new(store.0.reader_capacity())", router)
+        body = function("crates/factoryd/src/lib.rs", "indexed_desktop_response")
+        self.assertIn("Error::Busy) => error(StatusCode::SERVICE_UNAVAILABLE", body)
+        self.assertIn("Error::Worker) => error(StatusCode::INTERNAL_SERVER_ERROR", body)
         self.assertIn("shrink_intent_page(", body)
 
     def test_statement_executes_bound_handle(self):
@@ -553,7 +561,7 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("intent_list_membership(project,&query,overview)", body)
         self.assertLess(body.index("intent_list_membership("), body.index("if let Some(counts)"))
         self.assertNotIn("visible_overview_column().is_none()", body)
-        view = function("crates/factoryd/src/store/desktop_reads.rs", "desktop_view_with_online")
+        view = function("crates/factoryd/src/store/desktop_reads.rs", "desktop_view")
         self.assertIn('query.view=="overview",overview_counts.as_mut()', view)
         membership = function("crates/factoryd/src/store/desktop_reads.rs", "intent_list_membership")
         self.assertIn("if overview", membership)

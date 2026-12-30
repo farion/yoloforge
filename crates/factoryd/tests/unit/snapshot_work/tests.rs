@@ -1,8 +1,27 @@
 use super::*;
 
 #[tokio::test]
+async fn slow_view_does_not_block_an_independent_view() {
+    let gate = Gate::new(2);
+    let (release, wait) = std::sync::mpsc::channel();
+    let (started, ready) = tokio::sync::oneshot::channel();
+    let other = gate.clone();
+    let slow = tokio::spawn(async move {
+        other.run(move || {
+            started.send(()).unwrap();
+            wait.recv().unwrap();
+        }).await
+    });
+    ready.await.unwrap();
+    let concurrent = gate.run(|| 17).await;
+    release.send(()).unwrap();
+    slow.await.unwrap().unwrap();
+    assert_eq!(concurrent.unwrap(), 17);
+}
+
+#[tokio::test]
 async fn disconnected_requests_do_not_release_a_running_workers_budget() {
-    let gate = Gate::default();
+    let gate = Gate::new(1);
     let (release, wait) = std::sync::mpsc::channel();
     let started = Arc::new(tokio::sync::Notify::new());
     let finished = Arc::new(tokio::sync::Notify::new());
@@ -27,8 +46,8 @@ async fn disconnected_requests_do_not_release_a_running_workers_budget() {
 
 #[tokio::test]
 async fn waiting_requests_time_out_without_starting_another_build() {
-    let gate = Gate::default();
-    let permit = gate.0.clone().acquire_owned().await.unwrap();
+    let gate = Gate::new(2);
+    let permit = gate.0.clone().acquire_many_owned(2).await.unwrap();
     assert!(matches!(gate.run(|| panic!("must not start")).await, Err(Error::Busy)));
     drop(permit);
     assert_eq!(gate.run(|| 7).await.ok(), Some(7));
@@ -36,7 +55,7 @@ async fn waiting_requests_time_out_without_starting_another_build() {
 
 #[tokio::test]
 async fn panicking_workers_release_the_budget() {
-    let gate = Gate::default();
+    let gate = Gate::new(1);
     assert!(matches!(gate.run(|| panic!("worker failed")).await, Err(Error::Worker)));
     assert_eq!(gate.run(|| 9).await.ok(), Some(9));
 }

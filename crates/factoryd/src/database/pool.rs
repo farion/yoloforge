@@ -190,6 +190,9 @@ impl Pool {
             [], |r| r.get(0))?;
         if acquired { Ok(Some(lease)) } else { Ok(None) }
     }
+    pub(crate) fn reader_capacity(&self) -> usize {
+        self.readers.status().max_size
+    }
     /// Callers establish their snapshot using the native read transaction.
     pub fn read(&self) -> Result<Lease> {
         let _timing = crate::read_diagnostics::span(crate::read_diagnostics::Phase::Pool);

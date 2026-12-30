@@ -485,10 +485,7 @@ async fn indexed_desktop_response(app: App,mut query: factory_protocol::desktop_
     let gate = app.snapshot_work.clone();
     match gate.run(move || {
         let _diagnostics=read_diagnostics::Request::new("desktop_view",started).view(&query.view);
-        let online = app.registry.blocking_read().entries.iter()
-            .filter(|(_, entry)| entry.connection() == ConnectionState::Online)
-            .map(|(id, _)| id.to_string()).collect::<Vec<_>>();
-        let read = match app.store.desktop_view_with_online(&query, &online) {
+        let read = match app.store.desktop_view(&query) {
             Ok(value) => value, Err(error) => return db_error(error,RequestId::new()),
         };
         let mut snapshot = snapshot_value(&app,read.snapshot,true);
@@ -532,7 +529,8 @@ async fn indexed_desktop_response(app: App,mut query: factory_protocol::desktop_
         }
     }).await {
         Ok(response) => response,
-        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE,ErrorCode::Internal,"Desktop read capacity busy"),
+        Err(snapshot_work::Error::Busy) => error(StatusCode::SERVICE_UNAVAILABLE,ErrorCode::Internal,"Desktop read capacity busy"),
+        Err(snapshot_work::Error::Worker) => error(StatusCode::INTERNAL_SERVER_ERROR,ErrorCode::Internal,"Desktop read worker failed"),
     }
 }
 async fn desktop_snapshot() -> Response {

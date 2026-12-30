@@ -6,13 +6,17 @@ UI lists/status read relational facts and previously collected observations.
 They must not start Git, execute maintenance, initialize workspaces, enqueue
 preparations, take the writer lease, or synchronously probe a provider.
 
-* `desktop_view_with_online`: scoped list/context projection. Overview returns
+* `desktop_view`: scoped list/context projection. Overview returns
   the complete filtered board in one response, including picker/navigation/counts
   and context selected by its ticket/command IDs. It has no row or page-byte
   limit, accepts no continuation cursor, and returns no previous/next page.
   Desktop and Android replace the board on refresh, without merging old rows.
   Other lists retain their bounded keyset pages. Original inputs, attachments,
   logs and native messages remain on their detail endpoints.
+  Concurrent view workers are bounded by the configured reader pool size
+  (four by default). A worker holds its slot through encoding, even after
+  client disconnect. Waiting two seconds for a free slot returns HTTP 503;
+  a failed worker returns HTTP 500.
 * Navigation decisions: one `DECISION_FACTS_SQL` over selected commands. Latest
   versions and genuine user boundaries are selected together. Only stopped
   assistant text and completed `factory_turn_signal` input are evaluated, using

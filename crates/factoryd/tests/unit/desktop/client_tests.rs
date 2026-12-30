@@ -21,7 +21,7 @@ async fn client_registry_is_bounded_expires_and_excludes_runner_credentials() {
         runner_catalog_background: Default::default(),
         runner_mutations: Default::default(),
         releases: Default::default(),
-        snapshot_work: Default::default(),
+        snapshot_work: crate::snapshot_work::Gate::new(2),
         bundle_uploads: Arc::new(tokio::sync::Semaphore::new(1)),
         file_previews: Default::default(),
         runner_diagnostics: Default::default(),
