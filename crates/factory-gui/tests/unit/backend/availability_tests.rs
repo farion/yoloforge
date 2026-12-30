@@ -15,6 +15,10 @@ fn presence_uses_idle_cadence_for_confirmed_projects_and_blocked_copies() {
         runner_activity:None,runner_work:None,instances:vec![],clients:vec![],project_sync:None,
     };
     assert_eq!(availability::presence_interval(&state),10);
+    state.runner_activity=Some([(state.runners[0].id,factory_protocol::RunnerActivity {
+        running:2,queued:1,waiting:0,
+    })].into());
+    assert_eq!(availability::presence_interval(&state),10);
     state.runners[0].project_sync.as_mut().unwrap().behind=1;
     assert_eq!(availability::presence_interval(&state),2);
     state.runners[0].project_sync.as_mut().unwrap().blocked=1;

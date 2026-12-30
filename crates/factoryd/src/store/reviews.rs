@@ -198,7 +198,7 @@ impl Store {
     ) -> Result<ReviewJob> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
-        let c = super::work::command(&tx, id, runner, epoch)?;
+        let c = super::work::command_access(&tx, id, runner, epoch,true)?;
         if c.state != CommandState::Accepted {
             return Err(StoreError::WorkConflict);
         }
@@ -216,7 +216,7 @@ impl Store {
         let tx = db.read_transaction()?;
         if !supported
             && matches!(
-                super::work::command(&tx, id, runner, epoch)?.kind,
+                super::work::command_access(&tx, id, runner, epoch,true)?.kind,
                 CommandKind::ReviewCheckpoint | CommandKind::IntegrateReview
             )
         {

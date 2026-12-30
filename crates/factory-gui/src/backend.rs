@@ -343,6 +343,7 @@ impl CommonReads {
                     if let Ok(mut stream) = client.desktop_event_stream(after).await {
                         sync.notify_one();
                         if reconnect {
+                            activity_changed.send_modify(|n|*n=n.wrapping_add(1));
                             models_changed.send_replace(());
                             usage_changed.send_replace(());
                         }
@@ -356,7 +357,8 @@ impl CommonReads {
                         while let Ok(Some(event)) = stream.next().await {
                             after = event.sequence;
                             wake_local_sync(&sync, &event);
-                            if (event.kind == "command.updated" || event.kind.starts_with("runner.")) && *online.borrow() {
+                            if (matches!(event.kind.as_str(),"command.created"|"command.updated"|"release.started"|"release.finished")
+                                || event.kind.starts_with("runner.")) && *online.borrow() {
                                 activity_changed.send_modify(|n|*n=n.wrapping_add(1));
                             }
                             if event.kind.starts_with("models.") {

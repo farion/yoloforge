@@ -4,35 +4,45 @@ use super::*;
 /// Update only tickets assigned to this command, in the caller's business
 /// transaction. Question and command writes call this, never a polling repair.
 pub(super) fn observe(tx: &Transaction<'_>, command: CommandId) -> Result<()> {
+    observe_in(tx,command,None)
+}
+
+pub(super) fn observe_saved(tx:&Transaction<'_>,command:&RunnerCommand)->Result<()> {
+    observe_in(tx,command.id,Some(command))
+}
+
+fn observe_in(tx:&Transaction<'_>,command:CommandId,saved:Option<&RunnerCommand>)->Result<()> {
     let rows=tx.prepare("SELECT t.id FROM tickets t WHERE t.execution_command=$1
         AND factory_intent_lifecycle(t.status)='in_progress'
-        AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)")?
-        .query_map([command.to_string()],|r|r.get::<_,String>(0))?
-        .collect::<pg::Result<Vec<_>>>()?;
-    for raw in rows {
-        let mut ticket=relational::load_ticket(tx,raw.parse().map_err(|_|StoreError::Internal)?)?;
-        let previous=ticket.status;
-        let previous_detail=ticket.routing_note.clone();
-        refine(tx,&mut ticket)?;
-        if ticket.status!=previous || ticket.routing_note!=previous_detail { scheduler::save_ticket(tx,&mut ticket)?; }
-    }
-    let rows=tx.prepare("SELECT t.id FROM tickets t JOIN validations v ON v.ticket_id=t.id
+        AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
+        UNION SELECT t.id FROM tickets t JOIN validations v ON v.ticket_id=t.id
         WHERE v.reviewer_id=$1 AND v.retired=0 AND v.source_id=t.execution_command
           AND factory_intent_lifecycle(t.status)='validating'
-          AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)")?
+          AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id) ORDER BY 1")?
         .query_map([command.to_string()],|r|r.get::<_,String>(0))?
         .collect::<pg::Result<Vec<_>>>()?;
     for raw in rows {
         let mut ticket=relational::load_ticket(tx,raw.parse().map_err(|_|StoreError::Internal)?)?;
         let previous=ticket.status;
         let previous_detail=ticket.routing_note.clone();
-        refine(tx,&mut ticket)?;
-        if ticket.status!=previous || ticket.routing_note!=previous_detail { scheduler::save_ticket(tx,&mut ticket)?; }
+        refine_in(tx,&mut ticket,saved)?;
+        if ticket.status!=previous || ticket.routing_note!=previous_detail { scheduler::save_refined_ticket(tx,&mut ticket)?; }
     }
     Ok(())
 }
 
 pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
+    refine_in(tx,ticket,None)
+}
+
+fn refine_in(tx:&Transaction<'_>,ticket:&mut Ticket,saved:Option<&RunnerCommand>)->Result<()> {
+    // The writer owns this command row. Recheck the assignment after locking
+    // the ticket: a successor or a different reviewer must be loaded separately.
+    let resolve=|id| {
+        use std::borrow::Cow;
+        if let Some(value)=saved.filter(|value|value.id==id) {return Ok(Cow::Borrowed(value));}
+        command_storage::load(tx,id).map(Cow::Owned)
+    };
     let previous=ticket.status;
     // `draft` is a legacy transport projection, never an independent state.
     ticket.draft=ticket.status==TicketState::Draft;
@@ -43,8 +53,9 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
             params![ticket.id.to_string(),ticket.execution_command.map(|id|id.to_string())],
             |r|r.get(0)).optional()?;
         let command=reviewer.map(|id|id.parse().map_err(|_|StoreError::Internal))
-            .transpose()?.map(|id|command_storage::load(tx,id)).transpose()?;
-        if let Some(activity)=command.as_ref().map(|command|pause_activity(tx,command,true)).transpose()?.flatten() {
+            .transpose()?.map(resolve).transpose()?;
+        let command=command.as_deref();
+        if let Some(activity)=command.map(|command|pause_activity(tx,command,true)).transpose()?.flatten() {
             ticket.status=activity.0;
             ticket.routing_note=activity.1;
             return Ok(());
@@ -59,10 +70,10 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
             let recovery = command.as_ref().filter(|command|command.state==CommandState::Accepted)
                 .map(|command| recovery_action(tx, command.id)).transpose()?.flatten();
             let compaction=command.as_ref().map(|command|compaction_activity(tx,command,true)).transpose()?.flatten();
-            ticket.status=if questions.needs_reply {review_state(command.as_ref(),questions)}
+            ticket.status=if questions.needs_reply {review_state(command,questions)}
                 else {recovery.and_then(|action|action.failure_state(true).or_else(||action.wait_state(true)))
                     .or_else(||compaction.as_ref().map(|activity|activity.0))
-                    .unwrap_or_else(||review_state(command.as_ref(),questions))};
+                    .unwrap_or_else(||review_state(command,questions))};
             if retain_review_failure(previous, ticket.status) {
                 ticket.status = previous;
             } else if ticket.status == TicketState::ValidationReviewFailed {
@@ -105,8 +116,9 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
         TicketState::InProgress|TicketState::ImplementationPreparing|TicketState::ImplementationStarting
         |TicketState::ImplementationNeedsReply|TicketState::ImplementationNeedsApproval|TicketState::ImplementationWaitingRunner|TicketState::ManualHeld|TicketState::HandoffPending|TicketState::ExecutionWaitingCapacity);
     if !eligible {return Ok(());}
-    let command=command_storage::load(tx,command)?;
-    if let Some(activity)=pause_activity(tx,&command,false)? {
+    let resolved=resolve(command)?;
+    let command=resolved.as_ref();
+    if let Some(activity)=pause_activity(tx,command,false)? {
         ticket.status=activity.0;
         ticket.routing_note=activity.1;
         return Ok(());
@@ -119,15 +131,13 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
     let awaiting_runner=command.state==CommandState::Accepted
         && matches!(phase,Some(AgentPhase::Unknown|AgentPhase::Interrupted));
     let recovery=recovery_action(tx,command.id)?;
-    let manually_held:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM manual_sessions
-        WHERE stream_id=$1 AND ticket_id=$2 AND held=1 AND review_source IS NULL)",
-         params![command.stream_id.to_string(),ticket.id.to_string()],|r|r.get(0))?;
-    let handoff_pending:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM manual_sessions
-        WHERE stream_id=$1 AND ticket_id=$2 AND held=1 AND review_source=$3)",
-        params![command.stream_id.to_string(),ticket.id.to_string(),command.id.to_string()],|r|r.get(0))?;
+    let (manually_held,handoff_pending):(bool,bool)=tx.query_row("SELECT
+        count(*) FILTER(WHERE review_source IS NULL)>0,count(*) FILTER(WHERE review_source=$3)>0
+        FROM manual_sessions WHERE stream_id=$1 AND ticket_id=$2 AND held=1",
+        params![command.stream_id.to_string(),ticket.id.to_string(),command.id.to_string()],|r|Ok((r.get(0)?,r.get(1)?)))?;
     let followup_queued = manually_held && command.state == CommandState::Succeeded
         && manual_sessions::has_deferred(tx, command.session_root())?;
-    let compaction=compaction_activity(tx,&command,false)?;
+    let compaction=compaction_activity(tx,command,false)?;
     ticket.status=if questions.needs_reply {
         match (discussion,questions.needs_approval) {
             (true,true)=>TicketState::DiscussionNeedsApproval,
@@ -177,7 +187,7 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
         }
     } else if manually_held && command.state==CommandState::Failed
         && session_stopped_without_result(&command.result)
-        && tasks::stopped_recovery_blocked(tx,&command)? {
+        && tasks::stopped_recovery_blocked(tx,command)? {
         ticket.routing_note="Session auf Nutzerauftrag gestoppt; wartet auf einen neuen Prompt.".into();
         TicketState::ManualHeld
     } else {

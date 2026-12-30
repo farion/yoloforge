@@ -44,7 +44,7 @@ impl Store {
         if command.runner_id != actor { return Err(StoreError::WorkConflict); }
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction()?;
-        super::work::command(&tx, command.id, actor, command.ownership_epoch)?;
+        super::work::command_access(&tx, command.id, actor, command.ownership_epoch,true)?;
         let pending: Option<(String, bool, Option<f64>)> = tx.query_row(
             "SELECT request_id,turn_pinned,turn_busy FROM session_interrupts
              WHERE command_id=$1 AND NOT settled ORDER BY request_id LIMIT 1 FOR UPDATE",

@@ -585,7 +585,7 @@ impl Store {
             &body,
             |tx| {
                 let mut value = load(tx, id)?;
-                super::work::command(tx, value.command_id, runner, body.ownership_epoch)?;
+                super::work::command_access(tx, value.command_id, runner, body.ownership_epoch,true)?;
                 if super::tasks::deletion_stop_requested(tx, value.command_id)? {
                     return Ok(value);
                 }

@@ -204,7 +204,7 @@ pub(super) fn progress(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()>
 pub(super) fn save_observation(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
     if update_observation_row(tx,value)? {tx.wake_command_on_commit(value.runner_id,value.id);}
     progress(tx,value)?;
-    super::intent_state::observe(tx,value.id)
+    super::intent_state::observe_saved(tx,value)
 }
 
 fn update_observation_row(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<bool> {
@@ -225,7 +225,7 @@ pub(super) fn save_result(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<
     update_observation_row(tx,value)?;
     outputs::write(tx,value.id,value.result.as_ref())?;
     progress(tx,value)?;
-    super::intent_state::observe(tx,value.id)
+    super::intent_state::observe_saved(tx,value)
 }
 
 pub(super) fn insert(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
@@ -240,13 +240,13 @@ pub(super) fn insert(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
             tx.log_work_on_commit(value);
         }
     }
-    super::intent_state::observe(tx,value.id)
+    super::intent_state::observe_saved(tx,value)
 }
 
 pub(super) fn save(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
     save_record(tx,value)?;
     if value.state == CommandState::Pending { tx.wake_command_on_commit(value.runner_id,value.id); }
-    super::intent_state::observe(tx,value.id)
+    super::intent_state::observe_saved(tx,value)
 }
 
 // Persist the record before observing its current canonical transition.

@@ -5,6 +5,19 @@ from read_boundary_support import source, function
 
 
 class BackgroundBoundaries(unittest.TestCase):
+    def test_command_transitions_reuse_the_saved_assignment_and_refine_once(self):
+        state = "crates/factoryd/src/store/intent_state.rs"
+        storage = "crates/factoryd/src/store/command_storage.rs"
+        for writer in ["insert", "save", "save_observation", "save_result"]:
+            self.assertIn("intent_state::observe_saved(tx,value)", function(storage, writer))
+        observe = function(state, "observe_in")
+        self.assertIn("v.source_id=t.execution_command", observe)
+        self.assertIn("saved.filter(|value|value.id==id)", function(state, "refine_in"))
+        self.assertIn("scheduler::save_refined_ticket(", observe)
+        publish = function("crates/factoryd/src/store/scheduler.rs", "save_refined_ticket")
+        self.assertNotIn("refine(", publish)
+        self.assertIn('"ticket.updated"', publish)
+
     def test_chat_completion_uses_persisted_turn_without_replaying_admission(self):
         body = function("crates/factoryd/src/store/directs/completion.rs", "completed")
         self.assertLess(body.index("direct.current_command_id !="), body.index("advance_reconciled("))

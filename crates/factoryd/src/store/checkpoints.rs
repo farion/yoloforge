@@ -442,7 +442,7 @@ impl Store {
         }
         // Existing matching bytes are a read-only receipt replay even after
         // handoff. New writes still require the current ownership epoch.
-        super::work::command(&tx, id, runner, epoch)?;
+        super::work::command_access(&tx, id, runner, epoch,true)?;
         tx.execute(
             "INSERT INTO checkpoint_bundles(command_id,sha256,size,content) VALUES($1,$2,$3,$4)",
             params![id.to_string(), receipt.sha256, receipt.bytes, bytes],
@@ -576,7 +576,7 @@ impl Store {
     ) -> Result<CheckpointSpec> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
-        let c = super::work::command(&tx, id, runner, epoch)?;
+        let c = super::work::command_access(&tx, id, runner, epoch,true)?;
         if c.kind != CommandKind::Checkpoint || c.state != CommandState::Accepted {
             return Err(StoreError::WorkConflict);
         }

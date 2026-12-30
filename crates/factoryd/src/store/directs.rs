@@ -676,7 +676,6 @@ pub(super) fn advance_queued_in(tx:&Transaction<'_>,project:Option<ProjectId>)->
         [])?;
     for mut command in stale {
         reconcile_command(tx, &mut command)?;
-        reconcile_terminal_stream(tx, &command)?;
     }
     let scope=crate::background::project_scope(project,"d.project_id");
     let mut statement = tx.prepare(&format!("SELECT d.id FROM directs d JOIN commands c ON c.id=d.current_command_id
@@ -710,8 +709,7 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/directs/support/
 #[path = "directs/completion.rs"]
 mod completion;
 pub(super) use completion::reconcile_current;
-use completion::reconcile_command;
-use completion::reconcile_terminal_stream;
+pub(super) use completion::reconcile_command;
 pub(super) use completion::advance;
 pub(super) use completion::completed;
 pub(super) use completion::intent_request;

@@ -4,9 +4,9 @@ use std::sync::Arc;
 pub(super) fn presence_interval(state:&DesktopPresence)->u64 {
     let working=state.runners.iter().any(|runner|
         runner.connection==ConnectionState::Online && (runner.release_running || runner.syncing()
-            || runner.project_sync.is_some_and(|sync|sync.behind>sync.blocked)
-            || state.runner_activity.as_ref().and_then(|a|a.get(&runner.id))
-                .is_some_and(|counts|counts.running>0 || counts.queued>0)));
+            || runner.project_sync.is_some_and(|sync|sync.behind>sync.blocked)));
+    // Command transitions wake this reader through SSE. Only transfer and
+    // release progress needs frequent samples between transitions.
     if working {2} else {10}
 }
 

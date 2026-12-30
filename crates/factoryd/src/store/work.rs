@@ -530,8 +530,7 @@ impl Store {
                     // Never replay completion side effects or touch a successor.
                     if let Some(direct) = super::workflow_storage::direct_by_stream(tx, value.stream_id)? {
                         if direct.current_command_id == Some(id) {
-                            super::directs::reconcile_current(tx, &direct)?;
-                            value = super::command_storage::load(tx, id)?;
+                            super::directs::reconcile_command(tx, &mut value)?;
                         }
                     }
                     return Ok(value);

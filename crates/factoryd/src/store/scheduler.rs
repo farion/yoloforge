@@ -151,6 +151,10 @@ pub(super) fn activate_prompts(tx: &Transaction<'_>, id: ProjectId) -> Result<()
 }
 pub(super) fn save_ticket(tx: &Transaction<'_>, t: &mut Ticket) -> Result<()> {
     super::intent_state::refine(tx,t)?;
+    save_refined_ticket(tx,t)
+}
+
+pub(super) fn save_refined_ticket(tx:&Transaction<'_>,t:&mut Ticket)->Result<()> {
     t.revision.0 += 1;
     t.updated_unix_ms = super::super::unix_ms();
     super::relational::save_ticket_header(tx,t)?;

@@ -7,31 +7,48 @@ pub(in super::super) fn reconcile_current(tx: &Transaction<'_>, direct: &Direct)
     let mut command = super::super::command_storage::load(tx, id)?;
     if direct.stream_id != Some(command.stream_id) { return Err(StoreError::WorkConflict); }
     reconcile_command(tx, &mut command)?;
-    reconcile_terminal_stream(tx, &command)?;
     Ok(Some(command))
 }
 
-pub(super) fn reconcile_command(tx: &Transaction<'_>, command: &mut RunnerCommand) -> Result<()> {
-    if command.state == CommandState::Pending || command.result.is_none() { return Ok(()); }
-    let owner = super::super::work::stream(tx, command.stream_id)?;
-    let protected = super::super::termination::active(tx, owner.id)?
+pub(in super::super) fn reconcile_command(tx: &Transaction<'_>, command: &mut RunnerCommand) -> Result<()> {
+    if command.state == CommandState::Pending ||
+        (command.state == CommandState::Accepted && command.result.is_none()) { return Ok(()); }
+    let mut owner = super::super::work::stream(tx, command.stream_id)?;
+    let repair=terminal_agent_progress(command,&owner,false).is_some()
+        || terminal_command_state(command,&owner,false).is_some();
+    if !repair && terminal_stream_state(command,&owner,false).is_none() {return Ok(());}
+    if super::super::termination::active(tx, owner.id)?
         || super::super::controls::load(tx, owner.id)?.is_some_and(|c| c.state != PauseState::Released)
         || super::super::compaction::latest(tx, command.id)?.is_some_and(|c| !c.state.terminal())
-        || tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1
+    {return Ok(());}
+    if repair { reconcile_receipt(tx,command,&owner)?; }
+    // Test successors after any receipt repair: an accepted command may now
+    // be terminal, but only the latest command can settle its stream.
+    let Some(state)=terminal_stream_state(command,&owner,false) else {return Ok(());};
+    let active = tx.query_row("SELECT EXISTS(SELECT 1 FROM commands
+        WHERE stream_id=$1 AND (state IN ('pending','accepted')
+            OR rowid>(SELECT rowid FROM commands WHERE id=$2)))",
+        params![owner.id.to_string(), command.id.to_string()], |r| r.get::<_, bool>(0))?;
+    if !active {super::super::work::save_stream(tx,&mut owner,state)?;}
+    Ok(())
+}
+
+fn reconcile_receipt(tx:&Transaction<'_>,command:&mut RunnerCommand,owner:&Workstream)->Result<()> {
+    let protected = tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1
                 AND id<>$2 AND state IN ('pending','accepted'))
             OR EXISTS(SELECT 1 FROM questions WHERE command_id=$2
                 AND state IN ('pending','answer_queued','rejected','unknown'))
             OR ($3 AND NOT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$2 AND final_scan_complete))",
             params![owner.id.to_string(), command.id.to_string(), command.state == CommandState::Accepted],
             |r| r.get::<_, bool>(0))?;
-    if let Some(progress) = terminal_agent_progress(command, &owner, protected).cloned() {
+    if let Some(progress) = terminal_agent_progress(command, owner, protected).cloned() {
         command.agent_progress = Some(progress);
         super::super::command_storage::progress(tx, command)?;
         event(tx, "command.updated", command.id.to_string(), command)?;
         queue_changed(tx, command.id)?;
         return Ok(());
     }
-    let Some(state) = terminal_command_state(command, &owner, protected) else { return Ok(()); };
+    let Some(state) = terminal_command_state(command, owner, protected) else { return Ok(()); };
     match super::super::session_prompt_queue::require_drained(tx, command.id) {
         Ok(()) => {}
         Err(StoreError::WorkConflict) => return Ok(()),
@@ -44,23 +61,6 @@ pub(super) fn reconcile_command(tx: &Transaction<'_>, command: &mut RunnerComman
     super::super::command_storage::save_result(tx, command)?;
     event(tx, "command.updated", command.id.to_string(), command)?;
     queue_changed(tx, command.id)?;
-    Ok(())
-}
-
-pub(super) fn reconcile_terminal_stream(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<()> {
-    let mut owner = super::super::work::stream(tx, command.stream_id)?;
-    // Historical Engineer receipts can settle their command, but only the last
-    // command in a stream owns its terminal projection (even if all are done).
-    let active = tx.query_row("SELECT EXISTS(SELECT 1 FROM commands
-        WHERE stream_id=$1 AND (state IN ('pending','accepted')
-            OR rowid>(SELECT rowid FROM commands WHERE id=$2)))",
-        params![owner.id.to_string(), command.id.to_string()], |r| r.get::<_, bool>(0))?;
-    let protected = active || super::super::termination::active(tx, owner.id)?
-        || super::super::controls::load(tx, owner.id)?.is_some_and(|c| c.state != PauseState::Released)
-        || super::super::compaction::latest(tx, command.id)?.is_some_and(|c| !c.state.terminal());
-    if let Some(state) = terminal_stream_state(command, &owner, protected) {
-        super::super::work::save_stream(tx, &mut owner, state)?;
-    }
     Ok(())
 }
 
