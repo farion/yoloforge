@@ -162,6 +162,7 @@ fn native_subsession_question_enables_existing_reply_composer_and_uses_purple_st
     let _=ctx.run(egui::RawInput::default(),|ctx|{egui::CentralPanel::default().show(ctx,|ui|{app.session_subagents(ui,0,700.);});});
     assert_eq!(ctx.data(|d|d.get_temp::<bool>(egui::Id::new(("test-session-radio-editor-enabled",root)))),Some(true));
     assert_eq!(conversation::native_status(Some("needs_input")).1,crate::app::PURPLE);
+    assert_eq!(conversation::native_status(Some("idle")).0,crate::tr!("Fertig"));
     assert_eq!(app.subagents.list.as_ref().unwrap().working,0);
 }
 

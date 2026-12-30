@@ -134,7 +134,7 @@ pub(crate) fn navigation_indicator(s: &Snapshot, project: ProjectId, online: boo
             }))
     };
     match attention {
-        DirectsAttention::NeedsInput => Some(design::RowIndicator::Status(egui_phosphor::regular::CHAT_CIRCLE_TEXT, PURPLE, crate::tr!("Bei dir"))),
+        DirectsAttention::NeedsInput => Some(design::RowIndicator::Status(egui_phosphor::regular::CHAT_CIRCLE_TEXT, PURPLE, crate::tr!("Bereit"))),
         DirectsAttention::Working => Some(design::RowIndicator::Activity(BLUE, crate::tr!("Arbeitende Sessions"))),
         DirectsAttention::WorkingNeedsInput => Some(design::RowIndicator::Activity(PURPLE, crate::tr!("Eingabe nötig"))),
         DirectsAttention::Idle => None,
@@ -165,7 +165,7 @@ pub(crate) fn input_status(s: &Snapshot, command: Option<CommandId>, continuatio
             && !q.is_factory_handoff())
         .fold((false, false), |(_, approval), q| (true, approval || q.external.kind == QuestionKind::Permission));
     activity(if approval { crate::tr!("Freigabe erforderlich") }
-        else if continuation && !question { crate::tr!("Bei dir") }
+        else if continuation && !question { crate::tr!("Bereit") }
         else { crate::tr!("Deine Antwort erforderlich") }, PURPLE, false)
 }
 
@@ -211,7 +211,7 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool,
             DirectQueueWait::Retry(detail) => activity(crate::tr!("Automatischer Wiederholungsversuch: {reason}", reason = detail), RED, false),
         };
     }
-    let idle = || activity(crate::tr!("Bereit"), GREEN, false);
+    let idle = || activity(crate::tr!("Fertig"), GREEN, false);
     let Some(id) = direct.current_command_id else { return activity(crate::tr!("Neuer Chat"), MUTED, false); };
     let Some(command) = s.commands.iter().find(|c| c.id == id) else {
         if direct.preparation_failed { return failed(); }

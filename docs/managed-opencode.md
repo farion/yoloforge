@@ -33,9 +33,11 @@ Beendete Chat-Läufe ohne expliziten Abschluss bleiben lila, auch während der
 Archivzustellung; Chats warten dafür nicht auf eine zusätzliche LLM-Korrekturrunde.
 Offene Entscheidungen und Aktionsangebote bleiben bis zur nächsten echten
 Nutzereingabe erhalten, auch nach einem späteren `completed`.
-Desktop und Android zeigen „Bei dir“ mit ruhendem lila Chatsymbol; echte native
-Fragen/Freigaben behalten ihre spezifische Beschriftung. Nur ein expliziter
-Abschluss ohne offene Entscheidung erlaubt Grün. Neue leere Chats sind neutral.
+Desktop und Android zeigen „Bereit“ mit ruhendem lila Chatsymbol, wenn der Agent
+geantwortet hat und der Chat für die nächste Nutzereingabe bereit ist. Native
+Fragen und Freigaben behalten ihre spezifische Beschriftung. Grün „Fertig“
+erscheint nur bei explizitem Abschluss des Auftrags ohne offene Entscheidung.
+Neue leere Chats sind neutral.
 Im aktuellen Checkout ist kein iOS-/Compose-Multiplatform-Client enthalten.
 
 ## Nativer Modellverkehr

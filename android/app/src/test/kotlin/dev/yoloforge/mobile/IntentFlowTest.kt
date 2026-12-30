@@ -84,7 +84,7 @@ class IntentFlowTest {
         val run = JSONObject().put("id", "old").put("kind", "run_agent").put("state", "succeeded")
         val flow = IntentFlow(JSONObject())
         val ready = flow.directActivity(direct, run, true, false, true)
-        assertEquals("Bereit", ready.label())
+        assertEquals("Fertig", ready.label())
         assertEquals(GREEN.toLong(), ready.color().toLong())
         val accepted = IntentFlow.acceptedPromptActivity(ready, true)
         assertEquals("Antwort wird vorbereitet …", accepted.label())
@@ -92,6 +92,7 @@ class IntentFlowTest {
         assertEquals(BLUE.toLong(), accepted.color().toLong())
         assertEquals(ready, IntentFlow.acceptedPromptActivity(ready, false))
         for (blocked in mutableListOf<IntentFlow.DirectActivity>(
+            IntentFlow.DirectActivity("Bereit", false),
             IntentFlow.DirectActivity("Deine Antwort erforderlich", false),
             IntentFlow.DirectActivity("Freigabe erforderlich", false),
             IntentFlow.DirectActivity("Warte auf Runner-Verbindung …", false),
@@ -184,7 +185,7 @@ class IntentFlowTest {
             }
         }
         direct.remove("queue_wait")
-        assertEquals("Bereit", flow.directActivity(direct, run, true, false, true).label())
+        assertEquals("Fertig", flow.directActivity(direct, run, true, false, true).label())
         direct.put("state", "archived").put("queue_wait", JSONObject().put("kind", "publication"))
         assertEquals("Archiviert", flow.directActivity(direct, run, true, false, true).label())
     }

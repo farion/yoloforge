@@ -184,9 +184,9 @@ fn indexed_direct_status_tracks_server_responses_not_stale_snapshot_commands() {
     for (session, label, working, color) in [
         (TabSessionStatus::Working, crate::tr!("Antwort entsteht …"), true, BLUE),
         (TabSessionStatus::Queued, crate::tr!("Antwort wird vorbereitet …"), true, BLUE),
-        (TabSessionStatus::NeedsAnswer, crate::tr!("Bei dir"), false, PURPLE),
-        (TabSessionStatus::Idle, crate::tr!("Bereit"), false, GREEN),
-        (TabSessionStatus::Done, crate::tr!("Bereit"), false, GREEN),
+        (TabSessionStatus::NeedsAnswer, crate::tr!("Bereit"), false, PURPLE),
+        (TabSessionStatus::Idle, crate::tr!("Fertig"), false, GREEN),
+        (TabSessionStatus::Done, crate::tr!("Fertig"), false, GREEN),
     ] {
         let state=match session {
             TabSessionStatus::Working=>factory_protocol::interactive::InteractiveState::Working,
@@ -383,7 +383,7 @@ fn direct_decision_updates_menu_list_and_tab_without_opening_or_reloading() {
             assert_eq!(icon(&app, 0).1 == crate::app::PURPLE, pending);
             check_menu(s, pending);
             if pending {
-                assert_eq!(row.label.as_deref(), Some(crate::tr!("Bei dir")));
+                assert_eq!(row.label.as_deref(), Some(crate::tr!("Bereit")));
                 assert_eq!(row.glyph, egui_phosphor::regular::CHAT_CIRCLE_TEXT);
                 assert!(!row.working);
             }
@@ -428,7 +428,7 @@ fn accepted_chat_prompt_stays_active_across_receipt_and_stale_idle_summaries() {
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.draw_shell(ctx));
         assert_eq!(ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-opencode-working"))).unwrap().1, working);
     };
-    check(&mut app, crate::tr!("Bereit"), GREEN, false);
+    check(&mut app, crate::tr!("Fertig"), GREEN, false);
     app.queued_session_prompts.insert((direct.id, 1), (None, Some(next.id),
         crate::conversation::SubmittedPrompt::new("Hallo erneut", std::iter::empty())));
     for session in [TabSessionStatus::Idle, TabSessionStatus::Done] {
@@ -445,7 +445,7 @@ fn accepted_chat_prompt_stays_active_across_receipt_and_stale_idle_summaries() {
     command.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
     receive(&mut app, request, vec![(key, TabStatus { intent_state_changed_unix_ms: 0, direct: None, intent_status: None,
         awaiting_title: false, session: TabSessionStatus::Working })]);
-    check(&mut app, crate::tr!("Bereit"), GREEN, false);
+    check(&mut app, crate::tr!("Fertig"), GREEN, false);
 }
 
 #[test]
@@ -491,7 +491,7 @@ fn direct_tab_list_composer_and_prompt_follow_the_same_turn() {
         assert_eq!(icon(app, 0).2, working);
         assert_eq!(icon(app, 0).3.as_deref(), Some(label));
         assert_eq!(icon(app, 0).1, if working { BLUE } else if label == runner_wait { AMBER }
-            else if label == crate::tr!("Bereit") { GREEN } else { PURPLE });
+            else if label == crate::tr!("Fertig") { GREEN } else { PURPLE });
     };
     app.queued_session_prompts.insert((direct.id, 1), (None, Some(root),
         crate::conversation::SubmittedPrompt::new("Hallo", std::iter::empty())));
@@ -581,15 +581,15 @@ fn direct_tab_list_composer_and_prompt_follow_the_same_turn() {
     // Loading terminal transcript content is not a live status update.
     check(&mut app, crate::tr!("Antwort entsteht …"), true);
     Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state=CommandState::Succeeded;
-    check(&mut app, crate::tr!("Bereit"), false);
+    check(&mut app, crate::tr!("Fertig"), false);
     receive(&mut app, request, vec![(active, TabStatus {
         intent_state_changed_unix_ms: 0,
         direct: None, intent_status: None, awaiting_title: false, session: TabSessionStatus::WaitingRunner,
     })]);
-    check(&mut app, crate::tr!("Bereit"), false);
+    check(&mut app, crate::tr!("Fertig"), false);
     app.tab_activity.statuses.clear();
     Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Unknown;
-    check(&mut app, crate::tr!("Bereit"), false);
+    check(&mut app, crate::tr!("Fertig"), false);
     Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state=CommandState::Accepted;
     Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::WaitingInput;
     check(&mut app, crate::tr!("Deine Antwort erforderlich"), false);
@@ -611,9 +611,9 @@ fn direct_tab_list_composer_and_prompt_follow_the_same_turn() {
     app.queued_session_prompts.insert((direct.id, 2), (None, Some(root),
         crate::conversation::SubmittedPrompt::new("Hallo", std::iter::empty())));
     assert_eq!(app.submitted_session_prompts(0)[&2].1, BLUE);
-    check(&mut app, crate::tr!("Bereit"), false);
+    check(&mut app, crate::tr!("Fertig"), false);
     let list = crate::directs::status(app.snapshot.as_ref().unwrap(), &direct, true, false, false);
-    assert_eq!((list.label.as_deref(), list.color, list.working), (Some(crate::tr!("Bereit")), GREEN, false));
+    assert_eq!((list.label.as_deref(), list.color, list.working), (Some(crate::tr!("Fertig")), GREEN, false));
     assert!(crate::directs::navigation_indicator(app.snapshot.as_ref().unwrap(),
         direct.project_id, true, None).is_none());
 }

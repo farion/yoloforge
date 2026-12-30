@@ -20,7 +20,7 @@ pub(crate) fn native_status(status:Option<&str>)->(&'static str,Color32,&'static
         Some("succeeded")=>(crate::tr!("Abgeschlossen"),GREEN,CHECK_CIRCLE),
         Some("failed")=>(crate::tr!("Fehlgeschlagen"),RED,WARNING_CIRCLE),
         Some("interrupted")=>(crate::tr!("Unterbrochen"),MUTED,PAUSE_CIRCLE),
-        Some("idle")=>(crate::tr!("Bereit"),GREEN,CLOCK),
+        Some("idle")=>(crate::tr!("Fertig"),GREEN,CLOCK),
         Some("removed")=>(crate::tr!("Native Session entfernt"),MUTED,ARCHIVE),
         _=>(crate::tr!("Archiviert"),MUTED,ARCHIVE),
     }

@@ -19,7 +19,7 @@ internal fun nativeChildStatus(status: String) = when (status) {
     "succeeded" -> Triple("Abgeschlossen", FactoryStyle.GREEN, R.drawable.ic_check_circle)
     "failed" -> Triple("Fehlgeschlagen", FactoryStyle.RED, R.drawable.ic_warning_circle)
     "interrupted" -> Triple("Unterbrochen", FactoryStyle.MUTED, R.drawable.ic_pause_circle)
-    "idle" -> Triple("Bereit", FactoryStyle.GREEN, R.drawable.ic_clock)
+    "idle" -> Triple("Fertig", FactoryStyle.GREEN, R.drawable.ic_clock)
     "removed" -> Triple("Native Session entfernt", FactoryStyle.MUTED, R.drawable.ic_cpu)
     else -> Triple("Archiviert", FactoryStyle.MUTED, R.drawable.ic_cpu)
 }

@@ -65,14 +65,14 @@ class ChatComposerLayoutTest {
                 editor.action("Prompt senden", null, false)
                 footer = editor.footer
                 footer.addView(ConversationActivityView(context).apply {
-                    show(ConversationActivityState("Bereit", FactoryStyle.GREEN, "Modell · Runner", true, true))
+                    show(ConversationActivityState("Fertig", FactoryStyle.GREEN, "Modell · Runner", true, true))
                 }, 0, LinearLayout.LayoutParams(-1, -2))
                 editor.container
             })
         }
         val attachment = compose.onNodeWithContentDescription("Bilder und Dateien hinzufügen").assertIsDisplayed()
         val send = compose.onNodeWithContentDescription("Prompt senden").assertIsDisplayed()
-        val status = compose.onNodeWithText("Bereit").assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+        val status = compose.onNodeWithText("Fertig").assertIsDisplayed().fetchSemanticsNode().boundsInWindow
         val details = compose.onNodeWithText("Modell · Runner").assertIsDisplayed().fetchSemanticsNode().boundsInWindow
         val agents = compose.onNodeWithTag("session-navigation-agents").assertIsDisplayed().fetchSemanticsNode().boundsInWindow
         val shells = compose.onNodeWithTag("session-navigation-shells").assertIsDisplayed().fetchSemanticsNode().boundsInWindow

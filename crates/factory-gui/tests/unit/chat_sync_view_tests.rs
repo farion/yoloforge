@@ -21,9 +21,9 @@ fn compact_footer_renders_sync_next_to_agent_status_and_keeps_full_cause_for_hov
         let ctx=egui::Context::default();
         let sync=ChatCheckoutStatus {state:ChatCheckoutPhase::Failed,error:Some("Git: Zugriff verweigert".into())};
         let sync_label=label(&sync).0;
-        let expected=format!("Bereit · {sync_label} · Model / Provider");
+        let expected=format!("Fertig · {sync_label} · Model / Provider");
         let mut footer=crate::dialogs::SessionPromptFooter::default();
-        footer.status=Some(("Bereit".into(),crate::app::GREEN));
+        footer.status=Some(("Fertig".into(),crate::app::GREEN));
         footer.sync_status=Some(label(&sync));
         footer.details="Model / Provider".into();
         let output=ctx.run(egui::RawInput {

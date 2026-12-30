@@ -154,7 +154,7 @@ pub(crate) fn direct_status(app: &App, index: usize) -> Option<SessionTabStatus>
     use factory_protocol::interactive::InteractiveState;
     Some(match &direct.state {
         InteractiveState::NeedsInput => app.snapshot.as_deref().map_or_else(
-            || crate::directs::activity(crate::tr!("Bei dir"), PURPLE, false),
+            || crate::directs::activity(crate::tr!("Bereit"), PURPLE, false),
             |snapshot| crate::directs::input_status(snapshot, direct.command_id, true)),
         InteractiveState::Idle if direct.command_id.is_none() =>
             crate::directs::activity(crate::tr!("Neuer Chat"), MUTED, false),
@@ -229,7 +229,7 @@ pub(crate) fn interactive_status(state: &factory_protocol::interactive::Interact
         Retry(detail)=>return crate::directs::activity(
             crate::tr!("Automatischer Wiederholungsversuch: {reason}",reason=detail),RED,false),
         Failed=>(crate::tr!("Fehlgeschlagen"),RED,false),
-        Idle=>(crate::tr!("Bereit"),GREEN,false),
+        Idle=>(crate::tr!("Fertig"),GREEN,false),
     };
     crate::directs::activity(label,color,working)
 }

@@ -325,7 +325,7 @@ class IntentDirectActivityTest {
             flow.directActivity(direct, run, true, false, true).label())
         run.getJSONObject("agent_progress").put("phase", "succeeded")
         assertEquals(
-            IntentFlow.DirectActivity("Bereit", false),
+            IntentFlow.DirectActivity("Fertig", false),
             flow.directActivity(direct, run, true, false, false)
         )
         run.getJSONObject("agent_progress").put("phase", "waiting_input")
@@ -349,7 +349,7 @@ class IntentDirectActivityTest {
         assertEquals(input, flow.directActivity(direct, run, true, false, false))
         run.put("state", "succeeded")
         val completed = flow.directActivity(direct, run, true, false, false)
-        assertEquals(IntentFlow.DirectActivity("Bereit", false), completed)
+        assertEquals(IntentFlow.DirectActivity("Fertig", false), completed)
         assertEquals(FactoryStyle.GREEN.toLong(), completed.color().toLong())
         run.put("state", "failed")
         assertEquals(
@@ -440,11 +440,11 @@ class IntentDirectActivityTest {
         val run = JSONObject().put("id", "turn").put("state", "succeeded")
         val flow = IntentFlow(JSONObject())
         assertEquals(
-            "Bei dir",
+            "Bereit",
             flow.directActivity(direct, run, true, false, true).label()
         )
         direct.put("decision_pending", false)
-        assertEquals("Bereit", flow.directActivity(direct, run, true, false, true).label())
+        assertEquals("Fertig", flow.directActivity(direct, run, true, false, true).label())
         val empty = flow.directActivity(JSONObject().put("state", "open"), null, true, false, false)
         assertEquals("Neuer Chat", empty.label())
         assertEquals(FactoryStyle.MUTED, empty.color())
@@ -463,7 +463,7 @@ class IntentDirectActivityTest {
             direct.put("decision_pending", pending)
             for (ended in booleanArrayOf(false, true)) {
                 val row = flow.directActivity(direct, run, true, false, ended)
-                assertEquals(if (pending) "Bei dir" else "Bereit", row.label())
+                assertEquals(if (pending) "Bereit" else "Fertig", row.label())
                 assertEquals(if (pending) PURPLE else GREEN, row.color())
                 assertEquals(if (pending) R.drawable.ic_chat_circle_text else R.drawable.ic_check_circle,
                     FactoryStyle.labeledStatusIcon(row.label(), row.color()))
@@ -483,6 +483,7 @@ class IntentDirectActivityTest {
             snapshot.remove("server_capabilities")
         }
         assertEquals(R.drawable.ic_chat_circle_text, IntentFlow.DirectsAttention.NEEDS_INPUT.icon)
+        assertEquals("Bereit", IntentFlow.DirectsAttention.NEEDS_INPUT.hint)
     }
 
     @Test
@@ -572,7 +573,7 @@ class IntentDirectActivityTest {
         val run = JSONObject("{\"id\":\"run\",\"kind\":\"run_agent\",\"state\":\"succeeded\"}")
         assertTrue(IntentFlow.directOpen(direct))
         assertEquals(
-            IntentFlow.DirectActivity("Bereit", false),
+            IntentFlow.DirectActivity("Fertig", false),
             flow.directActivity(direct, run, true, false, false)
         )
         direct.put("state", "archived")

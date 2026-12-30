@@ -78,7 +78,7 @@ const STATUS_ICON_SIZE: f32 = 12.0;
 pub(crate) const ACCEPTANCE_ICON: &str = egui_phosphor::regular::CHECK_CIRCLE;
 
 pub(crate) fn labeled_status_icon(label: &str, color: Color32) -> &'static str {
-    if color == crate::app::PURPLE && label == crate::tr!("Bei dir") {
+    if color == crate::app::PURPLE && label == crate::tr!("Bereit") {
         return egui_phosphor::regular::CHAT_CIRCLE_TEXT;
     }
     if factory_core::TicketState::ALL.iter().any(|state|

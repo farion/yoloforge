@@ -26,7 +26,7 @@ class ChatCheckoutFooterComposeTest {
         compose.setContent { YoloTheme {
             Column(Modifier.width(360.dp)) {
                 ConversationActivityScreen(ConversationActivityState(
-                    label = "Bereit", statusVisible = true, details = "Model / Provider",
+                    label = "Fertig", statusVisible = true, details = "Model / Provider",
                     checkoutSync = sync.value
                 ))
             }
@@ -38,7 +38,7 @@ class ChatCheckoutFooterComposeTest {
         )) {
             compose.runOnIdle { sync.value = next }
             compose.onNodeWithText(next.label).assertExists()
-            compose.onNodeWithText("Bereit").assertExists()
+            compose.onNodeWithText("Fertig").assertExists()
             compose.onNodeWithText("Model / Provider").assertExists()
             compose.onNodeWithContentDescription("OpenCode arbeitet").assertDoesNotExist()
         }

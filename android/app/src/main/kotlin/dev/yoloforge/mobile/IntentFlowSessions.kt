@@ -177,7 +177,7 @@ internal fun IntentFlow.projectDirectActivity(
     if (direct.optBoolean("decision_pending")) {
         if (questions(run).any { q -> !factoryHandoff(q) &&
                 field(q, "state") in listOf("pending", "rejected") }) return inputActivity(run)
-        return DirectActivity("Bei dir", false)
+        return DirectActivity("Bereit", false)
     }
     val queueWait: JSONObject? = child(direct, "queue_wait")
     when (field(queueWait, "kind")) {
@@ -268,7 +268,7 @@ internal fun IntentFlow.projectDirectActivity(
     ) return DirectActivity("Antwort wird vorbereitet …", true)
     if ("accepted" == state && "waiting_input" == phase(run)) return inputActivity(run)
     if ("succeeded" == state || "succeeded" == phase(run)) return DirectActivity(
-        "Bereit",
+        "Fertig",
         false
     )
     val promptWait: DirectActivity? = if ("accepted" == state) promptWait(run) else null
@@ -319,7 +319,7 @@ internal fun IntentFlow.projectInteractiveActivity(run: JSONObject?): DirectActi
         )
 
         "failed" -> DirectActivity("Fehlgeschlagen", false, true)
-        "idle" -> DirectActivity("Bereit", false)
+        "idle" -> DirectActivity("Fertig", false)
         else -> null
     }
 }

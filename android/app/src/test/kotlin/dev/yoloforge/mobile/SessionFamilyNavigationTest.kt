@@ -8,6 +8,7 @@ import org.junit.Test
 class SessionFamilyNavigationTest {
     @Test fun nativeStatusesUseSharedReadyWorkingAndInputColors() {
         assertEquals(FactoryStyle.GREEN, nativeChildStatus("idle").second)
+        assertEquals("Fertig", nativeChildStatus("idle").first)
         assertEquals(FactoryStyle.BLUE, nativeChildStatus("working").second)
         assertEquals(FactoryStyle.PURPLE, nativeChildStatus("needs_input").second)
     }

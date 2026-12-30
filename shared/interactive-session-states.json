@@ -8,5 +8,5 @@
   {"state":{"kind":"recovering"},"de":"Session wird wiederhergestellt","en":"Recovering session","working":true},
   {"state":{"kind":"paused"},"de":"Projekt pausiert","en":"Project paused","working":false,"color":"amber"},
   {"state":{"kind":"retry","detail":"HTTP 503"},"de":"Automatischer Wiederholungsversuch: HTTP 503","en":"Automatic retry: HTTP 503","working":false,"color":"red"},
-  {"state":{"kind":"idle"},"de":"Bereit","en":"Ready","working":false,"color":"green"}
+  {"state":{"kind":"idle"},"de":"Fertig","en":"Finished","working":false,"color":"green"}
 ]

@@ -443,12 +443,12 @@ fn completed_answer_preserves_server_decision_until_handled() {
         root_command_id: Some(command.id), current_command_id: Some(command.id), preparation_failed: false,
     };
     let attention = status(s, &direct, true, false, true);
-    assert_eq!(attention.label.as_deref(), Some(crate::tr!("Bei dir")));
+    assert_eq!(attention.label.as_deref(), Some(crate::tr!("Bereit")));
     assert_eq!(attention.glyph, egui_phosphor::regular::CHAT_CIRCLE_TEXT);
     assert_eq!(attention.color, crate::app::PURPLE);
     assert!(!status(s, &direct, true, false, true).working);
     direct.decision_pending = false;
-    assert_eq!(status(s, &direct, true, false, true).label.as_deref(), Some(crate::tr!("Bereit")));
+    assert_eq!(status(s, &direct, true, false, true).label.as_deref(), Some(crate::tr!("Fertig")));
     direct.current_command_id = None;
     let empty = status(s, &direct, true, false, false);
     assert_eq!(empty.label.as_deref(), Some(crate::tr!("Neuer Chat")));

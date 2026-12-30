@@ -55,7 +55,6 @@
   "Zum Ende springen": ["Zum Ende springen", "Jump to end"],
   "Senden ist während Review und Integration gesperrt.": ["Senden ist während Review und Integration gesperrt.", "Sending is disabled during review and integration."],
   "Antwort benötigt": ["Antwort benötigt", "Reply needed"],
-  "Bei dir": ["Bei dir", "Your turn"],
   "Reinrufen": ["Reinrufen", "Send to implementer"],
   "Nacharbeit anfordern": ["Nacharbeit anfordern", "Request rework"],
   "Unterbrechen und sofort senden": ["Unterbrechen und sofort senden", "Interrupt and send immediately"],

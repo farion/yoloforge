@@ -288,12 +288,12 @@ internal class IntentFlow(snapshot: JSONObject?, internal val view: ApiView? = n
                     "Wartet auf "
                 )
             ) FactoryStyle.AMBER else when (label) {
-                "Eingabe nötig", "Deine Antwort erforderlich", "Freigabe erforderlich", "Bei dir" -> FactoryStyle.PURPLE
+                "Eingabe nötig", "Deine Antwort erforderlich", "Freigabe erforderlich", "Bereit" -> FactoryStyle.PURPLE
                 "Neuer Chat" -> FactoryStyle.MUTED
                 "Projekt pausiert" -> FactoryStyle.AMBER
                 "Prompt wartet auf den aktuellen Turn", "In Warteschlange" -> FactoryStyle.AMBER
                 "Keine Verbindung zur Factory.", "Warte auf Runner-Verbindung …" -> FactoryStyle.AMBER
-                "Bereit" -> FactoryStyle.GREEN
+                "Fertig" -> FactoryStyle.GREEN
                 else -> Companion.pillColor(label)
             }
         }
@@ -306,13 +306,13 @@ internal class IntentFlow(snapshot: JSONObject?, internal val view: ApiView? = n
         @JvmField val color: Int,
         @JvmField val hint: String
     ) {
-        IDLE(0, FactoryStyle.BLUE, "Bereit"), WORKING(
+        IDLE(0, FactoryStyle.BLUE, ""), WORKING(
             R.drawable.ic_gear_six,
             FactoryStyle.BLUE,
             "Arbeitende Sessions"
         ),
         WORKING_NEEDS_INPUT(R.drawable.ic_gear_six, FactoryStyle.PURPLE, "Eingabe nötig"),
-        NEEDS_INPUT(R.drawable.ic_chat_circle_text, FactoryStyle.PURPLE, "Bei dir")
+        NEEDS_INPUT(R.drawable.ic_chat_circle_text, FactoryStyle.PURPLE, "Bereit")
     }
 
     fun directsAttention(
@@ -742,7 +742,7 @@ internal class IntentFlow(snapshot: JSONObject?, internal val view: ApiView? = n
 
         @JvmStatic
         fun acceptedPromptActivity(current: DirectActivity, awaitingExecution: Boolean): DirectActivity =
-            if (awaitingExecution && current.label == "Bereit")
+            if (awaitingExecution && current.label == "Fertig")
                 DirectActivity("Antwort wird vorbereitet …", true) else current
 
         internal fun directStartupLabel(summary: String): String? {

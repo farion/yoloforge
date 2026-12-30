@@ -272,7 +272,7 @@ impl App {
             return match crate::tab_activity::session(self, index) {
                 Some(Queued) => activity(crate::tr!("Antwort wird vorbereitet …"), BLUE, true),
                 Some(Working) => activity(crate::tr!("Antwort entsteht …"), BLUE, true),
-                Some(Idle | Done) => activity(crate::tr!("Bei dir"), crate::app::PURPLE, false),
+                Some(Idle | Done) => activity(crate::tr!("Bereit"), crate::app::PURPLE, false),
                 Some(NeedsAnswer) => activity(crate::tr!("Deine Antwort erforderlich"), crate::app::PURPLE, false),
                 Some(other) => crate::tab_activity::session_status(other, self.online),
                 None => activity(crate::tr!("Session wird geladen …"), MUTED, false),
