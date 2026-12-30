@@ -227,6 +227,7 @@ internal fun MainActivity.submitDraft(mode: IntentSubmitMode) {
             path = "/v1/directs/" + convertingDirect + "/finish/intent/" + convertingSource
             body.remove("request_id")
             body = JSONObject().put("request_id", task.getString("request_id"))
+                .put("message_id", composeDirectAction)
                 .put("submission", body)
                 .put("implementer", if (composeModel == null) JSONObject.NULL else composeModel)
                 .put("reasoning", composeReasoning)
@@ -241,7 +242,8 @@ internal fun MainActivity.submitDraft(mode: IntentSubmitMode) {
         body.put("request_id", task.getString("request_id"))
         // Use the available selection. Optional catalog I/O never precedes durable
         // preparation; the unchanged Factory write still enforces access rights.
-        Outbox(vault).prepare(api(), "POST", path, body, null, mode.next, composeDirectAction)
+        val actionKey = composeDirectAction?.let { "direct-action/${api().base}/$convertingDirect/$it" }
+        Outbox(vault).prepare(api(), "POST", path, body, null, mode.next, actionKey)
         retry("Der Intent wird gerade übermittelt.")
     } catch (e: Exception) {
         Log.w("YoloForge", "Intent submission failed", e)

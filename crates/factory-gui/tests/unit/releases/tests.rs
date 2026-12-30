@@ -212,7 +212,7 @@ fn project_menu_has_no_agent_links_with_or_without_cached_direct() {
             snapshot.server_capabilities.push(CAPABILITY.into());
             snapshot.directs.clear();
             let command=&snapshot.commands[0];
-            let direct=Direct { deferred_release_command_id: None, checkout_sync: None, queue_wait: None, decision_pending: false,id:factory_core::CommandId::new(),project_id:project,
+            let direct=Direct { deferred_release_command_id: None, follow_ups: Default::default(), checkout_sync: None, queue_wait: None, decision_pending: false,id:factory_core::CommandId::new(),project_id:project,
                 release_agent:true,reference:None,state:DirectState::Open,created_unix_ms:1,
                 stream_id:Some(command.stream_id),selection:None,root_command_id:Some(command.id),
                 current_command_id:Some(command.id),preparation_failed:false};
@@ -270,7 +270,7 @@ fn engineer_animates_while_starting_and_marks_the_prompt_on_receipt() {
     command.state = CommandState::Accepted;
     let id = command.id;
     command.agent_progress = Some(factory_protocol::directs::startup_progress(command, "session", ""));
-    let direct = Direct { deferred_release_command_id: None, checkout_sync: None, queue_wait: None, decision_pending: false, id: factory_core::CommandId::new(), project_id: project,
+    let direct = Direct { deferred_release_command_id: None, follow_ups: Default::default(), checkout_sync: None, queue_wait: None, decision_pending: false, id: factory_core::CommandId::new(), project_id: project,
         release_agent: true, reference: None, state: DirectState::Open, created_unix_ms: 1,
         stream_id: Some(command.stream_id), selection: None, root_command_id: Some(id),
         current_command_id: Some(id), preparation_failed: false };
@@ -381,7 +381,7 @@ fn a_direct_release_action_loads_the_form_without_starting_a_release() {
     let project = app.settings.project.unwrap();
     let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.server_capabilities.push(CAPABILITY.into());
-    let direct = Direct { deferred_release_command_id: None, checkout_sync: None, queue_wait: None, decision_pending: false, id: factory_core::CommandId::new(), project_id: project, reference: None,
+    let direct = Direct { deferred_release_command_id: None, follow_ups: Default::default(), checkout_sync: None, queue_wait: None, decision_pending: false, id: factory_core::CommandId::new(), project_id: project, reference: None,
         state: DirectState::Open, created_unix_ms: 0, release_agent: false, stream_id: None,
         root_command_id: None, current_command_id: None, selection: None, preparation_failed: false };
     snapshot.directs.push(direct.clone());

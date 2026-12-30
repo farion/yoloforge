@@ -139,6 +139,9 @@ def obj(domain_name, **f):
 types["TicketState"] = ("alias", "String")
 # Adjacent-tagged union: unit waits have only kind; Retry also has detail.
 obj("DirectQueueWait", kind="String", detail="String")
+# Only snapshot reads join direct_result_intents. Direct events and receipts
+# carry no copies of the live ticket titles or answer associations.
+types["Direct"][1].pop("follow_ups")
 
 # Native transport unions are closed here too; no Value can escape to SQL.
 obj("HistoryHarness", instructions="Vec<String>", mcp="HistoryHarnessMcp")

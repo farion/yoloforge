@@ -266,7 +266,7 @@ impl App {
                 crate::tr!("Offline-Aufgabe übertragen"),
                 "POST",
                 "/v1/tasks/submit-with-model".into(),
-                json!(factory_protocol::models::SubmitTaskWithModel { reasoning: Some(item.draft.reasoning.clone()),
+                json!(factory_protocol::models::SubmitTaskWithModel { message_id: None, reasoning: Some(item.draft.reasoning.clone()),
                     submission: SubmitTask {
                         runner_selection: item.draft.requested_runner.map(|id| factory_protocol::IntentRunnerSelection { runner_id: Some(id) }),
                         include_project_knowledge: Some(item.draft.include_project_knowledge),

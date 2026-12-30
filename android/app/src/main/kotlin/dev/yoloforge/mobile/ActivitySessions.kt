@@ -388,7 +388,7 @@ internal fun MainActivity.bindSessionMenu(header: LinearLayout, live: ActivityCo
                 "Folge-Intent erstellen …",
                 0,
                 if (!online) "Keine Verbindung zur Factory." else null,
-                Runnable { openDirectFollowUp(live.direct!!, "none", brief) })
+                Runnable { openDirectFollowUp(live.direct!!, brief.first, brief.second) })
             menu.action(
                 "Release vorbereiten",
                 0,

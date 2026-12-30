@@ -273,6 +273,7 @@ internal fun ActivityConversation.renderMessages() {
                 (toolQuestions.toString() + "\n" + submittedAnswers + "\n" + manualDirectActions(
                     direct
                 )
+                        + "\n" + direct?.optJSONObject("follow_ups")
                         + "\n" + DirectAction.releaseDeferred(direct) + "\n" + toolQuestions.stream()
                     .filter { q -> IntentFlow.factoryHandoff(q.row()) }
                     .map<String> { q ->
@@ -418,20 +419,28 @@ internal fun ActivityConversation.renderMessages() {
                 val promptCommand =
                     if (direct != null && messageId == messageId(row.source())) row.source() else null
                 renderer.onBluePromptRendered(bluePromptLog(promptCommand))
+                val answer = DirectAction.answerId(row)
+                val created = DirectAction.created(direct, answer)
                 val action =
-                    if (i == latestAction && manualDirectActions(direct)) DirectAction.Companion.fromMessage(
+                    if (created != null || i == latestAction && manualDirectActions(direct)) DirectAction.Companion.fromMessage(
                         row.value()
                     ) else null
                 val actionKey =
                     ("direct-action/" + activeApiBase + "/" + IntentFlow.field(direct, "id") + "/"
-                            + row.value().optString("id", source + "/" + row.sequence()))
+                            + answer)
                 renderer.append(
                     row.value(),
                     row.value().optString("id", source + "/" + row.sequence()),
                     anchored,
                     displayedPrompts.get(messageId),
                     action,
-                    if (localPreferences == null || action?.kind() != DirectAction.Kind.RELEASE && localPreferences.getBoolean(
+                    if (created != null) Runnable {
+                        val ticket = find("tickets", created.ticket)
+                        if (ticket != null) openIntentCard(ticket)
+                        else selectedContext(created.ticket, null, Runnable {
+                            find("tickets", created.ticket)?.let { openIntentCard(it) }
+                        })
+                    } else if (localPreferences == null || action?.kind() != DirectAction.Kind.RELEASE && localPreferences.getBoolean(
                             actionKey,
                             false
                         )
@@ -440,8 +449,7 @@ internal fun ActivityConversation.renderMessages() {
                         if (action.kind() == DirectAction.Kind.RELEASE) {
                             directRelease(direct!!, action.brief())
                         } else if (online) {
-                            openDirectFollowUp(direct!!, "none", action.brief())
-                            composeDirectAction = actionKey
+                            openDirectFollowUp(direct!!, answer, action.brief())
                         }
                         else toast("Keine Verbindung zur Factory.")
                     },
@@ -460,7 +468,7 @@ internal fun ActivityConversation.renderMessages() {
                         val blocked = directActionBlocker(intentFlow(), "direct-archive-v1")
                         if (blocked != null) toast(blocked)
                         else direct?.let { confirmChatArchive(it.optString("id")) }
-                    })
+                    }, created)
                 renderQuestions(renderer, anchored)
             }
             if (renderer != null) renderer.finish(

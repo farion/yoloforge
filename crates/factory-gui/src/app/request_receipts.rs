@@ -560,13 +560,15 @@ if let Some(request) = self
                             }
                             Ok(_) if request.server != self.server && request.path.ends_with("/archive") => {}
                             Ok(value) => {
-                                if let Ok(direct) = serde_json::from_value::<directs::Direct>(value.clone()) {
+                                if let Ok(mut direct) = serde_json::from_value::<directs::Direct>(value.clone()) {
                                     if request.path == "/v1/directs" {
                                         crate::directs::seed_created_chat(self, id, &request.server, &direct);
                                     }
                                     if let Some(s) = &mut self.snapshot {
                                         let directs = &mut std::sync::Arc::make_mut(s).directs;
-                                        directs.retain(|previous| previous.id != direct.id);
+                                        if let Some(previous) = directs.iter().position(|d| d.id == direct.id) {
+                                            direct.follow_ups.extend(directs.remove(previous).follow_ups);
+                                        }
                                         directs.insert(0, direct.clone());
                                     }
                                       if request.path == "/v1/directs" && request.server == self.server {
@@ -787,11 +789,7 @@ if let Some(local) = offline_task {
                         }
                     }
                     if result.is_ok() || result.as_ref().is_err_and(|e| !e.uncertain) {
-                        if let Some(key) = self.settings.pending_direct_actions.remove(&id) {
-                            if result.is_ok() {
-                                self.settings.executed_direct_actions.insert(key);
-                            }
-                        }
+                        self.apply_follow_up_receipt(id, &result);
                         self.settings.pending.retain(|r| r.id != id);
                         self.settings.pending_chat_prompts.remove(&id);
                         self.delivery_retry_after.remove(&id);

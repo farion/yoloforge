@@ -267,7 +267,7 @@ pub(super) fn stage_follow_up_proposal(tx: &Transaction<'_>, command: &RunnerCom
     Ok(())
 }
 
-pub(super) fn validate_conversion(tx: &Transaction<'_>, direct_id: CommandId, project_id: ProjectId, source: Option<CommandId>, with_changes: bool) -> Result<(Direct, Option<CommandId>)> {
+pub(super) fn validate_conversion<'a>(tx: &Transaction<'_>, direct_id: CommandId, project_id: ProjectId, message: Option<&'a str>, with_changes: bool) -> Result<(Direct, Option<&'a str>)> {
     let direct = load(tx, direct_id)?;
     if direct.project_id != project_id || direct.release_agent || direct.state == DirectState::Archived {
         return Err(StoreError::WorkConflict);
@@ -276,13 +276,19 @@ pub(super) fn validate_conversion(tx: &Transaction<'_>, direct_id: CommandId, pr
     if busy(tx, &direct)? {
         return Err(StoreError::Invalid("Warte, bis der laufende OpenCode-Turn beendet ist."));
     }
-    let _ = source;
-    Ok((direct, None))
+    if message.is_some_and(|id| id.trim().is_empty() || id.len() > 512 || id.contains('\0')) {
+        return Err(StoreError::Invalid("Ungültige Chatantwort-ID"));
+    }
+    Ok((direct, message))
 }
 
-pub(super) fn finish_conversion(tx: &Transaction<'_>, mut direct: Direct, ticket: &Ticket, snapshot: Option<CommandId>) -> Result<()> {
-    tx.execute("INSERT INTO direct_result_intents(direct_id,ticket_id,snapshot_command_id) VALUES($1,$2,$3)",
-        params![direct.id.to_string(),ticket.id.to_string(),snapshot.map(|c|c.to_string())])?;
+pub(super) fn finish_conversion(tx: &Transaction<'_>, mut direct: Direct, ticket: &Ticket, message: Option<&str>) -> Result<()> {
+    // A competing confirmation must roll back its entire ticket submission.
+    if tx.execute("INSERT INTO direct_result_intents(direct_id,ticket_id,message_id) VALUES($1,$2,$3)
+        ON CONFLICT(direct_id,message_id) DO NOTHING",
+        params![direct.id.to_string(),ticket.id.to_string(),message])? == 0 {
+        return Err(StoreError::Invalid("Für diese Chatantwort wurde bereits ein Folge-Intent erstellt."));
+    }
     complete_follow_up(&mut direct);
     save(tx, &direct)?;
     event(tx, "direct.state", direct.id.to_string(), &direct)?;
@@ -356,7 +362,7 @@ fn role(direct: &Direct) -> &'static str {
 }
 
 fn insert(tx: &Transaction<'_>, project_id: ProjectId, release_agent: bool) -> Result<Direct> {
-    let mut direct = Direct { deferred_release_command_id: None, checkout_sync: None, queue_wait: None, decision_pending: false, id: CommandId::new(), reference: None, project_id, release_agent, state: DirectState::Open,
+    let mut direct = Direct { deferred_release_command_id: None, follow_ups: Default::default(), checkout_sync: None, queue_wait: None, decision_pending: false, id: CommandId::new(), reference: None, project_id, release_agent, state: DirectState::Open,
         created_unix_ms: crate::unix_ms(), stream_id: None, selection: None, root_command_id: None,
         current_command_id: None, preparation_failed: false };
     super::workflow_storage::save_direct(tx, &direct)?;

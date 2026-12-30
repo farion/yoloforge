@@ -1,7 +1,7 @@
--- Schema 197. Manually consolidated from the shipped relational definitions.
+-- Schema 198. Manually consolidated from the shipped relational definitions.
 -- Installation creates final relations directly; no document or upgrade phase.
 CREATE TABLE factory_schema(version bigint NOT NULL);
-INSERT INTO factory_schema VALUES(197);
+INSERT INTO factory_schema VALUES(198);
 CREATE TABLE input_blobs(
     digest text COLLATE "C" PRIMARY KEY CHECK(length(digest)=64),
     content bytea NOT NULL

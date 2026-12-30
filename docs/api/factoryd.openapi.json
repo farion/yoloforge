@@ -46312,6 +46312,12 @@
       "protocol.directs.Direct": {
         "type": "object",
         "properties": {
+          "follow_ups": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/protocol.directs.FollowUpIntent"
+            }
+          },
           "deferred_release_command_id": {
             "anyOf": [
               {
@@ -46666,6 +46672,22 @@
           "action"
         ],
         "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/directs.rs"
+      },
+      "protocol.directs.FollowUpIntent": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "$ref": "#/components/schemas/core.TicketId"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket_id",
+          "title"
+        ],
         "x-rust-source": "crates/factory-protocol/src/directs.rs"
       },
       "protocol.directs.PromptDirect": {
@@ -48071,6 +48093,16 @@
       "protocol.models.SubmitTaskWithModel": {
         "type": "object",
         "properties": {
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "submission": {
             "$ref": "#/components/schemas/protocol.SubmitTask"
           },

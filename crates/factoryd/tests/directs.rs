@@ -240,7 +240,7 @@ fn direct_turn_is_durable_and_follow_up_leaves_session_open() {
     assert!(store.pending(runner).unwrap().is_empty());
 
     let another = store.create_direct(CreateDirect { request_id: RequestId::new(), project_id: project.id }).unwrap();
-    let submit = |prompt: &str, draft| SubmitTaskWithModel { reasoning: Default::default(), implementer: None, local_mcps: None, submission: SubmitTask {
+    let submit = |prompt: &str, draft| SubmitTaskWithModel { message_id: Some("answer".into()), reasoning: Default::default(), implementer: None, local_mcps: None, submission: SubmitTask {
         task: SaveTask { request_id:RequestId::new(), id:None, expected_revision:Revision(0),
             project_id:project.id, requested_session:None, prompt:prompt.into(), images:vec![] },
         draft, files:vec![], runner_selection:None, include_project_knowledge:Some(false), grill_me:None, edit_token:None,
@@ -258,8 +258,13 @@ fn direct_turn_is_durable_and_follow_up_leaves_session_open() {
         assert_eq!(store.direct_result_intent(id).unwrap(), Some(ticket.id));
         let replay = store.submit_direct_conversion(id, None, false, body).unwrap();
         assert_eq!((replay.id, replay.status), (ticket.id, status));
+        assert!(store.submit_direct_conversion(id, None, false, submit("Duplicate", draft)).is_err());
+        let linked = || store.list_directs(project.id).unwrap().into_iter()
+            .find(|chat| chat.id == id).unwrap().follow_ups["answer"].ticket_id;
+        assert_eq!(linked(), ticket.id);
         assert_eq!(state(id), DirectState::Open);
         assert_eq!(store.set_direct_archived(id, archive(true)).unwrap().state, DirectState::Archived);
+        assert_eq!(linked(), ticket.id);
         assert!(store.submit_direct_conversion(id, None, false, submit("Duplicate", draft)).is_err());
     }
     assert_eq!(store.snapshot().unwrap().tickets.len(), 2);

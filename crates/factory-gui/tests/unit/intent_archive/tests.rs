@@ -143,7 +143,8 @@ fn archive_details_open_without_the_ticket_in_the_snapshot_and_ignore_an_old_cli
     }];
     let project = ticket.project_id;
 
-    app.opening_archived_intent = Some((2, ticket.id, project, app.intent_archive.generation));
+    app.opening_archived_intent = Some((2, ticket.id, project,
+        crate::app::IntentOrigin::Archive(app.intent_archive.generation)));
     app.backend
         .emit_for_test(Event::OpenArchivedIntent(1, Ok(ticket.clone())));
     app.receive();

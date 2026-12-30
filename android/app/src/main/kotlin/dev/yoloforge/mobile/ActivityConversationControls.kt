@@ -6,8 +6,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import dev.yoloforge.mobile.ModelLabels.label
-import java.util.function.Function
-import java.util.function.ToLongFunction
 import kotlin.math.max
 
 internal fun ActivityConversation.updateDirect(flow: IntentFlow) {
@@ -183,22 +181,12 @@ internal fun ActivityConversation.extraAction(title: String?, blocked: String?, 
     }
 }
 
-internal fun ActivityConversation.followUpBrief(): String? {
-    with(this@followUpBrief.owner) {
-        with(this@followUpBrief) {
-            return lastMessages.stream().filter { row ->
-                val action = DirectAction.Companion.fromMessage(row.value())
-                action != null && action.kind() == DirectAction.Kind.FOLLOW_UP
-            }.max(
-                Comparator.comparingLong<ConversationHistory.Message>(ToLongFunction { it.capturedMs() })
-                    .thenComparingLong(ToLongFunction { it.sequence() })
-            )
-                .map<String>(Function { row ->
-                    DirectAction.Companion.fromMessage(
-                        row.value()
-                    )!!.brief()
-                }).orElse(null)
-
-        }
-    }
+internal fun ActivityConversation.followUpBrief(): Pair<String, String>? {
+    val row = lastMessages.filter { DirectAction.fromMessage(it.value())?.kind() == DirectAction.Kind.FOLLOW_UP }
+        .maxWithOrNull(compareBy({ it.capturedMs() }, { it.sequence() })) ?: return null
+    val message = DirectAction.answerId(row)
+    if (DirectAction.created(direct, message) != null) return null
+    val key = "direct-action/${owner.activeApiBase}/${IntentFlow.field(direct, "id")}/$message"
+    if (DevicePreferences.read(owner)?.getBoolean(key, false) != false) return null
+    return message to DirectAction.fromMessage(row.value())!!.brief()
 }

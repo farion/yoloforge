@@ -221,7 +221,7 @@ pub struct App {
     pub(crate) session_context_errors: BTreeMap<CommandId, String>,
     pub(crate) session_context_loaded: BTreeSet<CommandId>,
     pub(crate) session_workspaces: BTreeMap<CommandId,String>,
-    pub(crate) opening_archived_intent: Option<(u64, TicketId, ProjectId, u64)>,
+    pub(crate) opening_archived_intent: Option<(u64, TicketId, ProjectId, IntentOrigin)>,
     pub task_loading: BTreeMap<TicketId, u64>,
     pub task_errors: BTreeMap<TicketId, (Revision, String)>,
     lists: BTreeMap<String, CachedList>,
@@ -590,15 +590,13 @@ impl App {
                     }
                 }
                 Event::OpenArchivedIntent(request, result) => {
-                    let Some((_, id, project, generation)) = self.opening_archived_intent.filter(|open| open.0 == request) else { continue; };
+                    let Some((_, id, project, origin)) = self.opening_archived_intent.filter(|open| open.0 == request) else { continue; };
                     self.opening_archived_intent = None;
                     if self.confirmed_intent_deletions.contains(&id) { continue; }
                     match result {
                         Ok(ticket) if ticket.id == id && ticket.project_id == project => {
                             self.remember_task_payload(ticket);
-                            if self.active_tab == 0 && self.page() == Page::Tasks && self.task_filter == 2
-                                && self.settings.project == Some(project) && self.intent_archive.generation == generation
-                            {
+                            if origin.active(self, project) {
                                 self.view_intent(id);
                             }
                         }
@@ -678,6 +676,7 @@ mod writes;
 mod notices;
 #[path = "app/intents.rs"]
 mod intents;
+pub(crate) use intents::IntentOrigin;
 #[path = "app/content.rs"]
 mod content;
 #[path = "app/archive_poll.rs"]

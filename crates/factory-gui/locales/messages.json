@@ -5463,6 +5463,8 @@
   "Weitere laden": ["Weitere laden", "Load more"],
   "[ausgeführt]": ["[ausgeführt]", "[executed]"],
   "Folge-Intent erstellen …": ["Folge-Intent erstellen …", "Create follow-up Intent …"],
+  "Folge-Intent erstellt ·": ["Folge-Intent erstellt ·", "Follow-up Intent created ·"],
+  "{} öffnen": ["{} öffnen", "Open {}"],
   "Release anlegen": ["Release anlegen", "Create release"],
   "Sende zuerst einen Prompt in dieser Session.": ["Sende zuerst einen Prompt in dieser Session.", "Send a prompt in this session first."],
   "Die Factory hat keinen Vorschlagslauf zurückgegeben.": ["Die Factory hat keinen Vorschlagslauf zurückgegeben.", "The Factory did not return a proposal run."],

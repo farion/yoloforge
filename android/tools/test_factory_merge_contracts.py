@@ -95,8 +95,10 @@ class FactoryMergeContracts(unittest.TestCase):
 
     def test_follow_up_is_consumed_only_after_delivery_and_engineer_is_retired(self):
         transcript = source("ActivityConversationTranscript")
-        self.assertIn("composeDirectAction = actionKey", transcript)
-        self.assertIn("mode.next, composeDirectAction", source("ActivityComposer"))
+        self.assertIn("openDirectFollowUp(direct!!, answer, action.brief())", transcript)
+        self.assertIn("composeDirectAction = message", source("ActivitySubagents"))
+        self.assertIn('.put("message_id", composeDirectAction)', source("ActivityComposer"))
+        self.assertIn("mode.next, actionKey", source("ActivityComposer"))
         self.assertIn("DirectAction.confirmedFollowUp(pending)", source("ActivityDeliveryTransport"))
         self.assertIn('path.endsWith("/engineer/reset")', source("ActivityDeliveryTransport"))
         agents = source("ActivityAgents")

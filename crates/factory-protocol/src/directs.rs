@@ -229,7 +229,16 @@ pub enum DirectState {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FollowUpIntent {
+    pub ticket_id: TicketId,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Direct {
+    /// Snapshot projection keyed by native assistant message, not by turn position.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub follow_ups: std::collections::BTreeMap<String, FollowUpIntent>,
     /// Explicit user decision, scoped to one completed turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deferred_release_command_id: Option<CommandId>,

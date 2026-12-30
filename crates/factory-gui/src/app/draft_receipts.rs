@@ -1,6 +1,14 @@
 use super::*;
 
 impl App {
+    pub(super) fn apply_follow_up_receipt(&mut self, id: u64, result: &Result<Value, Failure>) {
+        let Some(key) = self.settings.pending_direct_actions.remove(&id) else { return };
+        if let Ok(value) = result {
+            crate::directs::confirmed_follow_up(self, &key, value);
+            self.settings.executed_direct_actions.insert(key);
+        }
+    }
+
     pub(super) fn apply_submitted_drafts(&mut self, id: u64, value: &Value) -> Option<String> {
 let mut task_notice = None;
 

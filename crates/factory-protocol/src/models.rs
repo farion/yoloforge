@@ -281,6 +281,9 @@ pub struct SetProjectModels {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SubmitTaskWithModel {
+    /// Native assistant answer, scoped to the Chat conversion endpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
     pub submission: SubmitTask,
     /// Null means Default (inherit); save the effective pair only on release.
     pub implementer: Option<ModelSelection>,

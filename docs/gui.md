@@ -492,12 +492,13 @@ Berechtigungen werden direkt im Tab entschieden. Konkrete Bereitstellungsfehler
 werden als Startfehler gemeldet, nicht als Aufforderung zur persönlichen Pfadzuordnung.
 Bei größerem Umsetzungsbedarf bietet der Agent **Folge-Intent erstellen …** unter
 seiner Antwort an. Der Link öffnet das normale Intent-Formular mit dem Briefing
-aus dieser Antwort. Aktionslinks stehen nur unter der letzten abgeschlossenen
-Antwort. Ein Klick deaktiviert den Link auf diesem Gerät dauerhaft mit
-**[ausgeführt]**; ein weiterer Prompt oder die Archivierung entfernt ihn.
+aus dieser Antwort. Erst nach erfolgreichem Speichern oder Einreihen ersetzt
+**✓ Folge-Intent erstellt** mit einem Link zum Intent den Vorschlag. Die Factory
+ordnet ihn der ursprünglichen Antwort zu. Der Link bleibt auch nach weiteren
+Nachrichten und im archivierten Chat auf allen Geräten verfügbar.
+Abbrechen und Fehler lassen den Vorschlag verfügbar.
 Interne Aktionslinks öffnen niemals den Browser.
-Dieselbe Aktion im Session-Menü verwendet den letzten
-verfügbaren Vorschlag oder lässt einen neuen aus dem Verlauf formulieren.
+Dieselbe Aktion im Session-Menü verwendet den letzten Vorschlag, sofern er noch offen ist.
 Dort lässt er sich bearbeiten, als Entwurf speichern oder einreihen. **Release
 anlegen** öffnet das Release-Formular des Projekts mit dessen Standardwerten;
 erst die Bestätigung startet das Release. Kleinere Konfigurationsänderungen,
