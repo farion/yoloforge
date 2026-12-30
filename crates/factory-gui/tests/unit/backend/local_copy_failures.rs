@@ -37,11 +37,12 @@ async fn damaged_watcher_target_does_not_block_another_copy_and_recovers_automat
     let (tx,rx)=mpsc::channel();
     let sender=Sender {wake:Default::default(),id:RequestId::new(),tx,ctx:egui::Context::default(),generation:0,local_readers:None};
     let permits=Arc::new(tokio::sync::Semaphore::new(2));
+    let (online,_) = tokio::sync::watch::channel(true);
     let mut jobs=tokio::task::JoinSet::new();
     for (project,path) in [(bad,broken.clone()),(healthy,good)] {
         let copy=crate::persistence::LocalCopy {project,path:path.to_str().unwrap().into(),server:url.clone(),import_existing:false};
         jobs.spawn(local_copies::copy_worker(client.clone(),copy,sender.clone(),None,"Desktop".into(),
-            Default::default(),Default::default(),permits.clone()));
+            Default::default(),Default::default(),permits.clone(),online.subscribe()));
     }
     tokio::time::timeout(Duration::from_secs(3),async {
         loop {

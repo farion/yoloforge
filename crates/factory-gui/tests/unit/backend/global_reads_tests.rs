@@ -163,9 +163,7 @@ fn factory_outages_are_shared_and_late_views_cannot_mark_one_window_online() {
     let snapshot = crate::scroll_window::tests::snapshot();
     common.send_view(&first.sender(), desktop_reads::ViewQuery::default(),
         crate::scroll_window::tests::page(&snapshot, 25), Vec::new());
-    assert!(matches!(first.rx.try_recv().unwrap().event, Event::DesktopView(..)));
-    assert!(matches!(first.rx.try_recv().unwrap().event,
-        Event::PresenceFailure(error) if error=="HTTP 503"));
+    assert!(first.rx.try_recv().is_err(), "a late view must not trigger online work while disconnected");
 }
 
 #[test]

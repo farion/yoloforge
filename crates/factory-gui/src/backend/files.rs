@@ -140,7 +140,7 @@ impl Backend {
             return;
         };
         let s = self.sender();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             let result = crate::persistence::download_file(&client, command, &hash, &name).await;
             s.send(Event::Saved(result.map_err(|e| e.to_string())));
         });
@@ -149,7 +149,7 @@ impl Backend {
     pub fn save_subagent_file(&self, root: CommandId, file: ArchiveBlob) {
         let Some(client)=self.client.clone() else { return; };
         let s=self.sender();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             let result=crate::persistence::download_archive_bytes(&client,root,&file,&file.name,true).await;
             s.send(Event::Saved(result.map_err(|e|e.to_string())));
         });
@@ -160,7 +160,7 @@ impl Backend {
             return;
         };
         let s = self.sender();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             let result = async {
                 use std::io::Write;
                 let path = tokio::task::spawn_blocking(|| rfd::FileDialog::new().set_file_name("opencode-archiv.jsonl").save_file()).await?;

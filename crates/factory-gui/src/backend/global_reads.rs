@@ -143,14 +143,12 @@ impl CommonReads {
         let tasks = self.tasks.lock().unwrap();
         if tasks.boot.is_some_and(|active| active != view.snapshot.boot_id) { return; }
         let cache = self.cached.lock().unwrap();
+        if cache.presence_error.is_some() { return; }
         if let Some(presence) = &cache.presence {
             view.snapshot.runners.clone_from(&presence.runners);
             view.snapshot.server_resources.clone_from(&presence.server_resources);
         }
         sender.send(Event::DesktopView(query, view, windows));
-        if let Some(error) = &cache.presence_error {
-            sender.send(Event::PresenceFailure(error.clone()));
-        }
     }
 
     pub(super) fn has_presence(&self) -> bool {

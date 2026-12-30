@@ -379,6 +379,7 @@ fn engineer_cleanup_snapshot_switches_the_open_tab_to_an_empty_session() {
         message: serde_json::json!({"id":"old-engineer-message","type":"user",
             "parts":[{"type":"text","text":"Alter Engineer-Verlauf"}]}),
     })]);
+    complete_session_archive_reads(&mut app);
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App| {
         let output = ctx.run(egui::RawInput {

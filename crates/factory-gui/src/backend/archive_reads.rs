@@ -4,7 +4,7 @@ impl Backend {
     pub fn reconcile(&self, id: u64, method: String, path: String, body: Value) {
         let Some(client) = self.client.clone() else { return; };
         let sender = self.sender();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             if matches!(method.as_str(), "LOCAL_SSH_SAVE" | "RUNNER_HELPER") {
                 sender.send(Event::Request(id, crate::operations::reconcile(&method, &path, &body).await));
                 return;
@@ -97,6 +97,7 @@ impl Backend {
             request: Some(DurableRequest {
                 id,
                 client,
+                online: self.shared.borrow().reads.online.subscribe(),
                 sender,
                 method,
                 path,
@@ -111,7 +112,7 @@ impl Backend {
             return;
         };
         let s = self.sender();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             s.send(Event::Events(
                 c.management_request(
                     "GET",
@@ -130,7 +131,7 @@ impl Backend {
             return;
         };
         let sender = self.sender();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             sender.send(Event::TaskPayload(
                 id,
                 revision,
@@ -147,7 +148,7 @@ impl Backend {
     pub fn intent_archive_page(&mut self, project: ProjectId, query: IntentArchiveQuery, request: u64) -> bool {
         let Some(client) = self.client.clone() else { return false; };
         let sender = self.sender();
-        self.intent_archive_read = Some(AbortTask(self.runtime.spawn(async move {
+        self.intent_archive_read = Some(AbortTask(self.spawn_connected(async move {
             sender.send(Event::IntentArchivePage(request,
                 client.intent_archive(project, &query).await.map_err(|error| error.to_string())));
         })));
@@ -157,7 +158,7 @@ impl Backend {
     pub fn open_archived_intent(&self, id: TicketId, request: u64) -> bool {
         let Some(client) = self.client.clone() else { return false; };
         let sender = self.sender();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             sender.send(Event::OpenArchivedIntent(request,
                 client.task_payload(id).await.map_err(|error| error.to_string())));
         });
@@ -167,7 +168,7 @@ impl Backend {
     pub fn task_history(&self, dialog: RequestId, ticket: TicketId, before: Option<u64>) {
         let Some(client) = self.client.clone() else { return };
         let sender = self.sender();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             let mut path = format!("/v1/tasks/{ticket}/history");
             if let Some(before) = before {
                 path.push_str(&format!("?before={before}"));
@@ -184,7 +185,7 @@ impl Backend {
             return;
         };
         let s = self.sender();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             let path = before.map_or_else(
                 || "/v1/events/history".to_string(),
                 |v| format!("/v1/events/history?before={v}"),
@@ -202,7 +203,7 @@ impl Backend {
         let Some(client)=self.client.clone() else { return; };
         let sender=self.sender();
         let epoch=self.notification_epoch();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             sender.send(Event::NotificationRead(epoch,Box::new(Event::Notifications(
                 client.notifications(None).await.map_err(|e|e.to_string()),false))));
         });
@@ -212,7 +213,7 @@ impl Backend {
         let Some(client) = self.client.clone() else { return; };
         let sender = self.sender();
         let epoch=self.notification_epoch();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             sender.send(Event::NotificationRead(epoch,Box::new(Event::UnreadNotifications(client.unread_notifications(before).await
                 .map_err(|e| e.to_string()), before.is_some()))));
         });
@@ -230,7 +231,7 @@ impl Backend {
             *result.lock().unwrap() = Some(Err(()));
             return;
         };
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             let preview = client.file_preview(command, &factory_protocol::file_preview::Request { target, offset: None, version: None }).await.map_err(|_| ());
             *result.lock().unwrap() = Some(preview);
             ctx.request_repaint();
@@ -240,7 +241,7 @@ impl Backend {
     pub(crate) fn save_workspace_file(&self, command: CommandId, target: String) {
         let Some(client) = self.client.clone() else { return; };
         let sender = self.sender();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             let result = async {
                 let name = super::workspace_file::filename(&target).to_owned();
                 let path = tokio::task::spawn_blocking(move || rfd::FileDialog::new().set_file_name(name).save_file()).await?;
@@ -258,7 +259,7 @@ impl Backend {
     pub(crate) fn glb_preview(&self, ctx: egui::Context, command: CommandId, target: String) -> crate::glb_preview::Handle {
         let (mut send, receive) = tokio::sync::oneshot::channel();
         let client = self.client.clone();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             let load = async {
                 let client = client.ok_or_else(|| anyhow::anyhow!("{}", crate::tr!("Nicht verbunden")))?;
                 let mut bytes = Vec::new();
@@ -280,7 +281,7 @@ impl Backend {
             return;
         };
         let s = self.sender();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             let result = read_session_archive(mode, |after, before| {
                 let c = &c;
                 async move {
@@ -298,7 +299,7 @@ impl Backend {
     pub fn overview_archive(&self, execution: CommandId, request: u64, commands: Vec<CommandId>, known: Vec<(CommandId, u64)>) -> bool {
         let Some(client) = self.client.clone() else { return false; };
         let sender = self.sender();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             let result = async {
                 if commands.iter().copied().eq(known.iter().map(|(id, _)| *id)) {
                     // Idle turns often have nothing new. Check the cursors before

@@ -222,8 +222,6 @@ pub struct Backend {
     client: Option<FactoryClient>,
     pub(crate) desktop_id: Option<RequestId>,
     connection: Option<tokio::task::JoinHandle<()>>,
-    local_sync_wakeup: std::sync::Arc<local_copies::SyncWake>,
-    local_sync_immediate: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<ProjectId>>>,
     intent_archive_read: Option<AbortTask>,
     desktop_scope: tokio::sync::watch::Sender<factory_protocol::desktop_reads::ViewQuery>,
     desktop_pending: bool,
@@ -247,6 +245,9 @@ struct DesktopConnection {
 
 #[derive(Default)]
 struct CommonReads {
+    sync: std::sync::Arc<local_copies::SyncWake>,
+    online: tokio::sync::watch::Sender<bool>,
+    presence: std::sync::Mutex<Option<AbortTask>>,
     tasks: std::sync::Mutex<CommonReadTasks>,
     subscribers: std::sync::Arc<std::sync::Mutex<Vec<std::sync::Weak<ReadSubscriber>>>>,
     cached: std::sync::Arc<std::sync::Mutex<CommonReadCache>>,
@@ -260,7 +261,6 @@ struct CommonReadTasks {
     boot: Option<BootId>,
     retired_boots: std::collections::BTreeSet<BootId>,
     feed: Option<AbortTask>,
-    presence: Option<AbortTask>,
     metadata: Option<AbortTask>,
     models: Option<AbortTask>,
     usage: Option<AbortTask>,
@@ -310,19 +310,21 @@ impl CommonReads {
         reader
     }
 
-    fn observe(self: &std::sync::Arc<Self>, snapshot: &Snapshot, client: &FactoryClient, sync: &std::sync::Arc<local_copies::SyncWake>) -> bool {
+    fn observe(self: &std::sync::Arc<Self>, snapshot: &Snapshot, client: &FactoryClient) -> bool {
         let mut tasks = self.tasks.lock().unwrap();
+        if !*self.online.borrow() { return false; }
         if tasks.retired_boots.contains(&snapshot.boot_id) { return false; }
         if tasks.boot != Some(snapshot.boot_id) {
             let mut retired_boots = std::mem::take(&mut tasks.retired_boots);
             if let Some(boot) = tasks.boot { retired_boots.insert(boot); }
             *tasks = CommonReadTasks { boot: Some(snapshot.boot_id), retired_boots, ..Default::default() };
-            *self.cached.lock().unwrap() = CommonReadCache::default();
+            let mut cache = self.cached.lock().unwrap();
+            *cache = CommonReadCache { presence: cache.presence.take(), ..Default::default() };
         }
         if tasks.feed.as_ref().is_none_or(|task| task.0.is_finished()) {
             let client = client.clone();
             let subscribers = self.subscribers.clone();
-            let sync = sync.clone();
+            let sync = self.sync.clone();
             let presence_changed = self.presence_changed.clone();
             let models_changed = self.models_changed.clone();
             let usage_changed = self.usage_changed.clone();
@@ -371,56 +373,15 @@ impl CommonReads {
                             });
                         }
                     }
-                    each_reader(&subscribers, |reader| {
-                        reader.dirty.send_modify(|v| *v = v.wrapping_add(1));
-                    });
+                    // A broken event stream is a reason to check reachability,
+                    // not to fetch every window while the Factory may be down.
+                    presence_changed.notify_one();
                     tokio::time::sleep(Duration::from_secs(2)).await;
                 }
             })));
         }
         let live = snapshot.server_capabilities.iter().any(|c| c == DESKTOP_PRESENCE_CAPABILITY);
         self.start_globals(&mut tasks, snapshot.boot_id, client);
-        if live && tasks.presence.as_ref().is_none_or(|task| task.0.is_finished()) {
-            let client = client.clone();
-            let cached = self.cached.clone();
-            let subscribers = self.subscribers.clone();
-            let changed = self.presence_changed.clone();
-            tasks.presence = Some(AbortTask(tokio::spawn(async move {
-                loop {
-                    let seconds = match client.desktop_presence().await {
-                        Ok(state) => {
-                            let working = state.runners.iter().any(|runner|
-                                runner.connection == ConnectionState::Online
-                                && (runner.release_running || runner.syncing()
-                                    || runner.project_sync.is_some_and(|sync| sync.projects > 0)
-                                    || state.runner_activity.as_ref().and_then(|a| a.get(&runner.id))
-                                        .is_some_and(|counts| counts.running > 0 || counts.queued > 0)));
-                             let mut cache = cached.lock().unwrap();
-                             cache.presence = Some(state.clone());
-                             cache.presence_error = None;
-                            each_reader(&subscribers, |reader| reader.sender.send(Event::Presence(state.clone())));
-                            if working { 2 } else { 10 }
-                        }
-                        Err(error) => {
-                            let mut cache = cached.lock().unwrap();
-                            let message = snapshot_error(&error);
-                            cache.presence_error = Some(message.clone());
-                            each_reader(&subscribers, |reader| {
-                                reader.sender.send(Event::PresenceFailure(message.clone()));
-                                reader.dirty.send_modify(|v| *v = v.wrapping_add(1));
-                            });
-                            10
-                        }
-                    };
-                    tokio::select! {
-                        _ = tokio::time::sleep(Duration::from_secs(seconds)) => {},
-                        _ = changed.notified() => {},
-                    }
-                }
-            })));
-        } else if !live {
-            tasks.presence = None;
-        }
         if tasks.metadata.as_ref().is_none_or(|task| task.0.is_finished()) {
             let client = client.clone();
             let cached = self.cached.clone();
@@ -565,6 +526,7 @@ mod settings_write_tests;
 struct DurableRequest {
     id: u64,
     client: FactoryClient,
+    online: tokio::sync::watch::Receiver<bool>,
     sender: Sender,
     method: String,
     path: String,
@@ -577,6 +539,10 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/backend/support/sync_c
 #[cfg(test)]
 #[path = "../tests/unit/backend/local_sync_tests.rs"]
 mod local_sync_tests;
+mod availability;
+#[cfg(test)]
+#[path = "../tests/unit/backend/availability_tests.rs"]
+mod availability_tests;
 
 struct AbortTask(tokio::task::JoinHandle<()>);
 
