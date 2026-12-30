@@ -81,31 +81,47 @@ async fn listen(client: FactoryClient, runner: RunnerId, registration: Registrat
 }
 
 async fn listen_automation(client: &FactoryClient, runner: RunnerId, registration: RegistrationId,cache_root:&Path) {
+    let mut previous=std::collections::BTreeMap::<ProjectId,Observation>::new();
     loop {
         if let Ok(checkouts) = client.release_checkouts(runner, registration).await {
             let workspace_root = cache_root.to_path_buf();
-            let observations = crate::lifecycle::spawn_blocking(move || {
-                checkouts
+            let cached=std::mem::take(&mut previous);
+            let (observations,reusable) = crate::lifecycle::spawn_blocking(move || {
+                let mut reusable=std::collections::BTreeMap::new();
+                let observations=checkouts
                     .iter()
                     .filter(|c| c.path == PROJECT_CHECKOUT)
                     .filter_map(|c| {
                         let (path, commit) = checked_source(c, &workspace_root).ok()?;
-                        let config = definition(&path, &commit).unwrap_or(Configuration::Invalid);
-                        Some(Observation {
+                        // Always verify local sync, even after a missed wakeup.
+                        // Only the tracked files of the same commit are immutable.
+                        if let Some(old)=cached.get(&c.project).filter(|old|
+                            old.checkout==*c && old.checks.commit==commit) {
+                            reusable.insert(c.project,old.clone());
+                            return Some(old.clone());
+                        }
+                        let config = definition(&path, &commit);
+                        let validation=blob(&path,&commit,factory_protocol::project_checks::SCRIPT);
+                        let complete=config.is_ok() && validation.is_ok();
+                        let observation=Observation {
                             checkout: c.clone(),
-                            configuration: config,
+                            configuration: config.unwrap_or(Configuration::Invalid),
                             checks:factory_protocol::project_checks::Observation {
-                                commit:commit.clone(),validation:blob(&path,&commit,factory_protocol::project_checks::SCRIPT).ok().flatten(),
+                                commit,validation:validation.ok().flatten(),
                             },
-                        })
+                        };
+                        if complete {reusable.insert(c.project,observation.clone());}
+                        Some(observation)
                     })
-                    .collect::<Vec<_>>()
+                    .collect::<Vec<_>>();
+                (observations,reusable)
             })
             .await
             .unwrap_or_else(|error| {
                 if error.is_panic() { std::panic::resume_unwind(error.into_panic()); }
-                Vec::new()
+                Default::default()
             });
+            previous=reusable;
             match client
                 .listen_for_release(runner, registration, &observations)
                 .await
@@ -125,13 +141,16 @@ fn checked_source(checkout: &Checkout, workspace_root: &Path) -> Result<(PathBuf
         return checked_checkout(checkout);
     }
     let path = crate::project_sync::repo(workspace_root, checkout.project)?;
-    ensure!(git(&path, &["rev-parse", "--is-bare-repository"])? == "true",
+    let refs=git(&path,&["rev-parse","--is-bare-repository",
+        &format!("refs/heads/{}^{{commit}}",checkout.branch),"refs/factory/synced-base^{commit}"])?;
+    let mut lines=refs.lines();
+    ensure!(lines.next()==Some("true"),
         "Release requires the Runner's project cache");
-    let commit = crate::project_sync::tip(&path, &format!("refs/heads/{}", checkout.branch))
+    let commit = lines.next().filter(|oid|valid_git_oid(oid))
         .context("Confirmed project branch is not synchronized on this Runner yet")?;
-    ensure!(crate::project_sync::tip(&path, "refs/factory/synced-base").as_ref() == Some(&commit),
+    ensure!(lines.next()==Some(commit) && lines.next().is_none(),
         "Project synchronization is applying the confirmed branch; release discovery will retry");
-    Ok((path, commit))
+    Ok((path, commit.to_owned()))
 }
 
 /// Keep each execution's checkout, including failed release tags and artifacts.

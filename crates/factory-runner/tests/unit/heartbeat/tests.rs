@@ -162,6 +162,10 @@ struct Server {
 
 impl Server {
     async fn start() -> Self {
+        Self::with_expired_presence(false).await
+    }
+
+    async fn with_expired_presence(expired:bool) -> Self {
         let (send, requests) = mpsc::unbounded_channel::<Request>();
         let (presence, presence_state) = watch::channel(true);
         let app = Router::new().route(
@@ -186,12 +190,18 @@ impl Server {
             async move {
                 presence.wait_for(|online| *online).await.unwrap();
                 presence.borrow_and_update();
+                if expired {
+                    return (StatusCode::CONFLICT,Json(serde_json::json!({
+                        "code":"registration_expired","message":"Runner must register",
+                        "request_id":factory_core::RequestId::new()
+                    }))).into_response();
+                }
                 Sse::new(futures_util::stream::once(async {
                     Ok::<_, std::convert::Infallible>(Event::default().event("connected").data("1"))
                 }).chain(futures_util::stream::once(async move {
                     let _ = presence.wait_for(|online| !*online).await;
                     Ok(Event::default().event("disconnected").data("1"))
-                })))
+                }))).into_response()
             }
         }));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -210,6 +220,10 @@ impl Server {
     }
 
     fn lease(&self, registration: &Registration) -> Lease {
+        self.lease_with_interval(registration,TEST_INTERVAL)
+    }
+
+    fn lease_with_interval(&self, registration:&Registration, interval:Duration)->Lease {
         Lease::spawn(
             self.client.clone(),
             RunnerId::new(),
@@ -217,7 +231,7 @@ impl Server {
             true,
             registration.clone(),
             super::super::health::Health::default(),
-            Cadence::Fixed(TEST_INTERVAL),
+            Cadence::Fixed(interval),
             TEST_INTERVAL,
         )
     }
@@ -461,6 +475,20 @@ async fn heartbeat_loss_preserves_sync_and_recovery_does_not_duplicate_the_attem
     assert!(timeout(TEST_INTERVAL,attempts.recv()).await.is_err(),"reconnection must not duplicate the attempt");
     drop(lease);
     timeout(TEST_TIMEOUT, releases.recv()).await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn expired_presence_wakes_idle_inbox_before_next_heartbeat() {
+    let mut server=Server::with_expired_presence(true).await;
+    server.presence.send_replace(false);
+    let registration=registration();
+    let mut lease=server.lease_with_interval(&registration,Duration::from_secs(60));
+    server.next(&registration).await.send(Ok(registration.clone())).unwrap();
+    timeout(TEST_TIMEOUT,lease.ready()).await.unwrap().unwrap();
+    server.presence.send_replace(true);
+    timeout(TEST_TIMEOUT,lease.ended()).await.unwrap();
+    assert!(registration_lost(&lease.ready().await.unwrap_err()));
+    assert!(server.requests.try_recv().is_err());
 }
 
 #[tokio::test]

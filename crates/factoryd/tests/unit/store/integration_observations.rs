@@ -1,6 +1,21 @@
 use super::*;
 
 #[test]
+fn stateless_cold_timeline_backfill_notifies_only_pending_readers_and_revisions() {
+    let project=ProjectId::new();
+    let mut backlog=Backfill::default();
+    backlog.observed_missing.insert((project,17));
+    for id in 1..=16 {
+        assert!(!backlog.published(project,id,false));
+    }
+    assert!(!backlog.published(ProjectId::new(),17,false));
+    assert!(backlog.published(project,17,false));
+    assert!(!backlog.published(project,17,false));
+    assert!(backlog.published(project,17,true));
+    assert!(backlog.observed_missing.is_empty());
+}
+
+#[test]
 fn stateless_integration_backfill_keeps_deadline_across_unrelated_desktop_events() {
     let project=ProjectId::new();
     let changed=BTreeSet::from([project]);
