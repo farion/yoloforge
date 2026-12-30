@@ -135,16 +135,17 @@ fn validation_command(root:&Path) -> Command {
 
 async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire::Job,
     offset:&AtomicU64,cache_root:&Path) -> Result<()> {
-    let directory=tempfile::Builder::new().prefix("factory-validation-").tempdir()?;
     let repository=crate::project_sync::repo(cache_root,job.project)?;
     crate::project_sync::init(&repository,&job.commit)?;
     if crate::project_sync::tip(&repository,&job.commit).is_none() {
         client.fetch_git_commit(job.project,Some((runner,reg)),&repository,&job.commit).await?;
     }
-    let root=directory.path().join("source");
-    let source=root.clone();
     let oid=job.commit.clone();
-    crate::lifecycle::spawn_blocking(move ||prepare(&source,&repository,&oid)).await??;
+    let fallback=cache_root.to_owned();
+    let directory=crate::lifecycle::spawn_blocking(move ||{
+        validation_directory(&fallback,|source|prepare(source,&repository,&oid))
+    }).await??;
+    let root=directory.path().join("source");
     let script=root.join(wire::SCRIPT);
     let entry=crate::workspace::git(&root,&["ls-tree","-z",&job.commit,"--",wire::SCRIPT])?;
     ensure!(entry.starts_with("100644 blob ") || entry.starts_with("100755 blob "),
@@ -216,6 +217,24 @@ async fn run(client:&FactoryClient,runner:RunnerId,reg:RegistrationId,job:&wire:
         let _=child.kill().await;
     }
     outcome
+}
+
+fn validation_directory(fallback:&Path,prepare_source:impl Fn(&Path)->Result<()>) -> Result<tempfile::TempDir> {
+    let attempt=|parent:&Path|->Result<tempfile::TempDir>{
+        let directory=tempfile::Builder::new().prefix("factory-validation-").tempdir_in(parent)?;
+        prepare_source(&directory.path().join("source"))?;
+        Ok(directory)
+    };
+    // The system temp volume can fill while Git writes its pack or worktree.
+    // Drop the partial checkout before retrying on Runner storage, never the script.
+    match attempt(&std::env::temp_dir()) {
+        Err(error) if error.downcast_ref::<std::io::Error>().is_some_and(|io|
+            matches!(io.kind(),std::io::ErrorKind::StorageFull|std::io::ErrorKind::QuotaExceeded))=>{
+            attempt(fallback).with_context(||format!(
+                "Validation checkout exhausted temporary storage ({error:#}); retry on Runner storage failed"))
+        }
+        result=>result,
+    }
 }
 
 fn prepare(root:&Path,repository:&Path,oid:&str) -> Result<()> {

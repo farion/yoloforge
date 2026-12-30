@@ -76,3 +76,20 @@ fn validation_workspace_is_an_exact_isolated_commit_and_preserves_checkout_edits
     assert_eq!(std::fs::read_to_string(source.join("value")).unwrap(),"committed");
     assert_eq!(std::fs::read_to_string(repo.join("value")).unwrap(),"uncommitted");
 }
+
+#[test]
+fn validation_releases_partial_checkout_before_storage_retry() {
+    let fallback=tempfile::tempdir().unwrap();
+    let first=std::cell::OnceCell::new();
+    let directory=validation_directory(fallback.path(),|source|{
+        if first.set(source.to_owned()).is_ok() {
+            std::fs::create_dir(source)?;
+            return Err(std::io::Error::from(std::io::ErrorKind::StorageFull).into());
+        }
+        assert!(!first.get().unwrap().parent().unwrap().exists());
+        assert!(source.starts_with(fallback.path()));
+        std::fs::create_dir(source)?;
+        Ok(())
+    }).unwrap();
+    assert!(directory.path().join("source").is_dir());
+}
