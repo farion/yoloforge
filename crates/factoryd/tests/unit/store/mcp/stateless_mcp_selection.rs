@@ -1,6 +1,25 @@
 use super::*;
 
 #[test]
+fn new_command_resolves_selected_remote_after_rotation_without_changing_live_grants() {
+    let old = RemoteMcpRef { id:"remote".into(), name:"OpenArt".into(), revision:Revision(3) };
+    let selected = McpProfile { remote:vec![old.clone()], ..Default::default() };
+    let current = RemoteMcp {
+        reference:RemoteMcpRef { revision:Revision(4), ..old.clone() },
+        url:"https://example.invalid/mcp".into(), auth:RemoteMcpAuth::None, has_key:false,
+    };
+    let local = LocalMcpCatalog {revision:Revision(0), entries:vec![]};
+    let resolve = |grants:&ProjectLocalMcps, entries:&[RemoteMcp]|
+        filter_runtime_profile(&selected, grants, &local, entries, RunnerId::new());
+    assert_eq!(resolve(&grants(), std::slice::from_ref(&current)).remote, [current.reference.clone()]);
+    assert_eq!(selected.remote, [old]);
+    assert!(resolve(&grants(), &[]).is_empty());
+    let mut revoked = grants();
+    revoked.optional.clear();
+    assert!(resolve(&revoked, &[current]).is_empty());
+}
+
+#[test]
 fn stateless_local_catalog_accepts_windows_and_unix_runner_commands() {
     let runner = RunnerId::new();
     let mut entries = vec![LocalMcp {

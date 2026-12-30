@@ -1,23 +1,27 @@
 use super::*;
 
+// The workspace has been validated and the accepted command owns its lease.
+// Establish transports alongside native session setup, without delaying it.
+pub(super) fn start_remote_mcps(client: &OpenCodeClient, record: &mut Record,
+    factory: Option<(&FactoryClient, RegistrationId)>) {
+    let (Some((_, registration)), Some(execution), Some(spec)) =
+        (factory, record.agent.as_mut(), record.command.agent_spec.as_ref()) else { return; };
+    if spec.read_only || spec.discussion || spec.remote_mcps.is_empty()
+        || execution.remote_mcp_registration == Some(registration) { return; }
+    execution.remote_mcp_registration = Some(registration);
+    crate::local_mcp::configure_remote(client, &execution.workspace.path, factory, &record.command, spec);
+}
+
 pub(super) async fn register_prompt_mcps(client: &OpenCodeClient, record: &mut Record,
     factory: Option<(&FactoryClient, RegistrationId)>) -> Result<()>
 {
     let execution = record.agent.as_mut().context("Agent journal missing")?;
     execution.mcp_retry_after_ms = 0;
-    let spec = record.command.agent_spec.as_ref().context("Missing agent spec")?;
-    let registration = factory.map(|(_, id)| id);
-    // A changed Runner registration invalidates only the relay tokens.
-    // Never replay admission or retry a failed lease within one registration.
-    if execution.prompt_attempted {
-        if registration.is_some() && execution.remote_mcp_registration != registration {
-            execution.remote_mcp_registration = registration;
-            crate::local_mcp::configure_remote(client, &execution.workspace.path, factory, &record.command, spec);
-        }
-        return Ok(());
+    if !execution.prompt_attempted {
+        let spec = record.command.agent_spec.as_ref().context("Missing agent spec")?;
+        crate::local_mcp::configure_local(client, &execution.workspace.path, &record.command, spec);
     }
-    if !spec.remote_mcps.is_empty() { execution.remote_mcp_registration = registration; }
-    crate::local_mcp::configure(client, &execution.workspace.path, factory, &record.command).await?;
+    start_remote_mcps(client, record, factory);
     Ok(())
 }
 

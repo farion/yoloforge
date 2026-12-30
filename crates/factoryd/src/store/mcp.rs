@@ -272,10 +272,13 @@ fn filter_runtime_profile(pinned: &McpProfile, grants: &ProjectLocalMcps,
     McpProfile { local: pinned.local.iter().filter(|e| {
         (grants.required.contains(&e.id) || grants.optional.contains(&e.id))
             && active.entries.contains(e) && e.enabled_on(runner)
-    }).cloned().collect(), remote: pinned.remote.iter().filter(|e| {
-        (grants.required.contains(&e.id) || grants.optional.contains(&e.id))
-            && remote.iter().any(|m| &m.reference == *e)
-    }).cloned().collect() }
+    }).cloned().collect(), remote: pinned.remote.iter().filter(|e|
+        grants.required.contains(&e.id) || grants.optional.contains(&e.id)
+    ).filter_map(|selected| {
+        // Resolve the granted ID when creating a NEW command. Existing leases
+        // remain bound to the exact revision recorded on their own command.
+        remote.iter().find(|m| m.reference.id == selected.id).map(|m| m.reference.clone())
+    }).collect() }
 }
 
 #[cfg(test)]

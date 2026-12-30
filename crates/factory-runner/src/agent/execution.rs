@@ -105,6 +105,9 @@ pub(super) async fn advance(
         "OpenCode endpoint changed"
     );
     let session_id = command.session_id();
+    if !initial_cancelled && !execution.prompt_attempted && !mcp_names.is_empty() {
+        prompt_permissions::start_remote_mcps(client, record, factory);
+    }
     let (provider, model) = execution.model.as_ref().context("Selected model missing")?;
     let message_id = agent_message_id(command.id);
     record.agent.as_mut().unwrap().recovery=Some(factory_protocol::AgentRecoveryAction::ReconnectOpenCode);

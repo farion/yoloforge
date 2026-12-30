@@ -43,6 +43,7 @@ async fn remote_mcp_same_directory_isolates_commands_and_renews_only_on_registra
     let mut other = record.clone();
     other.command.id = CommandId::new();
     for current in [&mut record, &mut other] {
+        prompt_permissions::start_remote_mcps(&client, current, Some((&factory, first)));
         register_prompt_mcps(&client, current, Some((&factory, first))).await.unwrap();
         current.agent.as_mut().unwrap().prompt_attempted = true;
     }
