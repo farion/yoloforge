@@ -57,6 +57,7 @@ pub async fn process(
     };
     if t.state == TerminationState::Stopped {
         finished(journal, record, &t)?;
+        crate::local_mcp::release(args, record);
         return Ok(true);
     }
     let proof = crate::containment::remove(journal, record, args, &t)
@@ -100,6 +101,7 @@ pub async fn process(
     let result = result?;
     if result.state == TerminationState::Stopped {
         finished(journal, record, &result)?;
+        crate::local_mcp::release(args, record);
     }
     Ok(true)
 }

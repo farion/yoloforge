@@ -23,6 +23,7 @@ struct State {
 
 #[derive(Default)]
 struct Group {
+    scope_owner: Weak<Group>,
     state: Mutex<State>,
     changed: Notify,
     parent: Option<Weak<Group>>,
@@ -30,7 +31,8 @@ struct Group {
 
 impl Group {
     fn child(parent: Option<&Arc<Group>>) -> Arc<Self> {
-        Arc::new(Self { parent: parent.map(Arc::downgrade), ..Self::default() })
+        let scope_owner = parent.map(|group| group.scope_owner.clone()).unwrap_or_default();
+        Arc::new(Self { parent: parent.map(Arc::downgrade), scope_owner, ..Self::default() })
     }
 
     fn failed_task(&self, error: String) {
@@ -179,6 +181,16 @@ fn supervise<T: Send + 'static>(
     Task { result, abort, completion:delivered }
 }
 
+/// Work owned by the enclosing runner cycle, surviving short dispatch passes.
+/// The cycle still cancels and joins it on disconnect or shutdown.
+pub(crate) fn spawn_in_scope<F>(future: F) -> Task<F::Output>
+where F: Future + Send + 'static, F::Output: Send + 'static {
+    match CURRENT.try_with(|group| group.scope_owner.upgrade()).ok().flatten() {
+        Some(owner) => CURRENT.sync_scope(owner, || spawn(future)),
+        None => spawn(future),
+    }
+}
+
 #[track_caller]
 pub(crate) fn spawn<F>(future: F) -> Task<F::Output>
 where F: Future + Send + 'static, F::Output: Send + 'static {
@@ -213,7 +225,11 @@ pub(crate) fn observe<T>(result: &Result<T>) {
 /// Thus dropping `run` on a signal cannot detach its in-progress cycle.
 pub(crate) async fn scope<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
     let parent = CURRENT.try_with(Arc::clone).ok();
-    let group = Group::child(parent.as_ref());
+    let group = Arc::new_cyclic(|owner| Group {
+        parent: parent.as_ref().map(Arc::downgrade),
+        scope_owner: owner.clone(),
+        ..Group::default()
+    });
     if let Some(parent) = &parent {
         let mut state = parent.state.lock().unwrap();
         if state.stopping { group.cancel(); }

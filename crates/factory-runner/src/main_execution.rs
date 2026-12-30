@@ -143,6 +143,7 @@ pub(super) async fn report_inner(
     let ack=delivered.with_context(|| format!("Reporting result for command {}", record.command.id))?;
     if chat {command_control::terminal_ack(&mut record,&ack);}
     record.reported = true;
+    crate::local_mcp::release(args, &record);
     tokio::task::block_in_place(|| journal.save(&record))?;
     // Cleanup failure must not replay the result; idle backfill retries it.
     if let Err(error) = archive::archive_decision(journal, &mut record, args).await {
@@ -345,6 +346,7 @@ pub(super) async fn process_command(client: &FactoryClient, journal: &Journal, a
                 ownership_epoch: record.command.ownership_epoch,
             }).await?;
             if command_control::terminal_ack(&mut record,&ack) {
+                crate::local_mcp::release(args, &record);
                 tokio::task::block_in_place(|| journal.save(&record))?;
                 return Ok(true);
             }

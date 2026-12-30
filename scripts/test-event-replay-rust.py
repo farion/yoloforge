@@ -103,6 +103,39 @@ class HistoricalSchemaLayoutTests(unittest.TestCase):
         self.assertIn("CREATE OR REPLACE FUNCTION", sql)
         self.assertIn("187_history_ticket.sql", manifest)
 
+    def test_chat_message_history_upgrades_existing_event_and_receipt_tables(self):
+        postgres = ROOT / "crates/factoryd/postgres"
+        bridge = (ROOT / "crates/factoryd/src/store/bootstrap/bridge.rs").read_text()
+        step = bridge.split("if version == 203 {", 1)[1].split("version = 204", 1)[0]
+        self.assertIn("/postgres/204_chat_admin_history.sql", step)
+        repair = (postgres / "204_chat_admin_history.sql").read_text()
+        self.assertNotRegex(repair, r"\b(?:UPDATE|DELETE|DROP|INSERT|DEFAULT)\b")
+        # A queued message still writes the complete union of operation and
+        # result columns. Every extension to an embedded contract must also
+        # reach tables already created by the original 187 bridge.
+        embedded = {
+            "mutation_event": [("factory_model_settings", "operation_body_settings_")],
+            "mutation_event_operation_b_0213ddcd748c": [("factory_model_settings_accesses", "")],
+            "mutation_receipt": [("project", "result_"), ("factory_model_settings", "result_")],
+            "mutation_receipt_result_accesses": [("factory_model_settings_accesses", "")],
+        }
+        for suffix, sources in embedded.items():
+            table = "history_chat_admin_" + suffix
+            fresh = (postgres / f"current/history/{table}.sql").read_text()
+            upgrade = repair.split(f"ALTER TABLE {table}\n", 1)[1].split(";", 1)[0]
+            for source, prefix in sources:
+                ddl = (postgres / f"event_replay_history/187_history_{source}.sql").read_text()
+                columns = re.findall(r"ADD COLUMN IF NOT EXISTS (\w+ \w+);", ddl)
+                self.assertTrue(columns)
+                for definition in columns:
+                    self.assertIn(prefix + definition, fresh)
+                    self.assertIn("ADD COLUMN IF NOT EXISTS " + prefix + definition, upgrade)
+            for field in re.findall(r"ADD COLUMN IF NOT EXISTS (\w+)_value ", upgrade):
+                checks = re.findall(rf"CHECK\({field}_present [^)]+\)", fresh)
+                self.assertEqual(len(checks), 2)
+                for check in checks:
+                    self.assertIn(check, upgrade)
+
     def test_migration_paths_match_manifest_on_posix_and_windows(self):
         expected = {
             "event_replay_history/187_history_release.sql",

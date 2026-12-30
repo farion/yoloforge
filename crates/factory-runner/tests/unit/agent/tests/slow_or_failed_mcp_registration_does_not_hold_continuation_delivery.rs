@@ -1,3 +1,70 @@
+#[tokio::test]
+async fn remote_mcp_same_directory_isolates_commands_and_renews_only_on_registration_change() {
+    let runner = RunnerId::new();
+    let first = RegistrationId::new();
+    let second = RegistrationId::new();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let app = Router::new().fallback(move |request: Request| {
+        let tx = tx.clone();
+        async move {
+            let path = request.uri().path().to_owned();
+            if path.ends_with("/mcp/openart") {
+                let id = path.split('/').nth(5).unwrap();
+                let registration = request.headers()[factory_protocol::RUNNER_HEADER].to_str().unwrap();
+                let token = if registration == first.to_string() { "a" } else {
+                    assert_eq!(registration, second.to_string());
+                    "b"
+                };
+                return Json(json!({"path":format!("/mcp-runtime/{runner}/{id}/openart"),
+                    "token":token.repeat(64)})).into_response();
+            }
+            assert_eq!(request.method(), axum::http::Method::PUT);
+            assert!(request.uri().query().unwrap().contains("shared"));
+            let bytes = axum::body::to_bytes(request.into_body(), 8192).await.unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            tx.send((path, body["config"].clone())).unwrap();
+            axum::http::StatusCode::NO_CONTENT.into_response()
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = OpenCodeClient::from_credentials(url.clone(), "test".into()).unwrap();
+    let factory = FactoryClient::new(&url, &"a".repeat(32)).unwrap();
+    let mut record: Record = serde_json::from_value(json!({
+        "command":{"id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
+            "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1,
+            "agent_spec":{"prompt":"hello","profile":ExecutionProfile::default(),
+                "remote_mcps":[{"id":"openart","name":"OpenArt","revision":3}]}},
+        "ack_request":factory_core::RequestId::new(),"result_request":factory_core::RequestId::new(),
+        "reported":false,"agent":{"workspace":{"path":"/shared","branch":"test","base_commit":"a".repeat(40)},
+            "endpoint":url,"session_attempted":true,"prompt_attempted":false}
+    })).unwrap();
+    let mut other = record.clone();
+    other.command.id = CommandId::new();
+    for current in [&mut record, &mut other] {
+        register_prompt_mcps(&client, current, Some((&factory, first))).await.unwrap();
+        current.agent.as_mut().unwrap().prompt_attempted = true;
+    }
+    for registration in [first, second, second] {
+        register_prompt_mcps(&client, &mut record, Some((&factory, registration))).await.unwrap();
+    }
+    let mut seen = std::collections::BTreeMap::new();
+    for _ in 0..3 {
+        let (path, config) = tokio::time::timeout(std::time::Duration::from_secs(3), rx.recv()).await.unwrap().unwrap();
+        let command = [&record.command, &other.command].into_iter().find(|c|
+            config["url"] == format!("{url}/mcp-runtime/{runner}/{}/openart", c.id)).unwrap();
+        let names = crate::local_mcp::runtime_names(command.agent_spec.as_ref().unwrap(), runner, true, false, Some(command.id));
+        assert_eq!(path, format!("/api/experimental/mcp/{}", names[0]));
+        seen.entry(path).or_insert_with(Vec::new).push(config["headers"]["Authorization"].clone());
+    }
+    assert_eq!(seen.len(), 2);
+    let tokens = seen.values().find(|v| v.len() == 2).unwrap();
+    assert_eq!(tokens, &vec![json!(format!("Bearer {}", "a".repeat(64))), json!(format!("Bearer {}", "b".repeat(64)))]);
+    assert!(record.agent.unwrap().prompt_attempted);
+    server.abort();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn slow_or_failed_mcp_registration_does_not_hold_continuation_delivery() {
     for lose_receipt in [false, true] {

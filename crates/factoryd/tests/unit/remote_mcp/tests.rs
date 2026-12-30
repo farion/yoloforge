@@ -140,7 +140,9 @@ async fn forwarding_replaces_proxy_authorization_and_filters_headers_and_redirec
                 assert_eq!(headers[SESSION], "session-a");
                 assert!(!headers.contains_key(header::AUTHORIZATION));
                 assert!(!headers.contains_key(header::COOKIE));
-                if body == "redirect" {
+                if body == "forbidden" {
+                    (StatusCode::FORBIDDEN, KEY).into_response()
+                } else if body == "redirect" {
                     (
                         StatusCode::TEMPORARY_REDIRECT,
                         [(header::LOCATION, "/never")],
@@ -180,6 +182,13 @@ async fn forwarding_replaces_proxy_authorization_and_filters_headers_and_redirec
         header::HeaderName::from_static(SESSION),
         HeaderValue::from_static("session-a"),
     );
+    let response = forward(
+        &gateway, &meta(), sealed.clone(), client.clone(), url.clone(), Method::POST,
+        headers.clone(), Bytes::from_static(b"forbidden"),
+    ).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let body = axum::body::to_bytes(response.into_body(), 256).await.unwrap();
+    assert_eq!(body, "Remote-MCP: Der externe MCP-Server hat den Zugriff verweigert.");
     let response = forward(
         &gateway,
         &meta(),

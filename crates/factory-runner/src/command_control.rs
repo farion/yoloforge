@@ -20,6 +20,7 @@ pub(crate) async fn deliver_retained(client:&FactoryClient,journal:&Journal,mut 
         request_id:record.ack_request,ownership_epoch:record.command.ownership_epoch,
     }).await?;
     if terminal_ack(&mut record,&ack) {
+        crate::local_mcp::release(args, &record);
         tokio::task::block_in_place(||journal.save(&record))?;
         return Ok(());
     }

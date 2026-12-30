@@ -244,9 +244,14 @@ impl OpenCodeClient {
     }
 
     pub async fn remove_local_mcp_probe(&self, directory: &str) {
-        // Fixed name; this endpoint is used only in a fresh, private probe location.
+        self.remove_runtime_mcp(directory, "yf-local-probe").await;
+    }
+
+    pub async fn remove_runtime_mcp(&self, directory: &str, name: &str) {
+        if name != "yf-local-probe" && !(name.starts_with("yfr-")
+            && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')) { return; }
         let _ = self.client.delete(format!(
-            "{}/api/experimental/mcp/yf-local-probe", self.registration.url.trim_end_matches('/')
+            "{}/api/experimental/mcp/{name}", self.registration.url.trim_end_matches('/')
         )).basic_auth("opencode", Some(&self.registration.password))
             .query(&[("location[directory]", directory)])
             .timeout(std::time::Duration::from_secs(4)).send().await;
