@@ -229,15 +229,34 @@ fn check_retirement_filters(path:&Path)->Result<()> {
     Ok(())
 }
 
+fn registered_worktree(worktree: &Worktree) -> Result<bool> {
+    let registered=git(&worktree.repository,&["worktree","list","--porcelain","-z"])?;
+    let name=git_path(&worktree.path)?;
+    Ok(registered.split('\0').any(|field|field.strip_prefix("worktree ")==Some(name.as_ref())))
+}
+
 fn retire(journal: &Journal, root: &Path, worktree: &Worktree) -> Result<()> {
     let path=&worktree.path;
     ensure!(worktree.repository.canonicalize()?==worktree.repository,"Intent repository path was replaced");
     if path.try_exists()? {
         ensure!(path.canonicalize()?==*path,"Intent worktree path was replaced: {}",path.display());
+        // An already removed checkout can leave an empty directory behind.
+        // Never discard a registered index or recurse into a replacement folder.
+        if fs::read_dir(path)?.next().transpose()?.is_none() && !registered_worktree(worktree)? {
+            fs::remove_dir(path)?;
+            return journal.retire_workspace_plan(&worktree.key,path);
+        }
         ensure!(crate::workspace::common_dir(path)?==worktree.repository,
             "Intent worktree belongs to another repository");
         let branch=format!("refs/heads/factory/{}",worktree.key);
         ensure!(git(path,&["symbolic-ref","HEAD"])?==branch,"Intent worktree branch changed");
+        // Git refuses to remove locked worktrees. Check before moving inputs,
+        // clearing caches or scanning the full checkout, even on retries.
+        let metadata=PathBuf::from(git(path,&["rev-parse","--absolute-git-dir"])?);
+        ensure!(!metadata.join("locked").try_exists()?,
+            "Git-Worktree gesperrt: {}",metadata.join("locked").display());
+        ensure!(!metadata.join("index.lock").try_exists()?,
+            "Git-Index gesperrt: {}",metadata.join("index.lock").display());
         check_retirement_filters(path)?;
         ensure!(!git(path,&["ls-files","-v","-z"])?.split('\0').any(|entry|
             entry.starts_with('S') || entry.as_bytes().first().is_some_and(u8::is_ascii_lowercase)),
@@ -283,10 +302,8 @@ fn retire(journal: &Journal, root: &Path, worktree: &Worktree) -> Result<()> {
     } else {
         // `prune` would affect unrelated registrations. Let Git remove just this
         // missing checkout, including a retry after the directory was removed.
-        let registered=git(&worktree.repository,&["worktree","list","--porcelain","-z"])?;
-        let name=git_path(path)?;
-        if registered.split('\0').any(|field|field.strip_prefix("worktree ")==Some(name.as_ref())) {
-            git_bulk(&worktree.repository,&["worktree","remove","--force","--",name.as_ref()])?;
+        if registered_worktree(worktree)? {
+            git_bulk(&worktree.repository,&["worktree","remove","--force","--",&git_path(path)?])?;
         }
     }
     journal.retire_workspace_plan(&worktree.key,path)?;

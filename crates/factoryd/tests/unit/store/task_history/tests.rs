@@ -47,6 +47,7 @@ fn history_row() -> HistoryRow {
         title_runner: None,
         title_routing_reason: None,
         repeated_acceptance: false,
+        repeated_wait: false,
         question_kind: None,
         question_action: None,
     }
@@ -59,6 +60,33 @@ fn stateless_chat_admin_history_names_action_and_user_request() {
     row.action=Some("pause".into());
     row.reason=Some("Auf Rücksprache warten".into());
     assert_eq!(summarize(&row).unwrap().0,"Chat · pause: Auf Rücksprache warten");
+}
+
+#[test]
+fn stateless_acceptance_history_keeps_one_wait_after_merge_and_preserves_followups() {
+    let sql = HISTORY_ACCEPTANCE_STARTS.split_whitespace().collect::<Vec<_>>().join(" ");
+    for constraint in ["DISTINCT ON (phase)", "aggregate_id=$1 AND kind='ticket.updated'",
+        "count(*) FILTER (WHERE entity_state NOT IN ('target_main_confirmed','waiting_acceptance'))",
+        "OVER (ORDER BY sequence)", "result.aggregate_id=ticket.command_id",
+        "result.entity_state='succeeded'", "result.sequence<ticket.sequence ) DESC, sequence"] {
+        assert!(sql.contains(constraint), "{constraint}");
+    }
+    assert!(!sql.contains("$2"), "A page boundary cannot restart the wait");
+
+    let wait = |state: &str, repeated_wait| HistoryRow {
+        kind: "ticket.updated".into(), entity_state: Some(state.into()), repeated_wait,
+        ..history_row()
+    };
+    let rows = [
+        wait("target_main_confirmed", true),
+        HistoryRow { entity_state: Some("succeeded".into()), ..history_row() },
+        wait("target_main_confirmed", false),
+        wait("target_main_confirmed", true),
+        wait("validating", false),
+        wait("waiting_acceptance", false),
+    ];
+    assert_eq!(rows.iter().filter_map(summarize).map(|(text,_)|text).collect::<Vec<_>>(),
+        ["Git Merge abgeschlossen", "Warten auf Abnahme", "Warten auf Abnahme"]);
 }
 
 #[test]

@@ -331,7 +331,8 @@ pub(super) fn integration_transition(tx: &Transaction<'_>,project: ProjectId,seq
     let Some(source)=row.command else {return Ok(());};
     let row=project_integrations::intent_entry(tx,source)?.ok_or(StoreError::Internal)?;
     let state=integration_state(&row);
-    let ids=tx.prepare("SELECT t.id FROM tickets t JOIN commands c ON c.id=t.execution_command
+    let ids=tx.prepare("SELECT t.id, c.state, a.role, a.direct_merge_prompt
+        FROM tickets t JOIN commands c ON c.id=t.execution_command
         LEFT JOIN command_agents a ON a.command_id=c.id
         LEFT JOIN command_agents parent ON parent.command_id=a.merge_parent
         WHERE t.project_id=$1 AND COALESCE(a.merge_source,parent.merge_source,
@@ -342,9 +343,13 @@ pub(super) fn integration_transition(tx: &Transaction<'_>,project: ProjectId,seq
            'integration_model_problem','integration_failure','integration_reconnecting')
         AND NOT t.draft
         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)")?
-        .query_map(params![project.to_string(),source.to_string()],|r|r.get::<_,String>(0))?
+        .query_map(params![project.to_string(),source.to_string()],|r|Ok((r.get::<_,String>(0)?,
+            r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<bool>>(3)?.unwrap_or(false))))?
         .collect::<pg::Result<Vec<_>>>()?;
-    for raw in ids {
+    for (raw,command,role,direct) in ids {
+        // The integration receipt can precede the runner result. In that case
+        // work::complete records command success and then sets publication state.
+        if awaiting_merge_result(state,&command,role.as_deref(),direct) {continue;}
         let mut ticket=relational::load_ticket(tx,raw.parse().map_err(|_|StoreError::Internal)?)?;
         let note=integration_note(&row,state);
         if ticket.status!=state || ticket.routing_note!=note {
@@ -355,6 +360,11 @@ pub(super) fn integration_transition(tx: &Transaction<'_>,project: ProjectId,seq
         if row.blocker.is_some() {desktop::require_intent_attention(tx,&ticket,&ticket.routing_note)?;}
     }
     Ok(())
+}
+
+fn awaiting_merge_result(state:TicketState,command:&str,role:Option<&str>,direct:bool)->bool {
+    state==TicketState::TargetMainConfirmed && matches!(command,"pending"|"accepted")
+        && (role==Some(APPROVED_PUBLICATION_ROLE) || role==Some(MERGER_ROLE) && direct)
 }
 
 fn integration_note(row:&factory_protocol::project_sync::Integration,state:TicketState)->String {

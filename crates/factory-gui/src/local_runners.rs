@@ -99,13 +99,14 @@ impl std::error::Error for RestoreDeferred {}
 
 impl std::fmt::Display for RestoreDeferred {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Local runner restore will retry after the Factory becomes available")
+        f.write_str("Local runner restore will retry automatically")
     }
 }
 
 pub(crate) fn builtin_start_error(error: anyhow::Error) -> Option<String> {
     // The catalog will be reconciled after connecting to the healthy local Factory.
-    (!error.is::<ConfirmationPending>() && !error.is::<CatalogBusy>() && !factory_temporarily_unavailable(&error))
+    (!error.is::<ConfirmationPending>() && !error.is::<RestoreDeferred>()
+        && !error.is::<CatalogBusy>() && !factory_temporarily_unavailable(&error))
         .then(|| format!("{error:#}"))
 }
 
@@ -233,14 +234,17 @@ fn runner_locks_released(root: &Path) -> Result<bool> {
     Ok(true)
 }
 
-async fn wait_for_runner_release(root: &Path) -> Result<()> {
-    for _ in 0..50 {
-        if runner_locks_released(root)? {
-            return Ok(());
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+async fn await_runner_unlock(root: &Path) -> Result<()> {
+    while !runner_locks_released(root)? {
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    bail!("{}", crate::tr!("Runner-Journal oder Runner-Steuerung ist noch belegt; kein zweiter Runner gestartet"))
+    Ok(())
+}
+
+async fn wait_for_runner_release(root: &Path) -> Result<()> {
+    // Let other catalog operations proceed while the old process drains.
+    tokio::time::timeout(Duration::from_secs(5), await_runner_unlock(root))
+        .await.map_err(|_| RestoreDeferred)?
 }
 
 #[cfg(test)]
@@ -402,19 +406,44 @@ async fn remove(
 pub async fn perform_restart(server: &str, id: RunnerId) -> Report {
     let result=async {
         let dir=config_dir()?;
-        let _lock=lock(&dir)?;
         let catalog=dir.join("local-runners.json");
-        let mut runners=read_catalog(&dir)?;
-        let index=runners.iter().position(|runner|runner.id==id && runner.visible(server))
-            .context(crate::tr!("Dieser Runner wird nicht von der GUI verwaltet"))?;
-        if runners[index].restarting.is_none() {
-            runners[index].restarting=Some(RequestId::new());
-            atomic_json(&catalog,&runners)?;
+        let mut pending=None;
+        loop {
+            let guard=match lock(&dir) {
+                Err(error) if pending.is_some() && error.is::<CatalogBusy>() => {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    continue;
+                }
+                result => result?,
+            };
+            let mut runners=read_catalog(&dir)?;
+            let index=runners.iter().position(|runner|runner.id==id && runner.visible(server))
+                .context(crate::tr!("Dieser Runner wird nicht von der GUI verwaltet"))?;
+            if pending.is_some() && pending!=runners[index].restarting {
+                // Another GUI completed or superseded this request while we waited.
+                return Ok(None);
+            }
+            if runners[index].restarting.is_none() {
+                runners[index].restarting=Some(RequestId::new());
+                atomic_json(&catalog,&runners)?;
+            }
+            match restart(&runners[index]).await {
+                Err(error) if error.root_cause().is::<RestoreDeferred>() => {
+                    pending=runners[index].restarting;
+                    let root=runners[index].root()?;
+                    drop(guard);
+                    // Manual restarts also run offline. Wait locally without
+                    // resending stop or holding the catalog during a long drain.
+                    await_runner_unlock(&root).await?;
+                }
+                result => {
+                    result?;
+                    runners[index].restarting=None;
+                    atomic_json(&catalog,&runners)?;
+                    return Ok(None);
+                }
+            }
         }
-        restart(&runners[index]).await?;
-        runners[index].restarting=None;
-        atomic_json(&catalog,&runners)?;
-        Ok(None)
     }.await;
     let mut runners=load().ok();
     if let Some(runner)=runners.iter_mut().flatten().find(|r|r.id==id && r.visible(server)) {
@@ -463,7 +492,9 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
                 *runners.last_mut().unwrap() = runner.clone();
                 atomic_json(&catalog, &runners)?;
                 let started=start_and_confirm(client, &runner).await;
-                starts.insert(id,Startup::confirmed(&runner,started.as_ref().err()));
+                if !started.as_ref().is_err_and(|error| error.is::<RestoreDeferred>()) {
+                    starts.insert(id,Startup::confirmed(&runner,started.as_ref().err()));
+                }
                 started?;
                 None
             }
@@ -575,7 +606,7 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
 fn action_outcome(result: Result<Option<String>>, server: &str, restoring: bool, starts_runner: bool) -> Outcome {
     match result {
         Ok(message) => Outcome::Finished(message),
-        Err(error) if restoring && (error.is::<CatalogBusy>() || error.is::<RestoreDeferred>()) => {
+        Err(error) if error.is::<RestoreDeferred>() || (restoring && error.is::<CatalogBusy>()) => {
             Outcome::RetryRestore { server: server.into() }
         }
         Err(error) if error.is::<ConfirmationPending>() => {

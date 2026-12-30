@@ -23,6 +23,25 @@ const HISTORY_REPEATED_ACCEPTANCE: &str = "CASE
         ORDER BY prior.sequence DESC LIMIT 1
     ) ELSE false END";
 
+// Each uninterrupted wait has one start, even across history pages. Older
+// journals can contain both an integration receipt and a ticket update after
+// the merge result. Prefer the first receipt following that command's success.
+const HISTORY_ACCEPTANCE_STARTS: &str = "SELECT DISTINCT ON (phase) sequence
+    FROM (
+        SELECT sequence, command_id, entity_state,
+            count(*) FILTER (WHERE entity_state NOT IN ('target_main_confirmed','waiting_acceptance'))
+                OVER (ORDER BY sequence) AS phase
+        FROM events WHERE aggregate_id=$1 AND kind='ticket.updated'
+            AND sequence >= (SELECT sequence FROM history_start)
+    ) ticket
+    WHERE entity_state IN ('target_main_confirmed','waiting_acceptance')
+    ORDER BY phase, EXISTS (
+        SELECT 1 FROM events result WHERE result.aggregate_id=ticket.command_id
+            AND result.kind='command.updated' AND result.entity_state='succeeded'
+            AND (result.agent_role='approved-publication' OR result.direct_merge)
+            AND result.sequence<ticket.sequence
+    ) DESC, sequence";
+
 impl Store {
     pub fn task_history(&self, id: TicketId, before: Option<u64>) -> Result<TaskHistoryPage> {
         self.history(id, before, "")
@@ -52,7 +71,7 @@ impl Store {
             &format!("WITH history_start(sequence) AS (
                 SELECT COALESCE(MAX(sequence),0) FROM events
                 WHERE aggregate_id=$1 AND kind='intent.returned_to_draft'
-              ), title_step AS (
+              ), acceptance_starts AS ({HISTORY_ACCEPTANCE_STARTS}), title_step AS (
                 SELECT heading.sequence AS title_sequence, h.intent_title_value,
                        COALESCE(runner.name, c.runner_id) AS title_runner,
                        (SELECT d.decision_reason_value FROM events decision
@@ -136,7 +155,10 @@ impl Store {
                              NULLIF(hc.agent_progress_summary_value,''::bytea)) END,
                           ts.title_runner, ts.title_routing_reason,
                           {HISTORY_REPEATED_ACCEPTANCE},
-                           hq.external_kind_value, hq.external_payload_action_value
+                            hq.external_kind_value, hq.external_payload_action_value,
+                            CASE WHEN e.kind='ticket.updated' AND e.entity_state IN ('target_main_confirmed','waiting_acceptance')
+                                THEN e.sequence NOT IN (SELECT sequence FROM acceptance_starts)
+                                ELSE false END
                     {HISTORY_EVENT_LOOKUP}
                   LEFT JOIN history_runner_command hc ON hc.event_sequence=e.sequence
                     AND ($3='integrator' OR (e.kind='command.updated' AND e.entity_state='failed'
@@ -194,8 +216,9 @@ impl Store {
                 repeated_acceptance: row.get::<_,Option<bool>>(19)?.unwrap_or(false),
                 question_kind: row.get::<_,Option<Vec<u8>>>(20)?
                     .map(String::from_utf8).transpose().map_err(|_|pg::Error::Conversion)?,
-                question_action: row.get::<_,Option<Vec<u8>>>(21)?
-                    .map(String::from_utf8).transpose().map_err(|_|pg::Error::Conversion)?,
+                 question_action: row.get::<_,Option<Vec<u8>>>(21)?
+                     .map(String::from_utf8).transpose().map_err(|_|pg::Error::Conversion)?,
+                repeated_wait: row.get(22)?,
             }),
         )?.collect::<std::result::Result<Vec<_>, _>>()?;
         let next_before = (!complete && rows.len() > 100).then(|| rows[99].sequence);
@@ -255,6 +278,7 @@ struct HistoryRow {
     title_runner: Option<String>,
     title_routing_reason: Option<String>,
     repeated_acceptance: bool,
+    repeated_wait: bool,
     question_kind: Option<String>,
     question_action: Option<String>,
 }
@@ -380,6 +404,7 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
             line(row.reason.as_deref().unwrap_or("Aufgabe blockiert"), Error)
         }
         "ticket.updated" if row.reason.is_some() => line(&format!("Titel erzeugt: {}", row.reason.as_deref()?), Success),
+        "ticket.updated" if row.repeated_wait => None,
         "ticket.updated" => match row.entity_state.as_deref()? {
             "done" | "accepted" => line("Aufgabe abgeschlossen", Success),
             "target_main_confirmed" | "waiting_acceptance" => line("Warten auf Abnahme", UserAction),

@@ -353,6 +353,35 @@ fn unknown_pycache_content_and_unconfigured_output_names_are_not_disposable() {
 }
 
 #[test]
+fn locked_worktree_keeps_generated_files_until_git_releases_it() {
+    let f=fixture();
+    let path=&f.worktree.path;
+    fs::write(path.join(".gitignore"),"target/\n").unwrap();
+    fs::write(path.join("Cargo.toml"),"").unwrap();
+    fs::create_dir(path.join("target")).unwrap();
+    fs::write(path.join("target/output"),"busy").unwrap();
+    git(&f.repository,&["worktree","lock","--reason","initializing","--",&git_path(path).unwrap()]).unwrap();
+    let error=retire(&f.journal,&f.root,&f.worktree).unwrap_err();
+    assert!(error.to_string().contains("Git-Worktree gesperrt"));
+    assert!(path.join("target/output").is_file());
+}
+
+#[test]
+fn empty_unregistered_directory_retires_without_removing_replacement_files() {
+    let f=fixture();
+    let path=&f.worktree.path;
+    git_bulk(&f.repository,&["worktree","remove","--",&git_path(path).unwrap()]).unwrap();
+    fs::create_dir(path).unwrap();
+    let file=path.join("keep.txt");
+    fs::write(&file,"keep").unwrap();
+    assert!(retire(&f.journal,&f.root,&f.worktree).is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(),"keep");
+    fs::remove_file(file).unwrap();
+    retire(&f.journal,&f.root,&f.worktree).unwrap();
+    assert!(!path.exists());
+}
+
+#[test]
 fn missing_directory_cleanup_and_journal_retirement_survive_restart() {
     let f=fixture();
     let plan=crate::workspace::Plan {

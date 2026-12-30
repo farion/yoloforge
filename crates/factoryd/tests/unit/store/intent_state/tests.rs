@@ -1,5 +1,21 @@
 use super::*;
 #[test]
+fn stateless_integration_receipt_waits_for_active_git_merge_only() {
+    use TicketState::{TargetMainConfirmed,TargetMainPending};
+    for (role,direct) in [(Some(APPROVED_PUBLICATION_ROLE),false),(Some(MERGER_ROLE),true)] {
+        for command in ["pending","accepted"] {
+            assert!(awaiting_merge_result(TargetMainConfirmed,command,role,direct));
+            assert!(!awaiting_merge_result(TargetMainPending,command,role,direct));
+        }
+        for command in ["succeeded","failed"] {
+            assert!(!awaiting_merge_result(TargetMainConfirmed,command,role,direct));
+        }
+    }
+    assert!(!awaiting_merge_result(TargetMainConfirmed,"accepted",Some(MERGER_ROLE),false));
+    assert!(!awaiting_merge_result(TargetMainConfirmed,"accepted",None,false));
+}
+
+#[test]
 fn stateless_open_refreshes_stale_intent_contracts_without_rebuilding_current_ones() {
     assert!(contract_needs_refresh(None));
     assert!(contract_needs_refresh(Some("old-contract")));

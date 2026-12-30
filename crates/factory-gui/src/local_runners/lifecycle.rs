@@ -215,19 +215,13 @@ pub(super) async fn stop(runner: &LocalRunner) -> Result<()> {
     if let Some(endpoint) = control_endpoint(runner, &root)? {
         if endpoint.request("ping").is_ok() {
             endpoint.request("stop")?;
-            for _ in 0..50 {
-                if runner_locks_released(&root)? {
-                    return Ok(());
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            }
-            bail!("{}", crate::tr!("Runner beendet sich noch nicht; keine erzwungene Beendigung. Erneut entfernen versuchen.", ))
+            return wait_for_runner_release(&root).await;
         }
     }
     #[cfg(target_os = "linux")]
     return legacy_stop(runner).await;
     #[cfg(not(target_os = "linux"))]
-    Ok(())
+    wait_for_runner_release(&root).await
 }
 
 #[cfg(target_os = "linux")]
@@ -269,5 +263,5 @@ pub(super) async fn legacy_stop(runner: &LocalRunner) -> Result<()> {
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    bail!("{}", crate::tr!("Runner beendet sich noch nicht; keine erzwungene Beendigung. Erneut entfernen versuchen.", ))
+    Err(RestoreDeferred.into())
 }
