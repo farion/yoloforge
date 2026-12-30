@@ -4,7 +4,7 @@ use factory_protocol::project_agents::{AgentSession, Assignment, CleanupStatus, 
 // Current assignments, not recent command history. A question keeps its
 // Implementer assigned; a queued Intent or one handed to Review does not.
 const ASSIGNMENTS: &str = "SELECT t.id,COALESCE(t.intent_title,t.title),t.key,a.role,
-        p.phase IS DISTINCT FROM 'waiting_input' AS working
+        p.phase IS DISTINCT FROM 'waiting_input' AS working,t.rowid AS ticket_order
     FROM tickets t
     JOIN commands c ON c.id=t.execution_command OR c.id=(SELECT v.reviewer_id FROM validations v
         WHERE v.ticket_id=t.id ORDER BY v.rowid DESC LIMIT 1)
@@ -114,16 +114,23 @@ impl Store {
     pub fn project_agents(&self, project: ProjectId, online: &[String]) -> Result<ProjectAgents> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
-        super::relational::load_project(&tx, project)?;
         let mut result = ProjectAgents::default();
-        for row in tx.prepare(&format!("{ASSIGNMENTS} ORDER BY t.rowid DESC"))?.query_map([project.to_string()], |row| {
-            Ok((Assignment { id: row.get::<_, String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
-                title: row.get(1)?, key: row.get(2)?, working: row.get(4)? }, row.get::<_,Option<String>>(3)?))
+        // An active project with no assignments produces one empty row. A
+        // missing/deleted project produces none, without loading its settings.
+        let mut visible=false;
+        for row in tx.prepare(&format!("SELECT assignments.* FROM active_projects project
+            LEFT JOIN ({ASSIGNMENTS}) assignments ON true WHERE project.id=$1
+            ORDER BY assignments.ticket_order DESC"))?.query_map([project.to_string()], |row| {
+            let Some(id)=row.get::<_,Option<String>>(0)? else {return Ok(None);};
+            Ok(Some((Assignment { id: id.parse().map_err(|_|pg::Error::Conversion)?,
+                title: row.get(1)?, key: row.get(2)?, working: row.get(4)? }, row.get::<_,Option<String>>(3)?)))
         })? {
-            let (assignment, role) = row?;
+            visible=true;
+            let Some((assignment,role))=row? else {continue;};
             let list = if role.as_deref()==Some("reviewer") {&mut result.reviewer} else {&mut result.implementer};
             if !list.iter().any(|a| a.id==assignment.id) { list.push(assignment); }
         }
+        if !visible {return Err(StoreError::NotFound);}
         result.sessions = tx.prepare(&SESSIONS.replace("{heads}", &session_heads_sql()))?.query_map(params![project.to_string(), FACTORY_EXECUTOR_ID], |row| {
             Ok(AgentSession {role: row.get(0)?,
                 root: row.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?,

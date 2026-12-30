@@ -5,6 +5,13 @@ from read_boundary_support import source, function
 
 
 class BackgroundBoundaries(unittest.TestCase):
+    def test_agent_view_checks_project_visibility_without_loading_project_configuration(self):
+        body = function("crates/factoryd/src/store/project_agents.rs", "project_agents")
+        self.assertNotIn("load_project(", body)
+        self.assertIn("FROM active_projects project", body)
+        self.assertIn("LEFT JOIN ({ASSIGNMENTS})", body)
+        self.assertIn("if !visible {return Err(StoreError::NotFound);}", body)
+
     def test_integration_locks_tickets_before_revision_triggers_in_both_transactions(self):
         project = "crates/factoryd/src/store/project_integrations.rs"
         claim, publish = function(project, "process_integration").split("let capture=", 1)

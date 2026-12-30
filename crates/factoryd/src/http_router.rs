@@ -88,7 +88,9 @@ pub fn router_with_shutdown(
         .route("/v1/tasks/{id}/intent", axum::routing::delete(desktop::delete_task))
         .route("/v1/tasks/{id}/history", get(desktop::task_history))
         .route("/v1/tasks/{id}/agent-log/{role}", get(desktop::intent_agent_log))
-        .route("/v1/projects/{id}/agents", get(desktop::project_agents))
+        .route("/v1/projects/{id}/agents", get(desktop::project_agents)
+            .layer(tower_http::compression::CompressionLayer::new()
+                .quality(tower_http::CompressionLevel::Fastest)))
         .route("/v1/projects/{id}/agents/{role}/cleanup", post(desktop::delete_project_agent_sessions))
         .route("/v1/tasks/{id}/models", get(model_routes::task))
         .route(
