@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,6 +29,7 @@ import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
@@ -48,6 +51,7 @@ internal data class ConversationActivityState(
     val waveVisible: Boolean = false,
     val working: Boolean = false,
     val intentState: IntentState? = null, val stateSince: Long = 0,
+    val checkoutSync: ChatCheckoutBadge? = null,
 )
 
 /** Native placement boundary only; the complete activity/status content is Compose. */
@@ -64,6 +68,7 @@ internal class ConversationActivityView(context: Context) : AbstractComposeView(
     fun textBlocks(): List<String> = buildList {
         if (state.waveVisible && state.working) add("OpenCode arbeitet")
         if (state.statusVisible) add(state.label)
+        state.checkoutSync?.let { add(it.label) }
         if (state.details.isNotEmpty()) add(state.details)
     }
 
@@ -83,6 +88,13 @@ internal fun ConversationActivityScreen(state: ConversationActivityState) {
                 color = Color(statusColor), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = TextStyle(fontSize = 13.sp, platformStyle = PlatformTextStyle(includeFontPadding = false)),
             )
+        }
+        state.checkoutSync?.let { sync ->
+            Icon(painterResource(FactoryStyle.statusIcon(sync.color)), null,
+                Modifier.size(14.dp), tint = Color(sync.color))
+            Text(sync.label, modifier = Modifier.weight(1f, fill = false),
+                color = Color(sync.color),
+                style = TextStyle(fontSize = 12.sp, platformStyle = PlatformTextStyle(includeFontPadding = false)))
         }
         if (state.details.isNotEmpty()) {
             Text(

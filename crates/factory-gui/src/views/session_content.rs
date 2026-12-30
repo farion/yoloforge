@@ -149,6 +149,7 @@ impl App {
             s.commands.iter().find(|c| c.id == id)
         });
         footer.details = self.session_execution_details(execution.or(starting_execution), direct.as_ref().and_then(|d| d.selection.as_ref()), project);
+        footer.sync_status=direct.as_ref().and_then(|d|d.checkout_sync.as_ref()).map(crate::chat_sync_view::label);
         if direct_id.is_some() {
             let status = self.direct_tab_status(index);
             footer.status = status.label.map(|label| (label, status.color));

@@ -286,7 +286,7 @@ fn engineer_starts_on_factory_with_all_runners_offline_and_no_checkout_binding()
     snapshot.server_capabilities.push(factory_protocol::releases::FACTORY_ENGINEER_CAPABILITY.into());
     for runner in &mut snapshot.runners {runner.connection=ConnectionState::Unreachable;}
     snapshot.projects[0].runner_bindings.clear();
-    let direct=Direct { queue_wait: None, decision_pending: false,
+    let direct=Direct { checkout_sync: None, queue_wait: None, decision_pending: false,
         reference:None,release_agent:true,id:CommandId::new(),project_id:snapshot.projects[0].id,
         state:DirectState::Open,created_unix_ms:1,stream_id:None,selection:None,
         root_command_id:None,current_command_id:None,preparation_failed:false,
@@ -318,7 +318,7 @@ fn new_chat_can_select_a_server_runner_without_checkout_binding() {
     snapshot.projects[0].runner_bindings = [(source, ProjectLocation {
         repository_path: "/laptop/project".into(), service_registration: String::new(),
     })].into();
-    let direct = Direct { queue_wait: None, decision_pending: false,
+    let direct = Direct { checkout_sync: None, queue_wait: None, decision_pending: false,
         reference: None, release_agent: false,
         id: CommandId::new(), project_id, state: DirectState::Open,
         created_unix_ms: 1, stream_id: None, selection: None,
@@ -356,7 +356,7 @@ fn failed_native_turn_is_not_input_needed_and_missing_scoped_commands_do_not_loc
     command.state = CommandState::Accepted;
     command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     let command_id = command.id;
-    let direct = Direct { queue_wait: None, decision_pending: false,
+    let direct = Direct { checkout_sync: None, queue_wait: None, decision_pending: false,
         reference: None, release_agent: false,
         id: CommandId::new(), project_id: snapshot.projects[0].id, state: DirectState::Open,
         created_unix_ms: 1, stream_id: Some(command.stream_id),
@@ -401,7 +401,7 @@ fn chat_attention_and_connection_waits_are_not_normal_prompt_activity() {
     s.commands[0].result = None;
     s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     let command = &s.commands[0];
-    let direct = Direct { queue_wait: None, decision_pending: false, reference: None, release_agent: false,
+    let direct = Direct { checkout_sync: None, queue_wait: None, decision_pending: false, reference: None, release_agent: false,
         id: CommandId::new(), project_id: s.projects[0].id, state: DirectState::Open, created_unix_ms: 1,
         stream_id: Some(command.stream_id), selection: None, root_command_id: Some(command.id),
         current_command_id: Some(command.id), preparation_failed: false };
@@ -435,7 +435,7 @@ fn completed_answer_preserves_server_decision_until_handled() {
     s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
     let command = &s.commands[0];
     let mut direct = Direct {
-        queue_wait: None, decision_pending: true, reference: None, release_agent: false,
+        checkout_sync: None, queue_wait: None, decision_pending: true, reference: None, release_agent: false,
         id: CommandId::new(), project_id: s.projects[0].id, state: DirectState::Open,
         created_unix_ms: 1, stream_id: Some(command.stream_id), selection: None,
         root_command_id: Some(command.id), current_command_id: Some(command.id), preparation_failed: false,
@@ -450,7 +450,7 @@ fn completed_answer_preserves_server_decision_until_handled() {
 fn follow_up_link_can_be_reopened_after_closing_without_confirmation() {
     let mut app = crate::tests::fixture();
     let direct = Direct {
-        queue_wait: None, decision_pending: true, reference: None, release_agent: false,
+        checkout_sync: None, queue_wait: None, decision_pending: true, reference: None, release_agent: false,
         id: CommandId::new(), project_id: app.settings.project.unwrap(), state: DirectState::Open,
         created_unix_ms: 1, stream_id: None, selection: None,
         root_command_id: None, current_command_id: None, preparation_failed: false,
@@ -486,7 +486,7 @@ fn follow_up_link_can_be_reopened_after_closing_without_confirmation() {
 fn executed_action_stays_disabled_after_settings_reload() {
     let mut app = crate::tests::fixture();
     let direct = Direct {
-        queue_wait: None, decision_pending: true, reference: None, release_agent: false,
+        checkout_sync: None, queue_wait: None, decision_pending: true, reference: None, release_agent: false,
         id: CommandId::new(), project_id: app.settings.project.unwrap(), state: DirectState::Open,
         created_unix_ms: 1, stream_id: None, selection: None,
         root_command_id: None, current_command_id: None, preparation_failed: false,
@@ -552,7 +552,7 @@ fn legacy_directs_indicator_prioritizes_input_in_the_selected_project() {
     let command = &mut s.commands[0];
     command.agent_spec.as_mut().unwrap().role = ROLE.into();
     command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
-    let manual = Direct { queue_wait: None, decision_pending: false,
+    let manual = Direct { checkout_sync: None, queue_wait: None, decision_pending: false,
         reference: None,
         release_agent: false,
         id: CommandId::new(), project_id: project, state: DirectState::Open,
@@ -621,7 +621,7 @@ fn directs_list_excludes_intent_work_and_plus_opens_the_confirmed_direct() {
     let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
     let worker = snapshot.commands[0].session_root();
     snapshot.server_capabilities.push(CAPABILITY.into());
-    let manual = Direct { queue_wait: None, decision_pending: false,
+    let manual = Direct { checkout_sync: None, queue_wait: None, decision_pending: false,
         reference: None,
         release_agent: false,
         id: CommandId::new(), project_id: project, state: DirectState::Open,

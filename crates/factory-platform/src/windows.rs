@@ -110,12 +110,15 @@ pub(super) fn restrict(path: &Path) -> Result<()> {
         unsafe { GetSecurityDescriptorOwner(sd.0, &mut owner, &mut defaulted) } != 0,
         "Cannot read private owner"
     );
+    // An owner can replace the DACL without WRITE_OWNER. Requesting an owner
+    // change even when the SID is unchanged fails for ordinary user-owned files
+    // whose inherited ACL grants Modify rather than Full Control.
+    let owner_information=if same_owner(path,owner)? {0} else {OWNER_SECURITY_INFORMATION};
     let status = unsafe {
         SetNamedSecurityInfoW(
             wide(path).as_ptr(),
             SE_FILE_OBJECT,
-            OWNER_SECURITY_INFORMATION
-                | DACL_SECURITY_INFORMATION
+            owner_information | DACL_SECURITY_INFORMATION
                 | PROTECTED_DACL_SECURITY_INFORMATION,
             owner,
             ptr::null_mut(),
@@ -129,6 +132,18 @@ pub(super) fn restrict(path: &Path) -> Result<()> {
         std::io::Error::from_raw_os_error(status as i32)
     );
     ensure_private(path)
+}
+
+fn same_owner(path: &Path, expected: windows_sys::Win32::Security::PSID) -> Result<bool> {
+    let mut owner=ptr::null_mut();
+    let mut descriptor=ptr::null_mut();
+    let status=unsafe {
+        GetNamedSecurityInfoW(wide(path).as_ptr(),SE_FILE_OBJECT,OWNER_SECURITY_INFORMATION,
+            &mut owner,ptr::null_mut(),ptr::null_mut(),ptr::null_mut(),&mut descriptor)
+    };
+    ensure!(status==0,"Cannot inspect Windows runtime owner: {}",std::io::Error::from_raw_os_error(status as i32));
+    let _descriptor=Descriptor(descriptor);
+    Ok(!owner.is_null() && unsafe {EqualSid(owner,expected)}!=0)
 }
 
 pub(super) fn ensure_private(path: &Path) -> Result<()> {
@@ -248,3 +263,7 @@ pub(super) fn rename_noreplace(source: &Path, destination: &Path) -> Result<()> 
     );
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/windows_tests.rs"]
+mod tests;

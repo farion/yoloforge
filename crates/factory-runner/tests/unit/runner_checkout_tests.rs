@@ -19,7 +19,7 @@ async fn runner_spec_manual_upload_restart_dedup_and_later_edits() {
     let uploads=Arc::new(AtomicUsize::new(0));
     let remote_dir=tempfile::tempdir().unwrap();
     let remote=remote_dir.path().canonicalize().unwrap().join("remote.git");
-    checkout::git(&root,&["init","--bare",remote.to_str().unwrap()]).unwrap();
+    checkout::git(&root,&["init","--bare",&git_path(&remote).unwrap()]).unwrap();
     let reports=Arc::new(std::sync::Mutex::new(Vec::<wire::RunnerCheckoutReport>::new()));
     let app=Router::new()
         .route(&format!("/v1/runners/{runner}/sync/{project}/checkout"),put({
@@ -76,14 +76,22 @@ async fn runner_spec_manual_upload_restart_dedup_and_later_edits() {
     {
         let reports=reports.lock().unwrap();
         let busy=reports.last().unwrap();
-        assert_eq!(busy.report.phase,wire::TargetPhase::Unavailable);
+        assert_eq!(busy.report.phase,wire::TargetPhase::Waiting);
         assert!(busy.report.auto_submit_at_ms.is_none(),"a held sync lock cannot promise a quiet-period takeover");
-        assert!(busy.error.as_deref().unwrap().contains("Checkout-Sperre belegt"));
+        assert!(busy.error.is_none(),"Ordinary checkout contention is waiting, not a synchronization failure");
     }
     drop(held);
     client.synchronize_checkout(project,path,false,state(),owner,&mut report,&mut quiet,false,|_|{}).await.unwrap();
     assert_eq!(report.auto_submit_at_ms,Some(due),"releasing a busy lock does not restart the content deadline");
-    client.synchronize_checkout(project,path,false,state(),owner,&mut report,&mut quiet,true,|_|{}).await.unwrap();
+    client.synchronize_checkout_guarded(project,path,false,state(),owner,&mut report,&mut quiet,
+        &[],|_|Ok(None),|_|{}).await.unwrap();
+    assert_eq!(uploads.load(Ordering::SeqCst),0,"an active parallel Chat prevents even an expired or forced sync");
+    assert_eq!(checkout::current(path).unwrap().as_deref(),Some(base.as_str()));
+    client.synchronize_checkout_guarded(project,path,false,state(),owner,&mut report,&mut quiet,
+        &[],|_| {
+            assert!(checkout::try_lock(path)?.is_none(),"evaluate completion only while holding the existing checkout lock");
+            Ok(Some(true))
+        },|_|{}).await.unwrap();
     assert_eq!(uploads.load(Ordering::SeqCst),1);
     assert_eq!(report.phase,wire::TargetPhase::Waiting);
     assert!(report.auto_submit_at_ms.is_none(),"submitted work waits for integration, not another quiet period");

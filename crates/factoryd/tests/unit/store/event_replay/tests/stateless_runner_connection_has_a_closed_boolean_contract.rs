@@ -14,5 +14,12 @@ fn stateless_runner_connection_has_a_closed_boolean_contract() {
         assert!(event_variant("runner.connection",&malformed).is_err());
     }
     let producer=include_str!("../../../../../src/store/scheduler/runner_recovery.rs");
-    assert!(producer.contains("event(&db,\"runner.connection\",runner.to_string(),&online)"));
+    let presence=producer.split("fn set_runner_presence(").nth(1).unwrap()
+        .split("fn depart_runner(").next().unwrap();
+    assert!(!presence.contains("event("),"Transport observations must not enqueue workflow events");
+    let departure=producer.split("fn depart_runner(").nth(1).unwrap()
+        .split("fn reconcile_project_runner(").next().unwrap();
+    assert!(departure.contains("WHERE runner_id=$1 AND presence_generation<$2"));
+    assert!(departure.contains("event(&db,\"runner.connection\",runner.to_string(),&false)"));
+    assert!(departure.find("event(").unwrap()<departure.rfind("db.commit()?").unwrap());
 }

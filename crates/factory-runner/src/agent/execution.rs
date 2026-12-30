@@ -438,6 +438,10 @@ pub(super) async fn advance(
             register_prompt_mcps(client, record, factory).await?;
         }
         startup.show("send", "");
+        if !tokio::task::block_in_place(||journal.begin_chat_checkout(record))? {
+            return Ok(progress(&command, AgentPhase::Starting,
+                "Wartet auf den laufenden Checkout-Sync; Prompt wird anschließend automatisch zugestellt"));
+        }
         admit_prepared_prompt_cancellable(client, journal, record, &prompt, factory, admission).await?;
         if interactive_admission {
             // The POST receipt is for the inbox, not delivery. Check the exact

@@ -38,12 +38,17 @@ def original_lines():
 class HistoricalSchemaLayoutTests(unittest.TestCase):
     def test_domain_split_preserves_every_current_historical_column_and_table_index(self):
         lines = original_lines()
+        additions = [line for line in lines if line.startswith('Column { path:&["checkout_sync"')]
+        self.assertEqual(len(additions), 3)
+        for field in ('name:"checkout_sync"', 'name:"checkout_sync_state"', 'name:"checkout_sync_error"'):
+            self.assertTrue(any(field in line for line in additions), field)
+        prior = [line for line in lines if line not in additions]
         # Model details/reasoning add twelve relations and shift domain ranges.
         # Pin the complete current contract, including all older columns, rather
         # than slicing at obsolete pre-addition table indexes.
         self.assertEqual(
             "f1ccde0c1df7dd183fa36e54b8d38e973acfb4055e174417aa867777bceada0c",
-            hashlib.sha256(("\n".join(lines) + "\n").encode()).hexdigest(),
+            hashlib.sha256(("\n".join(prior) + "\n").encode()).hexdigest(),
         )
         self.assertEqual(235, sum(line.startswith("Table {") for line in lines))
 

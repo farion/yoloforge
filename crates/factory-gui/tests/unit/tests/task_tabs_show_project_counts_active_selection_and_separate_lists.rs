@@ -364,7 +364,7 @@ fn session_list_index_preserves_activity_and_last_task_semantics() {
     let mut missing_review = template.clone();
     missing_review.agent_spec.as_mut().unwrap().review_of = Some(TicketId::new());
     assert!(index.last_task(&missing_review).is_none());
-    let mut direct = factory_protocol::directs::Direct { queue_wait: None, decision_pending: false,
+    let mut direct = factory_protocol::directs::Direct { checkout_sync: None, queue_wait: None, decision_pending: false,
         reference: None,
         id: CommandId::new(), project_id: s.projects[0].id, release_agent: false,
         state: factory_protocol::directs::DirectState::Open, created_unix_ms: 42,
@@ -441,7 +441,7 @@ fn direct_list_large_snapshot_only_renders_visible_rows() {
         let mut app = fixture();
         let mut snapshot = large_session_list_snapshot(300);
         for command in snapshot.commands.iter().step_by(4) {
-            snapshot.directs.push(factory_protocol::directs::Direct { queue_wait: None, decision_pending: false,
+            snapshot.directs.push(factory_protocol::directs::Direct { checkout_sync: None, queue_wait: None, decision_pending: false,
                 id: command.id, reference: None, release_agent: false, project_id: snapshot.projects[0].id,
                 state: factory_protocol::directs::DirectState::Open,
                 created_unix_ms: command.created_unix_ms, stream_id: Some(command.stream_id), selection: None,
@@ -482,7 +482,7 @@ fn direct_row_opens_its_session_without_legacy_intent_actions() {
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let command = s.commands[0].clone();
     let root = command.session_root();
-    s.directs.push(factory_protocol::directs::Direct { queue_wait: None, decision_pending: false,
+    s.directs.push(factory_protocol::directs::Direct { checkout_sync: None, queue_wait: None, decision_pending: false,
         id: root, reference: Some("DEMO-17".into()), release_agent: false, project_id: s.projects[0].id,
         state: factory_protocol::directs::DirectState::Open, created_unix_ms: 10,
         stream_id: Some(command.stream_id), selection: None, root_command_id: Some(root),

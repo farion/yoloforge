@@ -7,7 +7,12 @@ const SERVER: &str = "http://schema.invalid";
 // 36 differs from 37 only by measurement storage and the two import columns.
 // Seed historical data through the current typed writer, never an old codec.
 pub(super) fn prepare_supported(journal: &Journal, version: u32) {
-    assert!(matches!(version, 36 | 37));
+    assert!(matches!(version, 36 | 37 | 38 | 39));
+    journal.db.execute_batch("DROP TABLE chat_checkout_turns;").unwrap();
+    if version < 39 {
+        journal.db.execute_batch("ALTER TABLE command_inputs DROP COLUMN agent_reasoning_variant;
+            ALTER TABLE checkpoint_operations DROP COLUMN reasoning_variant;").unwrap();
+    }
     if version == 36 {
         journal.db.execute_batch("DROP TABLE statistics_local_files;
             DROP TABLE statistics_local_states; DROP TABLE statistics_discovery;
@@ -55,7 +60,7 @@ fn fresh_schema_is_current_without_old_initialization_or_conversion() {
     let path = dir.path().join("journal");
     let runner = RunnerId::new();
     let journal = Journal::open(&path, &format!("{SERVER}/"), runner).unwrap();
-    assert_eq!(version(&journal.db), 38);
+    assert_eq!(version(&journal.db), SCHEMA_VERSION);
     for (name, _) in layout(&journal.db) {
         assert!(!name.ends_with("_v19") && name != "command_nodes"
             && name != "workspace_harness_instructions" && name != "git_harness_instructions", "{name}");
@@ -68,7 +73,7 @@ fn fresh_schema_is_current_without_old_initialization_or_conversion() {
 
 #[test]
 fn unsupported_versions_are_rejected_before_lock_wal_or_schema_mutation() {
-    for old in (1..36).chain([39, 65535, i32::MAX as u32]) {
+    for old in (1..36).chain([SCHEMA_VERSION+1, 65535, i32::MAX as u32]) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("journal");
         let db = Connection::open(&path).unwrap();
@@ -78,7 +83,7 @@ fn unsupported_versions_are_rejected_before_lock_wal_or_schema_mutation() {
         drop(db);
         let before = std::fs::read(&path).unwrap();
         let error = Journal::open(&path, SERVER, RunnerId::new()).err().unwrap().to_string();
-        assert!(error.contains(if old > 38 { "too new" } else { "unsupported" }), "{old}: {error}");
+        assert!(error.contains(if old > SCHEMA_VERSION { "too new" } else { "unsupported" }), "{old}: {error}");
         assert_eq!(std::fs::read(&path).unwrap(), before, "{old}");
         assert!(!path.with_extension("lock").exists());
         assert!(!std::path::PathBuf::from(format!("{}-wal", path.display())).exists());
@@ -103,12 +108,12 @@ fn schema_zero_requires_a_truly_empty_database() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("empty");
     drop(Connection::open(&path).unwrap());
-    assert_eq!(version(&Journal::open(&path, SERVER, RunnerId::new()).unwrap().db), 38);
+    assert_eq!(version(&Journal::open(&path, SERVER, RunnerId::new()).unwrap().db), SCHEMA_VERSION);
 }
 
 #[test]
 fn existing_identity_is_checked_before_upgrade_or_wal() {
-    for old in [36, 37, 38] {
+    for old in [36, 37, 38, 39] {
         for wrong_server in [false, true] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("journal");
@@ -130,7 +135,7 @@ fn existing_identity_is_checked_before_upgrade_or_wal() {
 
 #[test]
 fn bridge_preserves_every_original_cell_statistics_cursor_and_terminal_receipt() {
-    for old in [36, 37] {
+    for old in [36, 37, 38, 39] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("journal");
         let runner = RunnerId::new();
@@ -164,7 +169,7 @@ fn bridge_preserves_every_original_cell_statistics_cursor_and_terminal_receipt()
         drop(journal);
         for _ in 0..2 {
             let journal = Journal::open(&path, SERVER, runner).unwrap();
-            assert_eq!(version(&journal.db), 38);
+            assert_eq!(version(&journal.db), SCHEMA_VERSION);
             assert_eq!(contents(&journal.db, &tables), before);
             assert_eq!(serde_json::to_value(journal.record(record.command.id).unwrap().unwrap()).unwrap(), original);
             assert!(journal.unreported().unwrap().is_empty());

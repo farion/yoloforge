@@ -178,7 +178,7 @@ async fn sync_recovers_after_factory_endpoint_upgrade_without_a_new_heartbeat_le
     let mut args = Args::parse_from(["factory-runner", "--id", &runner.to_string(), "--name", "test"]);
     args.workspace_root = Some(root.path().to_owned());
     let journal = root.path().join("unused.sqlite3");
-    let worker = tokio::spawn(async move { maintain(&client, &args, registration, &journal).await; });
+    let worker = tokio::spawn(async move { maintain(&client, &args, registration, &journal,Default::default()).await; });
     tokio::time::timeout(std::time::Duration::from_secs(8), resumed.recv()).await.unwrap().unwrap();
     assert!(events.load(Ordering::SeqCst) >= 2);
     assert!(!root.path().join("unused.sqlite3").exists(), "Sync recovery needs no command journal or database");

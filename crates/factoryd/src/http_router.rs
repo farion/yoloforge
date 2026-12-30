@@ -139,6 +139,7 @@ pub fn router_with_shutdown(
         .route("/v1/projects/{project}/runner-checkouts/{runner}/integrate", post(project_sync_routes::request_runner_checkout))
         .route("/v1/runners/{runner}/checkouts", get(project_sync_routes::runner_checkouts))
         .route("/v1/runners/{runner}/sync/{project}/checkout", axum::routing::put(project_sync_routes::runner_checkout_report))
+        .route("/v1/runners/{runner}/sync/{project}/chat-sync", axum::routing::put(project_sync_routes::report_chat_checkout))
         .route("/v1/runners/{runner}/sync/{project}/checkout/{request}", post(project_sync_routes::complete_runner_checkout))
         .route("/v1/runners/{runner}/sync/{project}/checkout/integrate", axum::routing::put(project_sync_routes::runner_checkout_submission))
         .route("/v1/projects/{id}/git-tags", get(git_tag_routes::list).put(git_tag_routes::upload).post(git_tag_routes::download).patch(git_tag_routes::publish))

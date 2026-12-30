@@ -28,6 +28,14 @@ fn parse_revision(value: &str) -> pg::Result<u64> {
 }
 
 impl Store {
+    pub(crate) fn checkout_sources(&self, project: ProjectId) -> Result<Vec<String>> {
+        let mut connection=self.0.read().map_err(|_|StoreError::Internal)?;
+        let db=connection.read_transaction()?;
+        Ok(db.prepare("SELECT path FROM project_runner_checkouts WHERE project_id=$1
+            UNION SELECT path FROM project_local_targets WHERE project_id=$1")?
+            .query_map([project.to_string()],|r|r.get(0))?.collect::<pg::Result<Vec<_>>>()?)
+    }
+
     pub(crate) fn runner_checkouts(&self, project: Option<ProjectId>, runner: Option<RunnerId>) -> Result<Vec<wire::RunnerCheckout>> {
         let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
         let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
@@ -145,7 +153,11 @@ impl Store {
             [project.to_string()],|r|Ok(wire::CheckoutState {head:r.get(0)?,branch:r.get(1)?,conflicted:r.get(2)?}))
             .optional()?.ok_or(StoreError::NotFound)
     }
-    pub(crate) fn report_local_target(&self, project: ProjectId, desktop: RequestId, input: wire::TargetReport) -> Result<()> {
+    pub(crate) fn report_local_target(&self, project: ProjectId, desktop: RequestId, input: impl Into<wire::LocalTargetReport>) -> Result<()> {
+        let wire::LocalTargetReport {report:input,error}=input.into();
+        if error.as_ref().is_some_and(|e|e.trim().is_empty() || e.len()>16384 || input.phase!=wire::TargetPhase::Unavailable) {
+            return Err(StoreError::Invalid("Ungültiger Sync-Fehler"));
+        }
         if input.name.len()>240 || input.name.trim().is_empty() || input.path.len()>4096
             || input.path.is_empty() || input.name.chars().chain(input.path.chars()).any(char::is_control)
             || input.commit.as_deref().is_some_and(|oid| !valid_git_oid(oid))
@@ -166,14 +178,15 @@ impl Store {
         // report must never manufacture another synchronization input event.
         let changed:bool=db.query_row("SELECT NOT EXISTS(SELECT 1 FROM project_local_targets
             WHERE project_id=$1 AND desktop_id=$2 AND name=$3 AND path=$4 AND commit_oid IS NOT DISTINCT FROM $5 AND phase=$6
-            AND auto_submit_at_ms IS NOT DISTINCT FROM $7)",
+            AND auto_submit_at_ms IS NOT DISTINCT FROM $7 AND error IS NOT DISTINCT FROM $8)",
             params![project.to_string(),desktop.to_string(),input.name,input.path,input.commit,phase,
-                input.auto_submit_at_ms],|r|r.get(0))?;
-        db.execute("INSERT INTO project_local_targets(project_id,desktop_id,name,path,commit_oid,phase,seen_ms,auto_submit_at_ms)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(project_id,desktop_id) DO UPDATE SET
+                input.auto_submit_at_ms,error],|r|r.get(0))?;
+        db.execute("INSERT INTO project_local_targets(project_id,desktop_id,name,path,commit_oid,phase,seen_ms,auto_submit_at_ms,error)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(project_id,desktop_id) DO UPDATE SET
             name=excluded.name,path=excluded.path,commit_oid=excluded.commit_oid,
-            phase=excluded.phase,seen_ms=excluded.seen_ms,auto_submit_at_ms=excluded.auto_submit_at_ms",
-            params![project.to_string(),desktop.to_string(),input.name,input.path,input.commit,phase,now,input.auto_submit_at_ms])?;
+            phase=excluded.phase,seen_ms=excluded.seen_ms,auto_submit_at_ms=excluded.auto_submit_at_ms,error=excluded.error",
+            params![project.to_string(),desktop.to_string(),input.name,input.path,input.commit,phase,now,input.auto_submit_at_ms,error])?;
+        super::chat_checkout_sync::record_deliveries(&db,project)?;
         if changed {super::sync_targets::changed(&db,project)?;}
         db.commit()?;
         Ok(())

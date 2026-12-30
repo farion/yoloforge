@@ -263,13 +263,17 @@ pub fn current(path: &str) -> Result<Option<String>> {
     Ok(git(root,&["rev-parse","--verify","HEAD"]).ok().filter(|oid|valid_git_oid(oid)))
 }
 
-pub struct CheckoutLock(File);
+pub struct CheckoutLock { file: File, path: PathBuf }
+
+impl CheckoutLock {
+    pub(crate) fn path(&self) -> &Path {&self.path}
+}
 
 impl Drop for CheckoutLock {
     fn drop(&mut self) {
         // On Unix a concurrent fork can retain this open file description until
         // exec, even with close-on-exec. Release ownership before closing our fd.
-        let _ = self.0.unlock();
+        let _ = self.file.unlock();
     }
 }
 
@@ -285,7 +289,7 @@ pub fn try_lock(path: &str) -> Result<Option<CheckoutLock>> {
     let path=if raw.is_absolute() {raw.to_path_buf()} else {root.join(raw)};
     let file=std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(path)?;
     match file.try_lock() {
-        Ok(()) => Ok(Some(CheckoutLock(file))),
+        Ok(()) => Ok(Some(CheckoutLock {file,path:root.to_path_buf()})),
         Err(std::fs::TryLockError::WouldBlock) => Ok(None),
         Err(std::fs::TryLockError::Error(error)) => Err(error).context("Git-Sperre konnte nicht gesetzt werden"),
     }

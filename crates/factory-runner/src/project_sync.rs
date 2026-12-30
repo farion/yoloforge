@@ -9,6 +9,9 @@ use std::{fs, path::{Path, PathBuf}};
 #[path = "../tests/unit/runner_checkout_tests.rs"]
 mod runner_checkout_tests;
 #[cfg(test)]
+#[path = "../tests/unit/runner_chat_sync_tests.rs"]
+mod runner_chat_sync_tests;
+#[cfg(test)]
 #[path = "../tests/unit/checkout_recovery_flow.rs"]
 mod checkout_recovery_flow;
 
@@ -405,7 +408,9 @@ async fn project_inner(client: &FactoryClient, runner: RunnerId, root: &Path, re
     if p.authoritative {
         let head = p.state.head.clone().context("Bestätigter Factory-Stand fehlt")?;
         tokio::task::block_in_place(||init(&cache,&head))?;
-        let apply = apply_base(client, runner, reg, &p, &cache, &head, current.as_deref(), applied.as_deref());
+        let mut local_sources=p.local.iter().chain(&p.personal).cloned().collect::<Vec<_>>();
+        local_sources.push(root.join(".project-main").join(p.id.to_string()).to_string_lossy().into_owned());
+        let apply = apply_base(client, runner, reg, &p, &cache, &head, current.as_deref(), applied.as_deref(),&local_sources);
         let inactive=!tokio::task::block_in_place(||cache_branch_checked_out(&cache,&reference))?;
         if (inactive && current.as_deref() != Some(&head)) || applied.as_deref() != Some(&head) {
             with_activity(client, runner, reg, p.id, &head, apply).await?;
@@ -485,14 +490,17 @@ async fn with_activity(client: &FactoryClient, runner: RunnerId, reg: Registrati
 }
 
 async fn apply_base(client: &FactoryClient, runner: RunnerId, reg: RegistrationId, p: &wire::Project,
-    cache: &Path, head: &str, current: Option<&str>, applied: Option<&str>,
+    cache: &Path, head: &str, current: Option<&str>, applied: Option<&str>, local_sources: &[String],
 ) -> Result<()> {
     let input = wire::Input { registration: reg, source: String::new(), oid: head.into(), error: None };
     let missing = tokio::task::block_in_place(|| -> Result<bool> {
         init(cache, head)?;
         Ok(tip(cache, head).is_none())
     })?;
-    if missing {client.fetch_git_commit(p.id,Some((runner,reg)),cache,head).await?;}
+    if missing && !factory_platform::checkout_local::fetch_confirmed(
+        cache.to_str().context("Runner cache path is not UTF-8")?,local_sources,head) {
+        client.fetch_git_commit(p.id,Some((runner,reg)),cache,head).await?;
+    }
     tokio::task::block_in_place(|| -> Result<()> {
         pin_sync_commit(cache, head)?;
         align_cache(cache, &p.branch, head, current, applied, current)?;
@@ -509,16 +517,16 @@ mod tests;
 
 async fn report_busy_checkout(client: &FactoryClient, runner: RunnerId, reg: RegistrationId,
     project: ProjectId, mut report: wire::TargetReport) -> Result<()> {
-    report.phase=wire::TargetPhase::Unavailable;
+    report.phase=wire::TargetPhase::Waiting;
     report.auto_submit_at_ms=None;
-    client.runner_checkout_failure(runner,reg,project,report,
-        "Checkout-Sperre belegt; wartet auf den laufenden lokalen Sync-Vorgang. Automatischer Neuversuch folgt.".into()).await?;
+    client.checkout_report(project,wire::QuietOwner::Runner(runner,reg),&report).await?;
     Ok(())
 }
 
-pub(crate) async fn maintain(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: &Path) {
+pub(crate) async fn maintain(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: &Path,
+    changed: std::sync::Arc<tokio::sync::Notify>) {
     loop {
-        match run(client, args, reg, journal).await {
+        match run(client, args, reg, journal,&changed).await {
             Ok(()) => return,
             Err(error) => {
                 eprintln!("Projekt-Sync fehlgeschlagen; automatischer Neuversuch folgt: {error:#}");
@@ -531,7 +539,8 @@ pub(crate) async fn maintain(client: &FactoryClient, args: &Args, reg: Registrat
     }
 }
 
-async fn run(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: &Path) -> Result<()> {
+async fn run(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: &Path,
+    turns_changed: &tokio::sync::Notify) -> Result<()> {
     let configured = args.workspace_root.as_deref().context("Workspace root missing")?;
     fs::create_dir_all(configured)?;
     let root = fs::canonicalize(configured)?;
@@ -544,6 +553,9 @@ async fn run(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: 
     let mut quiet = std::collections::BTreeMap::<ProjectId, factory_platform::checkout::QuietPeriod>::new();
     let mut retries = std::collections::BTreeMap::<ProjectId,std::time::Instant>::new();
     loop {
+        let turn_event=turns_changed.notified();
+        tokio::pin!(turn_event);
+        turn_event.as_mut().enable();
         let projects = client.sync_projects(args.id, reg).await?;
         let requests = client.runner_checkouts(args.id, reg).await?;
         let mut paths = Vec::new();
@@ -572,6 +584,8 @@ async fn run(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: 
                 next_wake=Some(next_wake.map_or(due,|old:std::time::Instant|old.min(due)));
                 continue;
             }
+            let mut local_sources=p.local.iter().chain(&p.personal).cloned().collect::<Vec<_>>();
+            local_sources.push(repo(&root,id).to_string_lossy().into_owned());
             if let Err(error) = project(client, args.id, &root, reg, p, journal).await { eprintln!("Projekt-Sync {id}: {error:#}"); }
             let path=root.join(".project-main").join(id.to_string());
             if !path.try_exists()? {
@@ -603,13 +617,48 @@ async fn run(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: 
                 // Do not reject damaged Git metadata before its recovery path.
                 Ok(())
             });
+            let turns=std::sync::Mutex::new(crate::journal::chat_sync::CheckoutTurns::default());
+            let pending=if validated.is_ok() {tokio::task::block_in_place(|| -> Result<_> {
+                let Some(lock)=factory_platform::checkout::try_lock(path)? else {return Ok(None)};
+                Ok(Some(crate::journal::chat_sync::checkout_turns(journal,path,&lock)?))
+            }).unwrap_or_else(|error| {
+                eprintln!("Chat-Inhaltsvergleich wird in der Checkout-Pipeline mit Git-Reparatur wiederholt: {error:#}");
+                None
+            })} else {None};
+            if let Some(pending)=pending.filter(|pending|!pending.completed.is_empty()) {
+                let _=client.report_chat_checkout(args.id,reg,id,&factory_protocol::directs::ChatCheckoutReport {
+                    commands:pending.completed,oid:None,error:None,
+                }).await;
+            }
             let result=match validated {
-                Ok(())=>client.synchronize_checkout(id,path,false,checkout_state,wire::QuietOwner::Runner(args.id,reg),
-                    &mut report,gate,request.is_some(), |_|{}).await,
+                Ok(())=>client.synchronize_checkout_guarded(id,path,false,checkout_state,wire::QuietOwner::Runner(args.id,reg),
+                    &mut report,gate,&local_sources,|lock|{
+                        let observed=crate::journal::chat_sync::checkout_turns(journal,path,lock)?;
+                        let force=request.is_some() || !observed.completed.is_empty();
+                        let active=observed.active;
+                        *turns.lock().unwrap()=observed;
+                        Ok((!active).then_some(force))
+                    }, |_|{}).await,
                 Err(error)=>Err(error),
             };
             match result {
                 Ok(true)=>{
+                    let turns=turns.into_inner().unwrap();
+                    if !turns.active && !turns.completed.is_empty() {
+                        let scope=format!("{id}/runner/{}",args.id);
+                        let submitted=factory_platform::checkout::submitted(path,&scope)?;
+                        let submitted_snapshot=matches!(report.phase,wire::TargetPhase::Waiting|wire::TargetPhase::Current)
+                            || report.phase==wire::TargetPhase::LocalChanges && submitted.is_some() && submitted==report.commit;
+                        if submitted_snapshot {
+                            let oid=report.commit.clone().context("Chat-Sync hat keinen eingereichten Commit")?;
+                            for (oid,commands) in crate::journal::chat_sync::pin_submissions(journal,&turns.completed,&oid)? {
+                                client.report_chat_checkout(args.id,reg,id,&factory_protocol::directs::ChatCheckoutReport {
+                                    commands:commands.clone(),oid:Some(oid),error:None,
+                                }).await?;
+                                crate::journal::chat_sync::settle_checkout_turns(journal,&commands)?;
+                            }
+                        }
+                    }
                     client.checkout_report(id,wire::QuietOwner::Runner(args.id,reg),&report).await?;
                     if let Some(request)=request.filter(|_|can_complete) {
                         client.finish_runner_checkout(args.id,reg,id,request).await?;
@@ -627,6 +676,12 @@ async fn run(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: 
                     next_wake=Some(next_wake.map_or(due,|old:std::time::Instant|old.min(due)));
                 },
                 Err(error)=>{
+                    let turns=turns.into_inner().unwrap();
+                    if !turns.completed.is_empty() {
+                        let _=client.report_chat_checkout(args.id,reg,id,&factory_protocol::directs::ChatCheckoutReport {
+                            commands:turns.completed,oid:None,error:Some(format!("{error:#}")),
+                        }).await;
+                    }
                     report.phase=wire::TargetPhase::Unavailable;
                     report.auto_submit_at_ms=None;
                     if error.downcast_ref::<factory_platform::checkout_recovery::RepairRequired>().is_some() {
@@ -644,6 +699,7 @@ async fn run(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: 
         step_external(client, args, reg).await?;
         check_personal_path(client, args, reg).await;
         tokio::select! {
+            _ = &mut turn_event => {},
             _ = changed.notified() => {},
             next = client.wait_sync_event(cursor, Some((args.id,reg))) => { cursor = next.map_err(sync_event_error)?; },
             _ = async {

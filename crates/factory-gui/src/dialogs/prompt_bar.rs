@@ -73,10 +73,16 @@ impl SessionPromptFooter {
                     return;
                 }
                 self.indicator = Some(crate::conversation::WorkingIndicator::reserve(ui));
-                if let Some((label, color)) = self.status.as_ref() {
+                if self.status.is_some() || self.sync_status.is_some() {
                     let mut details = egui::text::LayoutJob::default();
                     let font_id = egui::TextStyle::Monospace.resolve(ui.style());
-                    details.append(label, 0., egui::TextFormat { font_id: font_id.clone(), color: *color, ..Default::default() });
+                    if let Some((label,color))=&self.status {
+                        details.append(label, 0., egui::TextFormat { font_id: font_id.clone(), color: *color, ..Default::default() });
+                    }
+                    if let Some((label,color))=&self.sync_status {
+                        if !details.text.is_empty() {details.append(" · ",0.,egui::TextFormat {font_id:font_id.clone(),color:MUTED,..Default::default()});}
+                        details.append(label,0.,egui::TextFormat {font_id:font_id.clone(),color:*color,..Default::default()});
+                    }
                     if !self.details.is_empty() {
                         details.append(&format!(" · {}", self.details), 0., egui::TextFormat { font_id, color: MUTED, ..Default::default() });
                     }

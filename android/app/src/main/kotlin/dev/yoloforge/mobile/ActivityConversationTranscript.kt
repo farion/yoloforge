@@ -255,6 +255,7 @@ internal fun ActivityConversation.renderMessages() {
                     working,
                     if (ticket != null && activityColor != FactoryStyle.PURPLE) IntentFlow.state(ticket) else null,
                     ticket?.optLong("state_changed_unix_ms") ?: 0L,
+                    checkoutSync = ChatCheckoutBadge.from(direct),
                 )
             )
             val key = (provisional.toString() + "\n" + provisional.stream()

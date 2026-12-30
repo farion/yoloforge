@@ -7995,7 +7995,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/protocol.project_sync.TargetReport"
+                "$ref": "#/components/schemas/protocol.project_sync.LocalTargetReport"
               }
             }
           }
@@ -8516,6 +8516,125 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/protocol.project_sync.RunnerCheckoutReport"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runners/{runner}/sync/{project}/chat-sync": {
+      "put": {
+        "operationId": "put_v1_runners_runner_sync_project_chat_sync",
+        "tags": [
+          "project_sync_routes"
+        ],
+        "summary": "Report chat checkout",
+        "description": "Implemented by `project_sync_routes::report_chat_checkout` in `crates/factoryd/src/project_sync_routes.rs`.",
+        "x-rust-handler": "project_sync_routes::report_chat_checkout",
+        "x-rust-source": "crates/factoryd/src/project_sync_routes.rs",
+        "parameters": [
+          {
+            "name": "runner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "2"
+              ],
+              "default": "2"
+            }
+          },
+          {
+            "name": "x-factory-runner-registration",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current registration ID from runner registration; invalidated by re-registration."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 2 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.directs.ChatCheckoutReport"
               }
             }
           }
@@ -9614,12 +9733,10 @@
         ],
         "responses": {
           "200": {
-            "description": "Success",
+            "description": "Handler-specific JSON value; consult linked implementation.",
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/protocol.project_sync.CheckoutState"
-                }
+                "schema": {}
               }
             }
           },
@@ -45963,6 +46080,72 @@
         ],
         "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
       },
+      "protocol.directs.ChatCheckoutPhase": {
+        "type": "string",
+        "enum": [
+          "running",
+          "available",
+          "failed"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/directs.rs"
+      },
+      "protocol.directs.ChatCheckoutReport": {
+        "type": "object",
+        "properties": {
+          "commands": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/core.CommandId"
+            }
+          },
+          "oid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "commands"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/directs.rs"
+      },
+      "protocol.directs.ChatCheckoutStatus": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/protocol.directs.ChatCheckoutPhase"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/directs.rs"
+      },
       "protocol.directs.CreateDirect": {
         "type": "object",
         "properties": {
@@ -45999,6 +46182,16 @@
       "protocol.directs.Direct": {
         "type": "object",
         "properties": {
+          "checkout_sync": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.directs.ChatCheckoutStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "queue_wait": {
             "anyOf": [
               {
@@ -48473,32 +48666,6 @@
         ],
         "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
       },
-      "protocol.project_sync.CheckoutState": {
-        "type": "object",
-        "properties": {
-          "head": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "branch": {
-            "type": "string"
-          },
-          "conflicted": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "branch",
-          "conflicted"
-        ],
-        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
-      },
       "protocol.project_sync.CheckoutVerificationResult": {
         "type": "object",
         "properties": {
@@ -48902,6 +49069,29 @@
           "waiting",
           "working",
           "blocked"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.LocalTargetReport": {
+        "allOf": [
+          {
+            "type": "object",
+            "properties": {
+              "error": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "$ref": "#/components/schemas/protocol.project_sync.TargetReport"
+          }
         ],
         "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
       },

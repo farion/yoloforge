@@ -22,6 +22,7 @@ impl Backend {
         shared.local_sync=Some(AbortTask(self.runtime.spawn(async move {
             let name=std::env::var("COMPUTERNAME").or_else(|_|std::env::var("HOSTNAME"))
                 .unwrap_or_else(|_|"Desktop".into()).chars().take(80).collect::<String>();
+            loop {
             let result: anyhow::Result<()> = async {
                 let wake=changed.clone();
                 let mut watcher=factory_platform::file_changes::FileChanges::new(move ||wake.notify_one())?;
@@ -49,6 +50,7 @@ impl Backend {
                             next = Some(next.map_or(due, |old: std::time::Instant| old.min(due)));
                             continue;
                         }
+                        let error=result.as_ref().err().map(|error|format!("{error:#}"));
                         if let Err(error)=result {
                             if force { immediate.lock().unwrap().insert(copy.project); }
                             eprintln!("Local checkout {}/{}: {error:#}",copy.project,copy.path);
@@ -62,7 +64,13 @@ impl Backend {
                         if let Some(due) = gate.wake_at().filter(|_|report.auto_submit_at_ms.is_some()) {
                             next = Some(next.map_or(due, |old: std::time::Instant| old.min(due)));
                         }
-                        let _=perform_request(&client,"PUT",&format!("/v1/projects/{}/local-targets",copy.project),&serde_json::json!(&report)).await;
+                        if let Err(failure)=perform_request(&client,"PUT",&format!("/v1/projects/{}/local-targets",copy.project),
+                            &serde_json::json!(project_sync::LocalTargetReport {report:report.clone(),error})).await {
+                            sender.send(Event::LocalSyncFailure(copy.project,failure.message));
+                            let due=std::time::Instant::now()+Duration::from_secs(5);
+                            retries.insert(copy.project,due);
+                            next=Some(next.map_or(due,|old:std::time::Instant|old.min(due)));
+                        }
                         sender.send(Event::LocalTarget(copy.project,report));
                     }
                     match next {
@@ -79,9 +87,15 @@ impl Backend {
                     sender.send(Event::LocalSyncFailure(copy.project,error.to_string()));
                     let report=project_sync::TargetReport {auto_submit_at_ms:None,name:name.clone(),path:copy.path.clone(),
                         commit:None,phase:project_sync::TargetPhase::Unavailable};
-                    let _=perform_request(&client,"PUT",&format!("/v1/projects/{}/local-targets",copy.project),&serde_json::json!(&report)).await;
+                    let _=perform_request(&client,"PUT",&format!("/v1/projects/{}/local-targets",copy.project),
+                        &serde_json::json!(project_sync::LocalTargetReport {report:report.clone(),error:Some(format!("{error:#}"))})).await;
                     sender.send(Event::LocalTarget(copy.project,report));
                 }
+                // Retry a failed worker only. Healthy idle workers remain event-driven.
+                tokio::time::sleep_until((std::time::Instant::now()+Duration::from_secs(5)).into()).await;
+            } else {
+                break;
+            }
             }
         })));
     }

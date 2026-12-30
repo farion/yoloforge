@@ -278,5 +278,7 @@ pub fn link_login_keychain(home: &Path, enabled: bool, user_home: Option<&Path>)
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/lib/support/claude_agent_links_only_the_login_keychain_into_the_isolated_home.rs"));
 pub mod checkout;
+pub mod checkout_local;
+pub mod checkout_claims;
 pub mod checkout_recovery;
 mod checkout_lock;

@@ -4,6 +4,12 @@ use factory_platform::checkout as git;
 use project_sync::{CheckoutState, PersonalSubmission, QuietOwner, TargetPhase, TargetReport};
 
 impl FactoryClient {
+    pub async fn report_chat_checkout(&self, runner: RunnerId, reg: RegistrationId, project: ProjectId,
+        input: &crate::directs::ChatCheckoutReport) -> Result<(),ClientError> {
+        Self::decode(self.http.put(format!("{}/v1/runners/{runner}/sync/{project}/chat-sync",self.base))
+            .header(RUNNER_HEADER,reg.to_string()).json(input).send().await).await
+    }
+
     pub async fn runner_checkouts(&self, runner: RunnerId, reg: RegistrationId) -> Result<Vec<project_sync::RunnerCheckout>, ClientError> {
         Self::decode(self.http.get(format!("{}/v1/runners/{runner}/checkouts",self.base))
             .header(RUNNER_HEADER,reg.to_string()).send().await).await
@@ -41,6 +47,16 @@ impl FactoryClient {
     pub async fn synchronize_checkout(&self, project: ProjectId, path: &str, importing: bool,
         state: CheckoutState, owner: QuietOwner, report: &mut TargetReport,
         quiet: &mut git::QuietPeriod, force: bool, on_report: impl Fn(&TargetReport)) -> anyhow::Result<bool> {
+        self.synchronize_checkout_guarded(project,path,importing,state,owner,report,quiet,
+            &[],|_|Ok(Some(force)),on_report).await
+    }
+
+    /// Evaluate execution fences only after taking the checkout's existing lock.
+    /// None defers all mutation, including automatic and manually forced syncs.
+    pub async fn synchronize_checkout_guarded(&self, project: ProjectId, path: &str, importing: bool,
+        state: CheckoutState, owner: QuietOwner, report: &mut TargetReport,
+        quiet: &mut git::QuietPeriod, local_sources: &[String], gate: impl Fn(&git::CheckoutLock) -> anyhow::Result<Option<bool>>,
+        on_report: impl Fn(&TargetReport)) -> anyhow::Result<bool> {
         ensure!(!state.conflicted, "Factory-Stand widersprüchlich; Synchronisation prüfen");
         let Some(head) = state.head else { report.phase = TargetPhase::Waiting; return Ok(true); };
         let scope = match owner {
@@ -64,16 +80,16 @@ impl FactoryClient {
             } else { error }
         })?;
         let Some(lock) = lock else { return Ok(false); };
-        let attempt = self.synchronize_locked_checkout(project, &path, importing, &head, &scope, owner,
-            report, quiet, force, &on_report).await;
+        let attempt = self.synchronize_gated_checkout(project, &path, importing, &head, &scope, owner,
+            report, quiet, &lock, &gate, local_sources, &on_report).await;
         if let Err(error) = &attempt {
             if factory_platform::checkout_recovery::object_failure(error) {
                 let graph_error=error.is::<native_git::GraphFailure>()
                     || factory_platform::checkout_recovery::damaged_graph(&error.to_string());
                 self.recover_checkout(project, &path, &head, owner, graph_error).await
                     .with_context(|| format!("Auslöser der Git-Reparatur: {error:#}"))?;
-                let retry = self.synchronize_locked_checkout(project, &path, importing, &head, &scope, owner,
-                    report, quiet, force, &on_report).await;
+                let retry = self.synchronize_gated_checkout(project, &path, importing, &head, &scope, owner,
+                    report, quiet, &lock, &gate, local_sources, &on_report).await;
                 return retry.map_err(|error| {
                     if factory_platform::checkout_recovery::object_failure(&error) {
                         error.context(factory_platform::checkout_recovery::RepairRequired)
@@ -83,6 +99,21 @@ impl FactoryClient {
         }
         drop(lock);
         attempt
+    }
+
+    async fn synchronize_gated_checkout(&self, project: ProjectId, path: &str, importing: bool,
+        head: &str, scope: &str, owner: QuietOwner, report: &mut TargetReport, quiet: &mut git::QuietPeriod,
+        lock: &git::CheckoutLock, gate: &impl Fn(&git::CheckoutLock) -> anyhow::Result<Option<bool>>,
+        local_sources: &[String], on_report: &impl Fn(&TargetReport)) -> anyhow::Result<bool> {
+        let force=gate(lock)?;
+        if force.is_none() || factory_platform::checkout_claims::active(lock)? {
+            report.commit=git::current(path)?;
+            report.phase=TargetPhase::Waiting;
+            report.auto_submit_at_ms=None;
+            return Ok(true);
+        }
+        self.synchronize_locked_checkout(project,path,importing,head,scope,owner,report,quiet,
+            force.unwrap(),local_sources,on_report).await
     }
 
     async fn recover_checkout(&self, project: ProjectId, path: &str, head: &str, owner: QuietOwner,
@@ -111,10 +142,10 @@ impl FactoryClient {
 
     async fn synchronize_locked_checkout(&self, project: ProjectId, path: &str, importing: bool,
         head: &str, scope: &str, owner: QuietOwner, report: &mut TargetReport,
-        quiet: &mut git::QuietPeriod, force: bool, on_report: &impl Fn(&TargetReport)) -> anyhow::Result<bool> {
+        quiet: &mut git::QuietPeriod, force: bool, local_sources: &[String], on_report: &impl Fn(&TargetReport)) -> anyhow::Result<bool> {
         let runner = matches!(owner, QuietOwner::Runner(..));
         let present = git::contains(&path, &head);
-        if !present {
+        if !present && !factory_platform::checkout_local::fetch_confirmed(path,local_sources,head) {
             let runner=match owner {QuietOwner::Runner(id,reg)=>Some((id,reg)),_=>None};
             self.fetch_git_commit(project,runner,std::path::Path::new(&path),&head).await?;
         }

@@ -253,10 +253,37 @@ pub struct TargetReport {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub struct LocalTargetReport {
+    #[serde(flatten)]
+    pub report: TargetReport,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+impl From<TargetReport> for LocalTargetReport {
+    fn from(report: TargetReport) -> Self {Self {report,error:None}}
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct CheckoutState {
     pub head: Option<String>,
     pub branch: String,
     pub conflicted: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CheckoutView {
+    #[serde(flatten)]
+    pub state: CheckoutState,
+    /// Registered paths are hints, not authority to integrate their local work.
+    #[serde(default)]
+    pub local_sources: Vec<String>,
+    #[serde(default)]
+    pub deliver_chat: bool,
+}
+
+impl From<CheckoutState> for CheckoutView {
+    fn from(state: CheckoutState) -> Self {Self {state,local_sources:Vec::new(),deliver_chat:false}}
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

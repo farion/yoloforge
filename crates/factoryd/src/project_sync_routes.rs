@@ -81,9 +81,15 @@ pub(super) async fn local_targets(State(app): State<App>, Path(project): Path<Pr
 }
 
 pub(super) async fn report_local_target(State(app): State<App>, Path(project): Path<ProjectId>,
-    headers: HeaderMap, Json(input): Json<wire::TargetReport>) -> Response {
+    headers: HeaderMap, Json(input): Json<wire::LocalTargetReport>) -> Response {
     let id=match desktop(&headers) {Ok(id)=>id,Err(e)=>return db_error(e,RequestId::new())};
     db_call(RequestId::new(),move ||app.store.report_local_target(project,id,input)).await
+}
+
+pub(super) async fn report_chat_checkout(State(app): State<App>, Path((runner,project)): Path<(RunnerId,ProjectId)>,
+    headers: HeaderMap, Json(input): Json<factory_protocol::directs::ChatCheckoutReport>) -> Response {
+    if let Err(e)=runner_access(&app,runner,&headers).await {return *e;}
+    db_call(RequestId::new(),move ||app.store.report_chat_checkout(project,runner,input)).await
 }
 
 pub(super) async fn remove_local_target(State(app): State<App>, Path(project): Path<ProjectId>,
@@ -99,8 +105,12 @@ pub(super) async fn remove_registered_local_target(State(app): State<App>,
     db_call(RequestId::new(),move ||app.store.remove_local_target(project,desktop)).await
 }
 
-pub(super) async fn local_sync_state(State(app): State<App>, Path(project): Path<ProjectId>) -> Response {
-    db_call(RequestId::new(),move ||app.store.local_sync_state(project)).await
+pub(super) async fn local_sync_state(State(app): State<App>, Path(project): Path<ProjectId>, headers: HeaderMap) -> Response {
+    db_call(RequestId::new(),move || {
+        Ok::<_,StoreError>(wire::CheckoutView {state:app.store.local_sync_state(project)?,
+            local_sources:app.store.checkout_sources(project)?,
+            deliver_chat:desktop(&headers).ok().map(|desktop|app.store.chat_delivery_pending(project,desktop)).transpose()?.unwrap_or(false)})
+    }).await
 }
 
 pub(super) async fn runner_checkouts(State(app): State<App>, Path(runner): Path<RunnerId>, headers: HeaderMap) -> Response {

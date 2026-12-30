@@ -1,0 +1,125 @@
+//! Chat execution fences and immediate triggers for the existing checkout worker.
+use super::*;
+use factory_platform::checkout as git;
+
+pub(super) const DDL: &str = "
+CREATE TABLE chat_checkout_turns(
+ command_id TEXT PRIMARY KEY REFERENCES agent_executions(command_id) ON DELETE CASCADE,
+ before_head TEXT, before_contents TEXT, changed INTEGER CHECK(changed IN (0,1)),
+ submission_oid TEXT,
+ settled INTEGER NOT NULL DEFAULT 0 CHECK(settled IN (0,1)));
+CREATE INDEX chat_checkout_pending ON chat_checkout_turns(settled,command_id);
+";
+
+impl Journal {
+    /// Registration and the worker's decision share CheckoutLock. A prompt
+    /// cannot start between checking active turns and committing their files.
+    pub(crate) fn begin_chat_checkout(&self, record: &Record) -> Result<bool> {
+        if !factory_protocol::directs::is_chat(&record.command) { return Ok(true); }
+        let execution=record.agent.as_ref().context("Chat execution missing")?;
+        let path=execution.workspace.path.as_str();
+        let Some(lock)=git::try_lock(path)? else {return Ok(false)};
+        capture_completed(&self.db,path)?;
+        if !self.db.query_row("SELECT EXISTS(SELECT 1 FROM chat_checkout_turns WHERE command_id=?1)",
+            [record.command.id.to_string()],|r|r.get::<_,bool>(0))? {
+            let head=git::current(path)?;
+            let contents=git::changes(path)?.map(|value|value.to_string());
+            self.write(|tx| {
+                tx.execute("INSERT INTO chat_checkout_turns(command_id,before_head,before_contents)
+                    VALUES(?1,?2,?3)",params![record.command.id.to_string(),head,contents])?;
+                Ok(())
+            })?;
+        }
+        factory_platform::checkout_claims::reconcile(&lock,&self.path.to_string_lossy(),true)?;
+        Ok(true)
+    }
+}
+
+#[derive(Default, Debug, PartialEq, Eq)]
+pub(crate) struct CheckoutTurns {
+    pub active: bool,
+    pub completed: Vec<CommandId>,
+}
+
+pub(crate) fn checkout_turns(journal: &Path, path: &str, lock: &git::CheckoutLock) -> Result<CheckoutTurns> {
+    let db=Connection::open(journal)?;
+    db.busy_timeout(Duration::from_secs(3))?;
+    capture_completed(&db,path)?;
+    let mut statement=db.prepare("SELECT t.command_id,t.changed,r.phase,c.state
+        FROM chat_checkout_turns t JOIN commands c ON c.id=t.command_id
+        JOIN agent_executions a ON a.command_id=t.command_id
+        LEFT JOIN command_agent_results r ON r.command_id=t.command_id AND r.source='local'
+        WHERE a.workspace_path=?1 AND t.settled=0")?;
+    let rows=statement.query_map([path],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<bool>>(1)?,
+        r.get::<_,Option<String>>(2)?,r.get::<_,String>(3)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut turns=CheckoutTurns::default();
+    for (command,changed,phase,state) in rows {
+        let terminal=matches!(phase.as_deref(),Some("succeeded"|"failed"|"interrupted"))
+            || matches!(state.as_str(),"succeeded"|"failed");
+        if !terminal {turns.active=true;}
+        else if phase.as_deref()==Some("succeeded") && changed==Some(true) {
+            turns.completed.push(command.parse()?);
+        }
+    }
+    // Older, already running sessions have no baseline. They still fence the
+    // checkout; an upgrade must never commit a live session's partial work.
+    turns.active |= db.query_row("SELECT EXISTS(SELECT 1 FROM agent_executions a
+        JOIN commands c ON c.id=a.command_id JOIN command_inputs i ON i.command_id=c.id
+        LEFT JOIN command_agent_results r ON r.command_id=c.id AND r.source='local'
+        WHERE a.workspace_path=?1 AND i.agent_role='direct' AND a.prompt_attempted=1
+        AND c.state NOT IN ('succeeded','failed') AND COALESCE(r.phase,'') NOT IN ('succeeded','failed','interrupted'))",
+        [path],|r|r.get::<_,bool>(0))?;
+    turns.active=factory_platform::checkout_claims::reconcile(lock,&journal.to_string_lossy(),turns.active)?;
+    Ok(turns)
+}
+
+fn capture_completed(db: &Connection, path: &str) -> Result<()> {
+    let rows=db.prepare("SELECT t.command_id,t.before_head,t.before_contents,r.phase='succeeded' FROM chat_checkout_turns t
+        JOIN agent_executions a ON a.command_id=t.command_id
+        JOIN command_agent_results r ON r.command_id=t.command_id AND r.source='local'
+        WHERE a.workspace_path=?1 AND t.changed IS NULL AND r.phase IN ('succeeded','failed','interrupted')")?
+        .query_map([path],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,
+            r.get::<_,Option<String>>(2)?,r.get::<_,bool>(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    if rows.is_empty() {return Ok(());}
+    let head=git::current(path)?;
+    let contents=git::changes(path)?.map(|v|v.to_string());
+    for (command,before_head,before_contents,succeeded) in rows {
+        let changed=head!=before_head || contents!=before_contents;
+        db.execute("UPDATE chat_checkout_turns SET changed=?2,settled=CASE WHEN ?2 AND ?3 THEN 0 ELSE 1 END
+            WHERE command_id=?1 AND changed IS NULL",params![command,changed,succeeded])?;
+    }
+    Ok(())
+}
+
+pub(crate) fn settle_checkout_turns(journal: &Path, commands: &[CommandId]) -> Result<()> {
+    let mut db=Connection::open(journal)?;
+    db.busy_timeout(Duration::from_secs(3))?;
+    let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    for command in commands {
+        tx.execute("UPDATE chat_checkout_turns SET settled=1 WHERE command_id=?1",[command.to_string()])?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Pin the actual submitted tip before reporting telemetry. Retries after
+/// integration, new turns and lost HTTP replies must not rebind an old receipt.
+pub(crate) fn pin_submissions(journal: &Path, commands: &[CommandId], oid: &str)
+    -> Result<std::collections::BTreeMap<String,Vec<CommandId>>> {
+    let mut db=Connection::open(journal)?;
+    db.busy_timeout(Duration::from_secs(3))?;
+    let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut groups=std::collections::BTreeMap::<String,Vec<CommandId>>::new();
+    for command in commands {
+        let pinned:String=tx.query_row("UPDATE chat_checkout_turns SET submission_oid=COALESCE(submission_oid,?2)
+            WHERE command_id=?1 RETURNING submission_oid",params![command.to_string(),oid],|r|r.get(0))?;
+        groups.entry(pinned).or_default().push(*command);
+    }
+    tx.commit()?;
+    Ok(groups)
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/journal/chat_sync_tests.rs"]
+mod tests;

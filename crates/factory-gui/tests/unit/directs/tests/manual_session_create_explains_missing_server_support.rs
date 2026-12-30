@@ -30,7 +30,7 @@ fn queue_wait_outranks_native_idle_and_exposes_retry_details() {
     let s=app.snapshot.as_deref().unwrap();
     let command=&s.commands[0];
     let mut direct=Direct {
-        queue_wait:None,decision_pending:false,reference:None,release_agent:true,
+        checkout_sync: None, queue_wait:None,decision_pending:false,reference:None,release_agent:true,
         id:CommandId::new(),project_id:s.projects[0].id,state:DirectState::Open,created_unix_ms:1,
         stream_id:Some(command.stream_id),selection:None,root_command_id:Some(command.id),
         current_command_id:Some(command.id),preparation_failed:false,
@@ -64,7 +64,7 @@ fn shared_server_state_outranks_native_idle_for_every_interactive_role() {
     s.commands[0].result=None;
     let command=&s.commands[0];
     let direct=Direct {
-        queue_wait:None,decision_pending:false,reference:None,release_agent:true,
+        checkout_sync: None, queue_wait:None,decision_pending:false,reference:None,release_agent:true,
         id:CommandId::new(),project_id:s.projects[0].id,state:DirectState::Open,created_unix_ms:1,
         stream_id:Some(command.stream_id),selection:None,root_command_id:Some(command.id),
         current_command_id:Some(command.id),preparation_failed:false,
@@ -108,7 +108,7 @@ fn direct_intent_is_visible_in_its_tab_and_linked_from_the_inbox() {
     let command = &mut snapshot.commands[0];
     command.agent_spec.as_mut().unwrap().role = ROLE.into();
     command.state = CommandState::Accepted;
-    let direct = Direct { queue_wait: None, decision_pending: false,
+    let direct = Direct { checkout_sync: None, queue_wait: None, decision_pending: false,
         reference: None,
         release_agent: false,
         id: CommandId::new(), project_id: snapshot.projects[0].id, state: DirectState::Open,

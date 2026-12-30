@@ -4,7 +4,8 @@ fn stateless_decisions_are_background_only_and_revision_checked_before_publish()
         .split("pub(super) fn evaluate_decisions(").next().unwrap();
     assert!(reads.contains("FROM direct_decision_cache"));
     assert!(!reads.contains("DECISION_FACTS_SQL"));
-    let worker=include_str!("../../../../src/store/direct_decisions.rs").split("#[cfg(test)]").next().unwrap();
+    let source=include_str!("../../../../src/store/direct_decisions.rs").replace("\r\n","\n");
+    let worker=source.split("#[cfg(test)]").next().unwrap();
     assert!(worker.find("tx.commit()?;\n        drop(db);").unwrap()<worker.find("self.0.background_write()").unwrap());
     assert!(worker.contains("LIMIT 16"));
     assert!(worker.contains("WHERE command_id=$1 AND revision=$2"));

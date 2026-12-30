@@ -1262,6 +1262,7 @@ dependencies = [
  "libc",
  "notify",
  "serde",
+ "serde_json",
  "sysinfo",
  "tempfile",
  "tokio",

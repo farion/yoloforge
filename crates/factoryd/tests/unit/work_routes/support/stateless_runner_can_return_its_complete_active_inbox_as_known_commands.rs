@@ -42,7 +42,8 @@ fn stateless_revision_is_captured_before_the_snapshot_not_after_it() {
         .split("fn observe_runner_hardware(").nth(1).unwrap().split("pub fn recover_local_projects(").next().unwrap();
     assert!(hardware.contains("if previously_ready != ready.then_some("));
     assert!(hardware.contains("db.wake_all_on_commit()"));
-    let catalog=include_str!("../../../../src/store/models.rs")
+    let catalog_source=include_str!("../../../../src/store/models/claude_catalog.rs").replace("\r\n","\n");
+    let catalog=catalog_source
         .split("fn observe_claude_catalog(").nth(1).unwrap().split("pub(crate) fn").next().unwrap();
     assert!(catalog.contains("if changed || ready_changed {\n            tx.wake_all_on_commit();"));
 }

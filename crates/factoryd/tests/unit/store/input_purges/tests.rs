@@ -10,7 +10,7 @@ fn stateless_preparation_waits_for_changed_inputs_not_the_age_of_a_blocker() {
     assert!(deadlines.contains("p.prepared=0 AND p.checked_ms=0"));
     assert!(!deadlines.contains("checked_ms+"));
     let migration=concat!(include_str!("../../../../postgres/current/purge_sources.sql"),
-        include_str!("../../../../postgres/current/purge_events.sql"));
+        include_str!("../../../../postgres/current/purge_events.sql")).replace("\r\n","\n");
     assert!(migration.contains("AND p.complete=0 AND p.prepared=0"));
     assert!(migration.contains("AND NOT (NEW.checked_ms=0 AND OLD.checked_ms<>0) THEN RETURN NEW"));
     assert!(include_str!("../../../../postgres/current/purge_events.sql")
@@ -50,7 +50,7 @@ fn stateless_archive_notifications_do_not_invalidate_project_purge_plans() {
     let storage=include_str!("../../../../src/store/structured_storage/events.rs");
     assert!(storage.find("INSERT INTO event_input_hashes").unwrap()<storage.find("event_replay::save_event(").unwrap(),
         "The metadata trigger must see hashes before it evaluates the completed event");
-    let bridge=include_str!("../../../../src/store/bootstrap/bridge.rs");
+    let bridge=include_str!("../../../../src/store/bootstrap/bridge.rs").replace("\r\n","\n");
     assert!(bridge.contains("if version == 192 {\n        tx.execute_batch(include_str!(\"../../../postgres/current/purge_events.sql\"))?;"));
 }
 

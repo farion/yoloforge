@@ -1,4 +1,7 @@
 {
+  "Synchronisierung läuft": ["Synchronisierung läuft", "Synchronizing"],
+  "Lokal verfügbar": ["Lokal verfügbar", "Available locally"],
+  "Synchronisierung fehlgeschlagen – {}": ["Synchronisierung fehlgeschlagen – {}", "Synchronization failed – {}"],
   "Arbeitsverzeichnis wird lokal geprüft.": ["Arbeitsverzeichnis wird lokal geprüft.", "Checking the local working directory."],
   "Arbeitsverzeichnis ist lokal nicht verfügbar.": ["Arbeitsverzeichnis ist lokal nicht verfügbar.", "Working directory is not available locally."],
   "Arbeitsverzeichnis öffnen · Strg+Klick: Terminal": ["Arbeitsverzeichnis öffnen · Strg+Klick: Terminal", "Open working directory · Ctrl+click: terminal"],

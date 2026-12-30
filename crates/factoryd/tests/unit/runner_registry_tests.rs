@@ -31,7 +31,8 @@ fn stateless_chat_registry_guard_is_released_before_async_work() {
 
 #[test]
 fn stateless_presence_and_check_leases_do_not_wait_for_workflow_writers() {
-    let hardware=include_str!("../../src/store/scheduler.rs").split("pub(crate) fn observe_runner_hardware(").nth(1).unwrap()
+    let scheduler=include_str!("../../src/store/scheduler.rs").replace("\r\n","\n");
+    let hardware=scheduler.split("pub(crate) fn observe_runner_hardware(").nth(1).unwrap()
         .split("\n    }\n").next().unwrap();
     let checks=include_str!("../../src/store/project_checks.rs");
     let renewal=checks.split("fn renew_project_check(").nth(1).unwrap()
@@ -75,7 +76,8 @@ fn stateless_presence_and_check_leases_do_not_wait_for_workflow_writers() {
     assert!(!merger.contains("seen_ms"));
     assert!(merger.contains("DO NOTHING"));
     assert!(!include_str!("../../src/store/mcp.rs").contains("live_mcp_runners"));
-    let pool=include_str!("../../src/database/pool.rs").split("pub(crate) fn observation(").nth(1).unwrap()
+    let pool_source=include_str!("../../src/database/pool.rs").replace("\r\n","\n");
+    let pool=pool_source.split("pub(crate) fn observation(").nth(1).unwrap()
         .split("\n}").next().unwrap();
     assert!(!pool.contains("advisory"));
 }
