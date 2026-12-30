@@ -6,12 +6,22 @@ import org.json.JSONObject
 /** Terminal Markdown actions offered by the manual Direct prompt, never automatic execution. */
 internal data class DirectAction(private val kind: Kind, private val source: String, private val brief: String) {
     enum class Kind { FOLLOW_UP, RELEASE }
+    data class Created(val ticket: String, val title: String)
     fun kind(): Kind = kind
     fun source(): String = source
     fun brief(): String = brief
     fun consumeOnOpen(): Boolean = false
 
     companion object {
+        fun answerId(row: ConversationHistory.Message): String =
+            IntentFlow.field(row.value(), "id").ifEmpty { "${row.source()}/${row.sequence()}" }
+
+        fun created(direct: JSONObject?, message: String): Created? {
+            val link = direct?.optJSONObject("follow_ups")?.optJSONObject(message) ?: return null
+            val ticket = IntentFlow.field(link, "ticket_id").ifEmpty { return null }
+            return Created(ticket, IntentFlow.field(link, "title").ifBlank { "Intent" })
+        }
+
         fun releaseDeferred(direct: JSONObject?): Boolean {
             val current = direct?.optString("current_command_id").orEmpty()
             return current.isNotEmpty() && current != "null" &&

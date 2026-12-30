@@ -26,7 +26,7 @@ fn double_escape_in_opencode_view_preserves_prompt_draft() {
     s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     let chat = direct.then(|| factory_protocol::directs::Direct {
         deferred_release_command_id: None,
-        checkout_sync: None, queue_wait: None, decision_pending: false, reference: None, release_agent: false,
+        follow_ups: Default::default(), checkout_sync: None, queue_wait: None, decision_pending: false, reference: None, release_agent: false,
         id: factory_core::CommandId::new(), project_id: s.projects[0].id,
         state: factory_protocol::directs::DirectState::Open, created_unix_ms: 1,
         stream_id: Some(s.commands[0].stream_id),

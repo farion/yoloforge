@@ -130,7 +130,8 @@ CREATE TABLE command_recovery_actions(
 CREATE TABLE direct_result_intents(
     direct_id text NOT NULL REFERENCES directs(id),
     ticket_id text PRIMARY KEY REFERENCES tickets(id) ON DELETE CASCADE,
-    snapshot_command_id text REFERENCES commands(id)
+    snapshot_command_id text REFERENCES commands(id),
+    message_id text, UNIQUE(direct_id,message_id)
 );
 CREATE TABLE direct_snapshot_bundles(
     command_id text PRIMARY KEY REFERENCES checkpoint_bundles(command_id) ON DELETE CASCADE, commit_oid text NOT NULL

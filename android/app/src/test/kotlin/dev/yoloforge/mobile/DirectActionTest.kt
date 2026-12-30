@@ -8,6 +8,22 @@ import org.junit.Test
 
 class DirectActionTest {
     @Test
+    fun followUpReceiptSurvivesArchiveAndOnlyReplacesItsAnswer() {
+        val direct = JSONObject()
+        val first = ConversationHistory.Message("command", JSONObject().put("id", "answer"), 7, 1)
+        val second = ConversationHistory.Message("command", JSONObject(), 8, 2)
+        assertNull(DirectAction.created(direct, DirectAction.answerId(first)))
+        val links = JSONObject().put("answer", JSONObject().put("ticket_id", "one").put("title", "Fix"))
+        direct.put("follow_ups", links).put("state", "archived")
+        val restored = JSONObject(direct.toString())
+        assertEquals(DirectAction.Created("one", "Fix"), DirectAction.created(restored, DirectAction.answerId(first)))
+        assertNull(DirectAction.created(restored, DirectAction.answerId(second)))
+        links.put("command/8", JSONObject().put("ticket_id", "two").put("title", "Fix"))
+        assertEquals("two", DirectAction.created(direct, DirectAction.answerId(second))?.ticket)
+        assertEquals("one", DirectAction.created(direct, DirectAction.answerId(first))?.ticket)
+    }
+
+    @Test
     fun releaseDeferralSurvivesReloadButDoesNotDismissTheNextTurn() {
         assertFalse(DirectAction.releaseDeferred(null))
         assertFalse(DirectAction.releaseDeferred(JSONObject()))

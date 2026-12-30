@@ -45,9 +45,10 @@ internal fun MainActivity.directRelease(direct: JSONObject, context: String = ""
         Consumer { ignored -> message("Release-Daten konnten nicht geladen werden.") })
 }
 
-internal fun MainActivity.openDirectFollowUp(direct: JSONObject, command: String?, brief: String?) {
+internal fun MainActivity.openDirectFollowUp(direct: JSONObject, message: String, brief: String) {
     selectProject(direct.optString("project_id"))
-    compose(null, null, direct, command + "/without-changes", brief)
+    compose(null, null, direct, "none/without-changes", brief)
+    composeDirectAction = message
 }
 
 internal fun MainActivity.setManual(root: String?, manual: Boolean) {

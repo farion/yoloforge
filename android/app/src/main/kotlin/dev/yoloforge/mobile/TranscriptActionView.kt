@@ -21,7 +21,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.sp
 
 internal class TranscriptActionView(context: Context, private val title: String, private val action: Runnable?,
-    private val consumeOnOpen: Boolean = true) : AbstractComposeView(context) {
+    private val consumeOnOpen: Boolean = true, private val created: Boolean = false) : AbstractComposeView(context) {
     constructor(context: Context) : this(context, "", null)
 
     private val claim = TranscriptActionClaim(action == null)
@@ -31,7 +31,10 @@ internal class TranscriptActionView(context: Context, private val title: String,
 
     fun text(): String = if (executed) context.getString(R.string.direct_action_executed, title) else title
     fun previewLines(): List<OpenCodeTranscript.PreviewLine> =
-        listOf(OpenCodeTranscript.PreviewLine(text(), if (executed) FactoryStyle.MUTED else FactoryStyle.BLUE, false))
+        buildList {
+            if (created) add(OpenCodeTranscript.PreviewLine(context.getString(R.string.follow_up_created), FactoryStyle.GREEN, false))
+            add(OpenCodeTranscript.PreviewLine(text(), if (executed) FactoryStyle.MUTED else FactoryStyle.BLUE, false))
+        }
 
     private fun activate() {
         if (consumeOnOpen) {
@@ -43,7 +46,12 @@ internal class TranscriptActionView(context: Context, private val title: String,
 
     @Composable
     override fun Content() {
-        YoloTheme { TranscriptActionScreen(text(), executed, ::activate) }
+        YoloTheme {
+            androidx.compose.foundation.layout.Column {
+                if (created) Text(context.getString(R.string.follow_up_created), color = Color(FactoryStyle.GREEN))
+                TranscriptActionScreen(text(), executed, ::activate)
+            }
+        }
     }
 }
 

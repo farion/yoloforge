@@ -23,10 +23,10 @@ Prompt. Nachdem die Factory den Intent eingereiht oder als Entwurf gespeichert
 hat, fragt ein Dialog nach der Archivierung. Ohne Bestätigung bleibt der Chat offen.
 Ein vorgeschlagener Intent ist optional: Bei Ablehnung oder ausdrücklichem Wunsch
 erledigt der Agent auch aufwändige Arbeiten direkt im Chat.
-Wie am Desktop stehen Aktionslinks nur unter der letzten abgeschlossenen Antwort.
-Nach dem Antippen sind sie auf diesem Gerät dauerhaft deaktiviert und mit
-**[ausgeführt]** markiert; nach einem weiteren Prompt oder der Archivierung
-verschwinden sie. Interne Aktionslinks öffnen keinen Browser.
+Wie am Desktop ersetzt erst das erfolgreiche Speichern oder Einreihen den Vorschlag
+durch **✓ Folge-Intent erstellt** und einen Link zum Intent. Die Zuordnung zur
+Antwort bleibt geräteübergreifend und im archivierten Chat erhalten. Abbrechen
+und Fehler verbrauchen den Vorschlag nicht. Interne Aktionslinks öffnen keinen Browser.
 
 Ganz oben im Menü steht die horizontal wischbare **Verbindungsübersicht**:
 Factory und alle Runner mit vier kompakten Spalten im sichtbaren Bereich.

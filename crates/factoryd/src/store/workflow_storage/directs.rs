@@ -30,7 +30,7 @@ pub(super) fn direct_row(row: &pg::Row) -> pg::Result<Direct> {
         }
         None => None,
     };
-    Ok(Direct { checkout_sync: None, queue_wait: None, decision_pending: false,
+    Ok(Direct { follow_ups: Default::default(), checkout_sync: None, queue_wait: None, decision_pending: false,
         deferred_release_command_id: opt_id(row, "deferred_release_command_id")?,
         reference: row.get("reference")?,
         id: id(row, "id")?,
@@ -94,8 +94,25 @@ pub(in super::super) fn query_directs(db: &Connection, sql: &str, values: impl p
     Ok(directs)
 }
 
+// Only hydrate client reads. Mutation receipts and historical Direct events
+// must not copy ticket titles or freeze this projection at write time.
+fn with_follow_ups(db: &Connection, mut chats: Vec<Direct>) -> Result<Vec<Direct>> {
+    if chats.is_empty() { return Ok(chats); }
+    let mut by_id = chats.iter_mut().map(|chat| (chat.id.to_string(), chat)).collect::<BTreeMap<_,_>>();
+    let ids = by_id.keys().cloned().collect::<Vec<_>>();
+    let mut stmt = db.prepare("SELECT r.direct_id,r.message_id,r.ticket_id,COALESCE(NULLIF(t.intent_title,''),t.title)
+        FROM direct_result_intents r JOIN tickets t ON t.id=r.ticket_id
+        WHERE r.direct_id=ANY($1::text[]) AND r.message_id IS NOT NULL")?;
+    for row in stmt.query_map([ids], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,
+        factory_protocol::directs::FollowUpIntent { ticket_id: id(r,"ticket_id")?, title: r.get(3)? })))? {
+        let (chat, message, intent) = row?;
+        if let Some(direct) = by_id.get_mut(&chat) { direct.follow_ups.insert(message, intent); }
+    }
+    Ok(chats)
+}
+
 pub(in super::super) fn list_directs(db: &Connection, project: Option<ProjectId>) -> Result<Vec<Direct>> {
-    query_directs(
+    with_follow_ups(db, query_directs(
         db,
         &format!(
             "SELECT {DIRECT_COLS} FROM directs d JOIN active_projects p ON p.id=d.project_id
@@ -104,12 +121,12 @@ pub(in super::super) fn list_directs(db: &Connection, project: Option<ProjectId>
              ORDER BY d.rowid DESC NULLS LAST"
         ),
         [project.map(|p| p.to_string())],
-    )
+    )?)
 }
 
 pub(in super::super) fn directs_for_ids(db: &Connection, ids: Vec<String>) -> Result<Vec<Direct>> {
     if ids.is_empty() { return Ok(Vec::new()); }
-    query_directs(db, &format!("SELECT {DIRECT_COLS} FROM directs d WHERE NOT d.deleted AND d.id=ANY($1::text[])"), [ids])
+    with_follow_ups(db, query_directs(db, &format!("SELECT {DIRECT_COLS} FROM directs d WHERE NOT d.deleted AND d.id=ANY($1::text[])"), [ids])?)
 }
 
 pub(in super::super) fn load_direct(db: &Connection, id: CommandId) -> Result<Direct> {

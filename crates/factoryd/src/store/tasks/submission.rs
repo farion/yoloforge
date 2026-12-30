@@ -1,5 +1,13 @@
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(in super::super) struct Conversion<'a> {
+    direct: CommandId,
+    source: Option<CommandId>,
+    with_changes: bool,
+    message: Option<&'a str>,
+}
+
 impl Store {
     pub fn delete_project(&self, id: ProjectId, body: DeleteProject) -> Result<Project> {
         self.mutate(body.request_id,&format!("project.delete/{id}"),&body,|tx| {
@@ -80,7 +88,7 @@ impl Store {
         if body.submission.task.id.is_some() || body.submission.task.requested_session.is_some() {
             return Err(StoreError::Invalid("Ein Chat muss einen neuen Intent erzeugen"));
         }
-        self.submit_task_in(body.submission, Some(&body.implementer), body.local_mcps.as_deref(), Some((direct,source,with_changes)), body.reasoning.as_ref())
+        self.submit_task_in(body.submission, Some(&body.implementer), body.local_mcps.as_deref(), Some(Conversion { direct, source, with_changes, message: body.message_id.as_deref() }), body.reasoning.as_ref())
     }
 
     pub fn prompt_session(&self, root: CommandId, body: PromptSession) -> Result<Ticket> {
@@ -114,7 +122,7 @@ impl Store {
         })
     }
 
-    pub(super) fn submit_task_in(&self, submission: SubmitTask, implementer: Option<&Option<ModelSelection>>, requested_mcps: Option<&[String]>, direct: Option<(CommandId,Option<CommandId>,bool)>, reasoning: Option<&Reasoning>) -> Result<Ticket> {
+    pub(super) fn submit_task_in(&self, submission: SubmitTask, implementer: Option<&Option<ModelSelection>>, requested_mcps: Option<&[String]>, direct: Option<Conversion<'_>>, reasoning: Option<&Reasoning>) -> Result<Ticket> {
         let b = &submission.task;
         #[derive(serde::Serialize)]
         #[serde(untagged)]
@@ -140,7 +148,12 @@ impl Store {
                 reasoning },
             None => Fingerprint::Extended(submission),
         });
-         let operation = direct.map(|(id,source,with_changes)|format!("direct.convert/{id}/{}/{with_changes}",source.map_or_else(||"none".into(), |id|id.to_string())));
+         let operation = direct.map(|c| {
+             let source = c.source.map_or_else(||"none".into(), |id|id.to_string());
+             let mut key = format!("direct.convert/{}/{source}/{}", c.direct, c.with_changes);
+             if let Some(message) = c.message { key.push('/'); key.push_str(message); }
+             key
+         });
           let result = self.mutate_with_legacy(b.request_id,operation.as_deref().unwrap_or(if implementer.is_some() { "task.submit_with_model" } else { "task.submit" }),&fingerprint,legacy_fingerprint.as_ref(),|tx|
               {
                    let ticket=submit_with_reasoning(tx, &submission, implementer, requested_mcps, direct, reasoning)?;
@@ -159,7 +172,7 @@ impl Store {
 pub(in super::super) fn submit_in_transaction(
     tx: &Transaction<'_>, submission: &SubmitTask,
     implementer: Option<&Option<ModelSelection>>, requested_mcps: Option<&[String]>,
-    direct: Option<(CommandId, Option<CommandId>, bool)>,
+    direct: Option<Conversion<'_>>,
 ) -> Result<Ticket> {
     submit_with_reasoning(tx, submission, implementer, requested_mcps, direct, None)
 }
@@ -167,11 +180,11 @@ pub(in super::super) fn submit_in_transaction(
 fn submit_with_reasoning(
     tx: &Transaction<'_>, submission: &SubmitTask,
     implementer: Option<&Option<ModelSelection>>, requested_mcps: Option<&[String]>,
-    direct: Option<(CommandId, Option<CommandId>, bool)>, reasoning: Option<&Reasoning>,
+    direct: Option<Conversion<'_>>, reasoning: Option<&Reasoning>,
 ) -> Result<Ticket> {
     let b = &submission.task;
-              let chat = direct.map(|(id,source,with_changes)| {
-                  super::super::directs::validate_conversion(tx,id,b.project_id,source,with_changes)
+              let chat = direct.map(|c| {
+                  super::super::directs::validate_conversion(tx,c.direct,b.project_id,c.message,c.with_changes)
               }).transpose()?;
               let (status, routing_note) = submission_state(submission.draft);
              let draft = status == TicketState::Draft;
@@ -271,6 +284,6 @@ fn submit_with_reasoning(
                  tx.execute("UPDATE tickets SET title_input_event=$2 WHERE id=$1",
                      params![t.id.to_string(), saved_event])?;
              }
-              if let Some((chat, snapshot)) = chat { super::super::directs::finish_conversion(tx,chat,&t,snapshot)?; }
+              if let Some((chat, message)) = chat { super::super::directs::finish_conversion(tx,chat,&t,message)?; }
             Ok(t)
 }

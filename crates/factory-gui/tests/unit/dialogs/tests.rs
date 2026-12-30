@@ -244,6 +244,9 @@ fn follow_up_submission_tracks_the_link_only_after_explicit_confirmation() {
         let stored: crate::persistence::Settings =
             serde_json::from_value(serde_json::to_value(&app.settings).unwrap()).unwrap();
         assert_eq!(stored.pending_direct_actions.get(&request), Some(&key));
+        let body = &stored.pending.iter().find(|r| r.id == request).unwrap().body;
+        assert_eq!(body["message_id"], "answer");
+        assert_eq!(body["submission"]["task"]["prompt"], "Confirmed follow-up");
     }
 }
 

@@ -1,15 +1,26 @@
 use super::*;
 
 #[test]
+fn stateless_follow_up_identity_is_unique_per_answer_on_install_and_upgrade() {
+    let bridge = include_str!("../../../src/store/bootstrap/bridge.rs");
+    let upgrade = bridge.split("if version == 197 {").nth(1).unwrap().split("version = 198").next().unwrap();
+    for sql in [current::SQL.split("CREATE TABLE direct_result_intents(").nth(1).unwrap()
+        .split(");").next().unwrap(), upgrade] {
+        assert!(sql.contains("message_id text"));
+        assert!(sql.contains("UNIQUE(direct_id,message_id)"));
+    }
+}
+
+#[test]
 fn stateless_postgres_bridge_accepts_only_inclusive_supported_versions() {
     for version in 0..=200 {
-        assert_eq!(validate_existing(version).is_ok(), (166..=197).contains(&version), "{version}");
+        assert_eq!(validate_existing(version).is_ok(), (166..=198).contains(&version), "{version}");
     }
     assert!(validate_existing(-1).is_err());
-    for version in [i64::MIN,0,60,165,198,i64::MAX] {
+    for version in [i64::MIN,0,60,165,199,i64::MAX] {
         let error=validate_existing(version).unwrap_err().to_string();
         assert!(error.contains(&version.to_string()));
-        assert!(error.contains("166..=197"));
+        assert!(error.contains("166..=198"));
     }
     assert_eq!(CURRENT_SCHEMA, super::super::SCHEMA_VERSION);
 }
@@ -35,7 +46,7 @@ fn stateless_postgres_fresh_schema_is_direct_and_relational() {
             sql.contains(&format!("CREATE TABLE {relation} (")) ||
             sql.contains(&format!("CREATE TABLE IF NOT EXISTS {relation} (")), "{relation}");
     }
-    assert!(sql.contains("INSERT INTO factory_schema VALUES(197)"));
+    assert!(sql.contains("INSERT INTO factory_schema VALUES(198)"));
     for retired in [" IS JSON", "::jsonb", "CREATE TABLE event_nodes", "CREATE TABLE request_nodes",
         "CREATE TABLE archive_message_nodes", "CREATE TABLE archive_order_repairs",
         "UPDATE tickets SET", "UPDATE commands SET", "version=60"] {

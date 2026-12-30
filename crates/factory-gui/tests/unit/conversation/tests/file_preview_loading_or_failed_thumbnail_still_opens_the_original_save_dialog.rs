@@ -429,7 +429,7 @@ fn action_lifecycle_hides_old_and_archived_links_but_keeps_answer_text() {
     let command = app.snapshot.as_ref().unwrap().commands[0].id;
     let direct = Direct {
         deferred_release_command_id: None,
-        checkout_sync: None, queue_wait: None, decision_pending: false, reference: None, release_agent: false,
+        follow_ups: Default::default(), checkout_sync: None, queue_wait: None, decision_pending: false, reference: None, release_agent: false,
         id: CommandId::new(), project_id: app.settings.project.unwrap(), state: DirectState::Open,
         created_unix_ms: 1, stream_id: None, selection: None,
         root_command_id: Some(command), current_command_id: Some(command), preparation_failed: false,
@@ -477,11 +477,37 @@ fn action_lifecycle_hides_old_and_archived_links_but_keeps_answer_text() {
     let output = draw(&mut app);
     assert!(texts(&output).contains("Briefing bleibt sichtbar."));
     assert!(!texts(&output).contains("Folge-Intent"));
+    let ticket = factory_core::TicketId::new();
+    let key = (app.server.clone(), direct.id, "answer".to_owned());
+    crate::directs::confirmed_follow_up(&mut app, &key, &serde_json::json!({"id":ticket,"title":"Fix A"}));
+    let restored: Direct = serde_json::from_value(serde_json::to_value(
+        &app.snapshot.as_ref().unwrap().directs[0]).unwrap()).unwrap();
+    assert_eq!(restored.follow_ups["answer"].ticket_id, ticket);
+    assert!(!restored.follow_ups.contains_key("next"));
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0] = restored;
+    for state in [DirectState::Open, DirectState::Archived] {
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0].state = state;
+        let output = texts(&draw(&mut app));
+        assert!(output.contains(egui_phosphor::regular::CHECK));
+        assert!(output.contains(crate::tr!("Folge-Intent erstellt ·")));
+        assert!(output.contains("Fix A"));
+        assert!(!output.contains(crate::tr!("Folge-Intent erstellen …")));
+    }
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0].follow_ups.clear();
     app.tabs[index].archives.get_mut(&command).unwrap().pop();
     Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0].state = DirectState::Archived;
     let output = draw(&mut app);
     assert!(texts(&output).contains("Briefing bleibt sichtbar."));
     assert!(!texts(&output).contains("Folge-Intent"));
+    let mut loaded = app.snapshot.as_ref().unwrap().tickets[0].clone();
+    loaded.id = ticket;
+    loaded.project_id = direct.project_id;
+    loaded.draft = false;
+    loaded.execution_command = None;
+    app.opening_archived_intent = Some((42, ticket, direct.project_id, crate::app::IntentOrigin::Chat(direct.id)));
+    app.backend.emit_for_test(crate::backend::Event::OpenArchivedIntent(42, Ok(loaded)));
+    app.receive();
+    assert_eq!(app.tabs[app.active_tab - 1].intent, Some(ticket));
 }
 
 #[test]

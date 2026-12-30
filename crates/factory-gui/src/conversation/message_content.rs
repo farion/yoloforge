@@ -34,18 +34,22 @@ pub(super) fn message_content(
         let index = app.active_tab.checked_sub(1)?;
         let tab = app.tabs.get(index)?;
         if !tab.archives.contains_key(&command) { return None; }
+        let direct = app.snapshot.as_ref()?.directs.iter().find(|d| Some(d.id) == tab.direct_id)?;
+        let message = crate::directs::answer_id(command, entry);
+        if action.1 == crate::directs::Action::FollowUp && direct.follow_ups.contains_key(&message) {
+            return Some((direct.clone(), action, message));
+        }
         if app.tab_prompt_pending(index) { return None; }
         let messages = ordered_messages(tab.archives.iter().flat_map(|(id, entries)|
             entries.iter().map(move |entry| (*id, entry.clone()))), false, Some(&tab.message_positions));
         if latest_action_message(messages.iter().map(|(_, entry)| &entry.message))
             .is_none_or(|latest| latest["id"].as_str().filter(|id| !id.is_empty())
                 .map_or(latest != value, |id| value["id"] != id)) { return None; }
-        let direct = app.snapshot.as_ref()?.directs.iter().find(|d| Some(d.id) == tab.direct_id)?;
         // The latest completed native answer is authoritative. Snapshot/result
         // processing can still report "working" after this answer is available.
         if !crate::directs::accepts_actions(direct) || direct.queue_wait.is_some()
         { return None; }
-        Some((direct.clone(), action))
+        Some((direct.clone(), action, message))
     }).flatten();
     let can_show_decision = !versions && role == "assistant" && value["error"].is_null()
         && value["finish"].as_str().is_none_or(|finish| finish == "stop");
@@ -226,12 +230,10 @@ pub(super) fn message_content(
                             });
                         });
                     }
-                    if let Some((direct, (_, action, brief))) = &direct_suggestion {
-                        let message = value["id"].as_str().map(str::to_owned)
-                            .unwrap_or_else(|| format!("{command}/{}", entry.sequence));
+                    if let Some((direct, (_, action, brief), message)) = &direct_suggestion {
                         let height = line_height(ui);
                         ui.add_space(height);
-                        log_line(ui, LOG_INSET, |ui| crate::directs::action_link(ui, app, direct, &message, *action, brief));
+                        log_line(ui, LOG_INSET, |ui| crate::directs::action_link(ui, app, direct, message, *action, brief));
                     }
                 }
             }

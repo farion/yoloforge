@@ -156,6 +156,7 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
         releaseDeferred: Boolean = false,
         deferRelease: Runnable? = null,
         archiveChat: Runnable? = null,
+        created: DirectAction.Created? = null,
     ) {
         val role = message.optString("type", message.optString("role"))
         if (TranscriptNoticeProjection.recovered(message)) {
@@ -178,7 +179,10 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
         bluePromptRendered = null
         if (action != null) {
             flushTools()
-            if (action.kind() == DirectAction.Kind.RELEASE && releaseDeferred) {
+            if (created != null) {
+                addLogBlock(TranscriptActionView(context, context.getString(R.string.follow_up_open, created.title),
+                    openAction, false, true))
+            } else if (action.kind() == DirectAction.Kind.RELEASE && releaseDeferred) {
                 addLogBlock(TranscriptActionView(context, "Chat archivieren", archiveChat, false))
             } else {
                 val title = if (action.kind() == DirectAction.Kind.FOLLOW_UP) "Folge-Intent erstellen …" else "Release vorbereiten"

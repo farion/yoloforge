@@ -340,7 +340,36 @@ pub(crate) fn suggestion(text: &str) -> Option<(Action, &str)> {
         match action { SuggestedAction::FollowUp => Action::FollowUp, SuggestedAction::Release => Action::Release }, brief))
 }
 
+pub(crate) fn answer_id(command: CommandId, entry: &ArchivedMessage) -> String {
+    entry.message["id"].as_str().filter(|id| !id.is_empty()).map(str::to_owned)
+        .unwrap_or_else(|| format!("{command}/{}", entry.sequence))
+}
+
+pub(crate) fn confirmed_follow_up(app: &mut App, key: &(String, CommandId, String), value: &Value) {
+    if key.0 != app.server { return; }
+    let Ok(ticket_id) = serde_json::from_value::<TicketId>(value["id"].clone()) else { return };
+    let Some(snapshot) = &mut app.snapshot else { return };
+    if let Some(chat) = std::sync::Arc::make_mut(snapshot).directs.iter_mut().find(|d| d.id == key.1) {
+        let title = value["intent_title"].as_str().or(value["title"].as_str()).unwrap_or("Intent");
+        chat.follow_ups.entry(key.2.clone()).or_insert_with(|| FollowUpIntent { ticket_id, title: title.into() });
+    }
+}
+
 pub(crate) fn action_link(ui: &mut egui::Ui, app: &mut App, direct: &Direct, message: &str, action: Action, brief: &str) {
+    if let Some(intent) = direct.follow_ups.get(message).filter(|_| action == Action::FollowUp) {
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(GREEN, egui_phosphor::regular::CHECK);
+            ui.colored_label(GREEN, crate::tr!("Folge-Intent erstellt ·"));
+            if ui.link(crate::tr!("{} öffnen", intent.title)).clicked() {
+                if app.snapshot.as_ref().is_some_and(|s| app.ticket_for_view(s, intent.ticket_id).is_some()) {
+                    app.view_intent(intent.ticket_id);
+                } else {
+                    app.open_intent_archive_row(direct.project_id, intent.ticket_id);
+                }
+            }
+        });
+        return;
+    }
     if action == Action::Release && direct.release_deferred() {
         ui.label(crate::tr!("Release auf später verschoben."));
         let blocked = app.snapshot.as_ref().and_then(|s| archive_blocker(app, s, direct));
@@ -403,14 +432,18 @@ fn open_follow_up(app: &mut App, direct: CommandId, project: ProjectId, source: 
 
 pub(crate) fn follow_up_menu(ui: &mut egui::Ui, app: &mut App, index: usize, direct: &Direct) {
     if !accepts_actions(direct) { return; }
-    let brief = app.tabs[index].archives.values().flatten()
-        .filter_map(|entry| crate::conversation::direct_action(&entry.message).map(|(_, action, brief)| (entry, action, brief)))
-        .filter(|(_, action, _)| *action == Action::FollowUp)
+    let brief = app.tabs[index].archives.iter().flat_map(|(&command, entries)|
+        entries.iter().map(move |entry| (command, entry)))
+        .filter_map(|(command, entry)| crate::conversation::direct_action(&entry.message)
+            .filter(|(_, action, _)| *action == Action::FollowUp)
+            .map(|(_, _, brief)| (entry, answer_id(command, entry), brief)))
         .max_by_key(|(entry, _, _)| (entry.captured_unix_ms, entry.sequence))
-        .map(|(_, _, brief)| brief.to_owned());
-    if let Some(brief) = brief {
+        .map(|(_, message, brief)| ((app.server.clone(), direct.id, message), brief.to_owned()));
+    if let Some((key, brief)) = brief.filter(|(key, _)| !direct.follow_ups.contains_key(&key.2)
+        && !app.settings.executed_direct_actions.contains(key)) {
         if design::button(ui, egui::Button::new(Action::FollowUp.label()), design::offline(app.online)).clicked() {
             open_follow_up(app, direct.id, direct.project_id, None, brief);
+            if let Some(Dialog::Task(task)) = &mut app.dialog { task.direct_action = Some(key); }
             ui.close();
         }
     }
