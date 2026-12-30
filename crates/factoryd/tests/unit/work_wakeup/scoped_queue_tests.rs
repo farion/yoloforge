@@ -143,9 +143,13 @@ fn stateless_running_validation_output_is_not_a_sync_or_workflow_transition() {
     assert!(update.contains("if state!=\"running\" {\n            super::intent_state::integration_transition"));
     assert!(update.contains("if state!=\"running\" {self.wake_scheduler();}"));
     let projection=include_str!("../../../src/store/project_sync_storage.rs");
-    assert!(projection.contains("WHERE r.seen_ms >= $4"));
+    let activity = projection.split_once("FROM project_local_targets").unwrap().1
+        .split_once("wire::LocalTargetActivity").unwrap().0.split_whitespace().collect::<String>();
+    assert!(activity.contains("WHEREdesktop_id=ANY($2::text[])"));
+    assert!(activity.contains("JOINautomatic_runner_contactsrONr.runner_id=t.runner_idWHEREr.seen_ms>=$3)"));
+    assert!(activity.contains("query_map(params![keys,db.connected_sync_desktops(),now.saturating_sub(factory_core::RUNNER_LEASE_MS)]"),
+        "The third parameter must be the Runner lease cutoff, independent of desktop presence");
     assert!(!projection.contains("r.presence_online"),"A broken stream must not hide a live checkout");
-    assert!(projection.contains("factory_core::RUNNER_LEASE_MS"));
 }
 
 #[test]

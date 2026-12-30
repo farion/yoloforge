@@ -36,6 +36,27 @@ pub(super) async fn agent(State(app): State<App>, Path((actor, command)): Path<(
         Some(entry.registration)
     };
     let store = app.store.clone();
+    if let Some(runner) = query.runner {
+        let authorize = || {
+            let store = store.clone();
+            let token = token.clone();
+            tokio::task::spawn_blocking(move ||
+                store.authorize_runner_log(actor, registration, command, &token))
+        };
+        match authorize().await {
+            Ok(Ok(_)) => (),
+            Ok(Err(err)) => return db_error(err, RequestId::new()),
+            Err(_) => return db_error(StoreError::Internal, RequestId::new()),
+        }
+        drop(registry);
+        let result = read(&app, runner, query).await;
+        // The remote call can outlive a permission change or the session itself.
+        return match authorize().await {
+            Ok(Ok(_)) => result,
+            Ok(Err(err)) => db_error(err, RequestId::new()),
+            Err(_) => db_error(StoreError::Internal, RequestId::new()),
+        };
+    }
     let allowed = match tokio::task::spawn_blocking(move || store.diagnostic_runners(actor, registration, command, &token)).await {
         Ok(Ok(ids)) => ids,
         Ok(Err(err)) => return db_error(err, RequestId::new()),
@@ -43,10 +64,7 @@ pub(super) async fn agent(State(app): State<App>, Path((actor, command)): Path<(
     };
     // Keep the requesting registration pinned until authorization completes.
     drop(registry);
-    if let Some(runner) = query.runner {
-        if !allowed.contains(&runner) { return error(StatusCode::NOT_FOUND, ErrorCode::NotFound, "Runner is not assigned to this project"); }
-        read(&app, runner, query).await
-    } else {
+    {
         let registry = app.registry.read().await;
         let runners: Vec<_> = allowed.iter().map(|id| {
             let entry = registry.entries.get(id);

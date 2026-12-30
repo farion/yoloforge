@@ -81,6 +81,7 @@ pub(super) fn committed_intent_wakes_scheduler_and_remapping_moves_future_intent
     prepare(&store, &prep);
     let project = store.snapshot().unwrap().projects.into_iter().find(|p| p.id == project.id).unwrap();
     store.update_project(project.id, UpdateProject {
+        cross_project_logs: None,
         request_id: RequestId::new(), expected_revision: project.revision,
         name: None, key: None,
         repository: None, base_branch: None, logo: None,

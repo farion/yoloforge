@@ -16,6 +16,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,6 +54,10 @@ internal fun ProjectEditorScreen(state: ProjectEditorState, models: (() -> Unit)
         ProjectIdentityFields(state.identity, false)
         ProjectInput("Repository", "factory:managed", state.repository, state.errors["repository"])
         ProjectInput("Basisbranch", "main", state.branch, state.errors["branch"])
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Logs anderer Projekte und der Factory lesen", Modifier.weight(1f))
+            Switch(checked = state.crossProjectLogs, onCheckedChange = { state.crossProjectLogs = it })
+        }
         CollectionAction("Werte und Secrets", values)
         if (models != null) CollectionAction("Models / Reasoning",models)
     }

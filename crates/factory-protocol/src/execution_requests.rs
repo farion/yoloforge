@@ -611,6 +611,8 @@ pub struct ProjectSetupResult {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateProject {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cross_project_logs: Option<bool>,
     /// Omitted: keep existing logo. Present with image=null: remove it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<ProjectLogoUpdate>,

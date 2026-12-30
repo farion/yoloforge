@@ -46,6 +46,7 @@ fn project_metadata_is_durable_validated_and_cannot_retarget_existing_streams() 
     let p = store.create_project(project()).unwrap();
     assert_eq!(p.max_sessions, 2);
     let body = UpdateProject {
+        cross_project_logs: None,
         logo: None,
         key: None,
         request_id: RequestId::new(),
@@ -75,6 +76,7 @@ fn project_metadata_is_durable_validated_and_cannot_retarget_existing_streams() 
             store.update_project(
                 p.id,
                 UpdateProject {
+                    cross_project_logs: None,
                     logo: None,
                     key: None,
                     request_id: RequestId::new(),
@@ -92,6 +94,7 @@ fn project_metadata_is_durable_validated_and_cannot_retarget_existing_streams() 
         .update_project(
             p.id,
             UpdateProject {
+                cross_project_logs: None,
                 logo: None,
                 key: None,
                 request_id: RequestId::new(),
@@ -120,6 +123,7 @@ fn project_metadata_is_durable_validated_and_cannot_retarget_existing_streams() 
             store.update_project(
                 other.id,
                 UpdateProject {
+                    cross_project_logs: None,
                     logo: None,
                     key: None,
                     request_id: RequestId::new(),
@@ -176,6 +180,7 @@ fn profile_and_metadata_share_one_project_revision() {
         first.update_project(
             id,
             UpdateProject {
+                cross_project_logs: None,
                 logo: None,
                 key: None,
                 request_id: RequestId::new(),

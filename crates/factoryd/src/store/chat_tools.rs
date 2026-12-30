@@ -27,6 +27,24 @@ fn chat_access(role: &str, stopped: bool)->bool {
     role == factory_protocol::directs::ROLE && !stopped
 }
 
+#[derive(Clone, Copy)]
+enum LogTarget {
+    Project(Option<ProjectId>),
+    Factory,
+    Runner,
+}
+
+impl LogTarget {
+    fn authorize(self, source: ProjectId, enabled: bool) -> Result<ProjectId> {
+        match self {
+            Self::Project(target) if enabled || target.unwrap_or(source) == source =>
+                Ok(target.unwrap_or(source)),
+            Self::Factory | Self::Runner if enabled => Ok(source),
+            _ => Err(StoreError::NotFound),
+        }
+    }
+}
+
 fn page(mut rows: Vec<(u64,Value)>, size: usize, key: &str)->Value {
     let more=rows.len()>size;
     rows.truncate(size);
@@ -34,7 +52,25 @@ fn page(mut rows: Vec<(u64,Value)>, size: usize, key: &str)->Value {
     json!({key:rows.into_iter().map(|(_,v)|v).collect::<Vec<_>>(),"next_before":next})
 }
 
+fn authorize_log(db: &Connection, runner: RunnerId, registration: Option<RegistrationId>,
+    command: CommandId, token: &str, target: LogTarget) -> Result<ProjectId> {
+    let (source, _) = super::settings_values::authenticated_context(db, runner, registration, command, token)?;
+    if stopped(db, command)? { return Err(StoreError::NotFound); }
+    // The run grant authenticates the source, never the mutable permission.
+    let enabled = db.query_row("SELECT cross_project_logs FROM projects WHERE id=$1 AND NOT deleted",
+        [source.to_string()], |row| row.get(0))?;
+    target.authorize(source, enabled)
+}
+
 impl Store {
+    pub(crate) fn authorize_runner_log(&self, runner: RunnerId, registration: Option<RegistrationId>,
+        command: CommandId, token: &str) -> Result<()> {
+        let mut lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = lease.read_transaction()?;
+        authorize_log(&db, runner, registration, command, token, LogTarget::Runner)?;
+        Ok(())
+    }
+
     pub(crate) fn chat_tool_project(&self, runner: RunnerId, registration: RegistrationId, command: CommandId, token: &str)->Result<ProjectId> {
         let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
         let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
@@ -58,7 +94,7 @@ impl Store {
     pub(crate) fn chat_tool(&self, project: ProjectId, tool: Tool)->Result<Value> {
         match tool {
             Tool::AdminManage {..} | Tool::AdminContext {..} => Err(StoreError::Invalid("Administration requires live Chat authentication")),
-            Tool::Project=>{
+            Tool::Project {}=>{
                 let p=self.desktop_project_detail(project)?;
                 output(json!({"id":p.id,"name":p.name,"repository":p.repository,"paused":p.paused,"revision":p.revision}))
             },
@@ -90,9 +126,27 @@ impl Store {
                 self.chat_command_scope(project,command)?;
                 output(self.conversation_window(command,after,before)?)
             },
-            Tool::ProjectLog {before}=>{
-                let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
-                let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
+            Tool::ProjectLog {..} | Tool::ServerLogs {..} => Err(StoreError::NotFound),
+            Tool::ValidationRuns {run,before}=>output(self.project_check_runs(project,run,before)?),
+            Tool::ReleaseDetail {release}=>output(self.release_detail(project,release)?),
+            Tool::Releases {..}=>Err(StoreError::Invalid("Release history requires the release worker")),
+        }
+    }
+
+    pub(crate) fn agent_log(&self, runner: RunnerId, registration: Option<RegistrationId>,
+        command: CommandId, token: &str, tool: Tool) -> Result<Value> {
+        let mut lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let db = lease.read_transaction()?;
+        let authorize = |target| authorize_log(&db, runner, registration, command, token, target);
+        match tool {
+            Tool::ServerLogs {cursor,since_ms,until_ms,lines} => {
+                authorize(LogTarget::Factory)?;
+                output(factory_protocol::process_logs::page(&factory_protocol::runner_diagnostics::Query {
+                    runner:None,cursor,since_ms,until_ms,lines,
+                }))
+            }
+            Tool::ProjectLog {project,before} => {
+                let project = authorize(LogTarget::Project(project))?;
                 let rows=db.prepare("SELECT e.sequence,e.kind,e.aggregate_id,e.created_unix_ms,
                         e.entity_state,e.command_kind,e.agent_phase,e.runner_id
                     FROM events e WHERE e.sequence<$2 AND (
@@ -110,11 +164,8 @@ impl Store {
                             "runner_id":r.get::<_,Option<String>>(7)?}))))?
                     .collect::<pg::Result<Vec<_>>>()?;
                 output(page(rows,100,"events"))
-            },
-            Tool::ValidationRuns {run,before}=>output(self.project_check_runs(project,run,before)?),
-            Tool::ReleaseDetail {release}=>output(self.release_detail(project,release)?),
-            Tool::ServerLogs {..}=>Err(StoreError::Invalid("Server logs require the process log buffer")),
-            Tool::Releases {..}=>Err(StoreError::Invalid("Release history requires the release worker")),
+            }
+            _ => Err(StoreError::NotFound),
         }
     }
 
@@ -123,13 +174,17 @@ impl Store {
 pub(super) fn chat_context(db: &Connection, runner: RunnerId, registration: RegistrationId,
     command: CommandId, token: &str) -> Result<(ProjectId,CommandId)> {
         let (project,role)=super::settings_values::authenticated_context(db,runner,Some(registration),command,token)?;
+        if !chat_access(&role,stopped(db, command)?) {return Err(StoreError::NotFound);}
+        Ok((project,command_storage::load(db,command)?.session_root()))
+}
+
+fn stopped(db: &Connection, command: CommandId) -> Result<bool> {
         let stopped:bool=db.query_row("SELECT
             EXISTS(SELECT 1 FROM agent_policy_stops WHERE command_id=$1)
             OR EXISTS(SELECT 1 FROM commands c JOIN command_agents a ON a.command_id=c.id
                 JOIN session_closures closed ON closed.root_command_id=COALESCE(a.continuation_root,c.id)
                 WHERE c.id=$1)",[command.to_string()],|r|r.get(0))?;
-        if !chat_access(&role,stopped) {return Err(StoreError::NotFound);}
-        Ok((project,command_storage::load(db,command)?.session_root()))
+        Ok(stopped)
 }
 
 #[cfg(test)]

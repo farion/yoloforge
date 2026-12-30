@@ -396,6 +396,8 @@ pub struct Project {
     #[serde(default = "default_session_limit")]
     pub max_sessions: u8,
     #[serde(default)]
+    pub cross_project_logs: bool,
+    #[serde(default)]
     pub paused: bool,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub runner_bindings: std::collections::BTreeMap<RunnerId, ProjectLocation>,

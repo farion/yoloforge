@@ -32,7 +32,7 @@ pub(super) async fn advance(
         for action in &factory_protocol::settings_values::TOOLS[..2] {
             rules.push(serde_json::json!({"action":action,"resource":"*","effect":"allow"}));
         }
-        for action in ["factory_list_runners", "factory_runner_logs"] {
+        for action in ["factory_list_runners", "factory_runner_logs", "factory_project_log", "factory_server_logs"] {
             rules.push(serde_json::json!({"action":action,"resource":"*","effect":"allow"}));
         }
     }

@@ -10,6 +10,7 @@ Column { path:&["project","runner_mapping","runner"],name:"project_runner_mappin
 Column { path:&["project","key"],name:"project_key",kind:Kind::Text,source:None,scope:false },
 Column { path:&["project","deleted"],name:"project_deleted",kind:Kind::Boolean,source:None,scope:false },
 Column { path:&["project","max_sessions"],name:"project_max_sessions",kind:Kind::Unsigned,source:None,scope:false },
+Column { path:&["project","cross_project_logs"],name:"project_cross_project_logs",kind:Kind::Boolean,source:None,scope:false },
 Column { path:&["project","paused"],name:"project_paused",kind:Kind::Boolean,source:None,scope:false },
 Column { path:&["project","runner_bindings"],name:"project_runner_bindings",kind:Kind::Map,source:None,scope:false },
 Column { path:&["project","mirrors"],name:"project_mirrors",kind:Kind::Map,source:None,scope:false },

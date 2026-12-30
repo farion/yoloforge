@@ -21,12 +21,17 @@ fn stateless_identical_local_reports_do_not_become_sync_changes_as_they_age() {
         .split("pub(crate) fn remove_local_target(").next().unwrap();
     let comparison=report.split("let changed:bool=").nth(1).unwrap().split("db.execute(").next().unwrap();
     for field in ["name=$3","path=$4","commit_oid IS NOT DISTINCT FROM $5","phase=$6",
-        "auto_submit_at_ms IS NOT DISTINCT FROM $7"] {
+        "auto_submit_at_ms IS NOT DISTINCT FROM $7","error IS NOT DISTINCT FROM $8"] {
         assert!(comparison.contains(field),"Missing actual checkout input {field}");
     }
     assert!(!comparison.contains("seen_ms"));
     assert!(!comparison.contains("FRESHNESS"));
-    assert!(report.contains("if changed {super::sync_targets::changed("));
+    let compact = report.split_whitespace().collect::<String>();
+    let guarded = compact.split_once("ifchanged{").unwrap().1.split_once('}').unwrap().0;
+    for call in ["super::sync_targets::changed(&db,project)?;", "db.sync_project_on_commit(project);"] {
+        assert!(guarded.contains(call), "{call} must depend on changed checkout inputs");
+        assert_eq!(compact.matches(call).count(), 1, "Duplicate sync trigger: {call}");
+    }
     let reads=include_str!("../../../../src/store/project_sync_storage.rs");
     assert!(reads.contains("db.connected_sync_desktops()"),"Presence remains transport-owned");
     let local_reads=source.split("fn local_target_entries(").nth(1).unwrap();

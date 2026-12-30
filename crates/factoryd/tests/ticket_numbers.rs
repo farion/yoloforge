@@ -97,6 +97,7 @@ fn prefix_changes_keep_sequence_and_reserve_old_keys_without_touching_prompts() 
     let first=store.submit_task(task_submission(task(p.id))).unwrap();
     assert_eq!(technical(&store,p.id).key,"OLD-2");
     let body=UpdateProject {logo:None,key:Some("WOAI".into()),request_id:RequestId::new(),
+        cross_project_logs:None,
         expected_revision:p.revision,name:None,repository:None,base_branch:None};
     let renamed=store.update_project(p.id,body.clone()).unwrap();
     assert_eq!(renamed.key,"WOAI");

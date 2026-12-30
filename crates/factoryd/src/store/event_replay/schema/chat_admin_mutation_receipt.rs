@@ -118,6 +118,7 @@ Column { path:&["result","runner_mapping"],name:"result_runner_mapping",kind:Kin
 Column { path:&["result","runner_mapping","runner"],name:"result_runner_mapping_runner",kind:Kind::Text,source:None,scope:false },
 Column { path:&["result","deleted"],name:"result_deleted",kind:Kind::Boolean,source:None,scope:false },
 Column { path:&["result","max_sessions"],name:"result_max_sessions",kind:Kind::Unsigned,source:None,scope:false },
+Column { path:&["result","cross_project_logs"],name:"result_cross_project_logs",kind:Kind::Boolean,source:None,scope:false },
 Column { path:&["result","paused"],name:"result_paused",kind:Kind::Boolean,source:None,scope:false },
 Column { path:&["result","runner_bindings"],name:"result_runner_bindings",kind:Kind::Map,source:None,scope:false },
 Column { path:&["result","mirrors"],name:"result_mirrors",kind:Kind::Map,source:None,scope:false },

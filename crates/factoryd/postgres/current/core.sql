@@ -1,7 +1,7 @@
--- Schema 200. Manually consolidated from the shipped relational definitions.
+-- Schema 201. Manually consolidated from the shipped relational definitions.
 -- Installation creates final relations directly; no document or upgrade phase.
 CREATE TABLE factory_schema(version bigint NOT NULL);
-INSERT INTO factory_schema VALUES(200);
+INSERT INTO factory_schema VALUES(201);
 CREATE TABLE input_blobs(
     digest text COLLATE "C" PRIMARY KEY CHECK(length(digest)=64),
     content bytea NOT NULL
@@ -14,6 +14,7 @@ CREATE TABLE projects(
     base_branch text NOT NULL, created_ms bigint NOT NULL CHECK(created_ms>=0),
     deleted boolean NOT NULL, paused boolean NOT NULL,
     max_sessions smallint NOT NULL CHECK(max_sessions BETWEEN 1 AND 255),
+    cross_project_logs boolean NOT NULL DEFAULT false,
     mapping_kind text CHECK(mapping_kind IN ('automatic','runner')),
     mapping_runner text COLLATE "C",
     logo_digest text COLLATE "C" REFERENCES input_blobs(digest),

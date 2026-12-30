@@ -9,6 +9,7 @@ Column { path:&["runner_mapping","runner"],name:"runner_mapping_runner",kind:Kin
 Column { path:&["key"],name:"key",kind:Kind::Text,source:Some("entity_key"),scope:false },
 Column { path:&["deleted"],name:"deleted",kind:Kind::Boolean,source:None,scope:false },
 Column { path:&["max_sessions"],name:"max_sessions",kind:Kind::Unsigned,source:None,scope:false },
+Column { path:&["cross_project_logs"],name:"cross_project_logs",kind:Kind::Boolean,source:None,scope:false },
 Column { path:&["paused"],name:"paused",kind:Kind::Boolean,source:None,scope:false },
 Column { path:&["runner_bindings"],name:"runner_bindings",kind:Kind::Map,source:None,scope:false },
 Column { path:&["mirrors"],name:"mirrors",kind:Kind::Map,source:None,scope:false },

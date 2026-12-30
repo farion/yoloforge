@@ -6,7 +6,7 @@ mod current;
 /// Release 0.2.142 is the oldest supported bridge input. The next cleanup
 /// release must raise this to 190 and remove `bridge`, not use a calendar switch.
 pub(super) const MINIMUM_SCHEMA: u32 = 166;
-pub(super) const CURRENT_SCHEMA: u32 = 200;
+pub(super) const CURRENT_SCHEMA: u32 = 201;
 
 fn validate_existing(version: i64) -> anyhow::Result<()> {
     anyhow::ensure!((i64::from(MINIMUM_SCHEMA)..=i64::from(CURRENT_SCHEMA)).contains(&version),
