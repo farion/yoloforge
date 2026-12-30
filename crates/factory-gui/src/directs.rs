@@ -355,18 +355,22 @@ pub(crate) fn confirmed_follow_up(app: &mut App, key: &(String, CommandId, Strin
     }
 }
 
+pub(crate) fn intent_link(ui: &mut egui::Ui, app: &mut App, project: ProjectId, intent: &FollowUpIntent) {
+    if ui.link(crate::tr!("{} öffnen", intent.title)).clicked() {
+        if app.snapshot.as_ref().is_some_and(|s| app.ticket_for_view(s, intent.ticket_id).is_some()) {
+            app.view_intent(intent.ticket_id);
+        } else {
+            app.open_intent_archive_row(project, intent.ticket_id);
+        }
+    }
+}
+
 pub(crate) fn action_link(ui: &mut egui::Ui, app: &mut App, direct: &Direct, message: &str, action: Action, brief: &str) {
     if let Some(intent) = direct.follow_ups.get(message).filter(|_| action == Action::FollowUp) {
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(GREEN, egui_phosphor::regular::CHECK);
             ui.colored_label(GREEN, crate::tr!("Folge-Intent erstellt ·"));
-            if ui.link(crate::tr!("{} öffnen", intent.title)).clicked() {
-                if app.snapshot.as_ref().is_some_and(|s| app.ticket_for_view(s, intent.ticket_id).is_some()) {
-                    app.view_intent(intent.ticket_id);
-                } else {
-                    app.open_intent_archive_row(direct.project_id, intent.ticket_id);
-                }
-            }
+            intent_link(ui, app, direct.project_id, intent);
         });
         return;
     }

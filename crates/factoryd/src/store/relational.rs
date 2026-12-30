@@ -225,7 +225,8 @@ pub(super) fn save_ticket(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<(
 /// State/title/routing updates must never replace deferred or unloaded inputs.
 pub(super) fn save_ticket_header(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
     ticket.draft=ticket.status==TicketState::Draft;
-    upsert_ticket_header(tx,ticket)
+    upsert_ticket_header(tx,ticket)?;
+    super::directs::feedback::record(tx,ticket)
 }
 
 fn upsert_ticket_header(tx:&Transaction<'_>,ticket:&mut Ticket)->Result<()> {
@@ -294,6 +295,7 @@ pub(super) fn update_ticket_header(
          WHERE id=$1 AND revision=$21 RETURNING state_changed_ms",values,|r|r.get::<_,u64>(0)).optional()?;
     if let Some(changed)=updated {
         ticket.state_changed_unix_ms=changed;
+        super::directs::feedback::record(tx,ticket)?;
         Ok(1)
     } else {Ok(0)}
 }

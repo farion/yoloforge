@@ -264,7 +264,9 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
             return
         }
         if (role == "user") {
-            appendUser(message, text, parts, prompt)
+            val feedback = followUp?.invoke(DirectAction.Offer("factory-result:$key", ""))
+            appendUser(message, text, parts, prompt, feedback != null)
+            if (feedback != null) addLogBlock(feedback)
             return
         }
         val modelSwitch = TranscriptNativeProjection.modelSwitch(message, modelAccesses)
@@ -407,7 +409,7 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
         if (error != null) failure(error, R.string.open_code_model_request_failed)
     }
 
-    private fun appendUser(message: JSONObject, text: String, parts: JSONArray?, prompt: TranscriptPrompt.Metadata?) {
+    private fun appendUser(message: JSONObject, text: String, parts: JSONArray?, prompt: TranscriptPrompt.Metadata?, feedback: Boolean) {
         flushTools()
         val body = StringBuilder()
         val instructions = StringBuilder()
@@ -422,7 +424,11 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
         if (content != text) appendPromptText(body, instructions, content, prompt)
         val last = if (instructions.isNotEmpty()) instructions else body
         if (message.optBoolean("truncated") && !last.toString().endsWith("…")) last.append('…')
-        if (prompt == null && body.isNotEmpty()) userPrompt(body.toString())
+        if (feedback) {
+            val result = body.toString()
+            user(result.substringAfter("\n\n", ""), result.substringBefore("\n\n") + instructions, true)
+        }
+        else if (prompt == null && body.isNotEmpty()) userPrompt(body.toString())
         else user(body.toString(), instructions.toString(), prompt?.factoryOrder() == true, role = prompt?.role.orEmpty())
     }
 
