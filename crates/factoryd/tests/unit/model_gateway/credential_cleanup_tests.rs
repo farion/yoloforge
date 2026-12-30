@@ -1,6 +1,6 @@
 #[test]
 fn stateless_credential_cleanup_parks_without_work_and_keeps_failed_deletions_retryable() {
-    let source=include_str!("../../../src/model_gateway.rs");
+    let source=include_str!("../../../src/model_gateway.rs").replace("\r\n","\n");
     let cleanup=source.split("fn start_credential_cleanup(").nth(1).unwrap()
         .split("include!(").next().unwrap();
     assert!(!cleanup.contains("tokio::time::interval"));
@@ -15,7 +15,7 @@ fn stateless_credential_cleanup_parks_without_work_and_keeps_failed_deletions_re
 
 #[test]
 fn stateless_only_new_credential_cleanup_rows_notify_on_the_existing_commit_transport() {
-    let source=include_str!("../../../src/store/models.rs");
+    let source=include_str!("../../../src/store/models.rs").replace("\r\n","\n");
     assert!(source.contains("SELECT pg_notify('factory_background'"));
     assert!(source.contains("':model-credential-cleanup'"));
     assert!(source.contains("ON CONFLICT DO NOTHING\", [&old])?>0 {notify_credential_cleanup(&tx)?;}"));

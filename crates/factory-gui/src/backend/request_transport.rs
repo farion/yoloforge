@@ -25,17 +25,20 @@ pub(super) async fn sync_local_copy(client: &FactoryClient, copy: &crate::persis
     let response=match perform_request(client,"GET",&format!("/v1/projects/{}/local-sync",copy.project),&Value::Null).await {
         Ok(value)=>value,Err(error)=>{
             eprintln!("Local checkout connection {}/{}: {}",copy.project,copy.path,error.message);
-            return Ok(false);
+            return Err(anyhow::anyhow!(error.message));
         },
     };
-    sync_checkout_with_quiet(client, copy, report, sender, serde_json::from_value(response)?,desktop,quiet,force).await
+    sync_checkout_with_quiet(client, copy, report, sender,
+        serde_json::from_value::<project_sync::CheckoutView>(response)?,desktop,quiet,force).await
 }
 
 pub(super) async fn sync_checkout_with_quiet(client: &FactoryClient, copy: &crate::persistence::LocalCopy,
-    report: &mut project_sync::TargetReport, sender: &Sender, state: project_sync::CheckoutState,
+    report: &mut project_sync::TargetReport, sender: &Sender, state: impl Into<project_sync::CheckoutView>,
     desktop: Option<RequestId>, quiet: &mut crate::personal_checkout::QuietPeriod, force: bool) -> anyhow::Result<bool> {
-    client.synchronize_checkout(copy.project, &copy.path, copy.import_existing, state,
-        desktop.map_or(project_sync::QuietOwner::UnidentifiedDesktop,project_sync::QuietOwner::Desktop), report, quiet, force,
+    let state=state.into();
+    client.synchronize_checkout_guarded(copy.project, &copy.path, copy.import_existing, state.state,
+        desktop.map_or(project_sync::QuietOwner::UnidentifiedDesktop,project_sync::QuietOwner::Desktop), report, quiet,
+        &state.local_sources,|_|Ok(Some(force || state.deliver_chat)),
         |report| sender.send(Event::LocalTarget(copy.project,report.clone()))).await
 }
 

@@ -199,6 +199,7 @@ pub(crate) struct SessionPromptFooter {
     delivery: Option<PromptDelivery>,
     pub(crate) details: String,
     pub(crate) status: Option<(std::borrow::Cow<'static, str>, egui::Color32)>,
+    pub(crate) sync_status: Option<(String, egui::Color32)>,
     pub(crate) discussion: Option<(CommandId, Option<&'static str>)>,
     pub(crate) discussion_action: Option<DiscussionAction>,
     offer_attachments: bool,

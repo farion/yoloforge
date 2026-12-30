@@ -3,15 +3,25 @@ use super::*;
 #[test]
 fn stateless_postgres_bridge_accepts_only_inclusive_supported_versions() {
     for version in 0..=200 {
-        assert_eq!(validate_existing(version).is_ok(), (166..=196).contains(&version), "{version}");
+        assert_eq!(validate_existing(version).is_ok(), (166..=197).contains(&version), "{version}");
     }
     assert!(validate_existing(-1).is_err());
-    for version in [i64::MIN,0,60,165,197,i64::MAX] {
+    for version in [i64::MIN,0,60,165,198,i64::MAX] {
         let error=validate_existing(version).unwrap_err().to_string();
         assert!(error.contains(&version.to_string()));
-        assert!(error.contains("166..=196"));
+        assert!(error.contains("166..=197"));
     }
     assert_eq!(CURRENT_SCHEMA, super::super::SCHEMA_VERSION);
+}
+
+#[test]
+fn stateless_schema_197_adds_chat_sync_after_targeted_background_work() {
+    let bridge=include_str!("../../../src/store/bootstrap/bridge.rs");
+    let step=bridge.split("if version == 196 {").nth(1).unwrap()
+        .split("version = 197").next().unwrap();
+    assert!(step.contains("/current/chat_checkout_sync.sql"));
+    assert!(step.contains("structured_storage::migrate_event_replay_contracts(tx)?;"));
+    assert!(bridge.find("196_targeted_work.sql").unwrap()<bridge.find("if version == 196 {").unwrap());
 }
 
 #[test]
@@ -19,12 +29,13 @@ fn stateless_postgres_fresh_schema_is_direct_and_relational() {
     let sql=current::SQL;
     for relation in ["factory_schema","projects","tickets","commands","events","requests",
         "archive_messages","archive_conversation_order","intent_inputs","background_work","chat_admin_grants",
-        "session_selection_delivery","session_prompt_selections","model_reasoning_variants"] {
+         "session_selection_delivery","session_prompt_selections","model_reasoning_variants",
+         "chat_checkout_sync","chat_checkout_deliveries"] {
         assert!(sql.contains(&format!("CREATE TABLE {relation}(")) ||
             sql.contains(&format!("CREATE TABLE {relation} (")) ||
             sql.contains(&format!("CREATE TABLE IF NOT EXISTS {relation} (")), "{relation}");
     }
-    assert!(sql.contains("INSERT INTO factory_schema VALUES(196)"));
+    assert!(sql.contains("INSERT INTO factory_schema VALUES(197)"));
     for retired in [" IS JSON", "::jsonb", "CREATE TABLE event_nodes", "CREATE TABLE request_nodes",
         "CREATE TABLE archive_message_nodes", "CREATE TABLE archive_order_repairs",
         "UPDATE tickets SET", "UPDATE commands SET", "version=60"] {

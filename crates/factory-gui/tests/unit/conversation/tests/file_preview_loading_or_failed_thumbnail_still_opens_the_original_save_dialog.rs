@@ -429,7 +429,7 @@ fn action_lifecycle_hides_old_and_archived_links_but_keeps_answer_text() {
     let command = app.snapshot.as_ref().unwrap().commands[0].id;
     let direct = Direct {
         deferred_release_command_id: None,
-        queue_wait: None, decision_pending: false, reference: None, release_agent: false,
+        checkout_sync: None, queue_wait: None, decision_pending: false, reference: None, release_agent: false,
         id: CommandId::new(), project_id: app.settings.project.unwrap(), state: DirectState::Open,
         created_unix_ms: 1, stream_id: None, selection: None,
         root_command_id: Some(command), current_command_id: Some(command), preparation_failed: false,

@@ -228,6 +228,7 @@ fn chat_statistics_is_immediately_left_of_rightmost_more_and_opens_dialog() {
             snapshot.questions.clear();
             let direct = Direct {
                 deferred_release_command_id: None,
+                checkout_sync: None,
                 id: CommandId::new(), project_id: snapshot.projects[0].id,
                 state, reference: Some("Ein sehr langer Chat-Titel ".repeat(12)),
                 release_agent: false, created_unix_ms: 1, stream_id: None, selection: None,

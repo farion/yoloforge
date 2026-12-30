@@ -101,7 +101,7 @@ pub(super) async fn copy_worker(client: FactoryClient, copy: crate::persistence:
     let mut watcher=None;
     let mut quiet=crate::personal_checkout::QuietPeriod::default();
     let mut retry=factory_platform::sync_retry::Retry::default();
-    let mut pending_report=None;
+    let mut pending_report: Option<project_sync::LocalTargetReport>=None;
     let mut force=false;
     loop {
         force |= immediate.lock().unwrap().remove(&copy.project);
@@ -120,15 +120,18 @@ pub(super) async fn copy_worker(client: FactoryClient, copy: crate::persistence:
             let _slot=permits.acquire().await?;
             // Retry telemetry without replaying successful Git work.
             if let Some(saved)=pending_report.as_ref() {
-                client.checkout_report(copy.project,project_sync::QuietOwner::UnidentifiedDesktop,saved).await?;
+                perform_request(&client,"PUT",&format!("/v1/projects/{}/local-targets",copy.project),
+                    &serde_json::json!(saved)).await.map_err(|error|anyhow::anyhow!(error.message))?;
                 pending_report=None;
             }
             let started=std::time::Instant::now();
             let complete=sync_local_copy(&client,&copy,&mut report,&sender,desktop,&mut quiet,force).await?;
             eprintln!("Sync {}/{}: {} ms",copy.project,copy.path,started.elapsed().as_millis());
             if complete {
-                pending_report=Some(report.clone());
-                client.checkout_report(copy.project,project_sync::QuietOwner::UnidentifiedDesktop,&report).await?;
+                pending_report=Some(project_sync::LocalTargetReport {report:report.clone(),error:None});
+                perform_request(&client,"PUT",&format!("/v1/projects/{}/local-targets",copy.project),
+                    &serde_json::json!(pending_report.as_ref().expect("report saved"))).await
+                    .map_err(|error|anyhow::anyhow!(error.message))?;
                 pending_report=None;
             }
             Ok(complete)
@@ -150,7 +153,8 @@ pub(super) async fn copy_worker(client: FactoryClient, copy: crate::persistence:
                         project_sync::TargetPhase::Waiting
                     } else {project_sync::TargetPhase::Unavailable};
                     report.auto_submit_at_ms=None;
-                    pending_report=Some(report.clone());
+                    let error=(report.phase==project_sync::TargetPhase::Unavailable).then(||format!("{error:#}"));
+                    pending_report=Some(project_sync::LocalTargetReport {report:report.clone(),error});
                 }
                 Some(std::time::Instant::now()+retry.next_delay())
             },

@@ -15,6 +15,9 @@ mod sync_failure_recovery;
 #[path = "../tests/unit/sync_interruptions.rs"]
 mod sync_interruptions;
 #[cfg(test)]
+#[path = "../tests/unit/runner_chat_sync_tests.rs"]
+mod runner_chat_sync_tests;
+#[cfg(test)]
 #[path = "../tests/unit/checkout_recovery_flow.rs"]
 mod checkout_recovery_flow;
 
@@ -400,7 +403,9 @@ async fn project_inner(client: &FactoryClient, runner: RunnerId, root: &Path, re
     if p.authoritative {
         let head = p.state.head.clone().context("Bestätigter Factory-Stand fehlt")?;
         tokio::task::block_in_place(||init(&cache,&head))?;
-        let apply = apply_base(client, runner, reg, &p, &cache, &head, current.as_deref(), applied.as_deref());
+        let mut local_sources=p.local.iter().chain(&p.personal).cloned().collect::<Vec<_>>();
+        local_sources.push(root.join(".project-main").join(p.id.to_string()).to_string_lossy().into_owned());
+        let apply = apply_base(client, runner, reg, &p, &cache, &head, current.as_deref(), applied.as_deref(),&local_sources);
         let inactive=!tokio::task::block_in_place(||cache_branch_checked_out(&cache,&reference))?;
         if (inactive && current.as_deref() != Some(&head)) || applied.as_deref() != Some(&head) {
             with_activity(client, runner, reg, p.id, &head, apply).await?;
@@ -474,14 +479,17 @@ async fn with_activity(client: &FactoryClient, runner: RunnerId, reg: Registrati
 }
 
 async fn apply_base(client: &FactoryClient, runner: RunnerId, reg: RegistrationId, p: &wire::Project,
-    cache: &Path, head: &str, current: Option<&str>, applied: Option<&str>,
+    cache: &Path, head: &str, current: Option<&str>, applied: Option<&str>, local_sources: &[String],
 ) -> Result<()> {
     let input = wire::Input { registration: reg, source: String::new(), oid: head.into(), error: None };
     let missing = tokio::task::block_in_place(|| -> Result<bool> {
         init(cache, head)?;
         Ok(tip(cache, head).is_none())
     })?;
-    if missing {client.fetch_git_commit(p.id,Some((runner,reg)),cache,head).await?;}
+    if missing && !factory_platform::checkout_local::fetch_confirmed(
+        cache.to_str().context("Runner cache path is not UTF-8")?,local_sources,head) {
+        client.fetch_git_commit(p.id,Some((runner,reg)),cache,head).await?;
+    }
     tokio::task::block_in_place(|| -> Result<()> {
         pin_sync_commit(cache, head)?;
         align_cache(cache, &p.branch, head, current, applied, current)?;
@@ -498,15 +506,16 @@ mod tests;
 
 async fn report_busy_checkout(client: &FactoryClient, runner: RunnerId, reg: RegistrationId,
     project: ProjectId, mut report: wire::TargetReport) -> Result<()> {
-    report.phase=wire::TargetPhase::Unavailable;
+    report.phase=wire::TargetPhase::Waiting;
     report.auto_submit_at_ms=None;
-    client.runner_checkout_failure(runner,reg,project,report,
-        "Checkout-Sperre belegt; wartet auf den laufenden lokalen Sync-Vorgang. Automatischer Neuversuch folgt.".into()).await?;
+    client.checkout_report(project,wire::QuietOwner::Runner(runner,reg),&report).await?;
     Ok(())
 }
 
 #[path = "project_sync_workers.rs"]
 mod workers;
+pub(crate) use workers::maintain_with_turns;
+#[cfg(test)]
 pub(crate) use workers::maintain;
 
 fn sync_event_error(error: factory_protocol::client::ClientError) -> anyhow::Error {

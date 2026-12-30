@@ -27,7 +27,7 @@ fn stateless_integration_projection_only_rebuilds_missing_or_changed_revisions()
 
 #[test]
 fn stateless_integration_revision_feed_covers_timeline_sources_without_document_copies() {
-    let sql=include_str!("../../../postgres/current/integration_reads.sql");
+    let sql=include_str!("../../../postgres/current/integration_reads.sql").replace("\r\n","\n");
     for relation in ["project_integrations","project_validation_runs","integration_merger_commands",
         "project_handoffs","project_merger_git_operations","project_merger_git_arguments",
         "project_merger_git_output","commands","command_agents","command_results",

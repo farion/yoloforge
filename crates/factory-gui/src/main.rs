@@ -11,6 +11,7 @@ mod render_profile;
 mod dialogs;
 mod session_interrupt;
 mod directs;
+mod chat_sync_view;
 mod infrastructure;
 mod intent_archive;
 mod intent_history_view;

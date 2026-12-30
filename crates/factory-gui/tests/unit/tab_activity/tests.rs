@@ -11,7 +11,7 @@ fn prompt_waits_and_work_have_short_labels_and_matching_colors() {
     let command = &mut snapshot.commands[0];
     command.state = CommandState::Accepted;
     command.agent_spec.as_mut().unwrap().role = directs::ROLE.into();
-    let direct = directs::Direct { deferred_release_command_id: None, queue_wait: None, decision_pending: false,
+    let direct = directs::Direct { deferred_release_command_id: None, checkout_sync: None, queue_wait: None, decision_pending: false,
         id: CommandId::new(), project_id: snapshot.projects[0].id,
         state: directs::DirectState::Open, stream_id: Some(command.stream_id), created_unix_ms: 1,
         root_command_id: Some(command.id), current_command_id: Some(command.id), reference: None,
@@ -173,7 +173,7 @@ fn indexed_direct_status_tracks_server_responses_not_stale_snapshot_commands() {
     s.questions.clear();
     let command = &mut s.commands[0];
     command.state = CommandState::Pending;
-    let direct = Direct { deferred_release_command_id: None, queue_wait: None, decision_pending: false, id: CommandId::new(), project_id: s.projects[0].id,
+    let direct = Direct { deferred_release_command_id: None, checkout_sync: None, queue_wait: None, decision_pending: false, id: CommandId::new(), project_id: s.projects[0].id,
         state: DirectState::Open, stream_id: Some(command.stream_id), created_unix_ms: 1,
         root_command_id: Some(command.id), current_command_id: Some(command.id), reference: None,
         selection: None, preparation_failed: false, release_agent: true };
@@ -324,7 +324,7 @@ fn direct_decision_updates_menu_list_and_tab_without_opening_or_reloading() {
     let command = &mut s.commands[0];
     command.state = CommandState::Succeeded;
     command.agent_progress.as_mut().unwrap().phase = factory_core::AgentPhase::Succeeded;
-    let direct = Direct { deferred_release_command_id: None, queue_wait: None, decision_pending: false, id: CommandId::new(),
+    let direct = Direct { deferred_release_command_id: None, checkout_sync: None, queue_wait: None, decision_pending: false, id: CommandId::new(),
         project_id: s.projects[0].id, state: DirectState::Open, reference: None,
         stream_id: Some(command.stream_id), root_command_id: Some(command.id),
         current_command_id: Some(command.id), created_unix_ms: 1, selection: None,
@@ -403,7 +403,7 @@ fn accepted_chat_prompt_stays_active_across_receipt_and_stale_idle_summaries() {
     next.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
         root_command_id: root, previous_command_id: root,
     });
-    let direct = Direct { deferred_release_command_id: None, queue_wait: None, decision_pending: false, id: CommandId::new(),
+    let direct = Direct { deferred_release_command_id: None, checkout_sync: None, queue_wait: None, decision_pending: false, id: CommandId::new(),
         project_id: s.projects[0].id, state: DirectState::Open, stream_id: Some(command.stream_id),
         created_unix_ms: 1, root_command_id: Some(root), current_command_id: Some(root),
         reference: None, selection: None, preparation_failed: false, release_agent: false };
@@ -454,7 +454,7 @@ fn direct_tab_list_composer_and_prompt_follow_the_same_turn() {
     command.agent_spec.as_mut().unwrap().role = factory_protocol::directs::ROLE.into();
     command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     let root = command.id;
-    let direct = Direct { deferred_release_command_id: None, queue_wait: None, decision_pending: false, id: CommandId::new(), project_id: s.projects[0].id,
+    let direct = Direct { deferred_release_command_id: None, checkout_sync: None, queue_wait: None, decision_pending: false, id: CommandId::new(), project_id: s.projects[0].id,
         state: DirectState::Open, stream_id: Some(command.stream_id), created_unix_ms: 1,
         root_command_id: Some(root), current_command_id: Some(root), reference: None,
         selection: None, preparation_failed: false, release_agent: false };

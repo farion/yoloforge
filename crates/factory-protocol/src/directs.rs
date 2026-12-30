@@ -233,6 +233,8 @@ pub struct Direct {
     /// Explicit user decision, scoped to one completed turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deferred_release_command_id: Option<CommandId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout_sync: Option<ChatCheckoutStatus>,
     /// Read-time queue/publication projection; never persisted on the Direct.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_wait: Option<DirectQueueWait>,
@@ -253,6 +255,38 @@ pub struct Direct {
     pub current_command_id: Option<CommandId>,
     pub preparation_failed: bool,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatCheckoutStatus {
+    pub state: ChatCheckoutPhase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatCheckoutPhase { Running, Available, Failed }
+
+impl ChatCheckoutStatus {
+    /// Cache/integration success alone never means that a local checkout received it.
+    pub fn from_receipts(integrated: bool, targets: u64, delivered: u64, error: Option<String>) -> Self {
+        let state=if integrated && targets>0 && targets==delivered {ChatCheckoutPhase::Available}
+            else if error.is_some() {ChatCheckoutPhase::Failed}
+            else {ChatCheckoutPhase::Running};
+        Self {state,error:if state==ChatCheckoutPhase::Available {None} else {error}}
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ChatCheckoutReport {
+    pub commands: Vec<CommandId>,
+    pub oid: Option<String>,
+    pub error: Option<String>,
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/directs/chat_checkout_status_tests.rs"]
+mod chat_checkout_status_tests;
 
 impl Direct {
     pub fn release_deferred(&self) -> bool {

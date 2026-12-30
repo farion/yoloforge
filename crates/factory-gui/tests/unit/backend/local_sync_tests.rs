@@ -94,6 +94,68 @@ fn immediate_triggers_are_coalesced_in_the_automatic_workers_queue() {
 }
 
 #[tokio::test]
+async fn chat_delivery_skips_quiet_wait_preserves_local_work_and_fetches_locally_after_factory_integration() {
+    use crate::personal_checkout as checkout;
+    let temp=tempfile::tempdir().unwrap();
+    let source=temp.path().join("factory");
+    let target=temp.path().join("local");
+    std::fs::create_dir(&source).unwrap();
+    let git=|path:&std::path::Path,args:&[&str]| {
+        let mut flags=vec!["-c","user.name=Test","-c","user.email=test@example.invalid"];
+        flags.extend_from_slice(args);
+        checkout::git(path,&flags).unwrap()
+    };
+    git(&source,&["init","-b","main"]);
+    std::fs::write(source.join("base.txt"),"Base").unwrap();
+    git(&source,&["add","."]);
+    git(&source,&["commit","-m","Base"]);
+    let source_git=factory_platform::git_path(&source).unwrap().into_owned();
+    let target_git=factory_platform::git_path(&target).unwrap().into_owned();
+    git(temp.path(),&["clone","--",&source_git,&target_git]);
+    std::fs::write(source.join("chat.txt"),"Completed Chat implementation").unwrap();
+    git(&source,&["add","."]);
+    git(&source,&["commit","-m","Chat"]);
+    let head=git(&source,&["rev-parse","HEAD"]);
+    std::fs::write(target.join("user.txt"),"Preserved local changes").unwrap();
+    let path=target.to_str().unwrap();
+    let project=ProjectId::new();let desktop=RequestId::new();
+    let (url,server,_remote,uploads)=native_sync_fixture(project,desktop,None).await;
+    let copy=crate::persistence::LocalCopy {import_existing:false,project,server:url.clone(),path:path.into()};
+    let client=FactoryClient::new_desktop(&url,"desktop-sync-test-token-at-least-32-bytes",desktop).unwrap();
+    let (tx,_rx)=mpsc::channel();
+    let sender=Sender {id:RequestId::new(),tx,ctx:egui::Context::default(),generation:0,local_readers:None};
+    let mut report=project_sync::TargetReport {name:"Desktop".into(),path:path.into(),commit:None,
+        phase:project_sync::TargetPhase::Waiting,auto_submit_at_ms:None};
+    let view=|head:String,deliver_chat| project_sync::CheckoutView {
+        state:project_sync::CheckoutState {head:Some(head),branch:"main".into(),conflicted:false},
+        local_sources:vec![source.to_string_lossy().into_owned()],deliver_chat,
+    };
+    let mut quiet=checkout::QuietPeriod::default();
+    sync_checkout_with_quiet(&client,&copy,&mut report,&sender,view(head.clone(),false),
+        Some(desktop),&mut quiet,false).await.unwrap();
+    assert!(report.auto_submit_at_ms.is_some());
+    assert_eq!(uploads.load(std::sync::atomic::Ordering::SeqCst),0);
+    sync_checkout_with_quiet(&client,&copy,&mut report,&sender,view(head,true),
+        Some(desktop),&mut quiet,false).await.unwrap();
+    assert_eq!(uploads.load(std::sync::atomic::Ordering::SeqCst),1,"Chat delivery starts without five minutes of silence");
+    assert_eq!(report.phase,project_sync::TargetPhase::Waiting,"An uploaded tip alone is not local delivery");
+    // The existing Factory integration owns reconciliation, not the desktop.
+    git(&source,&["fetch","--no-tags","--",&target_git,"HEAD"]);
+    git(&source,&["merge","--no-edit","FETCH_HEAD"]);
+    let integrated=git(&source,&["rev-parse","HEAD"]);
+    sync_checkout_with_quiet(&client,&copy,&mut report,&sender,view(integrated.clone(),true),
+        Some(desktop),&mut quiet,false).await.unwrap();
+    assert_eq!(report.phase,project_sync::TargetPhase::Current);
+    assert_eq!(report.commit,Some(integrated));
+    assert_eq!(std::fs::read_to_string(target.join("user.txt")).unwrap(),"Preserved local changes");
+    assert_eq!(std::fs::read_to_string(target.join("chat.txt")).unwrap(),"Completed Chat implementation");
+    assert_eq!(git(&target,&["branch","--show-current"]),"main");
+    assert!(checkout::changes(path).unwrap().is_none());
+    assert_eq!(uploads.load(std::sync::atomic::Ordering::SeqCst),1);
+    server.abort();
+}
+
+#[tokio::test]
 async fn dirty_checkout_waits_without_network_or_commits_and_cancels_when_reverted() {
     use crate::personal_checkout as checkout;
     let dir = tempfile::tempdir().unwrap();
@@ -219,6 +281,46 @@ fn local_sync_starts_and_resumes_without_a_separate_sync_events_route() {
             if id == project && report.phase == project_sync::TargetPhase::Waiting));
     }
     worker.join().unwrap();
+}
+
+#[test]
+fn local_sync_retries_a_failed_delivery_receipt_without_another_gui_event() {
+    use axum::{routing::{get,put},Json,Router,response::IntoResponse};
+    use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
+    let attempts=Arc::new(AtomicUsize::new(0));
+    let observed=attempts.clone();
+    let app=Router::new()
+        .route("/v1/projects/{project}/local-sync",get(||async {
+            Json(serde_json::json!({"head":null,"branch":"main","conflicted":false}))
+        }))
+        .route("/v1/projects/{project}/local-targets",put(move || {
+            let first=observed.fetch_add(1,Ordering::SeqCst)==0;
+            async move {
+                if first {axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response()}
+                else {Json(()).into_response()}
+            }
+        }));
+    let directory=tempfile::tempdir().unwrap();
+    let project=ProjectId::new();
+    let mut backend=Backend::new(egui::Context::default());
+    let listener=backend.runtime.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+    let url=format!("http://{}",listener.local_addr().unwrap());
+    let server=backend.runtime.spawn(async move {axum::serve(listener,app).await.unwrap()});
+    backend.client=Some(FactoryClient::new_desktop(&url,"desktop-sync-test-token-at-least-32-bytes",RequestId::new()).unwrap());
+    backend.configure_local_copies(&url,&[crate::persistence::LocalCopy {
+        import_existing:false,server:url.clone(),project,path:directory.path().join("checkout").to_string_lossy().into_owned(),
+    }]);
+    let mut failed=false;
+    loop {
+        match backend.rx.recv_timeout(Duration::from_secs(8)).expect("Receipt retries automatically").event {
+            Event::LocalSyncFailure(id,reason) if id==project => {assert!(!reason.is_empty());failed=true;}
+            Event::LocalTarget(id,_) if id==project && attempts.load(Ordering::SeqCst)>=2 => break,
+            _=>{},
+        }
+    }
+    assert!(failed);
+    assert_eq!(attempts.load(Ordering::SeqCst),2);
+    server.abort();
 }
 
 #[tokio::test]
@@ -392,6 +494,18 @@ async fn local_sync_defers_while_submission_holds_the_checkout_lock() {
     assert!(rx.try_recv().is_err());
 
     drop(submission);
+    let active_chat=personal_checkout::lock(path).unwrap();
+    factory_platform::checkout_claims::reconcile(&active_chat,"runner-journal",true).unwrap();
+    drop(active_chat);
+    std::fs::write(dir.path().join("partial.txt"),"Unfinished Runner Chat").unwrap();
+    assert!(sync_checkout(&client,&copy,&mut report,&sender,state(),None).await.unwrap());
+    assert_eq!(report.phase,TargetPhase::Waiting,"A separate desktop worker respects durable Runner Chat occupancy");
+    assert_eq!(personal_checkout::current(path).unwrap(),Some(head.clone()));
+    assert_eq!(std::fs::read_to_string(dir.path().join("partial.txt")).unwrap(),"Unfinished Runner Chat");
+    let ended_chat=personal_checkout::lock(path).unwrap();
+    factory_platform::checkout_claims::reconcile(&ended_chat,"runner-journal",false).unwrap();
+    drop(ended_chat);
+    std::fs::remove_file(dir.path().join("partial.txt")).unwrap();
     assert!(sync_checkout(&client, &copy, &mut report, &sender, state(),None).await.unwrap());
     assert_eq!(report.phase, TargetPhase::Current);
     assert_eq!(report.commit, Some(head.clone()));

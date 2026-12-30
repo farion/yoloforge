@@ -30,7 +30,7 @@ pub(super) fn direct_row(row: &pg::Row) -> pg::Result<Direct> {
         }
         None => None,
     };
-    Ok(Direct { queue_wait: None, decision_pending: false,
+    Ok(Direct { checkout_sync: None, queue_wait: None, decision_pending: false,
         deferred_release_command_id: opt_id(row, "deferred_release_command_id")?,
         reference: row.get("reference")?,
         id: id(row, "id")?,
@@ -73,6 +73,7 @@ pub(in super::super) fn query_directs(db: &Connection, sql: &str, values: impl p
     for direct in &mut directs {
         direct.queue_wait = waits.get(&direct.id.to_string()).cloned().flatten();
     }
+    super::super::chat_checkout_sync::project_status(db,&mut directs)?;
     let ids = directs.iter().map(|d| d.id.to_string()).collect::<Vec<_>>();
     if ids.is_empty() { return Ok(directs); }
     let mut idx = BTreeMap::new();

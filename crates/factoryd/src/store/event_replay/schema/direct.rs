@@ -3,6 +3,9 @@ use super::*;
 pub(super) const HISTORY_DIRECT: Table = Table { name:"history_direct", parent:None, path:&[],depth:0, named:false, columns:&[
 Column { path:&[],name:"record_root",kind:Kind::Object,source:None,scope:false },
 Column { path:&["deferred_release_command_id"],name:"deferred_release_command_id",kind:Kind::Text,source:None,scope:false },
+Column { path:&["checkout_sync"],name:"checkout_sync",kind:Kind::Object,source:None,scope:false },
+Column { path:&["checkout_sync","state"],name:"checkout_sync_state",kind:Kind::Text,source:None,scope:false },
+Column { path:&["checkout_sync","error"],name:"checkout_sync_error",kind:Kind::Text,source:None,scope:false },
 Column { path:&["queue_wait"],name:"queue_wait",kind:Kind::Object,source:None,scope:false },
 Column { path:&["queue_wait","kind"],name:"queue_wait_kind",kind:Kind::Text,source:None,scope:false },
 Column { path:&["queue_wait","detail"],name:"queue_wait_detail",kind:Kind::Text,source:None,scope:false },

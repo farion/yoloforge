@@ -17,10 +17,10 @@ enum Lane { Cache, Checkout, Personal(String) }
 fn identity(input: &Input, lane: &Lane) -> serde_json::Value {
     let p = &input.project;
     match lane {
-        Lane::Cache=>serde_json::json!([p.id,p.branch,p.local,p.legacy,p.initialize,p.authoritative,
+        Lane::Cache=>serde_json::json!([p.id,p.branch,p.local,p.personal,p.legacy,p.initialize,p.authoritative,
             p.state.head,p.state.conflict,p.state.observed,p.state.repairs,p.state.replace,
             input.checkout.as_ref().and_then(|c|c.repair_command),input.reconnect]),
-        Lane::Checkout=>serde_json::json!([p.state.head,p.branch,p.state.conflict,
+        Lane::Checkout=>serde_json::json!([p.state.head,p.branch,p.state.conflict,p.local,p.personal,
             input.checkout.as_ref().and_then(|c|c.request),
             input.checkout.as_ref().and_then(|c|c.repair_command),input.reconnect]),
         Lane::Personal(_)=>serde_json::json!([p.state.head,p.branch,p.authoritative,
@@ -28,8 +28,14 @@ fn identity(input: &Input, lane: &Lane) -> serde_json::Value {
     }
 }
 
+#[cfg(test)]
 pub(crate) async fn maintain(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: &Path,
-    mut connection: watch::Receiver<Option<factory_protocol::Registration>>) {
+    connection: watch::Receiver<Option<factory_protocol::Registration>>) {
+    maintain_with_turns(client,args,reg,journal,connection,Arc::new(Notify::new())).await;
+}
+
+pub(crate) async fn maintain_with_turns(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: &Path,
+    mut connection: watch::Receiver<Option<factory_protocol::Registration>>, turns_changed: Arc<Notify>) {
     let mut lanes = BTreeMap::<(ProjectId,Lane), watch::Sender<Input>>::new();
     let mut external_lanes = BTreeMap::<ProjectId, watch::Sender<wire::Project>>::new();
     let mut tasks = tokio::task::JoinSet::new();
@@ -39,6 +45,9 @@ pub(crate) async fn maintain(client: &FactoryClient, args: &Args, reg: Registrat
     let mut reconnect = 0;
     let mut cursor = None;
     loop {
+        let turn_event=turns_changed.notified();
+        tokio::pin!(turn_event);
+        turn_event.as_mut().enable();
         let result = async {
             // Read the event cursor before the snapshot, including after a lost connection.
             let current = match cursor {
@@ -103,6 +112,11 @@ pub(crate) async fn maintain(client: &FactoryClient, args: &Args, reg: Registrat
             },
         }
         tokio::select! {
+            _=&mut turn_event=>{
+                for ((_,lane),input) in &lanes {
+                    if *lane==Lane::Checkout {input.send_modify(|_|{});}
+                }
+            },
             event=client.wait_sync_event(cursor.expect("snapshot cursor"),Some((args.id,reg)))=>{
                 match event {
                     Ok(current)=>{cursor=Some(current);retry.reset();},
@@ -167,7 +181,7 @@ async fn project_worker(client: FactoryClient, args: Args, reg: RegistrationId, 
             let started=Instant::now();
             let result=match &lane {
                 Lane::Cache=>project(&client,args.id,&root,reg,snapshot.project.clone(),&journal).await.map(|()|true),
-                Lane::Checkout=>checkout(&client,&args,reg,&root,&snapshot,&mut quiet).await,
+                Lane::Checkout=>checkout(&client,&args,reg,&root,&snapshot,&mut quiet,&journal).await,
                 Lane::Personal(path)=>{
                     if let Some(head)=snapshot.project.state.head.as_ref().filter(|_|snapshot.project.authoritative) {
                         tokio::task::block_in_place(||update_personal_tracking(path,&repo(&root,id),&snapshot.project.branch,head))?;
@@ -215,7 +229,7 @@ async fn project_worker(client: FactoryClient, args: Args, reg: RegistrationId, 
 }
 
 async fn checkout(client: &FactoryClient, args: &Args, reg: RegistrationId, root: &Path,
-    input: &Input, quiet: &mut QuietPeriod) -> Result<bool> {
+    input: &Input, quiet: &mut QuietPeriod, journal: &Path) -> Result<bool> {
     let id=input.project.id;
     let previous=input.checkout.as_ref();
     if previous.is_some_and(|c|c.repair_command.is_some()) { return Ok(true); }
@@ -238,15 +252,53 @@ async fn checkout(client: &FactoryClient, args: &Args, reg: RegistrationId, root
     let can_complete=state.head.is_some() && !state.conflicted;
     let mut report=wire::TargetReport {name:args.name.clone(),path:path.into(),commit:None,
         phase:wire::TargetPhase::Waiting,auto_submit_at_ms:None};
+    let turns=std::sync::Mutex::new(crate::journal::chat_sync::CheckoutTurns::default());
+    let mut local_sources=input.project.local.iter().chain(&input.project.personal).cloned().collect::<Vec<_>>();
+    local_sources.push(repo(root,id).to_string_lossy().into_owned());
     let result=async {
         let parent=Path::new(path).parent().context("Runner main parent missing")?;
         ensure!(Path::new(path).canonicalize()?==Path::new(path) && parent.canonicalize()?==parent,
             "Runner-Projekt-Checkout wurde durch einen Link ersetzt; ursprünglichen Projektordner wiederherstellen");
-        client.synchronize_checkout(id,path,false,state,wire::QuietOwner::Runner(args.id,reg),
-            &mut report,quiet,request.is_some(), |_|{}).await
+        let pending=tokio::task::block_in_place(|| -> Result<_> {
+            let Some(lock)=factory_platform::checkout::try_lock(path)? else {return Ok(None)};
+            Ok(Some(crate::journal::chat_sync::checkout_turns(journal,path,&lock)?))
+        }).unwrap_or_else(|error| {
+            eprintln!("Chat-Inhaltsvergleich wird in der Checkout-Pipeline mit Git-Reparatur wiederholt: {error:#}");
+            None
+        });
+        if let Some(pending)=pending.filter(|pending|!pending.completed.is_empty()) {
+            let _=client.report_chat_checkout(args.id,reg,id,&factory_protocol::directs::ChatCheckoutReport {
+                commands:pending.completed,oid:None,error:None,
+            }).await;
+        }
+        client.synchronize_checkout_guarded(id,path,false,state,wire::QuietOwner::Runner(args.id,reg),
+            &mut report,quiet,&local_sources,|lock|tokio::task::block_in_place(||{
+                let observed=crate::journal::chat_sync::checkout_turns(journal,path,lock)?;
+                let force=request.is_some() || !observed.completed.is_empty();
+                let active=observed.active;
+                *turns.lock().unwrap()=observed;
+                Ok((!active).then_some(force))
+            }), |_|{}).await
     }.await;
     match result {
         Ok(true)=>{
+            let turns=turns.into_inner().unwrap();
+            if !turns.active && !turns.completed.is_empty() {
+                let scope=format!("{id}/runner/{}",args.id);
+                let submitted=tokio::task::block_in_place(||factory_platform::checkout::submitted(path,&scope))?;
+                let submitted_snapshot=matches!(report.phase,wire::TargetPhase::Waiting|wire::TargetPhase::Current)
+                    || report.phase==wire::TargetPhase::LocalChanges && submitted.is_some() && submitted==report.commit;
+                if submitted_snapshot {
+                    let oid=report.commit.clone().context("Chat-Sync hat keinen eingereichten Commit")?;
+                    for (oid,commands) in tokio::task::block_in_place(||
+                        crate::journal::chat_sync::pin_submissions(journal,&turns.completed,&oid))? {
+                        client.report_chat_checkout(args.id,reg,id,&factory_protocol::directs::ChatCheckoutReport {
+                            commands:commands.clone(),oid:Some(oid),error:None,
+                        }).await?;
+                        tokio::task::block_in_place(||crate::journal::chat_sync::settle_checkout_turns(journal,&commands))?;
+                    }
+                }
+            }
             client.checkout_report(id,wire::QuietOwner::Runner(args.id,reg),&report).await?;
             if let Some(request)=request.filter(|_|can_complete) {
                 client.finish_runner_checkout(args.id,reg,id,request).await?;
@@ -255,6 +307,12 @@ async fn checkout(client: &FactoryClient, args: &Args, reg: RegistrationId, root
         },
         Ok(false)=>{report_busy_checkout(client,args.id,reg,id,report).await?; Ok(false)},
         Err(error)=>{
+            let turns=turns.into_inner().unwrap();
+            if !turns.completed.is_empty() {
+                let _=client.report_chat_checkout(args.id,reg,id,&factory_protocol::directs::ChatCheckoutReport {
+                    commands:turns.completed,oid:None,error:Some(format!("{error:#}")),
+                }).await;
+            }
             report.phase=if error.downcast_ref::<factory_protocol::client::ClientError>().is_some_and(|e|e.transient()) {
                 wire::TargetPhase::Waiting
             } else {wire::TargetPhase::Unavailable};

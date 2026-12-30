@@ -356,7 +356,7 @@ fn role(direct: &Direct) -> &'static str {
 }
 
 fn insert(tx: &Transaction<'_>, project_id: ProjectId, release_agent: bool) -> Result<Direct> {
-    let mut direct = Direct { deferred_release_command_id: None, queue_wait: None, decision_pending: false, id: CommandId::new(), reference: None, project_id, release_agent, state: DirectState::Open,
+    let mut direct = Direct { deferred_release_command_id: None, checkout_sync: None, queue_wait: None, decision_pending: false, id: CommandId::new(), reference: None, project_id, release_agent, state: DirectState::Open,
         created_unix_ms: crate::unix_ms(), stream_id: None, selection: None, root_command_id: None,
         current_command_id: None, preparation_failed: false };
     super::workflow_storage::save_direct(tx, &direct)?;

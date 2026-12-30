@@ -98,7 +98,7 @@ fn stateless_interrupt_writers_use_commit_scoped_postgres_notifications() {
 
 #[test]
 fn stateless_factory_owned_interrupt_lane_has_no_idle_timer_or_lost_read_wakeup() {
-    let source=include_str!("../../../src/factory_sessions.rs");
+    let source=include_str!("../../../src/factory_sessions.rs").replace("\r\n","\n");
     let lane=source.split("let interrupts = {").nth(1).unwrap()
         .split("// A separate task").next().unwrap();
     assert!(lane.find("changed.as_mut().enable()").unwrap()

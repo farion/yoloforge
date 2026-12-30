@@ -3,7 +3,7 @@ use tokio::sync::Notify;
 
 #[test]
 fn stateless_capacity_inputs_are_explicit_and_never_status_or_time_based() {
-    let migration=include_str!("../../../postgres/current/capacity.sql");
+    let migration=include_str!("../../../postgres/current/capacity.sql").replace("\r\n","\n");
     assert!(KINDS.contains(&"capacity"));
     for table in ["commands","command_agents","projects","streams","tickets","stream_tickets",
         "scheduler_runs","directs","orchestrators","supervisor_policies","validation_controllers","deleted_intents"] {
@@ -71,7 +71,7 @@ fn stateless_background_projection_outputs_do_not_feed_workflow_inputs() {
         "statistics_archive_dirty","direct_decision_archive_dirty","background_archive_completion"] {
         assert!(migration.contains(&format!("DROP TRIGGER IF EXISTS {trigger} ON")));
     }
-    let archive=include_str!("../../../src/store/archive.rs");
+    let archive=include_str!("../../../src/store/archive.rs").replace("\r\n","\n");
     assert!(archive.contains("if content_changed {\n            super::conversation_order::publications"));
 }
 
@@ -94,7 +94,7 @@ fn stateless_late_commits_publish_history_under_their_own_delivery_position() {
 
 #[test]
 fn stateless_background_migration_separates_durable_and_runtime_relations() {
-    let migration=include_str!("../../../postgres/175_background_work.sql");
+    let migration=include_str!("../../../postgres/175_background_work.sql").replace("\r\n","\n");
     let runtime=include_str!("../../../postgres/runtime.sql");
     for definition in runtime.split("CREATE UNLOGGED TABLE").skip(1) {
         let table=definition.split('(').next().unwrap().trim();

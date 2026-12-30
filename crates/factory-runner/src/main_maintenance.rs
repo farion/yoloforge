@@ -34,11 +34,13 @@ pub(super) async fn maintain_local(client: &FactoryClient, journal: &Journal, ar
     let _worktree_cleanup_stop=worktree_cleanup::start(client.clone(),journal.maintenance_lane()?,
         args.clone(),registration,health.clone());
     let _project_sync = connected_sync::spawn_durable(connection, {
+        let changed=journal.changed();
         let (client, args, journal) = (client.clone(), args.clone(), journal.path().to_owned());
         move |connection| {
+            let changed=changed.clone();
             let (client, args, journal) = (client.clone(), args.clone(), journal.clone());
             async move {
-                project_sync::maintain(&client, &args, registration, &journal, connection).await;
+                project_sync::maintain_with_turns(&client, &args, registration, &journal, connection, changed).await;
             }
         }
     });

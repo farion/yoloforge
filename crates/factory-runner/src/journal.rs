@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-pub(crate) const SCHEMA_VERSION: u32 = 39;
+pub(crate) const SCHEMA_VERSION: u32 = 40;
 
 mod schema;
 mod storage;
@@ -26,6 +26,7 @@ mod historical;
 mod command_inputs;
 mod question_receipts;
 mod archive_outbox;
+pub(crate) mod chat_sync;
 pub(crate) mod statistics;
 pub(crate) mod conversation_archive;
 #[cfg(test)]

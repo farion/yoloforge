@@ -41,7 +41,7 @@ fn relevant(event: &Event, roots: &[(PathBuf, bool)]) -> bool {
                 return matches!(event.kind, EventKind::Create(_) | EventKind::Remove(_))
                     || !metadata && matches!(event.kind, EventKind::Modify(notify::event::ModifyKind::Data(_)));
             }
-            return matches!(parts[0].as_ref(), "HEAD" | "index" | "packed-refs" | "config" | "shallow")
+            return matches!(parts[0].as_ref(), "HEAD" | "index" | "packed-refs" | "config" | "shallow" | "factory-local-sync-chats")
                 || parts[0].as_ref() == "refs" && parts.get(1).is_none_or(|p| matches!(p.as_ref(), "heads" | "tags"));
         }
         true
