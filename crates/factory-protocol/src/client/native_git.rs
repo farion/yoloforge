@@ -5,6 +5,8 @@ use super::*;
 use std::{path::Path, process::Stdio};
 use factory_platform::checkout_recovery as recovery;
 
+pub(super) const TRANSFER_TIMEOUT:Duration=Duration::from_secs(15*60);
+
 #[derive(Debug)]
 pub(super) struct GraphFailure;
 
@@ -132,7 +134,7 @@ impl FactoryClient {
         let errors=tempfile::tempfile()?;
         command.arg("--").arg(&remote).args(specs)
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(errors.try_clone()?);
-        let status=factory_platform::process::status(command,Duration::from_secs(15*60)).await
+        let status=factory_platform::process::status(command,TRANSFER_TIMEOUT).await
             .map_err(|error|if error.kind()==std::io::ErrorKind::TimedOut {
                 anyhow::Error::new(ClientError::RequestTimeout)
             } else {error.into()})?;

@@ -4,6 +4,17 @@ use factory_platform::checkout as git;
 use factory_platform::sync_retry::Step;
 use project_sync::{CheckoutState, PersonalSubmission, QuietOwner, TargetPhase, TargetReport};
 
+#[cfg(test)]
+#[path="../../tests/unit/client/checkout_download.rs"]
+mod download_tests;
+
+async fn join_download(project:ProjectId,oid:String)->Option<factory_platform::checkout_local::FetchLock> {
+    let wait=tokio::task::spawn_blocking(move ||
+        factory_platform::checkout_local::FetchLock::download(project,&oid));
+    tokio::time::timeout(native_git::TRANSFER_TIMEOUT,wait).await
+        .ok().and_then(Result::ok).and_then(Result::ok)
+}
+
 #[derive(Clone)]
 struct CheckoutIo {
     path: String,
@@ -37,35 +48,26 @@ impl CheckoutIo {
 impl FactoryClient {
     pub async fn fetch_sync_head(&self, project: ProjectId, runner: Option<(RunnerId,RegistrationId)>,
         path: &str, head: &str, sources: &[String]) -> anyhow::Result<()> {
+        use factory_platform::checkout_local::{FetchLock,fetch_confirmed};
+        let (destination,oid)=(path.to_owned(),head.to_owned());
+        if tokio::task::spawn_blocking(move ||git::contains(&destination,&oid)).await? {return Ok(());}
+        // A healthy large transfer can exceed eight seconds. Let Git's own
+        // low-speed detection and process deadline govern its lifetime. The OS
+        // releases the lock on peer exit; the timed worker only takes a lock.
+        let mut transfer=join_download(project,head.to_owned()).await;
         let (destination,oid,sources)=(path.to_owned(),head.to_owned(),sources.to_vec());
-        let found=tokio::task::spawn_blocking(move || {
+        let (guard,found)=tokio::task::spawn_blocking(move || {
             let _step=Step::new(project,"check and fetch local objects");
-            if git::contains(&destination,&oid) {return true;}
-            let mut lock=factory_platform::checkout_local::FetchLock::acquire(project).ok();
-            match &mut lock {
-                Some(guard)=>guard.fetch_local(&destination,&sources,&oid),
-                None=>factory_platform::checkout_local::fetch_confirmed(&destination,&sources,&oid),
-            }
+            // Both the destination and the last successful source may have
+            // changed while waiting, including when a peer just removed its lock.
+            let found=git::contains(&destination,&oid)
+                || transfer.as_mut().is_some_and(|g|g.fetch_local(&destination,&[],&oid))
+                || FetchLock::acquire(project).is_ok_and(|mut g|g.fetch_local(&destination,&[],&oid))
+                || fetch_confirmed(&destination,&sources,&oid);
+            (transfer,found)
         }).await?;
         if found {return Ok(());}
-        // Coalesce only identical downloads on this host. A slow or crashed
-        // peer must not prevent a direct Git fetch. Never mutate a checkout
-        // in a blocking task that can outlive the timeout.
-        let oid=head.to_owned();
-        let wait=tokio::task::spawn_blocking(move ||
-            factory_platform::checkout_local::FetchLock::download(project,&oid));
-        let mut transfer=match tokio::time::timeout(Duration::from_secs(8),wait).await {
-            Ok(Ok(Ok(mut guard)))=>{
-                let (destination,oid)=(path.to_owned(),head.to_owned());
-                let (guard,local)=tokio::task::spawn_blocking(move || {
-                    let local=guard.fetch_local(&destination,&[],&oid);
-                    (guard,local)
-                }).await?;
-                if local {return Ok(());}
-                Some(guard)
-            }
-            _=>None,
-        };
+        let mut transfer=guard;
         let _step=Step::new(project,"fetch objects");
         self.fetch_git_commit(project,runner,std::path::Path::new(path),head).await?;
         if let Some(guard)=&mut transfer {let _=guard.downloaded(path,head);}
