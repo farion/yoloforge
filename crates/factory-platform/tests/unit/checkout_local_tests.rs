@@ -2,6 +2,31 @@ use super::*;
 use crate::checkout::git;
 
 #[test]
+fn concurrent_copies_reuse_the_first_download_for_the_same_head() {
+    let temp=tempfile::tempdir().unwrap();
+    let lock=temp.path().join("project.lock");
+    let mut first=FetchLock::open(&lock).unwrap();
+    let source=temp.path().join("checkout");
+    std::fs::create_dir(&source).unwrap();
+    git(&source,&["init","-b","main"]).unwrap();
+    git(&source,&["-c","user.name=Test","-c","user.email=test@example.invalid",
+        "commit","--allow-empty","-m","Approved"]).unwrap();
+    let oid=git(&source,&["rev-parse","HEAD"]).unwrap();
+    let other=File::options().read(true).write(true).open(&lock).unwrap();
+    assert!(matches!(other.try_lock(),Err(std::fs::TryLockError::WouldBlock)));
+    first.downloaded(source.to_str().unwrap(),&oid).unwrap();
+    drop(first);
+    for (name,kind) in [("runner","--bare"),("desktop","-q")] {
+        let target=temp.path().join(name);
+        std::fs::create_dir(&target).unwrap();
+        git(&target,&["init",kind]).unwrap();
+        let mut next=FetchLock::open(&lock).unwrap();
+        assert!(next.fetch_local(target.to_str().unwrap(),&[],&oid));
+        assert!(!next.fetch_local(target.to_str().unwrap(),&[],&"a".repeat(40)));
+    }
+}
+
+#[test]
 fn local_transfer_fetches_only_the_approved_commit_without_files_branches_or_tags() {
     let temp=tempfile::tempdir().unwrap();
     let source=temp.path().join("source");

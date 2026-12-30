@@ -233,7 +233,7 @@ async fn reviewer_restores_missing_commit_and_pin_before_workspace_resolution() 
     command.agent_spec = Some(serde_json::from_value(serde_json::json!({
         "role":"reviewer","read_only":true,"prompt":"review","profile":ExecutionProfile::default()
     })).unwrap());
-    let cache = repo(&root, project);
+    let cache = repo(&root, project).unwrap();
     init(&cache, &oid).unwrap();
     let app = crate::native_git_fixture::routes(axum::Router::new(), source);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

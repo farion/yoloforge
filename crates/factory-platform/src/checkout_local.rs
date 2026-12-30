@@ -2,6 +2,44 @@
 //! Only the exact Factory-approved commit is fetched, never local work or tags.
 use crate::checkout;
 use std::path::Path;
+use std::fs::File;
+use std::io::{Read, Seek, Write};
+
+/// Desktop and runner are separate processes. Serialize network fetches for
+/// one project and let waiting Git clients fetch from the completed repository.
+pub struct FetchLock(File);
+
+impl FetchLock {
+    pub fn acquire(project: factory_core::ProjectId) -> anyhow::Result<Self> {
+        let dirs=directories::ProjectDirs::from("de","yoloforge","YoloForge")
+            .ok_or_else(||anyhow::anyhow!("Lokales Cache-Verzeichnis fehlt"))?;
+        let root=dirs.cache_dir().join("fetch");
+        std::fs::create_dir_all(&root)?;
+        Self::open(&root.join(format!("{project}.lock")))
+    }
+
+    fn open(path: &Path) -> anyhow::Result<Self> {
+        let file=File::options().create(true).truncate(false).read(true).write(true).open(path)?;
+        file.lock()?;
+        Ok(Self(file))
+    }
+
+    pub fn fetch_local(&mut self, destination: &str, sources: &[String], oid: &str) -> bool {
+        let mut previous=String::new();
+        if self.0.rewind().is_ok() && Read::by_ref(&mut self.0).take(65536).read_to_string(&mut previous).is_ok() {
+            if let Some(path)=previous.strip_prefix(oid).and_then(|s|s.strip_prefix('\n')) {
+                if fetch_confirmed(destination,&[path.to_owned()],oid) {return true;}
+            }
+        }
+        fetch_confirmed(destination,sources,oid)
+    }
+
+    pub fn downloaded(&mut self, destination: &str, oid: &str) -> std::io::Result<()> {
+        self.0.rewind()?;
+        self.0.set_len(0)?;
+        write!(self.0,"{oid}\n{destination}")
+    }
+}
 
 pub fn fetch_confirmed(destination: &str, sources: &[String], oid: &str) -> bool {
     if !factory_core::valid_git_oid(oid) {return false;}
