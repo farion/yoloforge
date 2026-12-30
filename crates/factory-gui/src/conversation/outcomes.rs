@@ -34,7 +34,9 @@ pub(crate) fn paint_activity_spinner(ui: &egui::Ui, painter: &egui::Painter, top
         painter.rect_filled(egui::Rect::from_center_size(center, egui::Vec2::splat(step * 0.72)), 0,
             design::WORK_INDICATOR_COLORS[activity_trail_age(head, index)]);
     }
-    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((1.0 - frame.fract()) * tick));
+    if design::animations_enabled(ui.ctx()) {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((1.0 - frame.fract()) * tick));
+    }
 }
 
 pub(crate) fn activity_prefix<T>(ui: &mut egui::Ui, active: bool, content: impl FnOnce(&mut egui::Ui) -> T) -> T {
@@ -98,8 +100,10 @@ impl WorkingIndicator {
                 color.unwrap_or(dot),
             );
         }
-        if active {
+        if active && design::animations_enabled(ctx) {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+        if active {
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(egui::WidgetType::Label, true, crate::tr!("OpenCode arbeitet"))
             });

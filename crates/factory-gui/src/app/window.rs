@@ -99,20 +99,12 @@ impl App {
                 |project| Cow::Owned(format!("{} — {caption}", project.name)))
     }
 
-    pub fn update(&mut self, ctx: &egui::Context) {
-        let preparation = crate::render_profile::Span::new("app.prepare");
+    /// State progression is independent of native visibility. In particular,
+    /// receiving live data and persisting drafts never require a GPU frame.
+    fn tick(&mut self) {
         crate::directs::leave_unused_chat(self);
         self.poll_language_save();
         crate::i18n::set_language(self.settings.language);
-        // Tiling compositors can ignore the requested minimum size. Keep controls
-        // reachable even when native DPI scaling leaves fewer than 820 points.
-        let native_size = ctx.content_rect().size() * ctx.zoom_factor();
-        let zoom = (native_size.x / 820.0)
-            .min(native_size.y / 560.0)
-            .clamp(0.5, 1.0);
-        if (ctx.zoom_factor() - zoom).abs() > 0.01 {
-            ctx.set_zoom_factor(zoom);
-        }
         if self.local_copy_generation!=self.backend.generation {
             self.local_copy_generation=self.backend.generation;
             self.local_copy_status.clear();
@@ -124,7 +116,6 @@ impl App {
             let _span = crate::render_profile::Span::new("app.receive");
             self.receive();
         }
-        crate::session_interrupt::input(ctx, self);
         crate::mcp_settings::tick(self);
         crate::project_merger_view::tick(self);
         self.load_active_workspace_context();
@@ -177,6 +168,38 @@ impl App {
                 self.backend.events(self.event_cursor);
             }
         }
+    }
+
+    fn persist_view_state(&mut self) {
+        self.remember_workspace(true);
+        if self.settings_dirty && Instant::now() >= self.next_save {
+            self.backend.persist(self.settings.clone());
+            self.settings_dirty = false;
+            self.next_save = Instant::now() + Duration::from_millis(500);
+        }
+        self.notices.retain(|toast| toast.1.elapsed() < Duration::from_secs(12));
+        crate::directs::leave_unused_chat(self);
+    }
+
+    pub(crate) fn update_hidden(&mut self) {
+        let _span = crate::render_profile::Span::new("app.background");
+        self.tick();
+        self.persist_view_state();
+    }
+
+    pub fn update(&mut self, ctx: &egui::Context) {
+        let preparation = crate::render_profile::Span::new("app.prepare");
+        // Tiling compositors can ignore the requested minimum size. Keep controls
+        // reachable even when native DPI scaling leaves fewer than 820 points.
+        let native_size = ctx.content_rect().size() * ctx.zoom_factor();
+        let zoom = (native_size.x / 820.0)
+            .min(native_size.y / 560.0)
+            .clamp(0.5, 1.0);
+        if (ctx.zoom_factor() - zoom).abs() > 0.01 {
+            ctx.set_zoom_factor(zoom);
+        }
+        self.tick();
+        crate::session_interrupt::input(ctx, self);
         drop(preparation);
         {
             let _span = crate::render_profile::Span::new("app.shell");
@@ -198,13 +221,7 @@ impl App {
             ctx,
             self.native_attachment_target().is_some(),
         );
-        self.remember_workspace(true);
-        if self.settings_dirty && Instant::now() >= self.next_save {
-            self.backend.persist(self.settings.clone());
-            self.settings_dirty = false;
-            self.next_save = Instant::now() + Duration::from_millis(500);
-        }
-        self.notices.retain(|toast| toast.1.elapsed() < Duration::from_secs(12));
+        self.persist_view_state();
         self.draw_toasts(ctx);
         ctx.request_repaint_after(Duration::from_millis(500));
         if self.screenshot.is_some()

@@ -89,6 +89,12 @@ impl FileChanges {
             while !existing.exists() {
                 existing = existing.parent().context("Kein erreichbares Elternverzeichnis für Dateisystemüberwachung")?;
             }
+            // Watch a file's parent so removal/recreation (including atomic
+            // replacement) remains observable. An inode/file-handle watch
+            // would disappear after the first consumed diagnostic request.
+            if existing.is_file() {
+                existing = existing.parent().context("Kein Elternverzeichnis für Dateiüberwachung")?;
+            }
             let mode = if existing == root { RecursiveMode::Recursive } else { RecursiveMode::NonRecursive };
             wanted.entry(existing.to_path_buf()).and_modify(|previous| {
                 if mode == RecursiveMode::Recursive { *previous = mode; }

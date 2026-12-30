@@ -1,6 +1,10 @@
 //! One-shot, opt-in render diagnostics. Records timings and call sites only.
 //! A `render-profile.request` file in the desktop data directory enables a
-//! 20-second capture on the next start. File writes run off the UI thread.
+//! 20-second capture, including in an already running GUI. Native file
+//! notifications, process sampling and file writes stay off the UI thread.
+mod requests;
+pub(crate) use requests::Requests;
+
 use std::{
     cell::RefCell,
     collections::BTreeMap,
@@ -28,17 +32,7 @@ impl Point {
     }
 }
 
-#[cfg(target_os = "linux")]
-fn thread_cpu_time() -> Option<Duration> {
-    let mut time = std::mem::MaybeUninit::<libc::timespec>::uninit();
-    // SAFETY: clock_gettime initializes this timespec on success.
-    if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, time.as_mut_ptr()) } != 0 { return None; }
-    let time = unsafe { time.assume_init() };
-    Some(Duration::new(time.tv_sec.try_into().ok()?, time.tv_nsec.try_into().ok()?))
-}
-
-#[cfg(not(target_os = "linux"))]
-fn thread_cpu_time() -> Option<Duration> { None }
+use factory_platform::resources::thread_cpu_time;
 
 #[derive(Clone, Copy)]
 struct Timing {
@@ -93,17 +87,28 @@ impl Drop for Frame {
 
 pub(crate) struct Sample(Vec<(&'static str, Timing)>);
 
+/// A completed worker operation, attributed when its result reaches this frame.
+pub(crate) fn worker_timing(name: &'static str, wall: Duration) {
+    ACTIVE.with(|active| {
+        if let Some(rows) = active.borrow_mut().as_mut() {
+            rows.push((name, Timing { wall, cpu: None }));
+        }
+    });
+}
+
 #[derive(Default)]
 struct Total {
     calls: u64,
     wall: Duration,
     cpu: Option<Duration>,
+    max_wall: Duration,
 }
 
 impl Total {
     fn add(&mut self, timing: Timing) {
         self.calls += 1;
         self.wall += timing.wall;
+        self.max_wall = self.max_wall.max(timing.wall);
         self.cpu = match (self.cpu, timing.cpu) {
             (Some(total), Some(cpu)) => Some(total + cpu),
             (None, Some(cpu)) if self.calls == 1 => Some(cpu),
@@ -115,6 +120,7 @@ impl Total {
         serde_json::json!({
             "calls": self.calls,
             "wall_ms": self.wall.as_secs_f64() * 1000.0,
+            "max_wall_ms": self.max_wall.as_secs_f64() * 1000.0,
             "cpu_ms": self.cpu.map(|cpu| cpu.as_secs_f64() * 1000.0),
         })
     }
@@ -131,6 +137,30 @@ struct Window {
     views: BTreeMap<String, u64>,
     stages: BTreeMap<&'static str, Total>,
     causes: BTreeMap<String, u64>,
+    resources: Resources,
+}
+
+#[derive(Default, serde::Serialize)]
+pub(crate) struct Resources {
+    pub textures: usize,
+    pub texture_bytes: usize,
+    pub thumbnail_entries: usize,
+    pub thumbnail_pending: usize,
+    pub dimension_entries: usize,
+}
+
+impl Resources {
+    pub fn collect(ctx: &egui::Context, app: &crate::app::App) -> Self {
+        let manager = ctx.tex_manager();
+        let manager = manager.read();
+        Self {
+            textures: manager.num_allocated(),
+            texture_bytes: manager.allocated().map(|(_, meta)| meta.bytes_used()).sum(),
+            thumbnail_entries: app.previews.len(),
+            thumbnail_pending: app.previews.iter().filter(|(_, value)| value.is_none()).count(),
+            dimension_entries: app.preview_dimensions.len(),
+        }
+    }
 }
 
 pub(crate) struct Profiler {
@@ -142,18 +172,7 @@ pub(crate) struct Profiler {
 }
 
 impl Profiler {
-    pub fn requested() -> Option<Self> {
-        match Self::open_request() {
-            Ok(profiler) => profiler,
-            Err(error) => {
-                eprintln!("YoloForge render profiling could not start: {error}");
-                None
-            }
-        }
-    }
-
-    fn open_request() -> std::io::Result<Option<Self>> {
-        let directory = crate::persistence::data_dir().map_err(std::io::Error::other)?;
+    fn open_request(directory: &std::path::Path) -> std::io::Result<Option<Self>> {
         let request = directory.join("render-profile.request");
         if !request.is_file() { return Ok(None); }
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
@@ -170,6 +189,15 @@ impl Profiler {
         std::thread::Builder::new().name("render-profile-writer".into()).spawn(move || {
             let mut writer = BufWriter::new(file);
             for record in receiver {
+                let mut record: serde_json::Value = match serde_json::from_str(&record) {
+                    Ok(record) => record,
+                    Err(error) => { eprintln!("YoloForge render profile record: {error}"); break; }
+                };
+                if let Some((resident, virtual_bytes)) = factory_platform::resources::current_process_memory() {
+                    record["process_memory"] = serde_json::json!({
+                        "resident_bytes": resident, "virtual_bytes": virtual_bytes,
+                    });
+                }
                 if writeln!(writer, "{record}").and_then(|_| writer.flush()).is_err() { break; }
             }
         })?;
@@ -199,6 +227,20 @@ impl Profiler {
         self.devices.insert(id, device);
     }
 
+    pub fn activate(&mut self, now: Instant) {
+        self.since = now;
+        self.deadline = now + Duration::from_secs(20);
+    }
+
+    pub fn finish(&mut self, now: Instant) {
+        self.deadline = now;
+        self.flush(now);
+    }
+
+    pub fn resources(&mut self, id: u32, resources: Resources) {
+        self.windows.entry(id).or_default().resources = resources;
+    }
+
     pub fn record(&mut self, id: u32, view: &str, sample: Sample,
         shapes: usize, immediate: bool, causes: Vec<egui::RepaintCause>) {
         let window = self.windows.entry(id).or_default();
@@ -222,7 +264,7 @@ impl Profiler {
         let elapsed = now.duration_since(self.since).as_secs_f64();
         for (id, window) in std::mem::take(&mut self.windows) {
             let stages: BTreeMap<_, _> = window.stages.iter().map(|(name, total)| (*name, total.json())).collect();
-            let cpu_percent = ["frame.total", "input.total", "event.poll", "event.wait"].iter()
+            let cpu_percent = ["frame.total", "background.total", "input.total", "event.poll", "event.wait"].iter()
                 .filter_map(|stage| window.stages.get(stage).and_then(|total| total.cpu))
                 .reduce(|total, cpu| total + cpu)
                 .map(|cpu| cpu.as_secs_f64() / elapsed * 100.0);
@@ -234,6 +276,7 @@ impl Profiler {
                 "event_kinds": window.event_kinds,
                 "shapes": window.shapes, "views": window.views,
                 "device": self.devices.get(&id),
+                "resources": window.resources,
                 "stages": stages, "repaint_causes": window.causes,
             });
             // A slow disk or full diagnostics queue must never stall rendering.

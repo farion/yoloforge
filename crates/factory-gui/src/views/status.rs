@@ -113,10 +113,7 @@ pub(super) fn session_list_pill(s: &Snapshot, page: Page, c: &RunnerCommand, las
 }
 
 pub(super) fn analysis_gear_angle(ui: &egui::Ui, animate: bool) -> f32 {
-    if animate {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
-        (ui.input(|i| i.time).rem_euclid(2.4) / 2.4) as f32 * std::f32::consts::TAU
-    } else { 0.0 }
+    design::gear_angle(ui, animate)
 }
 
 pub(super) fn intent_status_badge(ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket, animate: bool) {

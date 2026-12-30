@@ -1,6 +1,20 @@
 use super::*;
 
 #[test]
+fn diagnostic_memory_sampling_reads_only_this_process() {
+    let (resident, _) = current_process_memory().expect("current process resource sample");
+    assert!(resident > 0);
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[test]
+fn diagnostic_thread_cpu_clock_is_available_and_monotonic() {
+    let before = thread_cpu_time().expect("current thread CPU time");
+    let after = thread_cpu_time().expect("current thread CPU time");
+    assert!(after >= before);
+}
+
+#[test]
 fn workspace_health_probes_writes_and_reports_missing_storage_without_leaving_files() {
     let directory = tempfile::tempdir().unwrap();
     assert_eq!(workspace_error(directory.path()), None);

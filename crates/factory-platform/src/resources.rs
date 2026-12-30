@@ -7,6 +7,45 @@ static LATEST: OnceLock<Mutex<Option<ResourceUsage>>> = OnceLock::new();
 static WORKSPACE_ROOT: OnceLock<std::path::PathBuf> = OnceLock::new();
 static CHANGED:OnceLock<tokio::sync::watch::Sender<u64>>=OnceLock::new();
 
+/// Opt-in diagnostics call this on their writer thread, never in a UI frame.
+pub fn current_process_memory() -> Option<(u64, u64)> {
+    let mut system = System::new();
+    let pid = Pid::from_u32(std::process::id());
+    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true,
+        ProcessRefreshKind::nothing().without_tasks().with_memory());
+    system.process(pid).map(|process| (process.memory(), process.virtual_memory()))
+}
+
+#[cfg(target_os = "windows")]
+pub fn thread_cpu_time() -> Option<Duration> {
+    use windows_sys::Win32::{Foundation::FILETIME,
+        System::Threading::{GetCurrentThread, GetThreadTimes}};
+    let mut created = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+    let mut exited = created;
+    let mut kernel = created;
+    let mut user = created;
+    // SAFETY: the pseudo-handle names the current thread; all output pointers
+    // refer to initialized FILETIMEs and remain valid throughout the call.
+    if unsafe { GetThreadTimes(GetCurrentThread(), &mut created, &mut exited, &mut kernel, &mut user) } == 0 {
+        return None;
+    }
+    let ticks = |time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+    let ticks = ticks(kernel).checked_add(ticks(user))?;
+    Some(Duration::new(ticks / 10_000_000, (ticks % 10_000_000) as u32 * 100))
+}
+
+#[cfg(target_os = "linux")]
+pub fn thread_cpu_time() -> Option<Duration> {
+    let mut time = std::mem::MaybeUninit::<libc::timespec>::uninit();
+    // SAFETY: clock_gettime initializes this timespec on success.
+    if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, time.as_mut_ptr()) } != 0 { return None; }
+    let time = unsafe { time.assume_init() };
+    Some(Duration::new(time.tv_sec.try_into().ok()?, time.tv_nsec.try_into().ok()?))
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+pub fn thread_cpu_time() -> Option<Duration> { None }
+
 pub fn changes()->tokio::sync::watch::Receiver<u64> {
     CHANGED.get_or_init(||tokio::sync::watch::channel(0).0).subscribe()
 }

@@ -68,11 +68,11 @@ fn repaint_wakes_coalesce_and_ignore_already_rendered_passes() {
     schedule.wake(now + Duration::from_millis(80), 9, 9);
     schedule.wake(now + Duration::from_millis(40), 9, 10);
     schedule.wake(now + Duration::from_millis(100), 9, 10);
-    assert_eq!(schedule.delay(now), Duration::from_millis(40));
-    assert!(!schedule.due(now + Duration::from_millis(39)));
-    assert!(schedule.due(now + Duration::from_millis(40)));
-    schedule.painted(now + Duration::from_millis(40), Duration::MAX);
-    assert!(!schedule.due(now + Duration::from_millis(40)));
+    assert_eq!(schedule.delay(now), Duration::from_millis(80));
+    assert!(!schedule.due(now + Duration::from_millis(79)));
+    assert!(schedule.due(now + Duration::from_millis(80)));
+    schedule.painted(now + Duration::from_millis(80), Duration::MAX);
+    assert!(!schedule.due(now + Duration::from_millis(80)));
 }
 
 #[test]

@@ -600,7 +600,10 @@ impl App {
                         }
                     }
                 }
-                Event::Preview(key, result) => self.receive_preview(key, result),
+                Event::Preview(key, result, elapsed) => {
+                    crate::render_profile::worker_timing("image.decode_worker", elapsed);
+                    self.receive_preview(key, result);
+                }
                 Event::Saved(result) => match result {
                     Ok(v) => self.notice_success(crate::tr!("Gespeichert: {v}", v = v)),
                     Err(e) => self.notice_error(e),

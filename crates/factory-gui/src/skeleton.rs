@@ -80,7 +80,7 @@ pub(crate) fn paint(ui: &Ui, rect: Rect, kind: Kind) {
     if kind == Kind::History {
         ui.ctx().data_mut(|data|data.insert_temp(egui::Id::new("test-history-skeleton"),clip));
     }
-    let motion = ui.style().animation_time > 0.0;
+    let motion = crate::design::animations_enabled(ui.ctx());
     let pulse = if motion { ui.input(|i| (i.time * std::f64::consts::TAU / 2.4).sin() as f32 * 0.5 + 0.5) } else { 0.5 };
     let tone = (43.0 + pulse * 10.0) as u8;
     let color = Color32::from_rgb(tone, tone + 5, tone + 12);

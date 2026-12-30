@@ -148,7 +148,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 (lane, origin, lane_height(lane))
             });
             let clock = app.factory_flow.clock;
-            let animate = app.online && app.factory_flow.animations_enabled();
+            let animate = app.online && app.factory_flow.animations_enabled() && design::animations_enabled(ui.ctx());
             // Edges connect adjacent stages. Idle edges
             // stay quiet; only observed activity produces moving light packets.
             for pair in placements.windows(2) {
@@ -378,7 +378,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     design::intent_card_accept_action(&mut action_ui, icons::CHECK,
                         crate::views::intent_action_label(factory_protocol::IntentAction::Accept), None);
                 }
-                ui.ctx().request_repaint();
+                if design::animations_enabled(ui.ctx()) { ui.ctx().request_repaint(); }
             }
         });
     #[cfg(test)]
@@ -387,8 +387,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     #[cfg(test)]
     ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-flow-scroll-rect"), _scroll.inner_rect));
     poll_activity(ui, app, &s, activity_runs);
-    if !app.factory_flow.returning.is_empty() { ui.ctx().request_repaint(); }
-    if app.factory_flow.positions.values().any(|motion| motion.realtime
+    if design::animations_enabled(ui.ctx()) && !app.factory_flow.returning.is_empty() { ui.ctx().request_repaint(); }
+    if design::animations_enabled(ui.ctx()) && app.factory_flow.positions.values().any(|motion| motion.realtime
         && motion.at(app.factory_flow.dismissal_clock) != motion.to) {
         ui.ctx().request_repaint();
     }
@@ -405,7 +405,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     }
     // Animate observed work and transitions, not the mere existence of cards.
     // Static/acceptance views wake through backend events and App housekeeping.
-    if app.online && app.factory_flow.animations_enabled()
+    if app.online && app.factory_flow.animations_enabled() && design::animations_enabled(ui.ctx())
         && (orchestrating || lanes.iter().any(|lane|
             lane.cards.iter().take(lane.shown_count(&app.factory_flow)).any(Card::has_continuous_animation))
             || app.factory_flow.moving())
