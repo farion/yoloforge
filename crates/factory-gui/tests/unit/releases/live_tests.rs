@@ -12,6 +12,45 @@ fn fixture() -> (App, Release) {
     (app, run)
 }
 
+#[test]
+fn release_navigation_links_scroll_into_view_and_load_older_page() {
+    let (mut app, run) = fixture();
+    let before = RequestId::new();
+    let history = (0..8).map(|_| Release { id: RequestId::new(), ..run.clone() }).collect();
+    app.releases.history_pages.insert(run.project, Overview {
+        history, next_before: Some(before), ..Default::default()
+    });
+    let ctx = egui::Context::default();
+    crate::app::configure_style(&ctx);
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480., 240.));
+    let mut frame = |events| ctx.run(egui::RawInput {
+        screen_rect: Some(screen), events, ..Default::default()
+    }, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| show(ui, &mut app));
+    });
+    let visible = |out: &egui::FullOutput, label: &str| out.shapes.iter().find_map(|shape| {
+        let egui::Shape::Text(text) = &shape.shape else { return None };
+        let rect = egui::Rect::from_min_size(text.pos, text.galley.size());
+        (text.galley.job.text == label && shape.clip_rect.intersect(screen).contains_rect(rect))
+            .then_some(rect.center())
+    });
+    let older = crate::tr!("Ältere Releases");
+    assert!(visible(&frame(vec![]), older).is_none());
+    frame(vec![egui::Event::PointerMoved(screen.center()), egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0., -3000.),
+        modifiers: Default::default(),
+    }]);
+    let out = (0..20).map(|_| frame(vec![])).find(|out| visible(out, older).is_some()).unwrap();
+    assert!(visible(&out, crate::tr!("Neueste Releases")).is_some());
+    let pos = visible(&out, older).unwrap();
+    for pressed in [true, false] {
+        frame(vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton {
+            pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default(),
+        }]);
+    }
+    assert_eq!(app.releases.history_cursors.get(&run.project), Some(&before));
+}
+
 fn deliver(app: &mut App, run: &Release) {
     app.backend.emit_for_test(crate::backend::Event::ReleaseChanged(factory_protocol::FactoryEvent {
         sequence: 10, kind: if run.status == Status::Running { "release.started" } else { "release.finished" }.into(),
