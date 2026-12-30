@@ -16,10 +16,27 @@ struct Family {
     next:Option<Instant>,
     purging:bool,
     waiting_for_answer:bool,
+    inventory:Option<CommandId>,
+    unavailable:Option<CommandId>,
 }
 impl Family {
+    fn restore_completed(&mut self,presence:&NavigationPresence) {
+        self.shells.retain(|shell|!presence.completed_shells.contains_key(&shell.id));
+        self.shells.extend(presence.completed_shells.iter().map(|(id,(start,status,end,cursor))|
+            NativeShell {id:id.clone(),started_unix_ms:*start,status:status.clone(),ended_unix_ms:*end,
+                output_cursor:*cursor,output_start:*cursor,output_size:*cursor,..Default::default()}));
+    }
+
+    fn changed_shells(&self,observed:&[NativeShell])->Vec<NativeShell> {
+        let known=self.shells.iter().map(|s|(&s.id,s)).collect::<BTreeMap<_,_>>();
+        observed.iter().filter(|s|known.get(&s.id).is_none_or(|old|
+            old.started_unix_ms!=s.started_unix_ms || old.ended_unix_ms!=s.ended_unix_ms ||
+            old.status!=s.status || old.output_cursor!=s.output_cursor || old.output_size!=s.output_size ||
+            !s.output.is_empty())).cloned().collect()
+    }
+
     fn needs_refresh(&self,id:CommandId,session:&str,dirty:&BTreeSet<String>,now:Instant)->bool {
-        if self.purging {return false;}
+        if self.purging || self.unavailable==Some(id) {return false;}
         self.attempted!=Some(id) || dirty.contains(session) || dirty.iter().any(|id|self.native.contains_key(id))
             || self.next.is_some_and(|due|due<=now)
     }
@@ -47,8 +64,10 @@ const FAMILIES_PER_STEP:usize=4;
 #[derive(Default)]
 pub(crate) struct State {families:BTreeMap<CommandId,Family>,last:Option<CommandId>}
 impl State {
-    pub(crate) fn factory_changed(&mut self,now:Instant) {
-        for family in self.families.values_mut().filter(|family|family.waiting_for_answer && !family.purging) {
+    pub(crate) fn factory_changed(&mut self,now:Instant,scope:Option<&[CommandId]>) {
+        for (root,family) in &mut self.families {
+            if !family.waiting_for_answer || family.purging || family.unavailable.is_some() {continue;}
+            if scope.is_some_and(|ids|!ids.contains(root) && !family.attempted.is_some_and(|id|ids.contains(&id))) {continue;}
             family.next=Some(now);
         }
     }
@@ -80,7 +99,38 @@ impl State {
 
     pub(crate) async fn step(&mut self,factory:&FactoryClient,journal:&Journal,args:&Args,
         registration:RegistrationId,dirty:&BTreeSet<String>)->Result<()> {
-        let selected=self.select(journal.navigation_commands()?,dirty,Instant::now());
+        let commands=journal.navigation_commands()?;
+        let missing=commands.iter().copied().filter(|(id,root,_)|
+            self.families.get(root).is_none_or(|f|!f.purging && f.inventory!=Some(*id))).collect::<Vec<_>>();
+        for chunk in missing.chunks(1024) {
+            let request=NavigationInventory {commands:chunk.iter().map(|&(id,_,epoch)|(id,epoch)).collect()};
+            let flags=match factory.navigation_inventory(args.id,registration,&request).await {
+                Ok(flags)=>Some(flags),
+                Err(factory_protocol::client::ClientError::Http {status,..}) if status.as_u16()==404=>None,
+                Err(error)=>{
+                    for &(_,root,_) in chunk {
+                        self.families.entry(root).or_default().next=Some(Instant::now()+Duration::from_secs(8));
+                    }
+                    return Err(error.into());
+                }
+            };
+            for &(id,root,_) in chunk {
+                let family=self.families.entry(root).or_default();
+                family.inventory=Some(id);
+                family.unavailable=None;
+                if let Some(flags)=&flags {
+                    let Some(presence)=flags.get(&id) else {
+                        family.unavailable=Some(id);
+                        family.next=None;
+                        continue;
+                    };
+                    family.cache_loaded=!presence.navigation;
+                    family.restore_completed(presence);
+                    family.waiting_for_answer|=presence.questions;
+                } else {family.waiting_for_answer=true;}
+            }
+        }
+        let selected=self.select(commands.into_iter().map(|(id,root,_)|(id,root)).collect(),dirty,Instant::now());
         for (id,root) in selected {
             let family=self.families.get_mut(&root).expect("Selected navigation family");
             // A failed observation owns a retry deadline; it never clears the last good inventory.
@@ -90,7 +140,8 @@ impl State {
             let record=journal.record(id)?.context("Native navigation command disappeared")?;
             if !family.cache_loaded {
                 let cached=factory.navigation_cache(&record.command,registration).await?;
-                family.shells=cached.shells;
+                family.shells.retain(|s|s.status!="running" && s.output_cursor==s.output_size);
+                family.shells.extend(cached.shells);
                 family.sessions=cached.entries;
                 family.cache_loaded=true;
             }
@@ -126,17 +177,20 @@ impl State {
             anyhow::ensure!(children.is_empty(),"Native navigation roster has a missing parent");
             observed.sessions=ordered;
             let now=crate::startup::unix_ms();
-            if (!observed.sessions.is_empty() || !observed.shells.is_empty())
-                && (family.command!=Some(id) || family.sessions!=observed.sessions || family.shells!=observed.shells) {
+            let shells=family.changed_shells(&observed.shells);
+            let sessions_changed=family.command!=Some(id) || family.sessions!=observed.sessions;
+            if (!observed.sessions.is_empty() && sessions_changed) || !shells.is_empty() {
                 factory.report_navigation(&record.command,registration,&NavigationReport {
                     ownership_epoch:record.command.ownership_epoch,observed_unix_ms:now,
-                    sessions:if family.command!=Some(id) || family.sessions!=observed.sessions {observed.sessions.clone()}else{vec![]},
-                    shells:observed.shells.clone(),
+                    sessions:if sessions_changed {observed.sessions.clone()}else{vec![]},
+                    shells,
                 }).await?;
             }
             let waiting=!observed.questions.is_empty();
             let mut retry_delivery=false;
-            if observed.native.is_empty() {
+            if !waiting && !family.waiting_for_answer {
+                // Both inventories are empty; there is no snapshot to reconcile.
+            } else if observed.native.is_empty() {
                 factory.sync_questions(record.command.runner_id,registration,id,&factory_protocol::QuestionSnapshot {
                     ownership_epoch:record.command.ownership_epoch,family:true,questions:vec![],
                 }).await?;
@@ -172,7 +226,7 @@ impl State {
             family.shells=observed.shells;
             for shell in &mut family.shells {shell.output.clear();shell.output_start=shell.output_cursor;}
             family.sessions=observed.sessions.clone();
-            family.waiting_for_answer=waiting;
+            family.waiting_for_answer=waiting || retry_delivery;
             family.next=follow_deadline(&family.shells,retry_delivery,Instant::now());
             Ok::<_,anyhow::Error>(())
             }.await;

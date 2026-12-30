@@ -1,5 +1,21 @@
 use super::*;
 #[test]
+fn navigation_restart_only_sends_changed_processes() {
+    let mut family=Family::default();
+    family.restore_completed(&NavigationPresence {navigation:false,questions:false,
+        completed_shells:BTreeMap::from([("done".into(),(1,"exited".into(),Some(40),13))])});
+    let done=NativeShell {id:"done".into(),started_unix_ms:1,status:"exited".into(),
+        ended_unix_ms:Some(40),output_cursor:13,output_size:13,output_start:13,
+        session_id:"parent".into(),command:"example".into(),..Default::default()};
+    let mut live=NativeShell {id:"live".into(),status:"running".into(),..Default::default()};
+    family.shells.push(live.clone());
+    assert!(family.changed_shells(&[done.clone(),live.clone()]).is_empty());
+    live.output="a".into();
+    live.output_cursor=1;
+    live.output_size=10;
+    assert_eq!(family.changed_shells(&[done,live.clone()]),vec![live]);
+}
+#[test]
 fn idle_native_question_waits_for_factory_input_without_periodic_reads() {
     let id=CommandId::new();
     let now=Instant::now();
@@ -7,7 +23,9 @@ fn idle_native_question_waits_for_factory_input_without_periodic_reads() {
     state.families.insert(id,Family {attempted:Some(id),waiting_for_answer:true,..Default::default()});
     assert_eq!(state.deadline(),None);
     assert!(state.select(vec![(id,id)],&BTreeSet::new(),now+Duration::from_secs(3600)).is_empty());
-    state.factory_changed(now);
+    state.factory_changed(now,Some(&[CommandId::new()]));
+    assert_eq!(state.deadline(),None);
+    state.factory_changed(now,Some(&[id]));
     assert_eq!(state.select(vec![(id,id)],&BTreeSet::new(),now),vec![(id,id)]);
 }
 #[test]

@@ -157,7 +157,23 @@ fn decode(row:&pg::Row,column:&ArchiveColumn)->pg::Result<Option<serde_json::Val
     Ok(Some(value))
 }
 pub(super) fn load(db:&Connection,sequences:&[u64])->Result<BTreeMap<u64,serde_json::Value>> {
-    load_layout(db,sequences,TABLES)
+    if sequences.is_empty() {return Ok(BTreeMap::new());}
+    let links=db.prepare("SELECT sequence,body_sequence FROM archive_messages
+        WHERE body_sequence IS NOT NULL AND sequence=ANY($1::text[]::bigint[])")?
+        .query_map([sequences.iter().map(ToString::to_string).collect::<Vec<_>>()],
+            |r|Ok((r.get::<_,u64>(0)?,r.get::<_,u64>(1)?)))?.collect::<pg::Result<BTreeMap<_,_>>>()?;
+    if links.is_empty() {return load_layout(db,sequences,TABLES);}
+    let mut ids=sequences.iter().map(|s|*links.get(s).unwrap_or(s)).collect::<Vec<_>>();
+    ids.sort_unstable();
+    ids.dedup();
+    let mut bodies=load_layout(db,&ids,TABLES)?;
+    for (sequence,source) in links {
+        let body=bodies.get(&source).ok_or(StoreError::Internal)?.clone();
+        bodies.insert(sequence,body);
+    }
+    let requested=sequences.iter().copied().collect::<std::collections::BTreeSet<_>>();
+    bodies.retain(|seq,_|requested.contains(seq));
+    Ok(bodies)
 }
 fn load_layout(db:&Connection,sequences:&[u64],tables:&[ArchiveTable])->Result<BTreeMap<u64,serde_json::Value>> {
     if sequences.is_empty() {return Ok(BTreeMap::new());}

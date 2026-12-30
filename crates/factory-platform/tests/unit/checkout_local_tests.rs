@@ -30,6 +30,7 @@ fn concurrent_copies_reuse_the_first_download_for_the_same_head() {
     let temp=tempfile::tempdir().unwrap();
     let lock=temp.path().join("project.lock");
     let mut first=FetchLock::open(&lock).unwrap();
+    assert!(FetchLock::open(&lock).is_err(),"an independent checkout must not queue behind a download");
     let source=temp.path().join("checkout");
     std::fs::create_dir(&source).unwrap();
     git(&source,&["init","-b","main"]).unwrap();

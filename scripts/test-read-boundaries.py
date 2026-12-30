@@ -160,7 +160,7 @@ class ReadBoundaries(unittest.TestCase):
         for section in ("intent_context_read", "complete_intent_conversations", "task_payload_in",
                         "intent_inputs_read", "history_in", "intent_settings_in"):
             self.assertIn(f"{section}(&tx,", context)
-        self.assertIn("complete_intent_conversations(&tx,&ids)", context)
+        self.assertIn("complete_intent_conversations(&tx,&ids,document)", context)
         self.assertNotIn("self.command_payload(", context)
         read = function("crates/factoryd/src/store/desktop_reads.rs", "intent_context_read")
         self.assertIn("command_storage::for_ids(&tx,ids)", read)
@@ -168,8 +168,10 @@ class ReadBoundaries(unittest.TestCase):
         body = function("crates/factoryd/src/store/desktop.rs", "complete_intent_conversations")
         self.assertEqual(body.count("conversation_order::headers("), 1)
         self.assertEqual(body.count("cache.load(&tx,"), 1)
-        self.assertIn("SELECT sequence,command_id,fingerprint FROM archive_messages", body)
-        self.assertLess(body.index("cache.load(&tx,"), body.index("answer_provenance::attach"))
+        self.assertIn("SELECT sequence,command_id,fingerprint,message_id FROM archive_messages", body)
+        self.assertLess(body.index("answer_provenance::authors"),body.index("documents.resolve(document,hash"))
+        self.assertLess(body.index("documents.resolve(document,hash"),body.index("cache.load(&tx,"))
+        self.assertLess(body.index("cache.load(&tx,"), body.index("answer_provenance::project"))
         loader = function("crates/factoryd/src/store/archive_observations.rs", "load")
         self.assertEqual(loader.count("archive_messages_by_sequences("), 1)
         self.assertIn("headers(&tx,&sources,None,None,None,latest,true)", body)
@@ -534,7 +536,7 @@ class ReadBoundaries(unittest.TestCase):
     def test_current_schema_has_current_background_projections_without_old_upgrade_steps(self):
         store = source("crates/factoryd/src/store.rs")
         version = int(re.search(r"pub const SCHEMA_VERSION: u32 = (\d+);", store)[1])
-        self.assertEqual(version, 202)
+        self.assertEqual(version, 203)
         fresh = source("crates/factoryd/src/store/bootstrap/current.rs")
         for declaration in ("statistics", "token_projection", "background", "capacity", "integration_reads", "model_reasoning"):
             self.assertIn(f"/current/{declaration}.sql", fresh)
@@ -551,7 +553,7 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("/postgres/189_session_navigation.sql", reconciliation)
         migration = source("crates/factoryd/postgres/189_session_navigation.sql")
         core = source("crates/factoryd/postgres/current/core.sql")
-        self.assertIn("INSERT INTO factory_schema VALUES(202)", core)
+        self.assertIn("INSERT INTO factory_schema VALUES(203)", core)
         for column in ("native_status", "started_ms", "ended_ms", "observed_ms"):
             self.assertIn(f"ADD COLUMN IF NOT EXISTS {column}", migration)
             self.assertIn(column, core.split("CREATE TABLE archive_subagents(", 1)[1]
@@ -574,7 +576,7 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("/current/purge_events.sql", reconciliation)
         self.assertLess(reconciliation.index("/current/model_reasoning.sql"),
                         reconciliation.index("migrate_event_replay_contracts"))
-        self.assertIn("pub(super) const CURRENT_SCHEMA: u32 = 202;",
+        self.assertIn("pub(super) const CURRENT_SCHEMA: u32 = 203;",
                       source("crates/factoryd/src/store/bootstrap.rs"))
 
     def test_schema_195_keeps_release_deferral_scoped_to_a_command(self):
@@ -732,7 +734,10 @@ class ReadBoundaries(unittest.TestCase):
         current = function("crates/factoryd/src/store.rs", "mutate_current")
         self.assertIn("request_receipt_applied(", current)
         self.assertNotIn("load_request_receipt(", current)
-        self.assertIn("current(&tx,applied)", current)
+        replay = current.split("if applied {", 1)[1].split("}", 1)[0]
+        self.assertLess(replay.index("tx.commit()?"), replay.index("db.read_transaction()?"))
+        self.assertIn("return current(&snapshot,true)", replay)
+        self.assertIn("current(&tx,false)", current)
         self.assertIn("mutation::fingerprint(operation,body)", current)
         receipt = function("crates/factoryd/src/store/structured_storage.rs", "request_receipt_applied")
         self.assertIn("mutation::receipt_matches(", receipt)

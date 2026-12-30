@@ -99,6 +99,9 @@ impl LiveOutput {
     pub fn take_activity_sessions(&self)->std::collections::BTreeSet<String> {
         self.state.lock().unwrap().activity_dirty.as_mut().map(std::mem::take).unwrap_or_default()
     }
+    pub fn take_statistics_sessions(&self)->std::collections::BTreeSet<String> {
+        std::mem::take(&mut self.state.lock().unwrap().statistics_dirty)
+    }
     pub fn watch_activity_sessions(&self,sessions:&std::collections::BTreeSet<String>) {
         self.state.lock().unwrap().family=sessions.clone();
     }
@@ -258,7 +261,13 @@ async fn read_feed(
 fn activity_event(event:&Value)->bool {
     event["type"].as_str().is_some_and(|kind|kind!="session.viewed" && !text_delta(kind) &&
         ["session.","message.","form.","permission.","inbox.","statistics."].iter()
-            .any(|prefix|kind.starts_with(prefix)))
+            .any(|prefix|kind.starts_with(prefix)) || shell_event(kind) || statistics_event(kind))
+}
+fn shell_event(kind:&str)->bool {
+    matches!(kind,"shell.created"|"shell.exited"|"shell.deleted")
+}
+fn statistics_event(kind:&str)->bool {
+    kind=="rpc.yoloforge.statistics" || kind.starts_with("statistics.") || kind=="session.usage.recorded"
 }
 fn text_delta(kind:&str)->bool {
     matches!(kind,"session.text.delta"|"session.reasoning.delta")
@@ -289,6 +298,8 @@ async fn session_family(client:&OpenCodeClient,root:&str)->Result<std::collectio
 
 #[derive(Clone, Default)]
 struct Fragments {
+    statistics_dirty:std::collections::BTreeSet<String>,
+    running_shells:std::collections::BTreeMap<String,String>,
     watch_catalog:bool,
     message: String,
     connected: bool,
@@ -331,17 +342,38 @@ impl Fragments {
     fn apply(&mut self, session: &str, event: &Value) {
         let data = &event["data"];
         let kind=event["type"].as_str().unwrap_or("");
+        // Shell inventory and durable measurements have their own consumers.
+        // Neither admits a prompt, delivers a decision or ends an agent turn.
+        if !session.is_empty() && (shell_event(kind) || statistics_event(kind)) {return;}
+        // Native exit frames only carry the shell ID. A shell in a different
+        // project must not trigger control reads for every running command.
+        let owner=if matches!(kind,"shell.exited"|"shell.deleted") {
+            data["id"].as_str().and_then(|id|self.running_shells.remove(id))
+        } else {None};
         let target=data["sessionID"].as_str().or_else(||data["form"]["sessionID"].as_str())
-            .or_else(||data["info"]["metadata"]["sessionID"].as_str());
+            .or_else(||data["info"]["metadata"]["sessionID"].as_str()).or(owner.as_deref());
+        if kind=="shell.created" {
+            if let (Some(id),Some(sid))=(data["info"]["id"].as_str(),target) {
+                if sid==session || self.family.contains(sid) {
+                    self.running_shells.insert(id.to_owned(),sid.to_owned());
+                }
+            }
+        }
         if kind=="session.created" && data["parentID"].as_str()
             .is_some_and(|parent|parent==session || self.family.contains(parent)) {
             if let Some(id)=target {self.family.insert(id.to_owned());}
         }
         let global=kind=="location.shutdown"
-            || target.is_none() && matches!(kind,"shell.exited"|"shell.deleted")
             || self.watch_catalog && matches!(kind,"config.updated"|"model.updated"|"provider.updated"|
                 "credential.updated"|"credential.switched"|"integration.updated"|"skill.updated");
         if global || (kind!="session.viewed" && target.is_some_and(|id|id==session || self.family.contains(id))) {
+            if statistics_event(kind) {
+                if let Some(id)=target {
+                    self.statistics_dirty.insert(id.to_owned());
+                    self.changes.output_changed();
+                }
+                return;
+            }
             if !text_delta(kind) {
                 self.projection_revision=self.projection_revision.wrapping_add(1);
             }
@@ -352,12 +384,16 @@ impl Fragments {
                     if let Some(parent)=data["parentID"].as_str() {dirty.insert(parent.to_owned());}
                 }
             }
-            if target==Some(session) && !session.is_empty() && matches!(kind,
+            // Child output is imported by the family observer. A token or a
+            // tool progress update cannot change the parent's execution state.
+            if !session.is_empty() && matches!(kind,
+                "session.tool.input.started"|"session.tool.input.delta"|"session.tool.input.ended"|
+                "session.tool.called"|"session.tool.progress"|"session.tool.success"|"session.tool.failed"|
                 "session.step.started"|"session.step.first-token"|"session.step.streamed"|"session.step.ended"|
                 "session.usage.updated"|"session.instructions.updated"|"session.renamed"|
                 "session.text.started"|"session.text.delta"|"session.text.ended"|
                 "session.reasoning.started"|"session.reasoning.delta"|"session.reasoning.ended") {
-                self.changes.output_changed();
+                if target==Some(session) {self.changes.output_changed();}
             } else {
                 self.changes.changed();
             }
@@ -375,6 +411,7 @@ impl Fragments {
             if self.message != id {
                 *self = Self {
                     message: id.to_owned(),
+                    running_shells:std::mem::take(&mut self.running_shells),
                     watch_catalog:self.watch_catalog,
                     changes:self.changes.clone(),
                     family:self.family.clone(),

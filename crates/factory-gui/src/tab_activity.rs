@@ -14,6 +14,7 @@ pub(crate) struct Read {
     loading: bool,
     dirty: bool,
     retry_after: Option<Instant>,
+    event_window: Option<Instant>,
     statuses: BTreeMap<TabStatusTarget, TabStatus>,
 }
 
@@ -63,6 +64,7 @@ pub(crate) fn poll(app: &mut App, ctx: &egui::Context) {
         read.loading = false;
         read.dirty = true;
         read.retry_after = None;
+        read.event_window = None;
     }
     let now=crate::overview::now_ms();
     for status in read.statuses.values() {
@@ -72,8 +74,11 @@ pub(crate) fn poll(app: &mut App, ctx: &egui::Context) {
         }
     }
     if server.is_none() || read.tabs.is_empty() || !app.online || !app.backend.is_connected() || read.loading { return; }
-    let remaining = read.retry_after.map_or(Duration::ZERO, |at| at.saturating_duration_since(Instant::now()));
+    let remaining = read.retry_after.or(read.event_window).map_or(Duration::ZERO, |at| at.saturating_duration_since(Instant::now()));
     if read.dirty && remaining.is_zero() {
+        if !read.statuses.is_empty() {
+            read.event_window=Some(Instant::now()+Duration::from_millis(250));
+        }
         read.request = read.request.wrapping_add(1);
         read.loading = true;
         read.dirty = false;
@@ -113,6 +118,7 @@ pub(crate) fn prompt_accepted(app: &mut App, root: CommandId) {
     read.loading=false;
     read.dirty=true;
     read.retry_after=None;
+    read.event_window=None;
 }
 
 pub(crate) fn event_relevant(kind:&str)->bool {
@@ -122,10 +128,17 @@ pub(crate) fn event_relevant(kind:&str)->bool {
 }
 
 pub(crate) fn changed(app:&mut App,event:Option<&factory_protocol::FactoryEvent>) {
-    if event.is_none_or(|event|event_relevant(&event.kind)) {
-        app.tab_activity.dirty=true;
-        app.tab_activity.retry_after=None;
+    let read=&mut app.tab_activity;
+    if let Some(event)=event {
+        if !event_relevant(&event.kind) {return;}
+        if let Some(project)=event.payload["project_id"].as_str().and_then(|id|id.parse().ok()) {
+            if !read.tabs.iter().any(|tab|tab.project==project) {return;}
+        }
+    } else {
+        read.event_window=None;
+        read.retry_after=None;
     }
+    read.dirty=true;
 }
 
 pub(crate) fn presence_changed(app:&mut App,runners:&[factory_protocol::RunnerView]) {

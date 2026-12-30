@@ -78,7 +78,9 @@ impl CommonReads {
         if tasks.models.as_ref().is_none_or(|task| task.0.is_finished()) {
             let common = std::sync::Arc::downgrade(self);
             let client = client.clone();
-            let changed = self.models_changed.clone();
+            // The first read covers all invalidations before this subscription,
+            // including those accumulated while the Factory was offline.
+            let mut changed = self.models_changed.subscribe();
             tasks.models = Some(AbortTask(tokio::spawn(async move {
                 loop {
                     let setup = perform_request(&client, "GET", "/v1/model-settings/setup", &Value::Null).await;
@@ -109,7 +111,7 @@ impl CommonReads {
                     common.publish_models(boot, GlobalModels { setup, settings, statuses, errors: BTreeMap::new() });
                     drop(common);
                     tokio::select! {
-                        _ = changed.notified() => {},
+                        result = changed.changed() => if result.is_err() {return;},
                         _ = tokio::time::sleep(Duration::from_secs(if checking { 1 } else if failed { 10 } else { 60 })) => {},
                     }
                 }
@@ -118,7 +120,7 @@ impl CommonReads {
         if tasks.usage.as_ref().is_none_or(|task| task.0.is_finished()) {
             let common = std::sync::Arc::downgrade(self);
             let client = client.clone();
-            let changed = self.usage_changed.clone();
+            let mut changed = self.usage_changed.subscribe();
             tasks.usage = Some(AbortTask(tokio::spawn(async move {
                 loop {
                     let value = read_provider_usage(&client).await;
@@ -128,7 +130,7 @@ impl CommonReads {
                     // This reads the Factory's background-produced observation,
                     // not the provider. Provider sampling keeps its own cadence.
                     tokio::select! {
-                        _ = changed.notified() => {},
+                        result = changed.changed() => if result.is_err() {return;},
                         _ = tokio::time::sleep(Duration::from_secs(10)) => {},
                     }
                 }
@@ -163,7 +165,7 @@ mod tests;
 
 impl Backend {
     pub(crate) fn refresh_global_models(&self) {
-        self.shared.borrow().reads.models_changed.notify_one();
+        self.shared.borrow().reads.models_changed.send_replace(());
     }
 
     pub(crate) fn invalidate_provider_usage(&self, alias: &str) {
@@ -177,6 +179,6 @@ impl Backend {
             }
             each_reader(&common.subscribers, |reader| cache.send_usage(&reader.sender));
         }
-        common.usage_changed.notify_one();
+        common.usage_changed.send_replace(());
     }
 }

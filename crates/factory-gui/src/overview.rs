@@ -151,7 +151,8 @@ struct DepartingCard {
 struct ActivityPreview {
     request: Option<u64>,
     next_poll: Option<Instant>,
-    complete: bool,
+    sources: Vec<CommandId>,
+    dirty: bool,
     revisions: Vec<(CommandId, u64)>,
     lines: Vec<PreviewLine>,
 }
@@ -211,6 +212,15 @@ impl FlowState {
     pub fn cancel_activity_requests(&mut self) {
         for preview in self.activity.values_mut() {
             preview.request = None;
+            preview.dirty = true;
+        }
+    }
+
+    pub(crate) fn archive_changed(&mut self, source: Option<CommandId>) {
+        for preview in self.activity.values_mut() {
+            if source.is_none_or(|id|preview.sources.contains(&id)) {
+                preview.dirty=true;
+            }
         }
     }
 
@@ -362,9 +372,11 @@ pub(crate) fn receive_activity(
 ) {
     let Some(preview) = app.factory_flow.activity.get_mut(&execution).filter(|p| p.request == Some(request)) else { return; };
     preview.request = None;
-    let Ok(windows) = result else { return; };
-    preview.complete = windows.iter().all(|(_, window)|
-        window.status.as_ref().is_some_and(|s| s.final_scan_complete));
+    let Ok(windows) = result else {
+        preview.dirty=true;
+        preview.next_poll=Some(Instant::now()+Duration::from_secs(2));
+        return;
+    };
     let revisions: Vec<_> = windows.iter().map(|(id, window)| (*id, window.latest_sequence)).collect();
     if preview.revisions == revisions { return; }
     preview.revisions = revisions;
@@ -410,18 +422,21 @@ fn poll_activity(ui: &egui::Ui, app: &mut App, s: &Snapshot, runs: BTreeSet<Comm
     for command in commands {
         let preview = app.factory_flow.activity.entry(command.id).or_default();
         if preview.request.is_some() { continue; }
-        if preview.complete { continue; }
+        let sources=activity_sources(s,command);
+        if !preview.dirty && preview.sources==sources { continue; }
         if let Some(next) = preview.next_poll.filter(|next| *next > now) {
             ui.ctx().request_repaint_after(next - now);
             continue;
         }
         if slots == 0 { continue; }
         let request = app.next_request;
-        if app.backend.overview_archive(command.id, request, activity_sources(s, command), preview.revisions.clone()) {
+        if app.backend.overview_archive(command.id, request, sources.clone(), preview.revisions.clone()) {
             app.next_request += 1;
             slots -= 1;
             preview.request = Some(request);
-            preview.next_poll = Some(now + Duration::from_secs(if matches!(command.state, CommandState::Pending | CommandState::Accepted) { 2 } else { 10 }));
+            preview.sources=sources;
+            preview.dirty=false;
+            preview.next_poll = Some(now + Duration::from_secs(2));
         }
     }
 }

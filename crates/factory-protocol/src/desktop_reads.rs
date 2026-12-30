@@ -424,6 +424,8 @@ pub struct ActivityCounts {
 /// Project-wide navigation totals, never counts of the current list page.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NavigationCounts {
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub sync_revision:Option<u64>,
     #[serde(default)]
     pub overview_attention: Option<OverviewAttention>,
     /// The legacy `questions` indicator is for acceptance rather than a question.

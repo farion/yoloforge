@@ -22,7 +22,10 @@ fn incoming_fast_forward_preserves_staging_and_rejects_overlapping_writes_withou
     std::fs::write(root.join("draft"),"untracked").unwrap();
     git(root,&["config","merge.autoStash","true"]).unwrap();
     assert_eq!(current(path).unwrap(),Some(base));
-    assert!(fast_forward(path,&first,true).unwrap());
+    let before=observe_contents(path,&first,"test").unwrap().pending.unwrap();
+    assert!(advance_during_edits(path,&first,true).unwrap());
+    assert_eq!(observe_contents(path,&first,"test").unwrap().pending,Some(before));
+    assert!(!advance_during_edits(path,&second,true).unwrap());
     assert!(fast_forward(path,&second,true).is_err());
     assert_eq!(current(path).unwrap(),Some(first));
     assert_eq!(git(root,&["show",":work"]).unwrap(),"staged");

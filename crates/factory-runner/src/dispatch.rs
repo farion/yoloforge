@@ -7,8 +7,28 @@ mod policy;
 
 type Output = HashMap<CommandId, factory_opencode::LiveOutput>;
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub(super) enum PassState { Waiting, Again, Retry }
+pub(super) enum PassState { Waiting, Again, Retry, RecheckAt(std::time::Instant) }
+impl PassState {
+    pub(super) fn idle_recheck(phase:AgentPhase,recovery:Option<AgentRecoveryAction>,since:Option<u64>,now_ms:u64,now:std::time::Instant)->Self {
+        if phase==AgentPhase::Starting && matches!(recovery,Some(AgentRecoveryAction::DeliverPrompt)) {
+            return Self::RecheckAt(now+Duration::from_secs(3));
+        }
+        if !matches!(phase,AgentPhase::Starting|AgentPhase::Unknown|AgentPhase::Finalizing) {
+            return Self::Waiting;
+        }
+        let Some(since)=since else {return Self::Waiting;};
+        let due=since.min(now_ms).saturating_add(agent::INACTIVE_RESULT_GRACE_MS);
+        if due<=now_ms && phase==AgentPhase::Finalizing {return Self::Retry;}
+        Self::RecheckAt(now+Duration::from_millis(due.saturating_sub(now_ms)))
+    }
+}
 type Pass = (Result<PassState>, Output);
+
+fn confirmed_assignment(inbox:&RunnerCommand,local:&RunnerCommand,reported:bool)->bool {
+    reported && inbox.id==local.id && inbox.runner_id==local.runner_id &&
+        inbox.stream_id==local.stream_id && inbox.ownership_epoch==local.ownership_epoch &&
+        inbox.kind==local.kind && inbox.created_unix_ms==local.created_unix_ms
+}
 
 pub(super) async fn deliver_output(client:&FactoryClient,journal:&Journal,args:&Args,
     registration:RegistrationId,command:RunnerCommand,live:&factory_opencode::LiveOutput)->Result<PassState> {
@@ -102,6 +122,7 @@ pub(super) struct Lanes {
     output: Output,
     last_output: HashMap<CommandId,std::time::Instant>,
     output_due: HashMap<CommandId,std::time::Instant>,
+    idle_due: HashMap<CommandId,std::time::Instant>,
     changed: Arc<tokio::sync::Notify>,
     observed: HashMap<CommandId,(RunnerCommand,Option<(u64,u64)>)>,
     pending: Vec<RunnerCommand>,
@@ -138,7 +159,7 @@ impl Lanes {
     pub fn receive_failed(&mut self) {self.receive=None;}
     pub fn pending(&self)->Vec<RunnerCommand> {self.pending.clone()}
     pub fn retry_deadline(&self)->Option<std::time::Instant> {
-        self.publication_retry_after.values().chain(self.output_due.values()).copied().min()
+        self.publication_retry_after.values().chain(self.output_due.values()).chain(self.idle_due.values()).copied().min()
     }
 
     // Send the first visible change immediately. While streaming, use the
@@ -161,6 +182,13 @@ impl Lanes {
         command.kind==CommandKind::RunAgent && command.state==CommandState::Accepted
             && self.observed.get(&command.id).is_some_and(|(previous,revision)|
                 previous==command && *revision==self.output.get(&command.id).map(|live|live.revisions()))
+    }
+
+    fn expire_idle(&mut self,id:CommandId,now:std::time::Instant) {
+        if self.idle_due.get(&id).is_some_and(|due|*due<=now) {
+            self.idle_due.remove(&id);
+            self.observed.remove(&id);
+        }
     }
 
     fn output_only(&self,command:&RunnerCommand,current:Option<(u64,u64)>)->bool {
@@ -196,6 +224,7 @@ impl Lanes {
         self.output.retain(|id, _| pending.iter().any(|c| c.id == *id));
         self.last_output.retain(|id,_|pending.iter().any(|c|c.id==*id));
         self.output_due.retain(|id,_|pending.iter().any(|c|c.id==*id));
+        self.idle_due.retain(|id,_|pending.iter().any(|c|c.id==*id));
         self.reported_wait.retain(|id,_|pending.iter().any(|c|c.id==*id));
         self.publication_retry_after.retain(|id,_|pending.iter().any(|c|c.id==*id));
         self.rejected_state.retain(|id,_| {
@@ -227,6 +256,7 @@ impl Lanes {
             for live in output.values() {live.wake_on_change(&self.changed);}
             self.output.extend(output);
             health.command(&format!("Command {id}"), &result);
+            if let Ok(PassState::RecheckAt(due))=&result {self.idle_due.insert(id,*due);}
             if publication::is_approved_publication(&lane.scope.command) && result.is_err() {
                 // Backoff occupies no execution lane, worktree or model turn.
                 self.publication_retry_after.insert(id,
@@ -270,6 +300,7 @@ impl Lanes {
         // A pending wait report must finish before actual work can publish
         // newer progress; otherwise a slow telemetry response could turn a
         // running command back into a wait. Other lanes remain independent.
+        self.expire_idle(command.id,std::time::Instant::now());
         if self.active.contains_key(&command.id) || self.wait_reports.contains_key(&command.id) {
             return Ok(());
         }
@@ -282,11 +313,17 @@ impl Lanes {
         let revisions=self.output.get(&command.id).map(|live|live.revisions());
         let output_only=self.output_only(command,revisions);
         if self.defer_output(command.id,output_only,std::time::Instant::now()) {return Ok(());}
+        // The inbox may still contain the assignment while the long poll is
+        // in flight. Never start another lane for a locally confirmed result.
+        let record=journal.record(command.id)?;
+        if record.as_ref().is_some_and(|r|confirmed_assignment(command,&r.command,r.reported)) {
+            return Ok(());
+        }
         let scope = Scope { command: command.clone(),
             plan: if factory_protocol::directs::is_chat(command)
                 || factory_protocol::directs::uses_checkout(command) { None }
                 else { journal.workspace_plan(&workspace::key(command))? },
-            observation_only: journal.record(command.id)?.is_some_and(|r| r.recovery_required) };
+            observation_only: record.is_some_and(|r| r.recovery_required) };
         if let Some(reason) = self.blocker(&scope) {
             let detail = reason.detail();
             if scope.reports_startup() && command.state == CommandState::Pending {
@@ -312,6 +349,7 @@ impl Lanes {
             return Ok(());
         }
         self.reported_wait.remove(&command.id);
+        if !output_only {self.idle_due.remove(&command.id);}
         if output_only {self.last_output.insert(command.id,std::time::Instant::now());}
         self.observed.insert(command.id,(command.clone(),revisions));
         let (client, args, health, readiness) = (client.clone(), args.clone(), health.clone(), readiness.clone());

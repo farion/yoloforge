@@ -5,8 +5,8 @@ use std::path::Path;
 use std::fs::File;
 use std::io::{Read, Seek, Write};
 
-/// Desktop and runner are separate processes. Serialize network fetches for
-/// one project and let waiting Git clients fetch from the completed repository.
+/// Protect the last successful source hint only. Independent checkouts may
+/// transfer in parallel when the other process is still fetching.
 pub struct FetchLock(File);
 
 impl FetchLock {
@@ -20,7 +20,7 @@ impl FetchLock {
 
     fn open(path: &Path) -> anyhow::Result<Self> {
         let file=File::options().create(true).truncate(false).read(true).write(true).open(path)?;
-        file.lock()?;
+        file.try_lock()?;
         Ok(Self(file))
     }
 

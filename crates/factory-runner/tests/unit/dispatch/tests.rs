@@ -48,6 +48,45 @@ fn factory_revision_changes_preserve_concrete_publication_retry_deadlines() {
 }
 
 #[test]
+fn empty_native_session_resumes_delivery_at_original_deadline_without_an_event() {
+    let mut command=scope(ProjectId::new(),"worktrees/delivery").command;
+    command.state=CommandState::Accepted;
+    let mut lanes=Lanes::default();
+    let now=std::time::Instant::now();
+    assert_eq!(PassState::idle_recheck(AgentPhase::Starting,Some(AgentRecoveryAction::DeliverPrompt),None,9000,now),
+        PassState::RecheckAt(now+Duration::from_secs(3)));
+    let PassState::RecheckAt(due)=PassState::idle_recheck(AgentPhase::Starting,None,Some(1000),9000,now)
+        else {panic!("missing delivery deadline")};
+    assert_eq!(due,now+Duration::from_secs(2));
+    lanes.idle_due.insert(command.id,due);
+    lanes.observed.insert(command.id,(command.clone(),None));
+    assert_eq!(lanes.retry_deadline(),Some(due));
+    lanes.expire_idle(command.id,now);
+    assert!(lanes.unchanged(&command));
+    lanes.expire_idle(command.id,due);
+    assert!(!lanes.unchanged(&command));
+    assert_eq!(lanes.retry_deadline(),None);
+    for phase in [AgentPhase::WaitingInput,AgentPhase::Running,AgentPhase::Succeeded] {
+        assert_eq!(PassState::idle_recheck(phase,None,Some(1000),9000,now),PassState::Waiting);
+    }
+}
+
+#[test]
+fn completed_workspace_does_not_repeat_admission_from_an_inflight_inbox() {
+    let mut local=scope(ProjectId::new(),"worktrees/completed").command;
+    local.kind=CommandKind::PrepareWorkspace;
+    local.state=CommandState::Succeeded;
+    let mut inbox=local.clone();
+    for state in [CommandState::Pending,CommandState::Accepted] {
+        inbox.state=state;
+        assert!(confirmed_assignment(&inbox,&local,true));
+        assert!(!confirmed_assignment(&inbox,&local,false),"Unsent results must still be delivered");
+    }
+    inbox.ownership_epoch+=1;
+    assert!(!confirmed_assignment(&inbox,&local,true));
+}
+
+#[test]
 fn unchanged_accepted_commands_sleep_until_a_factory_input_or_command_change() {
     let mut command=scope(ProjectId::new(),"worktrees/paused").command;
     command.state=CommandState::Accepted;

@@ -56,7 +56,7 @@ impl Store {
         self.intent_context_read(&tx,ticket,before,false)
     }
 
-    pub fn intent_document(&self, ticket: TicketId) -> Result<IntentDocument> {
+    pub(crate) fn intent_document(&self, ticket: TicketId) -> Result<super::super::prepared_intents::Prepared> {
         // All sections must see the same command ownership, visibility and
         // ticket revision even if the runner publishes during this read.
         let mut db=self.0.read().map_err(|_|StoreError::Internal)?;
@@ -64,11 +64,11 @@ impl Store {
         let context=self.intent_context_read(&tx,ticket,None,true)?;
         let ids=context.commands.iter().filter(|c|c.kind==CommandKind::RunAgent && c.state!=CommandState::Pending)
             .map(|c|c.id).collect::<Vec<_>>();
-        let archives=self.complete_intent_conversations(&tx,&ids)?;
         let settings=Self::intent_settings_in(&tx,ticket,context.intent.revision)?;
-        Ok(IntentDocument {context,archives,payload:Self::task_payload_in(&tx,ticket)?,
+        let document=IntentDocument {context,archives:Default::default(),payload:Self::task_payload_in(&tx,ticket)?,
             inputs:Self::intent_inputs_read(&tx,ticket,None,true)?,
-            history:Self::history_in(&tx,ticket,None,"",true)?,settings})
+            history:Self::history_in(&tx,ticket,None,"",true)?,settings};
+        self.complete_intent_conversations(&tx,&ids,document)
     }
 
     fn intent_context_read(&self, tx:&Transaction<'_>,ticket: TicketId, before: Option<u64>, complete: bool) -> Result<IntentContext> {

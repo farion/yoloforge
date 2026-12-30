@@ -351,7 +351,9 @@ pub fn observe_contents(path: &str, head: &str, scope: &str) -> Result<Contents>
     } else { false };
     if dirty.is_none() && !unpublished { return Ok(Contents {current,dirty:false,pending:None}); }
     let mut hash = std::collections::hash_map::DefaultHasher::new();
-    current.hash(&mut hash);
+    // The automatic submission deadline follows local edits only. Moving
+    // the base to another approved Factory head is not a new local edit.
+    current.as_deref().filter(|_|unpublished).hash(&mut hash);
     dirty.hash(&mut hash);
     Ok(Contents {current,dirty:dirty.is_some(),pending:Some(hash.finish())})
 }
@@ -388,6 +390,22 @@ pub fn advance_runner(path: &str, head: &str) -> Result<(Option<String>,TargetPh
 
 /// Let Git's two-tree checkout keep unrelated index/worktree changes and
 /// reject overlaps. Never stash or stage files belonging to another writer.
+pub fn advance_during_edits(path:&str,head:&str,detached:bool)->Result<bool> {
+    ensure!(valid_git_oid(head),"Ungültiger Factory-Stand");
+    // Let Git's own two-tree checkout check the index, untracked files and
+    // worktree. Overlap leaves the existing submission deadline in charge.
+    let check=git_output(Path::new(path),&["read-tree","--dry-run","-m","-u","HEAD",head])?;
+    if !check.status.success() {
+        let detail=String::from_utf8_lossy(&check.stderr);
+        if detail.contains("not uptodate") || detail.contains("would be overwritten")
+            || detail.contains("would be removed") || detail.contains("would be lost") {
+            return Ok(false);
+        }
+        anyhow::bail!("Git read-tree --dry-run: {}",detail.trim());
+    }
+    fast_forward(path,head,detached)
+}
+
 pub fn fast_forward(path: &str, head: &str, detached: bool) -> Result<bool> {
     ensure!(valid_git_oid(head),"Ungültiger Factory-Stand");
     let root=Path::new(path);

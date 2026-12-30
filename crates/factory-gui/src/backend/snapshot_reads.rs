@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) fn wake_local_sync(wakeup: &local_copies::SyncWake, event: &FactoryEvent) {
     if event.kind == "project.sync" {
-        if let Ok(project)=event.aggregate_id.parse() { wakeup.project(project); }
+        if let Ok(project)=event.aggregate_id.parse() { wakeup.factory_changed(project); }
     }
 }
 

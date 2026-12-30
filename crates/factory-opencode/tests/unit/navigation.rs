@@ -52,15 +52,17 @@ async fn navigation_imports_foreground_background_and_subsession_shells_until_na
         .route("/api/shell",get(|State(phase):State<Arc<AtomicUsize>>|async move {
             let mut list=Vec::new();
             if phase.load(Ordering::SeqCst)==0 {list.push(info("sh_fg","running"));}
+            if phase.load(Ordering::SeqCst)==2 {list.push(info("sh_fg","exited"));}
             if phase.load(Ordering::SeqCst)<2 {list.push(info("sh_bg","running"));}
             let mut foreign=info("sh_foreign","running");
             foreign["metadata"]["sessionID"]=json!("ses_foreign");list.push(foreign);
             Json(json!({"location":{"directory":"/work"},"data":list}))
         }))
         .route("/api/shell/{id}",get(|Path(id):Path<String>|async move {Json(json!({"location":{"directory":"/work"},"data":info(&id,"exited")}))}))
-        .route("/api/shell/{id}/output",get(|Query(q):Query<BTreeMap<String,String>>,State(phase):State<Arc<AtomicUsize>>|async move {
+        .route("/api/shell/{id}/output",get(|Path(id):Path<String>,Query(q):Query<BTreeMap<String,String>>,State(phase):State<Arc<AtomicUsize>>|async move {
             let all=if phase.load(Ordering::SeqCst)==0 {"live"} else {"live finished"};
             let cursor=q.get("cursor").unwrap().parse::<usize>().unwrap();
+            assert!(id!="sh_fg" || cursor<all.len(),"a fully acknowledged terminal shell must not re-read output");
             Json(json!({"location":{"directory":"/work"},"data":{"output":all.get(cursor..).unwrap_or(""),"cursor":all.len(),"size":all.len(),"truncated":false}}))
         })).with_state(phase.clone());
     let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -85,6 +87,8 @@ async fn navigation_imports_foreground_background_and_subsession_shells_until_na
     assert_eq!(foreground.ended_unix_ms,Some(40));
     phase.store(2,Ordering::SeqCst);
     let third=client.navigation("ses_main",&second.shells).await.unwrap();
+    assert_eq!(third.shells.len(),2);
+    assert_eq!(third.shells.iter().find(|s|s.id=="sh_fg").unwrap().output_cursor,13);
     assert!(third.shells.iter().all(|s|s.status=="exited"));
     task.abort();
 }

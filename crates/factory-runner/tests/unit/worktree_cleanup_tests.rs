@@ -8,7 +8,7 @@ fn housekeeping_has_no_idle_timer_and_only_retries_concrete_failures() {
     assert_eq!(retry_delay(&Ok(Step::Empty)),None);
     assert_eq!(retry_delay(&Ok(Step::Completed)),None);
     assert_eq!(retry_delay(&Ok(Step::Busy(StreamId::new()))),None);
-    assert_eq!(retry_delay(&Ok(Step::Deferred("failed-worktree".into()))),Some(Duration::from_secs(30)));
+    assert_eq!(retry_delay(&Ok(Step::Deferred("failed-worktree".into(),None))),Some(Duration::from_secs(30)));
     assert_eq!(retry_delay(&Err(anyhow::anyhow!("Filesystem access denied"))),Some(Duration::from_secs(30)));
 }
 use clap::Parser;
@@ -247,9 +247,12 @@ fn ignored_user_files_and_foreign_input_folders_block_removal_without_data_loss(
     let path=&f.worktree.path;
     fs::write(path.join(".gitignore"),"secret\n").unwrap();
     fs::write(path.join("secret"),"private").unwrap();
-    assert!(retire(&f.journal,&f.root,&f.worktree).unwrap_err().to_string().contains("Ignorierte Dateien"));
+    let blocked=retire(&f.journal,&f.root,&f.worktree).unwrap_err().downcast::<LocalBlock>().unwrap();
+    assert!(blocked.to_string().contains("Ignorierte Dateien"));
+    assert!(blocked.unchanged().unwrap());
     assert_eq!(fs::read_to_string(path.join("secret")).unwrap(),"private");
     fs::remove_file(path.join("secret")).unwrap();
+    assert!(!blocked.unchanged().unwrap());
     fs::create_dir(path.join(".factory-inputs")).unwrap();
     fs::write(path.join(".factory-inputs/foreign"),"preserve").unwrap();
     assert!(retire(&f.journal,&f.root,&f.worktree).is_err());
@@ -445,8 +448,11 @@ fn committed_inputs_survive_clean_retirement_on_the_original_branch() {
     fs::create_dir(path.join(".factory-inputs")).unwrap();
     fs::write(path.join(".factory-inputs/original"),"private").unwrap();
     git(path,&["add","--force",".factory-inputs"]).unwrap();
+    let blocked=retire(&f.journal,&f.root,&f.worktree).unwrap_err().downcast::<LocalBlock>().unwrap();
+    assert!(blocked.unchanged().unwrap());
     let head=snapshot(path,&git(path,&["write-tree"]).unwrap(),&f.head).unwrap();
     git(path,&["reset","--soft",&head]).unwrap();
+    assert!(!blocked.unchanged().unwrap());
     retire(&f.journal,&f.root,&f.worktree).unwrap();
     assert!(!path.exists());
     assert_eq!(git(&f.repository,&["show",&format!("factory/{}:.factory-inputs/original",f.worktree.key)]).unwrap(),"private");

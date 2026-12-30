@@ -24,10 +24,12 @@ impl Store {
     /// One current native identity across the selected Intent, using the same
     /// relational ordering query as session windows. Never transfer each
     /// continuation's duplicate copy of the same native message.
-    pub(in crate::store) fn complete_intent_conversations(&self,tx:&Transaction<'_>,ids:&[CommandId])->Result<BTreeMap<CommandId,ArchiveWindow>> {
+    pub(in crate::store) fn complete_intent_conversations(&self,tx:&Transaction<'_>,ids:&[CommandId],
+        mut document:factory_protocol::desktop_reads::IntentDocument)->Result<super::super::prepared_intents::Prepared> {
         let mut owners=BTreeMap::new();
-        let mut windows=BTreeMap::new();
-        if ids.is_empty() {return Ok(windows);}
+        let windows=&mut document.archives;
+        let documents=self.4.lock().map_err(|_|StoreError::Internal)?.documents.clone();
+        if ids.is_empty() {return documents.resolve(document,[0;32],|_|Ok(()));}
         // Preserve the request's last-owner precedence for shared Engineer
         // histories without opening two statements per command.
         let sources_sql=ENGINEER_ARCHIVE_SOURCES.replace("$1","requested_id");
@@ -54,21 +56,27 @@ impl Store {
         let latest=latest_archive_sequence(&tx,&sources,None)?;
         let (rows,latest)=super::super::conversation_order::headers(&tx,&sources,None,None,None,latest,true)?;
         let seqs=rows.iter().map(|row|row.0).collect::<Vec<_>>();
-        let physical=tx.prepare("SELECT sequence,command_id,fingerprint FROM archive_messages WHERE sequence=ANY($1::text[]::bigint[])")?
+        let physical=tx.prepare("SELECT sequence,command_id,fingerprint,message_id FROM archive_messages WHERE sequence=ANY($1::text[]::bigint[])")?
             .query_map([seqs.iter().map(ToString::to_string).collect::<Vec<_>>()],
-                |r|Ok((r.get::<_,u64>(0)?,(r.get::<_,String>(1)?,r.get::<_,String>(2)?))))?.collect::<pg::Result<BTreeMap<_,_>>>()?;
+                |r|Ok((r.get::<_,u64>(0)?,(r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?))))?.collect::<pg::Result<BTreeMap<_,_>>>()?;
+        let authors=super::answer_provenance::authors(tx,&sources,physical.values().map(|v|v.2.clone()).collect())?;
+        let mut hash=Sha256::new();
+        serde_json::to_writer(&mut hash,&(&owners,&rows,latest,&physical,authors.iter().collect::<Vec<_>>()))?;
+        documents.resolve(document,hash.finalize().into(),|document|{
+        let windows=&mut document.archives;
         let cache=self.4.lock().map_err(|_|StoreError::Internal)?.archive_bodies.clone();
-        let mut bodies=cache.load(&tx,physical.iter().map(|(&seq,(_,hash))|(seq,hash.clone())))?;
-        super::answer_provenance::attach(&tx,&sources,&mut bodies)?;
+        let mut bodies=cache.load(&tx,physical.iter().map(|(&seq,(_,hash,_))|(seq,hash.clone())))?;
+        super::answer_provenance::project(&mut bodies,&authors);
         for (sequence,sample_revision,captured_unix_ms,_,position,_) in rows.into_iter().rev() {
-            let source=physical.get(&sequence).and_then(|(id,_)|owners.get(id)).ok_or(StoreError::Internal)?;
+            let source=physical.get(&sequence).and_then(|(id,_,_)|owners.get(id)).ok_or(StoreError::Internal)?;
             let window=windows.get_mut(source).ok_or(StoreError::Internal)?;
             window.positions.insert(sequence,position);
             window.entries.push(ArchivedMessage {sequence,sample_revision,captured_unix_ms,
                 message:bodies.remove(&sequence).ok_or(StoreError::Internal)?});
         }
         for window in windows.values_mut() {window.latest_sequence=latest;window.next_after=latest;}
-        Ok(windows)
+        Ok(())
+        })
     }
 
     fn conversation_read(&self, id: CommandId, after: Option<u64>, before: Option<u64>, child: Option<&str>) -> Result<factory_protocol::subagents::SubagentWindow> {

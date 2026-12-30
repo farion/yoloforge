@@ -211,6 +211,7 @@ impl Backend {
                     }
                 }
                 let request=shared_metadata.prepare(&query);
+                dirty_rx.borrow_and_update();
                 let result=tokio::select! {
                     biased;
                     _ = connected.changed() => { first = true; continue; }
@@ -296,7 +297,7 @@ impl Backend {
                         }
                     }
                     Err(_) => {
-                        common.presence_changed.notify_one();
+                        if *connected.borrow() {common.presence_changed.send_replace(());}
                         view_loaded = false;
                     }
                 }

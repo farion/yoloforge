@@ -244,6 +244,13 @@ impl FactoryClient {
         }
         Ok(true)
     }
+    pub async fn navigation_inventory(&self,runner:RunnerId,registration:RegistrationId,
+        body:&crate::subagents::NavigationInventory)
+        ->Result<std::collections::BTreeMap<CommandId,crate::subagents::NavigationPresence>,ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/navigation",self.base))
+            .header(RUNNER_HEADER,registration.to_string()).json(body).send().await).await
+    }
+
     pub async fn navigation_cache(&self,command:&RunnerCommand,registration:RegistrationId)->Result<crate::subagents::SubagentPage,ClientError> {
         let (runner,id,epoch)=(command.runner_id,command.id,command.ownership_epoch);
         Self::decode(self.http.get(format!("{}/v1/runners/{runner}/commands/{id}/navigation?ownership_epoch={epoch}",self.base))

@@ -7,6 +7,30 @@ use axum::{
     Json, Router,
 };
 use std::sync::{Arc, Mutex};
+
+#[test]
+fn repeated_chat_page_keeps_file_sources_corrections_and_unconfirmed_bodies() {
+    use sha2::{Digest,Sha256};
+    use factory_core::conversation_order::{wrap,BodyInventory,BODY_REFERENCE};
+    let mut inventory=BodyInventory::new();
+    let mut page=Vec::new();
+    for pos in 0..16 {
+        let id=format!("msg_{pos}");
+        let mut body=serde_json::json!({"id":id,"type":"assistant","text":"old"});
+        if pos==13 {body["content"]=serde_json::json!([{"uri":"file:///tmp/image.png","mime":"image/png"}]);}
+        if pos!=15 {
+            inventory.insert(id,(pos+1,format!("{:x}",Sha256::digest(serde_json::to_vec(&body).unwrap()))));
+        }
+        if pos==14 {body["text"]=serde_json::json!("corrected");}
+        wrap(&mut body,pos);
+        page.push(body);
+    }
+    let original=page[13..].to_vec();
+    assert!(!link_page(&mut page,&inventory));
+    assert!(page[..13].iter().all(|body|body["type"]==BODY_REFERENCE));
+    assert_eq!(page[13..],original);
+}
+
 #[test]
 fn prepared_session_deletion_retires_imports_durably_without_acknowledging_deletion() {
     let dir=tempfile::tempdir().unwrap();

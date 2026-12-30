@@ -2,6 +2,26 @@
 
 /// Private archive envelope, removed before hashing/storing native content.
 pub const ENVELOPE: &str = "__yoloforge_native_order_v1";
+pub const BODY_REFERENCE:&str="yoloforge-archive-reference-v1";
+pub const BODY_HEADER:&str="x-factory-archive-bodies";
+pub type BodyInventory=std::collections::BTreeMap<String,(u64,String)>;
+
+/// Keep the native position in the ordinary transport envelope. Hash exactly
+/// the same unwrapped bytes as the Factory, including original metadata.
+pub fn reference(message:&serde_json::Value,known:&BodyInventory)->Option<serde_json::Value> {
+    use sha2::{Digest,Sha256};
+    let mid=message["id"].as_str()?;
+    let (sequence,hash)=known.get(mid)?;
+    let mut body=message.clone();
+    let position=unwrap(&mut body).ok()??;
+    let mut digest=Sha256::new();
+    serde_json::to_writer(&mut digest,&body).ok()?;
+    if format!("{:x}",digest.finalize())!=*hash {return None;}
+    let mut link=serde_json::json!({"id":mid,"type":BODY_REFERENCE,
+        "metadata":{"sequence":sequence,"fingerprint":hash}});
+    wrap(&mut link,position);
+    Some(link)
+}
 pub const SESSION_STRIDE: u64 = 1 << 32;
 
 /// Keep the entire original metadata (including absence/null) in the private

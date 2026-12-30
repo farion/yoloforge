@@ -10,6 +10,8 @@ import org.json.JSONTokener
 /** Existing HTTP/protocol contract. No UI, navigation or storage ownership. */
 internal class ApiHttp(private val base: String, private val token: String?) {
     @Volatile private var pingMillis = -1L
+    private data class IntentResponse(val path: String, val tag: String, val json: String)
+    @Volatile private var lastIntent: IntentResponse? = null
 
     fun open(path: String): HttpURLConnection {
         val connection = URI(base + path).toURL().openConnection() as HttpURLConnection
@@ -46,6 +48,9 @@ internal class ApiHttp(private val base: String, private val token: String?) {
         val connection = open(path)
         try {
             connection.requestMethod = method
+            val complete = method == "GET" && path.matches(Regex("/v1/desktop/intents/[^/?]+/context\\?complete=true"))
+            val cached = lastIntent?.takeIf { complete && it.path == path }
+            if (cached != null) connection.setRequestProperty("If-None-Match", cached.tag)
             if (body != null) {
                 val bytes = (if (body is String) JSONObject.quote(body) else body.toString()).toByteArray(Charsets.UTF_8)
                 connection.doOutput = true
@@ -54,6 +59,9 @@ internal class ApiHttp(private val base: String, private val token: String?) {
                 connection.outputStream.use { it.write(bytes) }
             }
             val status = connection.responseCode
+            if (status == HttpURLConnection.HTTP_NOT_MODIFIED && cached != null) {
+                return JSONTokener(cached.json).nextValue()
+            }
             if (status !in 200..299) {
                 if (status == 404 && path == Api.VIEW_PATH && body is JSONObject) {
                     throw connection.errorStream?.use { viewNotFound(body, it) } ?: Api.HttpFailure(status)
@@ -76,7 +84,12 @@ internal class ApiHttp(private val base: String, private val token: String?) {
             }
             val limit = responseLimit(path, body)
             return connection.inputStream.use {
-                JSONTokener(String(read(it, limit), Charsets.UTF_8)).nextValue()
+                val json = String(read(it, limit), Charsets.UTF_8)
+                val parsed = JSONTokener(json).nextValue()
+                if (complete) connection.getHeaderField("ETag")?.let { tag ->
+                    lastIntent = IntentResponse(path, tag, json)
+                }
+                parsed
             }
         } finally {
             NavigationLoad.closed(connection)

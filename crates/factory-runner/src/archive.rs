@@ -11,13 +11,22 @@ use serde::{Deserialize, Serialize};
 // Only successful live deliveries are reusable. A restart, lost receipt,
 // different owner or intervening revision must send the sample again.
 #[derive(Clone)]
-pub(crate) struct LiveReceipts(moka::sync::Cache<CommandId,(u64,u64,[u8;32])>);
+pub(crate) struct LiveReceipts(moka::sync::Cache<CommandId,(u64,u64,[u8;32])>,
+    moka::sync::Cache<(CommandId,u64),std::sync::Arc<conversation_order::BodyInventory>>);
 
 impl Default for LiveReceipts {
-    fn default()->Self {Self(moka::sync::Cache::new(1024))}
+    fn default()->Self {Self(moka::sync::Cache::new(1024),moka::sync::Cache::new(8))}
 }
 
 impl LiveReceipts {
+    pub(crate) async fn inventory(&self,factory:&FactoryClient,command:&RunnerCommand,registration:RegistrationId)
+        ->Result<std::sync::Arc<conversation_order::BodyInventory>> {
+        let key=(command.id,command.ownership_epoch);
+        if let Some(hit)=self.1.get(&key) {return Ok(hit);}
+        let known=std::sync::Arc::new(factory.archive_inventory(command,registration).await?);
+        self.1.insert(key,known.clone());
+        Ok(known)
+    }
     pub(crate) fn pending(&self,id:CommandId,epoch:u64,revision:u64,messages:&(impl Serialize+?Sized))->Result<Option<[u8;32]>> {
         use sha2::{Digest,Sha256};
         let mut hash=Sha256::new();
@@ -398,7 +407,11 @@ async fn step_native(
             && execution.matches_session_directory(&record.command, &session),
         "Archive session identity changed"
     );
-    let (mut messages, next) = if live_sample {
+    let known=if !live_sample && record.command.session_root()!=record.command.id
+        && factory_protocol::directs::is_chat(&record.command) {
+        Some(journal.live_receipts.inventory(factory,&record.command,registration).await?)
+    } else {None};
+    let (mut messages, mut next) = if live_sample {
         // Sample the newest messages and tool states now. The final scan
         // walks from the beginning without ephemeral event overlays.
         let messages = if let Some(live) = live { live.page(&client, &session_id).await? }
@@ -413,6 +426,21 @@ async fn step_native(
     tokio::task::block_in_place(|| {
         crate::archive_files::capture(&mut messages, &execution.workspace.path)
     })?;
+    if let Some(known)=known.filter(|k|!k.is_empty()) {
+        let mut linked=link_page(&mut messages,&known);
+        // The native API pages by 16. Group complete reference pages in
+        // one durable outbox slot; keep the original cursor on overflow.
+        while linked && messages.len()<=112 && !messages.is_empty() {
+            let Some(cursor)=next.as_deref() else {break};
+            let (mut page,following)=client.archive_page(&session_id,Some(cursor)).await?;
+            page.retain(|message|message["type"]!=PUBLICATION_ARCHIVE_TYPE);
+            tokio::task::block_in_place(||crate::archive_files::capture(&mut page,&execution.workspace.path))?;
+            linked=link_page(&mut page,&known);
+            if !linked && serde_json::to_vec(&page)?.len()>7*1024*1024 {break;}
+            next=following;
+            messages.extend(page);
+        }
+    }
     let live_digest=if live_sample && !record.archive.final_scan {
         let Some(digest)=journal.live_receipts.pending(record.command.id,record.command.ownership_epoch,
             record.archive.revision,&messages)? else {return Ok(!final_result);};
@@ -463,6 +491,21 @@ async fn step_native(
 
 /// Publish the native tail before Git snapshots and result packaging. Replay an
 /// older pending batch first, but still sample the completed answer in this pass.
+pub(crate) fn link_page(messages:&mut [serde_json::Value],known:&conversation_order::BodyInventory)->bool {
+    let mut complete=true;
+    for message in messages {
+        // Supplemental file capture must still see the original native URI.
+        if archive_file_references(message).is_empty() {
+            if let Some(link)=conversation_order::reference(message,known) {
+                *message=link;
+                continue;
+            }
+        }
+        complete=false;
+    }
+    complete
+}
+
 pub(crate) async fn publish_live_tail(
     factory: &FactoryClient, journal: &Journal, record: &mut Record,
     args: &Args, registration: RegistrationId,

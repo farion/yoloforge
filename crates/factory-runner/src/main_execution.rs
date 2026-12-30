@@ -459,6 +459,12 @@ pub(super) async fn process_command(client: &FactoryClient, journal: &Journal, a
                 }
                 break progress;
             };
+            // An empty session emits no event when the durable grace period
+            // expires. Schedule that observation without delaying real inputs.
+            disposition=dispatch::PassState::idle_recheck(progress.phase,
+                record.agent.as_ref().and_then(|a|a.recovery),
+                record.agent.as_ref().and_then(|a|a.idle_without_result_since_ms),
+                startup::unix_ms(),std::time::Instant::now());
             if let Some(live)=live_output.get(&record.command.id) {
                 live.watch_catalog(matches!(progress.phase,AgentPhase::Starting|AgentPhase::Unknown)
                     && record.agent.as_ref().is_none_or(|agent|!agent.prompt_attempted));

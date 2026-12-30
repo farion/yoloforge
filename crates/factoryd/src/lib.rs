@@ -444,10 +444,11 @@ async fn indexed_project_detail(State(app): State<App>,Path(project): Path<Proje
 struct ContextQuery { before: Option<u64>, #[serde(default)] complete:bool }
 async fn indexed_intent_context(
     State(app): State<App>, Path(ticket): Path<TicketId>, Query(query): Query<ContextQuery>,
+    headers:HeaderMap,
 ) -> Response {
     if query.complete {
         if query.before.is_some() {return error(StatusCode::BAD_REQUEST,ErrorCode::InvalidRequest,"Complete Intent reads do not accept a cursor");}
-        db_call(RequestId::new(), move || app.store.intent_document(ticket)).await
+        http_router::complete_intent(app.store,ticket,headers).await
     } else {
         db_call(RequestId::new(), move || app.store.intent_context(ticket,query.before)).await
     }

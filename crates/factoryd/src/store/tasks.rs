@@ -524,7 +524,7 @@ const ROLLOUT_GATEWAY_ERROR: &str = "Provider request failed with HTTP 404: 404 
 fn legacy_rollout_interruption(db: &Connection, command: CommandId) -> Result<bool> {
     Ok(db.query_row(
         "SELECT EXISTS(SELECT 1 FROM
-            (SELECT n.error_message_utf8 FROM archive_messages m JOIN archive_native n USING(sequence)
+            (SELECT n.error_message_utf8 FROM archive_messages m JOIN archive_native n ON n.sequence=COALESCE(m.body_sequence,m.sequence)
              WHERE m.command_id=$1 AND m.child_session_id IS NULL ORDER BY m.sequence DESC LIMIT 1) last
             WHERE last.error_message_utf8=convert_to($2,'UTF8'))",
         params![command.to_string(), ROLLOUT_GATEWAY_ERROR], |r| r.get(0))?)
@@ -544,7 +544,7 @@ const STOPPED_RECOVERY_CANDIDATES: &str =
                     cr.agent_summary_utf8=convert_to($3,'UTF8')
                     AND EXISTS(SELECT 1 FROM
                         (SELECT n.error_message_utf8 FROM archive_messages m
-                         JOIN archive_native n USING(sequence)
+                         JOIN archive_native n ON n.sequence=COALESCE(m.body_sequence,m.sequence)
                          WHERE m.command_id=c.id AND m.child_session_id IS NULL ORDER BY m.sequence DESC LIMIT 1) last
                          WHERE last.error_message_utf8=convert_to($4,'UTF8')))
                     OR substring(cr.agent_summary_utf8 FROM 1 FOR octet_length(convert_to($5,'UTF8')))=convert_to($5,'UTF8')

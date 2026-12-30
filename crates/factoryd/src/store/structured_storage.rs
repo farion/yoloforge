@@ -105,19 +105,24 @@ pub(super) fn insert_archive_message(
     encoded_len: usize,
 ) -> Result<u64> {
     insert_archive_batch(tx,command_id,sample_revision,captured_unix_ms,
-        &[(message_id,fingerprint.to_owned(),message,encoded_len)])?.pop().ok_or(StoreError::Internal)
+        &[(message_id,fingerprint.to_owned(),message,encoded_len)],&BTreeMap::new())?.pop().ok_or(StoreError::Internal)
 }
 
 pub(super) fn insert_archive_batch(tx:&Transaction<'_>,id:CommandId,revision:u64,captured:u64,
-    messages:&[(&str,String,&serde_json::Value,usize)])->Result<Vec<u64>> {
+    messages:&[(&str,String,&serde_json::Value,usize)],references:&BTreeMap<String,(u64,String,usize)>)->Result<Vec<u64>> {
     if messages.is_empty() {return Ok(vec![]);}
     let command=id.to_string();
     let mut ids=Vec::new();
     let mut hashes=Vec::new();
     let mut sizes=Vec::new();
+    let mut sources=Vec::new();
     for (mid,hash,message,len) in messages {
-        native_archive_storage::validate_identity(&command,mid,message)
-            .map_err(|e| {eprintln!("{e}"); StoreError::Invalid("Unsupported native archive adapter; see command/message diagnostic")})?;
+        let source=references.get(*mid).map(|row|row.0.to_string());
+        if source.is_none() {
+            native_archive_storage::validate_identity(&command,mid,message)
+                .map_err(|e| {eprintln!("{e}"); StoreError::Invalid("Unsupported native archive adapter; see command/message diagnostic")})?;
+        }
+        sources.push(source);
         ids.push((*mid).to_owned());
         hashes.push(hash.clone());
         sizes.push(i32::try_from(*len).map_err(|_|StoreError::Invalid("Archive message too large"))?.to_string());
@@ -125,17 +130,22 @@ pub(super) fn insert_archive_batch(tx:&Transaction<'_>,id:CommandId,revision:u64
     // RETURNING order is unspecified. Match each body by its validated unique
     // message ID, retaining input order for sequence allocation and dispatch.
     let mut sequences=tx.prepare("INSERT INTO archive_messages(command_id,message_id,fingerprint,sample_revision,
-            captured_unix_ms,estimated_bytes)
-        SELECT $1,mid,hash,$2,$3,bytes::integer FROM unnest($4::text[],$5::text[],$6::text[])
-            WITH ORDINALITY AS batch(mid,hash,bytes,position) ORDER BY position
+            captured_unix_ms,estimated_bytes,body_sequence)
+        SELECT $1,mid,hash,$2,$3,bytes::integer,source::bigint FROM unnest($4::text[],$5::text[],$6::text[],$7::text[])
+            WITH ORDINALITY AS batch(mid,hash,bytes,source,position) ORDER BY position
         RETURNING message_id,sequence")?
-        .query_map(params![command,revision,captured,ids,hashes,sizes],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?)))?
+        .query_map(params![command,revision,captured,ids,hashes,sizes,sources],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?)))?
         .collect::<pg::Result<BTreeMap<_,_>>>()?;
-    let rows=messages.iter().map(|(mid,_,message,_)|sequences.remove(*mid)
-        .map(|seq|(seq,*message)).ok_or(StoreError::Internal)).collect::<Result<Vec<_>>>()?;
+    let mut rows=Vec::new();
+    let mut ordered=Vec::new();
+    for (mid,_,message,_) in messages {
+        let seq=sequences.remove(*mid).ok_or(StoreError::Internal)?;
+        ordered.push(seq);
+        if !references.contains_key(*mid) {rows.push((seq,*message));}
+    }
     native_archive_storage::insert_batch(tx,&rows)?;
     for &(seq,message) in &rows {archive_facts::dispatch(tx,&command,seq,message)?;}
-    Ok(rows.into_iter().map(|(seq,_)|seq).collect())
+    Ok(ordered)
 }
 
 pub(super) fn update_archive_message(
@@ -151,12 +161,16 @@ pub(super) fn update_archive_message(
     native_archive_storage::validate_identity(&command, &message_id, message)
         .map_err(|e| {eprintln!("{e}"); StoreError::Invalid("Unsupported native archive adapter; see command/message diagnostic")})?;
     tx.execute(
-        "UPDATE archive_messages SET fingerprint=$2,estimated_bytes=$3
+        "UPDATE archive_messages SET fingerprint=$2,estimated_bytes=$3,body_sequence=NULL
          WHERE sequence=$1",
         params![
             sequence, fingerprint, i32::try_from(encoded_len).map_err(|_|StoreError::Invalid("Archive message too large"))?,
         ],
     )?;
+    // A purge of the shared original also invalidates cached copies in the
+    // same session. A correction of a link detaches just that link above.
+    tx.execute("UPDATE archive_messages SET fingerprint=$2,estimated_bytes=$3 WHERE body_sequence=$1",
+        params![sequence,fingerprint,encoded_len])?;
     native_archive_storage::save(tx, sequence, message)?;
     archive_facts::dispatch(tx,&command,sequence,message)
 }

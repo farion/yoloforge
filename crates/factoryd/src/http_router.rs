@@ -5,6 +5,26 @@ use super::*;
 #[path = "../tests/unit/intent_transport.rs"]
 mod intent_transport_tests;
 
+pub(super) async fn complete_intent(store:Store,ticket:TicketId,headers:HeaderMap)->Response {
+    let prepared=match tokio::task::spawn_blocking(move||store.intent_document(ticket)).await {
+        Ok(Ok(value))=>value,
+        Ok(Err(err))=>return db_error(err,RequestId::new()),
+        Err(_)=>return db_error(StoreError::Internal,RequestId::new()),
+    };
+    document_response(&headers,&prepared.tag,prepared.json,prepared.compressed)
+}
+
+fn document_response(headers:&HeaderMap,tag:&str,json:bytes::Bytes,compressed:bytes::Bytes)->Response {
+    let unchanged=headers.get_all("if-none-match").iter().filter_map(|v|v.to_str().ok())
+        .flat_map(|v|v.split(',')).any(|v|v.trim()=="*" || v.trim().trim_start_matches("W/")==tag.trim_start_matches("W/"));
+    let zstd=headers.get_all("accept-encoding").iter().filter_map(|v|v.to_str().ok())
+        .flat_map(|v|v.split(',')).any(|v|v.trim().eq_ignore_ascii_case("zstd"));
+    let response=if unchanged {StatusCode::NOT_MODIFIED.into_response()}
+        else if zstd {([("content-type","application/json"),("content-encoding","zstd")],compressed).into_response()}
+        else {([("content-type","application/json")],json).into_response()};
+    ([("etag",tag),("vary","Accept-Encoding"),("cache-control","private, no-cache")],response).into_response()
+}
+
 pub fn router(token: &str, store: Store) -> Router {
     router_with_shutdown(
         token,
@@ -333,6 +353,7 @@ pub fn router_with_shutdown(
             .layer(axum::extract::DefaultBodyLimit::max(factory_protocol::file_preview::LIMIT * 2 + 4096)))
         .route("/v1/commands/{id}/subagents", get(archive_routes::subagents))
         .route("/v1/commands/{id}/shells/{shell}", get(archive_routes::shell))
+        .route("/v1/runners/{runner}/navigation", post(archive_routes::navigation_inventory))
         .route("/v1/runners/{runner}/commands/{id}/navigation", axum::routing::put(archive_routes::navigation)
             .get(archive_routes::navigation_cache)
             .layer(axum::extract::DefaultBodyLimit::max(9 * 1024 * 1024)))

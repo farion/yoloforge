@@ -251,9 +251,10 @@ struct CommonReads {
     tasks: std::sync::Mutex<CommonReadTasks>,
     subscribers: std::sync::Arc<std::sync::Mutex<Vec<std::sync::Weak<ReadSubscriber>>>>,
     cached: std::sync::Arc<std::sync::Mutex<CommonReadCache>>,
-    presence_changed: std::sync::Arc<tokio::sync::Notify>,
-    models_changed: std::sync::Arc<tokio::sync::Notify>,
-    usage_changed: std::sync::Arc<tokio::sync::Notify>,
+    presence_changed: tokio::sync::watch::Sender<()>,
+    activity_changed: tokio::sync::watch::Sender<u64>,
+    models_changed: tokio::sync::watch::Sender<()>,
+    usage_changed: tokio::sync::watch::Sender<()>,
     project_details: tokio::sync::Mutex<std::collections::BTreeMap<ProjectId, Project>>,
 }
 #[derive(Default)]
@@ -331,6 +332,8 @@ impl CommonReads {
             let subscribers = self.subscribers.clone();
             let sync = self.sync.clone();
             let presence_changed = self.presence_changed.clone();
+            let online=self.online.subscribe();
+            let activity_changed = self.activity_changed.clone();
             let models_changed = self.models_changed.clone();
             let usage_changed = self.usage_changed.clone();
             let mut after = snapshot.event_cursor;
@@ -340,8 +343,8 @@ impl CommonReads {
                     if let Ok(mut stream) = client.desktop_event_stream(after).await {
                         sync.notify_one();
                         if reconnect {
-                            models_changed.notify_one();
-                            usage_changed.notify_one();
+                            models_changed.send_replace(());
+                            usage_changed.send_replace(());
                         }
                         reconnect = true;
                         each_reader(&subscribers, |reader| {
@@ -353,12 +356,12 @@ impl CommonReads {
                         while let Ok(Some(event)) = stream.next().await {
                             after = event.sequence;
                             wake_local_sync(&sync, &event);
-                            if event.kind == "command.updated" || event.kind.starts_with("runner.") {
-                                presence_changed.notify_one();
+                            if (event.kind == "command.updated" || event.kind.starts_with("runner.")) && *online.borrow() {
+                                activity_changed.send_modify(|n|*n=n.wrapping_add(1));
                             }
                             if event.kind.starts_with("models.") {
-                                models_changed.notify_one();
-                                usage_changed.notify_one();
+                                models_changed.send_replace(());
+                                usage_changed.send_replace(());
                             }
                             each_reader(&subscribers, |reader| {
                                 if matches!(event.kind.as_str(), "release.started"|"release.finished") {
@@ -380,7 +383,7 @@ impl CommonReads {
                     }
                     // A broken event stream is a reason to check reachability,
                     // not to fetch every window while the Factory may be down.
-                    presence_changed.notify_one();
+                    if *online.borrow() {presence_changed.send_replace(());}
                     tokio::time::sleep(Duration::from_secs(2)).await;
                 }
             })));

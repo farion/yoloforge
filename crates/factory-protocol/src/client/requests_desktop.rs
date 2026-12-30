@@ -39,10 +39,22 @@ impl FactoryClient {
     }
 
     pub async fn intent_document(&self,ticket:TicketId)->Result<desktop_reads::IntentDocument,ClientError> {
-        let document:desktop_reads::IntentDocument=Self::decode(
-            self.http.get(format!("{}/v1/desktop/intents/{ticket}/context",self.base))
-                .query(&[("complete",true)]).send().await).await?;
+        let cached=self.last_intent.lock().ok().and_then(|last|last.as_ref()
+            .filter(|(_,doc)|doc.payload.id==ticket).cloned());
+        let mut request=self.http.get(format!("{}/v1/desktop/intents/{ticket}/context",self.base))
+            .query(&[("complete",true)]);
+        if let Some((tag,_))=&cached {request=request.header(reqwest::header::IF_NONE_MATCH,tag);}
+        let response=request.send().await;
+        if response.as_ref().is_ok_and(|r|r.status()==reqwest::StatusCode::NOT_MODIFIED) {
+            return cached.map(|(_,doc)|(*doc).clone()).ok_or(ClientError::InvalidResponse);
+        }
+        let tag=response.as_ref().ok().and_then(|r|r.headers().get(reqwest::header::ETAG)).cloned();
+        let document:desktop_reads::IntentDocument=Self::decode(response).await?;
         if !document.is_complete() || document.payload.id!=ticket {return Err(ClientError::InvalidResponse);}
+        if let Some(tag)=tag {
+            let entry=(tag,std::sync::Arc::new(document.clone()));
+            if let Ok(mut last)=self.last_intent.lock() {*last=Some(entry);}
+        }
         Ok(document)
     }
 
@@ -297,6 +309,20 @@ impl FactoryClient {
         .await
     }
 
+    pub async fn archive_inventory(&self,command:&RunnerCommand,registration:RegistrationId)
+        ->Result<factory_core::conversation_order::BodyInventory,ClientError> {
+        use factory_core::conversation_order::BODY_HEADER;
+        let response=self.http.get(format!("{}/v1/runners/{}/commands/{}/archive",
+            self.base,command.runner_id,command.id))
+            .header("x-factory-runner-registration",registration.to_string())
+            .header(BODY_HEADER,"1").query(&[("ownership_epoch",command.ownership_epoch)])
+            .send().await;
+        if response.as_ref().is_ok_and(|r|r.status().is_success() && !r.headers().contains_key(BODY_HEADER)) {
+            return Ok(Default::default());
+        }
+        Self::decode(response).await
+    }
+
     pub async fn runner_archive(
         &self,
         runner: RunnerId,
@@ -317,6 +343,7 @@ impl FactoryClient {
                     ("ownership_epoch", epoch),
                     ("after", after),
                     ("through_revision", through),
+                    ("supplement_only", 1),
                 ])
                 .send()
                 .await,

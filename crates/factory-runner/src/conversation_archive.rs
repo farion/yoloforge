@@ -151,13 +151,27 @@ pub(crate) async fn deliver(factory: &FactoryClient, journal: &Journal, record: 
         let start = record.archive.next.as_deref().and_then(|next| next.strip_prefix("local:"))
             .context("Local archive delivery cursor missing")?.parse::<usize>()?;
         ensure!(start <= source.messages.len(), "Local archive cursor exceeds source");
-        let end = page_end(&source.messages, start)?;
+        let mut end = page_end(&source.messages, start)?;
+        let mut messages=source.messages[start..end].to_vec();
+        if record.command.session_root()!=record.command.id && factory_protocol::directs::is_chat(&record.command) {
+            let known=journal.live_receipts.inventory(factory,&record.command,registration).await?;
+            let mut offset=0;
+            while archive::link_page(&mut messages[offset..],&known)
+                && end<source.messages.len() && messages.len()<=112 {
+                let next=page_end(&source.messages,end)?;
+                let page=&source.messages[end..next];
+                if serde_json::to_vec(page)?.len()+serde_json::to_vec(&messages)?.len()>=7*1024*1024 {break;}
+                offset=messages.len();
+                messages.extend_from_slice(page);
+                end=next;
+            }
+        }
         record.archive.pending = Some(ArchiveBatch {
             session_id: source.session_id.clone(),
             revision: record.archive.revision.checked_add(1).context("Archive revision exhausted")?,
             captured_unix_ms: source.captured_unix_ms,
             final_scan_complete: end == source.messages.len(),
-            messages: source.messages[start..end].to_vec(),
+            messages,
         });
         record.archive.next = Some(format!("local:{end}"));
         tokio::task::block_in_place(|| journal.save(record))?;

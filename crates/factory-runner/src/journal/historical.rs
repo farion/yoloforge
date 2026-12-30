@@ -4,14 +4,14 @@ use super::*;
 use std::collections::{BTreeMap,BTreeSet};
 
 impl Journal {
-    pub(crate) fn navigation_commands(&self)->Result<Vec<(CommandId,CommandId)>> {
-        Ok(self.db.prepare("SELECT s.command_id,COALESCE(i.agent_continuation_root,c.id)
+    pub(crate) fn navigation_commands(&self)->Result<Vec<(CommandId,CommandId,u64)>> {
+        Ok(self.db.prepare("SELECT s.command_id,COALESCE(i.agent_continuation_root,c.id),c.ownership_epoch
             FROM statistics_sessions s JOIN commands c ON c.id=s.command_id
             JOIN command_inputs i ON i.command_id=c.id
             WHERE s.parent_session_id IS NULL AND c.inputs_purged=0 ORDER BY s.session_id")?
-            .query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?
+            .query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)? as u64)))?
             .collect::<rusqlite::Result<Vec<_>>>()?
-            .into_iter().map(|(id,root)|Ok((id.parse()?,root.parse()?))).collect::<Result<_>>()?)
+            .into_iter().map(|(id,root,epoch)|Ok((id.parse()?,root.parse()?,epoch))).collect::<Result<_>>()?)
     }
     pub(crate) fn import_version(&self)->Result<u64> {
         Ok(self.db.query_row("PRAGMA data_version",[],|row|row.get(0))?)

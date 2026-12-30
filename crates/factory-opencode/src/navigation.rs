@@ -90,15 +90,18 @@ impl OpenCodeClient {
             }))));
         }
         let mut shells=Vec::new();
+        let by_id=known.iter().map(|s|(&s.id,s)).collect::<BTreeMap<_,_>>();
         for (id,(directory,info)) in inventory {
-            let previous=known.iter().find(|s|s.id==id);
+            let previous=by_id.get(&id).copied().filter(|s|Some(s.started_unix_ms)==info["time"]["started"].as_u64());
             let mut shell=NativeShell {id:id.clone(),directory:directory.clone(),session_id:info["metadata"]["sessionID"].as_str().context("Native shell owner missing")?.into(),
                 command:info["command"].as_str().context("Native command missing")?.into(),status:info["status"].as_str().context("Native shell status missing")?.into(),
                 started_unix_ms:info["time"]["started"].as_u64().context("Native shell start missing")?,
                 ended_unix_ms:info["time"]["completed"].as_u64(),output:String::new(),
                 output_cursor:previous.map_or(0,|s|s.output_cursor),output_start:previous.map_or(0,|s|s.output_cursor),
                 output_size:previous.map_or(0,|s|s.output_cursor),observed_unix_ms:0,revision:0};
-            if shell.status!="removed" {
+            let complete=previous.is_some_and(|s|s.status==shell.status && s.ended_unix_ms==shell.ended_unix_ms
+                && matches!(s.status.as_str(),"exited"|"timeout"|"killed") && s.output_cursor==s.output_size);
+            if shell.status!="removed" && !complete {
                     let path=format!("/api/shell/{id}/output?cursor={}&limit=65536",shell.output_cursor);
                     if let Some(page)=self.shell_get(&path,&directory).await? {
                     let cursor=page["cursor"].as_u64().context("Native output cursor missing")?;
