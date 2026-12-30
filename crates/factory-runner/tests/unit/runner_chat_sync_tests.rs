@@ -6,15 +6,19 @@ use std::collections::BTreeMap;
 use clap::Parser;
 
 #[tokio::test(flavor="multi_thread")]
-async fn completed_chat_wakes_existing_worker_and_submits_new_files_without_a_manual_request() {
+async fn completed_chat_wakes_existing_worker_and_submits_glb_edit_without_a_manual_request() {
     let temp=tempfile::tempdir().unwrap();
     let root=temp.path().canonicalize().unwrap();
     let runner=RunnerId::new();let reg=RegistrationId::new();let project=ProjectId::new();
     let main=root.join(".project-main").join(project.to_string());
     std::fs::create_dir_all(&main).unwrap();
     checkout::prepare(main.to_str().unwrap(),"main").unwrap();
+    let model=main.join("model.glb");
+    let initial=b"glTF\x02\0\0\0\x30\0\0\0\x1c\0\0\0JSON{\"asset\":{\"version\":\"2.0\"}} ";
+    std::fs::write(&model,initial).unwrap();
+    checkout::git(&main,&["add","model.glb"]).unwrap();
     checkout::git(&main,&["-c","user.name=Test","-c","user.email=test@example.invalid",
-        "commit","--allow-empty","-m","Base"]).unwrap();
+        "commit","-m","Base"]).unwrap();
     let base=checkout::current(main.to_str().unwrap()).unwrap().unwrap();
     let journal=crate::journal::Journal::open(&root.join("journal"),"http://test",runner).unwrap();
     let mut record=journal.receive(serde_json::from_value(serde_json::json!({
@@ -23,12 +27,15 @@ async fn completed_chat_wakes_existing_worker_and_submits_new_files_without_a_ma
         "agent_spec":{"role":"direct","prompt":"Implement","profile":ExecutionProfile::default()}
     })).unwrap()).unwrap();
     record.agent=Some(serde_json::from_value(serde_json::json!({
-        "workspace":{"path":main,"branch":"chat-existing-checkout","base_commit":""},
+        "workspace":{"path":git_path(&main).unwrap(),"branch":"chat-existing-checkout","base_commit":""},
         "endpoint":"http://test","session_attempted":true,"prompt_attempted":true
     })).unwrap());
     journal.save(&record).unwrap();
     assert!(journal.begin_chat_checkout(&record).unwrap());
-    std::fs::write(main.join("new.txt"),"Finished implementation").unwrap();
+    let mut edited=*initial;
+    edited[20..].rotate_right(1);
+    std::fs::write(&model,edited).unwrap();
+    let blob=checkout::git(&main,&["hash-object","model.glb"]).unwrap();
     let spec=wire::Project {
         id:project,branch:"main".into(),local:vec![],personal:vec![],legacy:None,external:None,
         initialize:false,authoritative:true,state:wire::State {head:Some(base.clone()),..Default::default()},
@@ -93,7 +100,7 @@ async fn completed_chat_wakes_existing_worker_and_submits_new_files_without_a_ma
     journal.save(&record).unwrap(); // Ordinary completion notification; no manual sync.
     let oid=tokio::time::timeout(std::time::Duration::from_secs(8),offers.recv()).await.unwrap().unwrap();
     assert!(completed.elapsed()<std::time::Duration::from_secs(8),"No five-minute quiet wait");
-    assert_eq!(checkout::git(&remote,&["show",&format!("{oid}:new.txt")]).unwrap(),"Finished implementation");
+    assert_eq!(checkout::git(&remote,&["rev-parse",&format!("{oid}:model.glb")]).unwrap(),blob);
     let receipt=tokio::time::timeout(std::time::Duration::from_secs(8),async {
         loop {
             let report=statuses.recv().await.unwrap();
