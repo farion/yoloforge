@@ -50,6 +50,7 @@ SourceUnavailable	Die externe Projektquelle kann nicht geladen werden.	The exter
 StorageFull,ValidationStorageFull	Der Speicher reicht für den nächsten Verarbeitungsschritt nicht aus.	There is insufficient storage for the next processing step.
 PermissionDenied,ValidationPermissionDenied	Fehlende Zugriffsrechte verhindern den nächsten Verarbeitungsschritt.	Missing access permissions prevent the next processing step.
 FileMissing,ValidationFileMissing	Eine ausdrücklich angegebene externe Datei ist nicht mehr verfügbar.	An explicitly referenced external file is no longer available.
+ValidationReviewFailed	Der letzte Review ist fehlgeschlagen. Die Factory versucht es automatisch erneut.	The last review failed. The Factory will retry automatically.
 GitFailure,ValidationGitFailure	Eine Git-Operation verhindert die weitere Verarbeitung.	A Git operation is preventing further processing.
 ServiceUnavailable,ValidationServiceUnavailable	Ein erforderlicher Dienst kann nicht automatisch wieder bereitgestellt werden.	A required service cannot be automatically restored.
 WaitingWorktree,ValidationWaitingWorktree	Ein anderer laufender Vorgang verwendet denselben Arbeitsbereich.	Another running operation is using the same workspace.

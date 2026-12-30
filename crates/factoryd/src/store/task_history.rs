@@ -131,14 +131,16 @@ impl Store {
                        CASE WHEN kind='command.created' AND command_kind='run_agent'
                             THEN (SELECT {AGENT_WITHOUT_USER_INPUT} FROM command_agents WHERE command_agents.command_id=e.command_id)
                         END,
-                        CASE WHEN $3='integrator' THEN COALESCE(
+                        CASE WHEN $3='integrator' OR e.entity_state='failed' THEN COALESCE(
                             NULLIF(hc.result_agent_summary_value,''::bytea),
                              NULLIF(hc.agent_progress_summary_value,''::bytea)) END,
                           ts.title_runner, ts.title_routing_reason,
                           {HISTORY_REPEATED_ACCEPTANCE},
                            hq.external_kind_value, hq.external_payload_action_value
                     {HISTORY_EVENT_LOOKUP}
-                  LEFT JOIN history_runner_command hc ON hc.event_sequence=e.sequence AND $3='integrator'
+                  LEFT JOIN history_runner_command hc ON hc.event_sequence=e.sequence
+                    AND ($3='integrator' OR (e.kind='command.updated' AND e.entity_state='failed'
+                         AND e.command_kind='run_agent'))
                   LEFT JOIN history_question hq ON hq.event_sequence=e.sequence
                   LEFT JOIN title_step ts ON ts.title_sequence=e.sequence
                WHERE sequence<$2
@@ -394,6 +396,8 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
             if row.kind == "command.updated" && row.entity_state.as_deref() == Some("pending") {
                 return None;
             }
+            let failure_reason = row.reason.as_deref().filter(|reason| !reason.trim().is_empty())
+                .or_else(|| row.log.as_deref().filter(|summary| !summary.trim().is_empty()));
             // The section and native Factory prompt already identify this run.
             // Its visible lifecycle starts when the reviewer actually checks.
             if row.agent_role.as_deref() == Some("reviewer") && row.entity_state.as_deref() == Some("pending") {
@@ -405,7 +409,7 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
                     // Routing can update a pending command without enqueueing it again.
                     "pending" if row.kind == "command.created" => line("Orchestrator eingereiht", Info),
                     "succeeded" => line("Orchestrator-Lauf abgeschlossen", Success),
-                    "failed" => match row.reason.as_deref() {
+                    "failed" => match failure_reason {
                         Some(reason) => line(&format!("Orchestrator-Lauf fehlgeschlagen: {reason}"), Error),
                         None => line("Orchestrator-Lauf fehlgeschlagen", Error),
                     },
@@ -428,7 +432,7 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
                     "pending" => line(pending, Info),
                     "accepted" => line(accepted, Info),
                     "succeeded" => line(succeeded, Success),
-                    "failed" => match row.reason.as_deref() {
+                    "failed" => match failure_reason {
                         Some(reason) => line(&format!("{failed}: {reason}"), Error),
                         None => line(failed, Error),
                     },
@@ -446,7 +450,10 @@ fn summarize(row: &HistoryRow) -> Option<(String, TaskHistoryLevel)> {
                     line("Bearbeitung läuft", Info),
                 ("run_agent", "pending") => line("Bearbeitung an Runner übergeben", Info),
                 ("run_agent", "succeeded") => line("Bearbeitung abgeschlossen", Success),
-                ("run_agent", "failed") => line("Bearbeitung fehlgeschlagen", Error),
+                ("run_agent", "failed") => match failure_reason {
+                    Some(reason) => line(&format!("Bearbeitung fehlgeschlagen: {reason}"), Error),
+                    None => line("Bearbeitung fehlgeschlagen", Error),
+                },
                 ("target_git", "pending") => line("Git-Schritte für den Ziel-Checkout eingeplant", Info),
                 ("checkpoint", "pending") => line("Snapshot zur Sicherung eingereiht", Info),
                 ("review_checkpoint", "pending") => line("Snapshot zur Prüfung eingereiht", Info),

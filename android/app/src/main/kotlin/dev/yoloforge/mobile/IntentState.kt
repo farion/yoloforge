@@ -122,7 +122,8 @@ internal enum class IntentState(
     ValidationResuming("validation_resuming","validating","Validation","Fortsetzen","Resuming","cancel",false,"info","working",2,true,-1,"Der Runner hebt die Pause derselben Session automatisch auf und setzt die Verarbeitung fort.","The Runner automatically releases the pause on the same session and resumes processing.",-1L),
     ExecutionControlFailure("execution_control_failure","in_progress","Implementer","Session-Steuerungsfehler","Session control error","cancel",true,"error","error",1,false,-1,"Der angeforderte Steuerungsschritt ist fehlgeschlagen und der Runner versucht denselben Schritt für dieselbe Session erneut.","The requested control step failed and the Runner is retrying the same step for the same session.",-1L),
     ValidationControlFailure("validation_control_failure","validating","Validation","Session-Steuerungsfehler","Session control error","cancel",true,"error","error",2,false,-1,"Der angeforderte Steuerungsschritt ist fehlgeschlagen und der Runner versucht denselben Schritt für dieselbe Session erneut.","The requested control step failed and the Runner is retrying the same step for the same session.",-1L),
-    ValidationFileMissing("validation_file_missing","validating","Validation","Externe Datei fehlt","External file missing","manual,cancel",true,"error","error",2,false,-1,"Eine ausdrücklich angegebene externe Datei ist nicht mehr verfügbar.","An explicitly referenced external file is no longer available.",-1L);
+    ValidationFileMissing("validation_file_missing","validating","Validation","Externe Datei fehlt","External file missing","manual,cancel",true,"error","error",2,false,-1,"Eine ausdrücklich angegebene externe Datei ist nicht mehr verfügbar.","An explicitly referenced external file is no longer available.",-1L),
+    ValidationReviewFailed("validation_review_failed","validating","Validation","Review fehlgeschlagen","Review failed","manual,cancel",true,"error","error",2,false,-1,"Der letzte Review ist fehlgeschlagen. Die Factory versucht es automatisch erneut.","The last review failed. The Factory will retry automatically.",-1L);
 
     fun label(german: Boolean) = if (german) de else en
     fun explanation(german: Boolean) = if (german) detailDe else detailEn
@@ -137,7 +138,7 @@ internal enum class IntentState(
     fun permits(action: String?) = actions.split(',').any { it == action }
 
     companion object {
-        const val CAPABILITY = "typed-intent-state-v4"
+        const val CAPABILITY = "typed-intent-state-v5"
         @JvmStatic fun parse(code: String?): IntentState = entries.firstOrNull { it.code == code }
             ?: throw IllegalArgumentException("Unsupported Intent state: $code")
     }

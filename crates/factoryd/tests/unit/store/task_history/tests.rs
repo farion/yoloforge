@@ -166,6 +166,19 @@ fn stateless_history_omits_generic_ticket_updates_but_keeps_lifecycle_events() {
 }
 
 #[test]
+fn stateless_reviewer_history_keeps_the_failed_runs_own_diagnostic_after_retry() {
+    let mut row = history_row();
+    row.agent_role = Some("reviewer".into());
+    row.command_kind = Some("run_agent".into());
+    row.kind = "command.updated".into();
+    row.entity_state = Some("failed".into());
+    row.log = Some("Git rev-parse failed (exit 128): required Git revision missing".into());
+    let (message, level) = summarize(&row).unwrap();
+    assert_eq!(message, "Reviewer-Lauf fehlgeschlagen: Git rev-parse failed (exit 128): required Git revision missing");
+    assert_eq!(level, TaskHistoryLevel::Error);
+}
+
+#[test]
 fn stateless_reviewer_history_has_one_start_and_one_terminal_event_not_bookkeeping() {
     let mut row=history_row();
     row.agent_role=Some("reviewer".into());

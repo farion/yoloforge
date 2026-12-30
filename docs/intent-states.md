@@ -33,7 +33,7 @@ Es werden ausschließlich die unten aufgeführten Statuskennungen akzeptiert.
 Lokale Änderungen werden ausschließlich
 nach ausdrücklichem Einreichen zur Factory übertragen.
 
-Erforderliches koordiniertes Update: Factory/API (Schema 146, typed-intent-state-v4),
+Erforderliches koordiniertes Update: Factory/API (typed-intent-state-v5), Runner,
 Desktop-GUI und Android. Alte Zustandsverträge werden ausdrücklich
 abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.
 
@@ -166,3 +166,4 @@ ist sein Icon lila und animiert nicht.
 | `execution_control_failure` | Session-Steuerungsfehler | Session control error | Implementer | error | — |
 | `validation_control_failure` | Session-Steuerungsfehler | Session control error | Validierung | error | — |
 | `validation_file_missing` | Externe Datei fehlt | External file missing | Validierung | error | — |
+| `validation_review_failed` | Review fehlgeschlagen | Review failed | Validierung | error | — |

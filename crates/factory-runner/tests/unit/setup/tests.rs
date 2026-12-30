@@ -1,4 +1,13 @@
 use super::*;
+#[test]
+fn workspace_diagnostics_fit_the_single_line_wire_limit_in_bytes() {
+    let error = workspace_error(format!("Git-Basis fehlt:\n{}", "ä".repeat(240)));
+    let CommandOutput::WorkspaceError { workspace_error } = error else { panic!() };
+    assert!(workspace_error.starts_with("Git-Basis fehlt: "));
+    assert!(!workspace_error.chars().any(char::is_control));
+    assert!(workspace_error.ends_with('…'));
+    assert!(workspace_error.len() <= 240);
+}
 #[tokio::test(flavor = "multi_thread")]
 async fn chat_resolves_runner_main_and_preserves_changes_across_turns_and_restart() {
     use clap::Parser;
@@ -24,7 +33,7 @@ async fn chat_resolves_runner_main_and_preserves_changes_across_turns_and_restar
     })).unwrap()).unwrap();
     let args = Args::try_parse_from(["factory-runner","--id",&runner.to_string(),"--name","test",
         "--workspace-root",root.to_str().unwrap()]).unwrap();
-    let output = prepare(&journal, &mut record, &args, &crate::startup::Updates::default()).await;
+    let output = prepare(&journal, &mut record, &args, &crate::startup::Updates::default(), None).await.unwrap();
     let CommandOutput::Workspace { workspace } = output else { panic!("{output:?}"); };
     let checkout = root.join(".project-main").join(project.to_string());
     assert_eq!(Path::new(&workspace.path).canonicalize().unwrap(), checkout);

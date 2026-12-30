@@ -275,7 +275,31 @@ fn stateless_review_status_requires_a_running_reviewer_not_just_a_validation_req
     assert_eq!(review_state(Some(&command),ReplyStatus {needs_reply:false,submitted:true,needs_approval:false}),TicketState::Validating);
     assert_eq!(review_state(Some(&command),ReplyStatus {needs_reply:true,submitted:true,needs_approval:false}),TicketState::ValidationNeedsReply);
     command.state=CommandState::Failed;
-    assert_eq!(review_state(Some(&command),no_questions),TicketState::ValidationRecovering);
+    let failure = review_state(Some(&command),no_questions);
+    assert_eq!(failure,TicketState::ValidationReviewFailed);
+    assert_eq!(failure.pill_status(),"error");
+    assert_eq!(failure.lifecycle(),TicketState::Validating);
+    for next in [TicketState::ValidationQueued, TicketState::ValidationStarting] {
+        assert!(retain_review_failure(failure, next));
+        assert!(!retain_review_failure(TicketState::Validating, next));
+    }
+    for next in [TicketState::Validating, TicketState::ValidationFinalizing, TicketState::ValidationNeedsReply] {
+        assert!(!retain_review_failure(failure, next));
+    }
+    let mut result = command.agent_progress.clone().unwrap();
+    result.phase = AgentPhase::Failed;
+    result.summary = "Git rev-parse failed (exit 128): required Git revision missing".into();
+    command.result = Some(CommandOutput::Agent { agent: result.clone() });
+    let note = validation::review_failure(&command, "fallback");
+    assert!(note.starts_with(&result.summary));
+    assert!(note.contains("automatisch"));
+    command.result = None;
+    command.agent_progress = Some(result);
+    assert_eq!(validation::review_failure(&command, "fallback"), note);
+    command.agent_progress = None;
+    command.result = Some(CommandOutput::WorkspaceError { workspace_error: "Git fetch failed (exit 128)".into() });
+    assert!(validation::review_failure(&command, "fallback").starts_with("Git fetch failed (exit 128)"));
+    command.result = None;
     command.state=CommandState::Succeeded;
     assert_eq!(review_state(Some(&command),no_questions),TicketState::ValidationFinalizing);
 }

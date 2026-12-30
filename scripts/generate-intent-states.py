@@ -155,7 +155,7 @@ def outputs():
              "Es werden ausschließlich die unten aufgeführten Statuskennungen akzeptiert.",
              "Lokale Änderungen werden ausschließlich",
             "nach ausdrücklichem Einreichen zur Factory übertragen.", "",
-               "Erforderliches koordiniertes Update: Factory/API (Schema 146, typed-intent-state-v4),",
+               f"Erforderliches koordiniertes Update: Factory/API ({settings['capability']}), Runner,",
            "Desktop-GUI und Android. Alte Zustandsverträge werden ausdrücklich",
            "abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.", "",
             "Pill-Status (einschließlich Rahmen und Statusicons): ready = grün, working = blau,",

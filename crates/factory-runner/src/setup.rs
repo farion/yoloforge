@@ -48,7 +48,33 @@ fn harness(path: &Path, value: &serde_json::Value) -> Result<()> {
     factory_platform::sync_dir(path)?;
     Ok(())
 }
+pub(crate) fn workspace_error(reason: String) -> CommandOutput {
+    let line = reason.replace(char::is_control, " ");
+    CommandOutput::WorkspaceError { workspace_error: crate::health::bounded(line, 240) }
+}
+
 pub async fn prepare(
+    j: &Journal,
+    record: &mut crate::journal::Record,
+    args: &Args,
+    startup: &crate::startup::Updates,
+    factory: Option<(&factory_protocol::client::FactoryClient, RegistrationId)>,
+) -> Result<CommandOutput> {
+    // Both initial preparation and recovery must materialize the pinned base
+    // before resolving the repository. Chats own their independent main checkout.
+    if let Some((client, registration)) = factory.filter(|_| !factory_protocol::directs::uses_checkout(&record.command)) {
+        crate::project_sync::fetch_workspace_base(client, record.command.runner_id, registration,
+            &record.command, args.workspace_root.as_deref().context("Workspace root missing")?).await?;
+    }
+    let result = prepare_local(j, record, args, startup).await;
+    Ok(match result {
+        CommandOutput::WorkspaceError { workspace_error: reason }
+            if record.command.kind == CommandKind::PrepareWorkspace => workspace_error(reason),
+        other => other,
+    })
+}
+
+async fn prepare_local(
     j: &Journal,
     record: &mut crate::journal::Record,
     args: &Args,
@@ -66,7 +92,7 @@ pub async fn prepare(
         return match existing {
             Ok(workspace) => CommandOutput::Workspace { workspace },
             Err(error) => CommandOutput::WorkspaceError {
-                workspace_error: error.to_string().chars().take(240).collect(),
+                workspace_error: error.to_string(),
             },
         };
     }
@@ -93,12 +119,12 @@ pub async fn prepare(
         });
         return match result {
             Ok(workspace) => CommandOutput::Workspace { workspace },
-            Err(error) => CommandOutput::WorkspaceError { workspace_error: error.to_string().chars().take(240).collect() },
+            Err(error) => CommandOutput::WorkspaceError { workspace_error: error.to_string() },
         };
     }
     if let Err(e) = crate::managed::ensure_repository_with_startup(j, record, args, startup).await {
         return CommandOutput::WorkspaceError {
-            workspace_error: e.to_string().chars().take(240).collect(),
+            workspace_error: format!("{e:#}"),
         };
     }
     let c = &record.command;
@@ -118,7 +144,7 @@ pub async fn prepare(
     };
     if args.managed_opencode.is_some() {
         if let Err(e) = tokio::task::block_in_place(|| crate::managed_opencode::validate_workspace(Path::new(&workspace.path))) {
-            return CommandOutput::WorkspaceError { workspace_error: e.to_string().chars().take(240).collect() };
+            return CommandOutput::WorkspaceError { workspace_error: e.to_string() };
         }
     }
     let Some(s) = c.workspace_spec.as_ref().and_then(|s| s.setup.as_ref()) else {
@@ -141,6 +167,8 @@ pub async fn prepare(
                 }
             }
         }
+        // Recovery is called from agent startup after the registration check.
+        if c.kind == CommandKind::RunAgent { return Ok(()); }
         let path = args
             .opencode_registration
             .as_ref()
@@ -167,7 +195,7 @@ pub async fn prepare(
     match checked {
         Ok(()) => output,
         Err(e) => CommandOutput::WorkspaceError {
-            workspace_error: e.to_string().chars().take(240).collect(),
+            workspace_error: e.to_string(),
         },
     }
 }

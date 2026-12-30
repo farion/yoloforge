@@ -50,7 +50,8 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
             return Ok(());
         }
         if command.is_some() || !matches!(ticket.status,TicketState::ValidationManualQueued
-            |TicketState::ValidationModelProblem|TicketState::ValidationTokenLimit|TicketState::ValidationBlocked) {
+            |TicketState::ValidationModelProblem|TicketState::ValidationTokenLimit|TicketState::ValidationBlocked
+            |TicketState::ValidationReviewFailed) {
             let questions=match &command {
                 Some(command)=>reply_status(tx,command.id)?,
                 None=>ReplyStatus::default(),
@@ -62,6 +63,15 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
                 else {recovery.and_then(|action|action.failure_state(true).or_else(||action.wait_state(true)))
                     .or_else(||compaction.as_ref().map(|activity|activity.0))
                     .unwrap_or_else(||review_state(command.as_ref(),questions))};
+            if retain_review_failure(previous, ticket.status) {
+                ticket.status = previous;
+            } else if ticket.status == TicketState::ValidationReviewFailed {
+                if let Some(command) = &command {
+                    ticket.routing_note = validation::review_failure(command, "Die Reviewer-Ausführung ist fehlgeschlagen.");
+                }
+            } else if previous == TicketState::ValidationReviewFailed {
+                ticket.routing_note.clear();
+            }
             if resolved_blocker(previous,ticket.status) {ticket.routing_note.clear();}
             if let Some(activity)=compaction.filter(|activity|ticket.status==activity.0) {
                 ticket.routing_note=activity.1;
@@ -288,20 +298,25 @@ fn reply_status(tx: &Transaction<'_>, command: CommandId) -> Result<ReplyStatus>
         }))?)
 }
 
+fn retain_review_failure(previous: TicketState, next: TicketState) -> bool {
+    previous == TicketState::ValidationReviewFailed
+        && matches!(next, TicketState::ValidationQueued | TicketState::ValidationStarting)
+}
+
 fn review_state(command: Option<&RunnerCommand>, questions: ReplyStatus) -> TicketState {
     let Some(command)=command else {return TicketState::ValidationQueued;};
     if questions.needs_reply && questions.needs_approval
         && command.state==CommandState::Accepted {return TicketState::ValidationNeedsApproval;}
     let phase=command.agent_progress.as_ref().map(|p|p.phase);
     match (command.state,phase) {
-        (CommandState::Failed,_)=>TicketState::ValidationRecovering,
+        (CommandState::Failed,_)|(_,Some(AgentPhase::Failed))=>TicketState::ValidationReviewFailed,
         (CommandState::Succeeded,_)=>TicketState::ValidationFinalizing,
         (CommandState::Pending,_)=>TicketState::ValidationQueued,
         (_,Some(AgentPhase::Running|AgentPhase::WaitingInput)) if questions.needs_reply=>TicketState::ValidationNeedsReply,
         // The Runner may still report WaitingInput after the Factory saved the answer.
         (_,Some(AgentPhase::WaitingInput)) if !questions.submitted=>TicketState::ValidationNeedsReply,
         (_,Some(AgentPhase::Running|AgentPhase::WaitingInput))=>TicketState::Validating,
-        (_,Some(AgentPhase::Unknown|AgentPhase::Interrupted|AgentPhase::Failed))=>TicketState::ValidationRecovering,
+        (_,Some(AgentPhase::Unknown|AgentPhase::Interrupted))=>TicketState::ValidationRecovering,
         (_,Some(AgentPhase::Finalizing|AgentPhase::Succeeded))=>TicketState::ValidationFinalizing,
         _=>TicketState::ValidationStarting,
     }

@@ -10,9 +10,8 @@ include!(concat!(env!("OUT_DIR"),"/intent_states.rs"));
 #[path = "../tests/unit/intent_state/wait_presentation_tests.rs"]
 mod wait_presentation_tests;
 
-// V3 only removes a state. Every state emitted by this server is readable by
-// V2 clients; accepting their capability does not admit removed state values.
-pub const PREVIOUS_INTENT_STATE_CAPABILITY: &str = "typed-intent-state-v3";
+// V4 clients cannot decode the retryable review failure introduced in V5.
+pub const PREVIOUS_INTENT_STATE_CAPABILITY: &str = "typed-intent-state-v4";
 
 pub fn supports_intent_state_capability(capability: &str) -> bool {
     capability == INTENT_STATE_CAPABILITY

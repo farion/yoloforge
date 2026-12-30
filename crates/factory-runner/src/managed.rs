@@ -49,8 +49,11 @@ pub fn resolve(db: &rusqlite::Connection, spec: &WorkspaceSpec, root: &Path) -> 
     let root = fs::canonicalize(root)?;
     if let Some(oid) = sync_commit(&setup.repository_source) {
         let path = crate::project_sync::repo(&root, spec.project_id);
-        ensure!(fs::canonicalize(&path)? == path && git(&path, &["rev-parse", "--is-bare-repository"])? == "true", "Factory sync repository missing");
-        ensure!(git(&path, &["rev-parse", "--verify", &format!("refs/factory/commits/{oid}^{{commit}}")])? == oid, "Confirmed project commit missing");
+        ensure!(fs::canonicalize(&path)? == path && git(&path, &["rev-parse", "--is-bare-repository"])
+            .context("Git-Cache konnte nicht als Bare-Repository geprüft werden")? == "true", "Factory sync repository missing");
+        ensure!(git(&path, &["rev-parse", "--verify", &format!("refs/factory/commits/{oid}^{{commit}}")])
+            .with_context(|| format!("Git-Basis refs/factory/commits/{oid} konnte nicht gelesen werden"))? == oid,
+            "Git-Basis refs/factory/commits/{oid} verweist auf einen anderen Commit");
         return Ok(path);
     }
     let dir = directory(&root, spec)?;
