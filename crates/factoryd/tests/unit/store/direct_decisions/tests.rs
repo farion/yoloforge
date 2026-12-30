@@ -8,7 +8,8 @@ fn stateless_decisions_are_background_only_and_revision_checked_before_publish()
     assert!(reads.contains("c.state='succeeded'"));
     assert!(reads.contains("FROM direct_decision_work dirty"));
     assert!(!reads.contains("DECISION_FACTS_SQL"));
-    let worker=include_str!("../../../../src/store/direct_decisions.rs").split("#[cfg(test)]").next().unwrap();
+    let worker=include_str!("../../../../src/store/direct_decisions.rs").split("#[cfg(test)]").next().unwrap()
+        .replace("\r\n", "\n");
     assert!(worker.find("tx.commit()?;\n        drop(db);").unwrap()<worker.rfind("self.0.background(\"decisions\")").unwrap());
     assert!(worker.contains("LIMIT 16"));
     assert!(worker.contains("w.command_id=batch.id AND w.revision=batch.rev::bigint"));
