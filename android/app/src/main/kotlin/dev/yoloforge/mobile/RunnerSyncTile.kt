@@ -9,12 +9,12 @@ internal fun runnerCheckoutTile(base: SyncTile?, checkout: JSONObject, connected
     val pending = IntentFlow.field(checkout, "request").isNotEmpty()
     val status = ProjectSync.checkoutStatus(base?.status, checkout, connected)
     val waitReason = when {
+        error.isNotEmpty() -> null
         pending && IntentFlow.field(checkout, "phase") != "syncing" ->
             if (connected) "Übernahme eingereiht; wartet auf den Hintergrund-Sync des Runners."
             else "Übernahme eingereiht; startet nach Wiederverbindung des Runners."
-        IntentFlow.field(checkout, "phase") == "waiting" ->
-            if (!hasHead) "Wartet auf den ersten Factory-Referenzstand."
-            else "Lokaler Stand eingereicht; wartet auf Integration in den Factory-Stand."
+        IntentFlow.field(checkout, "phase") == "waiting" && !hasHead ->
+            "Wartet auf den ersten Factory-Referenzstand."
         else -> null
     }
     return SyncTile(base?.title ?: checkout.optString("name", "Runner"),

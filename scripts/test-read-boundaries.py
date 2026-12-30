@@ -565,9 +565,11 @@ class ReadBoundaries(unittest.TestCase):
         for forbidden in ("git::", "synchronize_checkout", "checkout_turns", "push_git_objects"):
             self.assertNotIn(forbidden, finish)
         worker = source("crates/factory-runner/src/project_sync_workers.rs")
-        self.assertIn("turns_changed.notified()", worker)
+        self.assertIn("target==Lane::Checkout {turns_changed.for_project(input.project.id)}", worker)
+        self.assertIn("changed.notified()", worker)
+        self.assertNotIn("turns_changed.notified()", worker)
         self.assertIn("synchronize_checkout_guarded", worker)
-        self.assertIn("checkout_turns(journal,path,lock)", worker)
+        self.assertIn("checkout_turns(journal,path,lock,request.is_some())", worker)
         self.assertIn("(!active).then_some(force)", worker)
         self.assertIn("settle_checkout_turns", worker)
         receipts = source("crates/factoryd/src/store/chat_checkout_sync.rs")

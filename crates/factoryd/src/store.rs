@@ -692,7 +692,7 @@ fn event(tx: &Transaction<'_>, kind: &str, id: String, payload: &impl Serialize)
             }
         }
     }
-    if crate::sync_work::project_event(kind) && kind != "project.sync" {
+    if crate::sync_work::project_event(kind) {
         tx.wake_sync_on_commit();
     }
     if matches!(kind, "project.updated" | "project.paused" | "project.deleted" | "project.session_limit" | "models.factory_changed" | "models.project_changed") {

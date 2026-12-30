@@ -50,7 +50,7 @@ impl Fixture {
 
     fn observe(&self) -> CheckoutTurns {
         let lock=git::lock(&self.path).unwrap();
-        checkout_turns(self.journal.path(),&self.path,&lock).unwrap()
+        checkout_turns(self.journal.path(),&self.path,&lock,false).unwrap()
     }
 }
 
@@ -59,7 +59,7 @@ fn idle_checkout_observation_does_not_create_a_missing_journal() {
     let f=Fixture::new();
     let missing=f._dir.path().join("not-created.sqlite3");
     let lock=git::lock(&f.path).unwrap();
-    assert_eq!(checkout_turns(&missing,&f.path,&lock).unwrap(),CheckoutTurns::default());
+    assert_eq!(checkout_turns(&missing,&f.path,&lock,false).unwrap(),CheckoutTurns::default());
     assert!(!missing.exists());
 }
 
@@ -82,6 +82,18 @@ fn completed_edits_and_new_files_trigger_immediately_but_conversation_does_not()
 }
 
 #[test]
+fn factory_advance_during_conversation_does_not_force_preexisting_edits() {
+    let f=Fixture::new();
+    let root=Path::new(&f.path);
+    std::fs::write(root.join("draft"),"unrelated").unwrap();
+    let turn=f.turn();
+    git::git(root,&["-c","user.name=Test","-c","user.email=test@example.invalid",
+        "commit","--allow-empty","-m","Incoming head"]).unwrap();
+    f.finish(turn,AgentPhase::Succeeded);
+    assert_eq!(f.observe(),CheckoutTurns::default());
+}
+
+#[test]
 fn parallel_and_waiting_chats_fence_both_immediate_and_quiet_period_sync() {
     let f=Fixture::new();
     let first=f.turn();
@@ -100,6 +112,8 @@ fn failed_work_does_not_force_and_registration_respects_checkout_lock() {
     let turn=f.turn();
     std::fs::write(Path::new(&f.path).join("partial.txt"),"Partial").unwrap();
     f.finish(turn,AgentPhase::Failed);
+    assert!(f.observe().active);
+    std::fs::write(Path::new(&f.path).join("partial.txt"),"Finished independently").unwrap();
     assert_eq!(f.observe(),CheckoutTurns::default());
     let lock=git::lock(&f.path).unwrap();
     // Even a replay may not deliver a prompt during a checkout transaction.
@@ -108,6 +122,23 @@ fn failed_work_does_not_force_and_registration_respects_checkout_lock() {
     let lock=git::lock(&f.path).unwrap();
     assert!(!f.journal.begin_chat_checkout(&turn).unwrap());
     drop(lock);
+}
+
+#[test]
+fn interrupted_snapshot_survives_restart_and_a_parallel_success_until_explicit_submission() {
+    let f=Fixture::new();
+    let first=f.turn();
+    let second=f.turn();
+    std::fs::write(Path::new(&f.path).join("work"),"unfinished").unwrap();
+    let id=f.finish(first,AgentPhase::Succeeded);
+    f.finish(second,AgentPhase::Interrupted);
+    let file=f.journal.path().to_owned();
+    drop(f.journal);
+    let journal=Journal::open(&file,"http://test",f.runner).unwrap();
+    let lock=git::lock(&f.path).unwrap();
+    assert!(checkout_turns(journal.path(),&f.path,&lock,false).unwrap().active);
+    assert_eq!(checkout_turns(journal.path(),&f.path,&lock,true).unwrap(),
+        CheckoutTurns {active:false,completed:vec![id]});
 }
 
 #[test]
@@ -129,8 +160,8 @@ fn legacy_chat_without_baseline_fences_only_its_own_checkout() {
     ] {
         f.journal.db.execute("UPDATE agent_executions SET workspace_path=?1 WHERE command_id=?2",
             params![stored,id]).unwrap();
-        assert!(checkout_turns(f.journal.path(),native,&lock).unwrap().active);
-        assert!(!checkout_turns(f.journal.path(),"/srv/Runner/Projekt/A",&lock).unwrap().active);
+        assert!(checkout_turns(f.journal.path(),native,&lock,false).unwrap().active);
+        assert!(!checkout_turns(f.journal.path(),"/srv/Runner/Projekt/A",&lock,false).unwrap().active);
     }
 }
 
@@ -144,7 +175,7 @@ fn restart_preserves_pending_completion() {
     drop(f.journal);
     let reopened=Journal::open(&path,"http://test",f.runner).unwrap();
     let lock=git::lock(&f.path).unwrap();
-    assert_eq!(checkout_turns(reopened.path(),&f.path,&lock).unwrap().completed,vec![id]);
+    assert_eq!(checkout_turns(reopened.path(),&f.path,&lock,false).unwrap().completed,vec![id]);
 }
 
 #[test]
@@ -157,13 +188,13 @@ fn restart_does_not_release_a_still_running_native_chat() {
     let journal=Journal::open(&path,"http://test",f.runner).unwrap();
     let lock=git::lock(&f.path).unwrap();
     assert!(factory_platform::checkout_claims::active(&lock).unwrap());
-    assert!(checkout_turns(journal.path(),&f.path,&lock).unwrap().active);
+    assert!(checkout_turns(journal.path(),&f.path,&lock,false).unwrap().active);
     record.result=Some(CommandOutput::Agent {agent:AgentProgress {
         session_id:record.command.session_id(),message_id:agent_message_id(record.command.id),
         phase:AgentPhase::Succeeded,summary:"Completed after restart".into(),
     }});
     journal.save(&record).unwrap();
-    let ended=checkout_turns(journal.path(),&f.path,&lock).unwrap();
+    let ended=checkout_turns(journal.path(),&f.path,&lock,false).unwrap();
     assert!(!ended.active);
     assert_eq!(ended.completed,vec![record.command.id]);
     assert!(!factory_platform::checkout_claims::active(&lock).unwrap());

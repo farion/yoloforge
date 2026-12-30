@@ -32,6 +32,27 @@ fn example() -> StreamControl {
 }
 
 #[test]
+fn stateless_only_confirmed_stop_of_the_same_chat_finishes_the_turn() {
+    let mut control=example();
+    control.proof=None;
+    control.action=ControlAction::Pause;
+    control.state=PauseState::InterruptUnverified;
+    let mut command:RunnerCommand=serde_json::from_value(serde_json::json!({
+        "id":control.command_id,"stream_id":control.stream_id,"runner_id":RunnerId::new(),
+        "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1,
+        "agent_spec":{"role":"direct","prompt":"Work","profile":ExecutionProfile::default()}
+    })).unwrap();
+    assert!(!confirmed_chat_stop(&command,&control));
+    control.state=PauseState::SessionInterrupted;
+    assert!(confirmed_chat_stop(&command,&control));
+    control.command_id=Some(CommandId::new());
+    assert!(!confirmed_chat_stop(&command,&control));
+    control.command_id=Some(command.id);
+    command.agent_spec.as_mut().unwrap().role="implementer".into();
+    assert!(!confirmed_chat_stop(&command,&control));
+}
+
+#[test]
 fn stateless_chat_admin_retry_restarts_the_same_real_transition_and_fences_stale_proofs() {
     for action in [ControlAction::Pause,ControlAction::Resume] {
         let mut initial=example();

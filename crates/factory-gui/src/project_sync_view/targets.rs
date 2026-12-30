@@ -1,13 +1,12 @@
 //! Local checkout list and comparison labels.
 use super::*;
 
-pub(super) fn target_label(phase: wire::TargetPhase, current: bool, connected: bool, has_commit: bool) -> &'static str {
+pub(super) fn target_label(phase: wire::TargetPhase, current: bool, connected: bool) -> &'static str {
     if !connected {return crate::tr!("Warte auf Sync · GUI offline");}
     match phase {
         wire::TargetPhase::Syncing=>crate::tr!("Synchronisieren"),
         wire::TargetPhase::LocalChanges=>crate::tr!("Lokale Änderungen vorhanden"),
         wire::TargetPhase::Unavailable=>crate::tr!("Warte auf Sync · Kopie nicht verfügbar"),
-        wire::TargetPhase::Waiting if has_commit=>crate::tr!("Warte auf Integration"),
         wire::TargetPhase::Current if current=>crate::tr!("Synchron"),
         _=>crate::tr!("Warte auf Sync"),
     }
@@ -48,7 +47,7 @@ pub(super) fn target_status(target: &wire::LocalTarget, state: &wire::State, con
     }
     match target.phase {
         wire::TargetPhase::Syncing => Status::Syncing,
-        wire::TargetPhase::Waiting => Status::IntegrationWaiting,
+        wire::TargetPhase::Waiting => Status::CheckoutWaiting,
         wire::TargetPhase::LocalChanges => Status::LocalChanges,
         wire::TargetPhase::Unavailable => Status::Retrying,
         wire::TargetPhase::Current if target.commit.is_some() && target.commit == state.head => Status::Current,
@@ -82,7 +81,7 @@ pub(super) fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: Proj
             let title = format!("{} ({os})", target.name);
             let distance = distance_label(state, target.commit.as_deref(), comparison.as_ref());
             let response = design::sync_status_tile(ui, design::SyncTile {
-                title: &title, subtitle: Some(&target.path), status: target_label(target.phase, current, connected, target.commit.is_some()),
+                title: &title, subtitle: Some(&target.path), status: target_label(target.phase, current, connected),
                 icon: status.icon(), color, working,
                 clickable: true, commit: target.commit.as_deref(), distance: Some(&distance),
             }, |ui| {
@@ -93,7 +92,7 @@ pub(super) fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: Proj
                 }
             }
             if matches!(target.phase,wire::TargetPhase::Syncing | wire::TargetPhase::Waiting) {
-                ui.label(RichText::new(target_label(target.phase,current,connected,target.commit.is_some()))
+                ui.label(RichText::new(target_label(target.phase,current,connected))
                     .size(design::LIST_CARD_DETAIL_SIZE).color(color));
             }
             if app.backend.desktop_id==Some(target.desktop) {

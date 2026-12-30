@@ -550,7 +550,8 @@ impl Store {
                 if super::termination::active(tx, value.stream_id)? {
                     return Err(StoreError::WorkBusy("Result delivery waits for runtime termination reconciliation"));
                 }
-                if super::controls::load(tx, value.stream_id)?.is_some_and(|c| {
+                let control=super::controls::load(tx, value.stream_id)?;
+                if control.as_ref().is_some_and(|c| {
                     c.state != PauseState::Released
                         && (c.proof.is_some() || c.state == PauseState::ResumeRequested)
                 }) {
@@ -567,6 +568,14 @@ impl Store {
                 }
                 if super::compaction::latest(tx, id)?.is_some_and(|v| !v.state.terminal()) {
                     return Err(StoreError::WorkBusy("Result delivery waits for the active compaction to finish"));
+                }
+                let stopped_chat=control.as_ref().is_some_and(|c|super::controls::confirmed_chat_stop(&value,c));
+                if stopped_chat {
+                    // Idle native session and empty inbox were confirmed for this
+                    // command. Preserve queued inputs without claiming delivery.
+                    super::session_prompt_queue::seal_lost_source(tx,id)?;
+                    tx.execute("UPDATE session_interrupts SET settled=TRUE WHERE command_id=$1 AND NOT settled",
+                        [id.to_string()])?;
                 }
                 super::session_prompt_queue::require_drained(tx, id)?;
                 let ok = match (&value.kind, &result) {
@@ -598,7 +607,7 @@ impl Store {
                             return Err(StoreError::WorkConflict);
                         }
                         if agent.phase == AgentPhase::Interrupted
-                            && super::controls::load(tx, value.stream_id)?.is_none_or(|c| {
+                            && control.as_ref().is_none_or(|c| {
                                 c.command_id != Some(id)
                                     || c.state != PauseState::SessionInterrupted
                             })
@@ -643,7 +652,7 @@ impl Store {
                     && factory_protocol::directs::startup_step(value.agent_progress.as_ref()).is_some() {
                     value.agent_progress = None;
                 }
-                super::controls::completed(tx, value.stream_id, id)?;
+                super::controls::completed(tx, &value)?;
                 super::questions::close(tx, id)?;
                 super::command_storage::save_result(tx,&value)?;
                 super::intent_inputs::observe(tx,&value)?;
@@ -702,7 +711,9 @@ impl Store {
                 save_stream(
                     tx,
                     &mut owner,
-                    if exported_result {
+                    if stopped_chat {
+                        StreamState::Idle
+                    } else if exported_result {
                         // Export is maintenance on an already completed agent result.
                         StreamState::Review
                     } else if publication_blocked && !(snapshot_retry || approved_publication || reviewed_merge) {

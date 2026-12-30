@@ -140,7 +140,8 @@ pub(super) async fn report_inner(
     {
         return Ok(());
     }
-    delivered.with_context(|| format!("Reporting result for command {}", record.command.id))?;
+    let ack=delivered.with_context(|| format!("Reporting result for command {}", record.command.id))?;
+    if chat {command_control::terminal_ack(&mut record,&ack);}
     record.reported = true;
     tokio::task::block_in_place(|| journal.save(&record))?;
     // Cleanup failure must not replay the result; idle backfill retries it.
@@ -352,6 +353,16 @@ pub(super) async fn process_command(client: &FactoryClient, journal: &Journal, a
         if termination::process(client, journal, &mut record, args, registration).await? {
             return Ok(true);
         }
+        // A restarted Runner has no live subscription yet. Install it before
+        // control reconciliation can return Waiting, or the native idle event
+        // after an asynchronous interrupt may never wake this command.
+        if record.command.kind==CommandKind::RunAgent && record.result.is_none()
+            && !live_output.contains_key(&record.command.id) {
+            if let Some(native)=args.opencode_registration.as_ref()
+                .and_then(|path|OpenCodeClient::from_registration(path).ok()) {
+                live_output.insert(record.command.id,native.observe_live_output_in_background(&record.command.session_id()));
+            }
+        }
         if command_control::reconcile(client, journal, &mut record, args, registration, live_output).await? {
             return Ok(true);
         }
@@ -382,14 +393,6 @@ pub(super) async fn process_command(client: &FactoryClient, journal: &Journal, a
                 disposition=dispatch::PassState::Retry;
                 client.observe_agent(args.id,registration,record.command.id,&ObserveAgent {ownership_epoch:record.command.ownership_epoch,progress:AgentProgress {session_id:record.command.session_id(),message_id:agent_message_id(record.command.id),phase:AgentPhase::Unknown,summary:"Contained runtime unavailable, changed or frozen; no external write attempted".into()}}).await?;
                 return Ok(true);
-            }
-            if !live_output.contains_key(&record.command.id)
-            {
-                if let Some(native) = args.opencode_registration.as_ref()
-                    .and_then(|path| OpenCodeClient::from_registration(path).ok())
-                {
-                    live_output.insert(record.command.id, native.observe_live_output_in_background(&record.command.session_id()));
-                }
             }
             let mut continued_start = false;
             let mut checked_open_code = startup_readiness.take(&record.command, registration);

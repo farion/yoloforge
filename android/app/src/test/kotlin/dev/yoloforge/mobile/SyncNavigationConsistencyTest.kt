@@ -11,7 +11,7 @@ class SyncNavigationConsistencyTest {
         val response = JSONObject().put("state", JSONObject().put("head", "main"))
             .put("copies", JSONObject().put("entries", JSONArray().put(copy)))
         for ((phase, expected) in listOf(
-            "waiting" to ProjectSync.Status.INTEGRATION_WAITING,
+            "waiting" to ProjectSync.Status.CHECKOUT_WAITING,
             "syncing" to ProjectSync.Status.RUNNING,
             "local_changes" to ProjectSync.Status.LOCAL_CHANGES,
             "unavailable" to ProjectSync.Status.RETRYING,
@@ -51,13 +51,13 @@ class SyncNavigationConsistencyTest {
             .put("local_targets", JSONObject().put("waiting", 1).put("working", true).put("blocked", true)))
             .put("copies", JSONObject().put("entries", JSONArray().put(copy)))
         val sync = ProjectSync.fromStatus(response, "p", true)
-        assertEquals(ProjectSync.Status.INTEGRATION_WAITING, sync.summary)
+        assertEquals(ProjectSync.Status.CHECKOUT_WAITING, sync.summary)
         assertEquals(sync.copyStatus(copy, true).color(), sync.summary.color())
         val disconnected = ProjectSync.fromStatus(response, "p", true, JSONArray())
         assertEquals(ProjectSync.Status.COPY_OFFLINE, disconnected.copyStatus(copy, true))
         assertEquals(ProjectSync.Status.CURRENT, disconnected.summary)
         val reconnected = ProjectSync.fromStatus(response, "p", true, JSONArray().put(desktop))
-        assertEquals(ProjectSync.Status.INTEGRATION_WAITING, reconnected.summary)
+        assertEquals(ProjectSync.Status.CHECKOUT_WAITING, reconnected.summary)
         copy.put("phase", "current")
         val current = ProjectSync.fromStatus(response, "p", true)
         assertEquals(ProjectSync.Status.CURRENT, current.summary)

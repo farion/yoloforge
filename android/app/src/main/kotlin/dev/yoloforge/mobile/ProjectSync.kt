@@ -32,7 +32,7 @@ internal class ProjectSync private constructor(
         CHECK_FAILED("Integrationsprüfung fehlgeschlagen"), INTEGRATION_WAITING("Warte auf Integration"),
         CONNECTION_WAITING("Warte auf Verbindung"),
         UNAVAILABLE("Lokale Kopie nicht verfügbar"),
-        CHECKOUT_WAITING("Warte auf Integration"), CHECKOUT_CHANGES("Lokale Änderungen vorhanden"),
+        CHECKOUT_WAITING("Warte auf Sync"), CHECKOUT_CHANGES("Lokale Änderungen vorhanden"),
         CHECKOUT_OFFLINE("Synchronisation wartet auf Runner-Verbindung");
 
         fun runnerLabel() = if (this == OFFLINE || this == CHECKOUT_OFFLINE) "Offline" else label
@@ -140,8 +140,8 @@ internal class ProjectSync private constructor(
             // A concrete pending upload is more informative than a passive checkout wait.
             Status.LOCAL_CHANGES in copyStatuses ||
                 rows.any { it.status == Status.CHECKOUT_CHANGES } -> Status.LOCAL_CHANGES
-            Status.INTEGRATION_WAITING in copyStatuses || Status.QUEUED in copyStatuses ||
-                rows.any { it.status == Status.CHECKOUT_WAITING } -> Status.INTEGRATION_WAITING
+            Status.CHECKOUT_WAITING in copyStatuses ||
+                rows.any { it.status == Status.CHECKOUT_WAITING } -> Status.CHECKOUT_WAITING
             rows.any { it.connected && it.status == Status.UNKNOWN } -> Status.UNKNOWN
             Status.LOCAL_BEHIND in copyStatuses -> Status.LOCAL_BEHIND
             head.isNotEmpty() && rows.filter { it.connected }.all { it.status == Status.CURRENT } -> Status.CURRENT
@@ -188,7 +188,7 @@ internal class ProjectSync private constructor(
             "syncing" -> Status.RUNNING
             "unavailable" -> Status.UNAVAILABLE
             "local_changes" -> Status.LOCAL_CHANGES
-            "waiting" -> Status.INTEGRATION_WAITING
+            "waiting" -> Status.CHECKOUT_WAITING
             else -> if (field(copy, "commit").isNotEmpty() && head == field(copy, "commit"))
                 Status.CURRENT else Status.LOCAL_BEHIND
         }

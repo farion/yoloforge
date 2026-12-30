@@ -41,6 +41,10 @@ pub(crate) async fn reconcile(client: &FactoryClient, journal: &Journal, record:
         containment::control(client, journal, record, args, registration).await?;
         return Ok(true);
     }
+    let chat=factory_protocol::directs::is_chat(&record.command);
+    if chat && control.state==PauseState::SessionInterrupted && record.result.is_some() {
+        return Ok(false);
+    }
     let (state, mut summary, native_session) = match agent::pause(journal, record, args).await {
         Ok(result) => result,
         Err(error) => {
@@ -56,7 +60,7 @@ pub(crate) async fn reconcile(client: &FactoryClient, journal: &Journal, record:
     if crate::publication::is_approved_publication(&record.command) && !native_session {
         summary="Git publication held before the next attempt; retained snapshot and pending result are unchanged".into();
     }
-    if native_session {
+    if native_session && !chat {
         compaction::process(client, journal, record, args, registration, false).await?;
         if agent::capture(record, args).await.is_ok() {
             tokio::task::block_in_place(|| journal.save(record))?;
@@ -77,7 +81,19 @@ pub(crate) async fn reconcile(client: &FactoryClient, journal: &Journal, record:
             return Ok(true);
         }
     }
-    reported?;
+    let confirmed=reported?;
+    if chat && confirmed.state==PauseState::SessionInterrupted && confirmed.request_id==control.request_id {
+        // Use the ordinary durable result outbox. A lost control response is
+        // reconciled on the same request; never replay the prompt.
+        if record.result.is_none() {
+            record.result=Some(CommandOutput::Agent {agent:AgentProgress {
+                session_id:record.command.session_id(),message_id:agent_message_id(record.command.id),
+                phase:AgentPhase::Interrupted,summary:"Chat gestoppt.".into(),
+            }});
+            tokio::task::block_in_place(||journal.save(record))?;
+        }
+        return Ok(false);
+    }
     Ok(true)
 }
 

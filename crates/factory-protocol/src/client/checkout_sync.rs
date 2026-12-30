@@ -102,8 +102,7 @@ impl FactoryClient {
             &[],|_|Ok(Some(force)),on_report).await
     }
 
-    /// Evaluate execution fences only after taking the checkout's existing lock.
-    /// None defers all mutation, including automatic and manually forced syncs.
+    /// None protects open files from staging, never immutable Git transfers.
     pub async fn synchronize_checkout_guarded(&self, project: ProjectId, path: &str, importing: bool,
         state: CheckoutState, owner: QuietOwner, report: &mut TargetReport,
         quiet: &mut git::QuietPeriod, local_sources: &[String], gate: impl Fn(&git::CheckoutLock) -> anyhow::Result<Option<bool>>,
@@ -160,14 +159,9 @@ impl FactoryClient {
         let force=gate(&lock)?;
         let io=CheckoutIo {path:path.into(),head:head.into(),scope:scope.into(),lock:lock.clone()};
         let claim_lock=lock.clone();
-        if force.is_none() || io.run(move |_,_,_|factory_platform::checkout_claims::active(&claim_lock)).await? {
-            report.commit=io.run(|path,_,_|git::current(path)).await?;
-            report.phase=TargetPhase::Waiting;
-            report.auto_submit_at_ms=None;
-            return Ok(true);
-        }
+        let protected=force.is_none() || io.run(move |_,_,_|factory_platform::checkout_claims::active(&claim_lock)).await?;
         self.synchronize_locked_checkout(project,path,importing,head,scope,owner,report,quiet,
-            force.unwrap(),local_sources,on_report,lock).await
+            force.unwrap_or_default(),protected,local_sources,on_report,lock).await
     }
 
     async fn recover_checkout(&self, project: ProjectId, path: &str, head: &str, owner: QuietOwner,
@@ -198,13 +192,32 @@ impl FactoryClient {
 
     async fn synchronize_locked_checkout(&self, project: ProjectId, path: &str, importing: bool,
         head: &str, scope: &str, owner: QuietOwner, report: &mut TargetReport,
-        quiet: &mut git::QuietPeriod, force: bool, local_sources: &[String], on_report: &impl Fn(&TargetReport),
+        quiet: &mut git::QuietPeriod, force: bool, protected: bool, local_sources: &[String], on_report: &impl Fn(&TargetReport),
         lock: std::sync::Arc<git::CheckoutLock>) -> anyhow::Result<bool> {
         let runner = matches!(owner, QuietOwner::Runner(..));
         let io=CheckoutIo {path:path.into(),head:head.into(),scope:scope.into(),lock:lock.clone()};
-        if force {io.run(|path,_,scope|git::QuietPeriod::request_now(path,scope)).await?;}
+        if force && !protected {io.run(|path,_,scope|git::QuietPeriod::request_now(path,scope)).await?;}
         let registration=match owner {QuietOwner::Runner(id,reg)=>Some((id,reg)),_=>None};
         self.fetch_sync_head(project,registration,path,head,local_sources).await?;
+        if protected {
+            quiet.observe(None,std::time::Instant::now());
+            report.auto_submit_at_ms=None;
+            let (current,dirty)=io.run(move |path,head,_|{
+                git::fast_forward(path,head,runner)?;
+                // No quiet deadline while staging is protected: avoid hashing
+                // the entire in-progress worktree on each filesystem event.
+                let status=git::git(std::path::Path::new(path),&["status","--porcelain","--untracked-files=normal"])?;
+                Ok((git::current(path)?,!status.is_empty()))
+            }).await?;
+            report.commit=current;
+            report.phase=if dirty {TargetPhase::LocalChanges}
+                else if report.commit.as_deref()==Some(head) {TargetPhase::Current}
+                else {TargetPhase::Waiting};
+            if let Some(oid)=report.commit.clone().filter(|oid|oid!=head) {
+                self.submit_checkout(project,owner,&io,&oid).await?;
+            }
+            return Ok(true);
+        }
         let observed=observe_checkout(&io,quiet,report,force).await?;
         if report.auto_submit_at_ms.is_some() { return Ok(true); }
         if report.commit.as_deref()==Some(head) && !observed.dirty {
@@ -252,33 +265,38 @@ impl FactoryClient {
                     io.quiet(quiet,move |quiet,path,scope|quiet.committed(path,scope,fingerprint)).await?;
                 }
             }
-            if io.run(|path,_,scope|git::submitted(path,scope)).await?.as_ref() != Some(&oid) {
-                let (endpoint, registration, input) = match owner {
-                    QuietOwner::Desktop(id) => (format!("/v1/projects/{project}/integrations"), None,
-                        PersonalSubmission { oid: oid.clone(), desktop: Some(id), runner: None }),
-                    QuietOwner::UnidentifiedDesktop => anyhow::bail!("Desktop-Identität für automatische Integration fehlt"),
-                    QuietOwner::Runner(id, reg) => (format!("/v1/runners/{id}/sync/{project}/checkout/integrate"), Some(reg),
-                        PersonalSubmission { oid: oid.clone(), desktop: None, runner: Some(id) }),
-                };
-                let runner=match owner {QuietOwner::Runner(id,reg)=>Some((id,reg)),_=>None};
-                {
-                    let _step=Step::new(project,"push objects");
-                    self.push_git_objects(project,runner,std::path::Path::new(&path),std::slice::from_ref(&oid)).await?;
-                }
-                let result = {
-                    let _step=Step::new(project,"submit integration");
-                    self.submit_git_integration(&endpoint, registration, &input).await?
-                };
-                ensure!(result.oid == oid, "Factory hat einen anderen lokalen Commit angenommen");
-                let accepted=oid.clone();
-                io.run(move |path,_,scope|git::acknowledge_submission(path,scope,&accepted)).await?;
-            }
+            self.submit_checkout(project,owner,&io,&oid).await?;
             report.commit = Some(oid);
             report.phase = TargetPhase::Waiting;
         }
         io.quiet(quiet,|quiet,path,scope|quiet.finish_request(path,scope)).await?;
         observe_checkout(&io,quiet,report,false).await?;
         Ok(true)
+    }
+
+    async fn submit_checkout(&self,project:ProjectId,owner:QuietOwner,io:&CheckoutIo,oid:&str)->anyhow::Result<()> {
+            if io.run(|path,_,scope|git::submitted(path,scope)).await?.as_deref() != Some(oid) {
+                let (endpoint, registration, input) = match owner {
+                    QuietOwner::Desktop(id) => (format!("/v1/projects/{project}/integrations"), None,
+                        PersonalSubmission { oid: oid.into(), desktop: Some(id), runner: None }),
+                    QuietOwner::UnidentifiedDesktop => anyhow::bail!("Desktop-Identität für automatische Integration fehlt"),
+                    QuietOwner::Runner(id, reg) => (format!("/v1/runners/{id}/sync/{project}/checkout/integrate"), Some(reg),
+                        PersonalSubmission { oid: oid.into(), desktop: None, runner: Some(id) }),
+                };
+                let runner=match owner {QuietOwner::Runner(id,reg)=>Some((id,reg)),_=>None};
+                {
+                    let _step=Step::new(project,"push objects");
+                    self.push_git_objects(project,runner,std::path::Path::new(&io.path),&[oid.to_owned()]).await?;
+                }
+                let result = {
+                    let _step=Step::new(project,"submit integration");
+                    self.submit_git_integration(&endpoint, registration, &input).await?
+                };
+                ensure!(result.oid == oid, "Factory hat einen anderen lokalen Commit angenommen");
+                let accepted=oid.to_owned();
+                io.run(move |path,_,scope|git::acknowledge_submission(path,scope,&accepted)).await?;
+            }
+            Ok(())
     }
 }
 

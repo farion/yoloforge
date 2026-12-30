@@ -36,12 +36,24 @@ async fn completed_chat_wakes_existing_worker_and_submits_glb_edit_without_a_man
     edited[20..].rotate_right(1);
     std::fs::write(&model,edited).unwrap();
     let blob=checkout::git(&main,&["hash-object","model.glb"]).unwrap();
+    // Reproduce a still accepted turn after restart while the Factory has
+    // integrated an unrelated file. The native transfer must precede staging.
+    let upstream=root.join("upstream");
+    checkout::git(&root,&["clone","--",&git_path(&main).unwrap(),&git_path(&upstream).unwrap()]).unwrap();
+    std::fs::write(upstream.join("incoming.txt"),"Factory").unwrap();
+    checkout::git(&upstream,&["add","incoming.txt"]).unwrap();
+    checkout::git(&upstream,&["-c","user.name=Test","-c","user.email=test@example.invalid",
+        "commit","-m","Incoming"]).unwrap();
+    let integrated=checkout::current(upstream.to_str().unwrap()).unwrap().unwrap();
+    assert_ne!(base,integrated);
     let spec=wire::Project {
         id:project,branch:"main".into(),local:vec![],personal:vec![],legacy:None,external:None,
-        initialize:false,authoritative:true,state:wire::State {head:Some(base.clone()),..Default::default()},
+        initialize:false,authoritative:true,state:wire::State {head:Some(integrated.clone()),..Default::default()},
     };
     let remote=root.join("remote.git");
     checkout::git(&root,&["init","--bare",&git_path(&remote).unwrap()]).unwrap();
+    checkout::git(&remote,&["fetch","--no-tags","--",&git_path(&upstream).unwrap(),
+        &format!("HEAD:refs/factory/commits/{integrated}")]).unwrap();
     let cursor=RequestId::new();
     let (observed,mut reports)=tokio::sync::mpsc::unbounded_channel();
     let (offered,mut offers)=tokio::sync::mpsc::unbounded_channel();
@@ -85,13 +97,16 @@ async fn completed_chat_wakes_existing_worker_and_submits_glb_edit_without_a_man
     let mut args=Args::try_parse_from(["factory-runner","--id",&runner.to_string(),"--name","test"]).unwrap();
     args.workspace_root=Some(root);
     let path=journal.path().to_owned();
-    let changed=journal.changed();
+    let changed=journal.checkout_events.clone();
     let (_connection,status)=tokio::sync::watch::channel(None);
     let worker=tokio::spawn(async move {maintain_with_turns(&client,&args,reg,&path,status,changed).await});
     let report=tokio::time::timeout(std::time::Duration::from_secs(8),reports.recv()).await.unwrap().unwrap();
-    assert_eq!(report.report.phase,wire::TargetPhase::Waiting,"An active Chat fences the worker");
+    assert_eq!(report.report.phase,wire::TargetPhase::LocalChanges);
     assert!(offers.try_recv().is_err());
-    assert_eq!(checkout::current(main.to_str().unwrap()).unwrap(),Some(base));
+    assert_eq!(checkout::current(main.to_str().unwrap()).unwrap(),Some(integrated));
+    assert_eq!(std::fs::read(main.join("incoming.txt")).unwrap(),b"Factory");
+    assert_eq!(std::fs::read(&model).unwrap(),edited);
+    assert!(checkout::git(&main,&["diff","--cached","--name-only"]).unwrap().is_empty());
     record.result=Some(CommandOutput::Agent {agent:AgentProgress {
         session_id:record.command.session_id(),message_id:agent_message_id(record.command.id),
         phase:AgentPhase::Succeeded,summary:"Implemented".into(),
@@ -113,7 +128,7 @@ async fn completed_chat_wakes_existing_worker_and_submits_glb_edit_without_a_man
     let follow_up=tokio::time::timeout(std::time::Duration::from_secs(8),async {
         loop {
             let report=reports.recv().await.unwrap();
-            if report.report.phase==wire::TargetPhase::LocalChanges {break report;}
+            if report.report.auto_submit_at_ms.is_some() {break report;}
         }
     }).await.unwrap();
     assert!(follow_up.report.auto_submit_at_ms.unwrap()>now_ms()+295_000,

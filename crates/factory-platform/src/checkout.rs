@@ -380,6 +380,20 @@ pub fn advance_runner(path: &str, head: &str) -> Result<(Option<String>,TargetPh
     advance_checkout(path, head, true)
 }
 
+/// Let Git's two-tree checkout keep unrelated index/worktree changes and
+/// reject overlaps. Never stash or stage files belonging to another writer.
+pub fn fast_forward(path: &str, head: &str, detached: bool) -> Result<bool> {
+    ensure!(valid_git_oid(head),"Ungültiger Factory-Stand");
+    let root=Path::new(path);
+    let Some(old)=current(path)? else {return Ok(false)};
+    if old==head || !is_ancestor(root,&old,head)? {return Ok(false);}
+    checkout_reference(path,detached)?;
+    super::checkout_lock::recover(root).context("Git-Schreibzugriff blockiert (git merge --ff-only)")?;
+    git(root,&["merge","--ff-only","--no-autostash","--no-edit","--no-overwrite-ignore",head])?;
+    ensure!(current(path)?.as_deref()==Some(head),"Lokaler Stand wurde nicht bestätigt");
+    Ok(true)
+}
+
 fn advance_checkout(path: &str, head: &str, detached: bool) -> Result<(Option<String>,TargetPhase)> {
     ensure!(valid_git_oid(head),"Ungültiger Factory-Stand");
     let root=Path::new(path);
@@ -390,11 +404,9 @@ fn advance_checkout(path: &str, head: &str, detached: bool) -> Result<(Option<St
     let branch=checkout_reference(path, detached)?;
     if let Some(old)=&old {
         if old==head {return Ok((Some(old.clone()),TargetPhase::Current));}
-        if git(root,&["merge-base","--is-ancestor",old,head]).is_err() {
+        if !fast_forward(path,head,detached)? {
             return Ok((Some(old.clone()),TargetPhase::LocalChanges));
         }
-        super::checkout_lock::recover(root).context("Git-Schreibzugriff blockiert (git merge --ff-only)")?;
-        git(root,&["merge","--ff-only","--no-edit","--no-overwrite-ignore",head])?;
     } else {
         ensure!(branch.starts_with("refs/heads/"),"Ungültiger lokaler Branch");
         // An unborn repository can still contain ignored files. Do not let an

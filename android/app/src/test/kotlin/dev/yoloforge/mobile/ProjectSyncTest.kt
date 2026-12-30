@@ -232,7 +232,7 @@ class ProjectSyncTest {
             ProjectSync.Status.CURRENT,
             ProjectSync.Status.RUNNING,
             ProjectSync.Status.LOCAL_CHANGES,
-            ProjectSync.Status.INTEGRATION_WAITING,
+            ProjectSync.Status.CHECKOUT_WAITING,
             ProjectSync.Status.UNAVAILABLE
         )
         val colors = intArrayOf(

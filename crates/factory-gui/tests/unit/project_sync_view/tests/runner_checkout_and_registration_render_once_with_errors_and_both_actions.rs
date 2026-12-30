@@ -41,7 +41,7 @@ fn runner_checkout_and_registration_render_once_with_errors_and_both_actions() {
 
 #[test]
 fn local_changes_are_named_even_when_commit_differs_from_factory() {
-    assert_eq!(target_label(wire::TargetPhase::LocalChanges,false,true,true),
+    assert_eq!(target_label(wire::TargetPhase::LocalChanges,false,true),
         crate::tr!("Lokale Änderungen vorhanden"));
     assert_eq!(local_countdown(301_000,1_000),crate::tr!(
         "Lokale Änderungen – automatische Übernahme in {}, sofern keine weiteren Änderungen erfolgen.", "5:00"));
@@ -54,7 +54,7 @@ fn runner_checkout_states_render_takeover_only_for_pending_local_work() {
         (wire::TargetPhase::LocalChanges, false, true, None, Status::LocalChanges),
         (wire::TargetPhase::LocalChanges, true, true, None, Status::Queued),
         (wire::TargetPhase::Syncing, true, true, None, Status::Syncing),
-        (wire::TargetPhase::Waiting, false, true, None, Status::IntegrationWaiting),
+        (wire::TargetPhase::Waiting, false, true, None, Status::CheckoutWaiting),
         (wire::TargetPhase::LocalChanges, true, false, None, Status::Offline),
         (wire::TargetPhase::Unavailable, false, true, Some("fatal: index.lock"), Status::Retrying),
         (wire::TargetPhase::Unavailable, false, false, Some("fatal: offline old error"), Status::Offline),
@@ -745,7 +745,7 @@ fn local_copy_is_one_target_with_one_submit_action_in_small_and_large_windows() 
                 assert!(!shows(&output,egui_phosphor::regular::BOX_ARROW_UP));
             }
             assert!(shows(&output,if phase==wire::TargetPhase::Waiting {
-                crate::tr!("Warte auf Integration")
+                crate::tr!("Warte auf Sync")
             } else {crate::tr!("Synchronisieren")}));
             assert!(!shows(&output,crate::tr!("Lokale Änderungen einreichen")));
             assert!(!shows(&output,crate::tr!("Jetzt direkt übernehmen")));

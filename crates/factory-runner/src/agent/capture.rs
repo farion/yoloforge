@@ -131,7 +131,7 @@ pub async fn pause(
     ensure!(
         session
             .as_ref()
-            .is_some_and(|s| s["metadata"]["factory_command"]
+            .is_some_and(|s| s["id"] == record.command.session_id() && s["metadata"]["factory_command"]
                 == record.command.session_root().to_string()
                 && execution.matches_session_directory(&record.command, s)),
         "Session identity changed"
@@ -153,6 +153,21 @@ pub async fn pause(
     let id = record.command.session_id();
     let observed = client.session(&id).await?;
     let execution = record.agent.as_ref().unwrap();
+    if factory_protocol::directs::is_chat(&record.command) {
+        // A stop can race a normal completion, or the prompt may never have
+        // reached the message projection. The live execution and pending
+        // delivery, not the last turn's outcome/model, own this decision.
+        let current=observed.as_ref().context("Chat-Session während des Stopps verschwunden")?;
+        ensure!(current["id"]==id
+            && current["metadata"]["factory_command"]==record.command.session_root().to_string()
+            && execution.matches_session_directory(&record.command,current),"Session identity changed");
+        if client.session_items(&id,"inbox").await?.as_array().context("Invalid OpenCode inbox")?.is_empty()
+            && (args.managed_opencode.is_none() || !client.native_recovery_pending(&id).await?)
+            && !client.active(&id).await? {
+            return Ok((PauseState::SessionInterrupted,"Chat gestoppt; keine aktive Ausführung oder ausstehende Zustellung.".into(),true));
+        }
+        return Ok((PauseState::InterruptUnverified,summary.into(),true));
+    }
     let spec = record
         .command
         .agent_spec

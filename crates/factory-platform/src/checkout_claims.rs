@@ -1,5 +1,5 @@
-//! Durable Chat occupancy under the existing checkout lock. Other sync
-//! processes must not take over a Chat's files while its Runner restarts.
+//! Cross-process protection against staging unfinished files, including
+//! across Runner restarts. Never a lease on Git transport or fast-forward.
 use crate::checkout::{self,CheckoutLock};
 use anyhow::{Context,Result};
 use std::{collections::BTreeSet,path::PathBuf};
