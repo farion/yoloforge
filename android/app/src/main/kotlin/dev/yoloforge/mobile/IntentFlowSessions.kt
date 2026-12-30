@@ -157,6 +157,12 @@ internal fun IntentFlow.projectDirectsMenuCount(
 }
 
 
+private fun IntentFlow.runnerFeedback(run: JSONObject?, direct: JSONObject? = null): String {
+    val id = field(run, "runner_id").ifBlank { field(child(direct, "selection"), "runner_id") }
+    val label = "Wartet auf Runner-Rückmeldung"
+    return if (id.isBlank()) label else "$label: ${runnerName(id) ?: id}"
+}
+
 internal fun IntentFlow.projectDirectActivity(
     direct: JSONObject,
     run: JSONObject?,
@@ -216,7 +222,7 @@ internal fun IntentFlow.projectDirectActivity(
                 runner,
                 "connection"
             )
-        ) return DirectActivity("Warte auf Runner-Verbindung …", false)
+        ) return DirectActivity(runnerFeedback(run, direct), false)
         return DirectActivity("Antwort wird vorbereitet …", true)
     }
     var failure: String = field(child(run, "result"), "workspace_error")
@@ -226,7 +232,7 @@ internal fun IntentFlow.projectDirectActivity(
     if (direct.optBoolean("preparation_failed")) return DirectActivity("Fehlgeschlagen", false)
     val shared = interactiveActivity(run)
     if (shared != null) return if (shared.working && runnerOffline(run))
-        DirectActivity("Warte auf Runner-Verbindung …", false) else shared
+        DirectActivity(runnerFeedback(run, direct), false) else shared
     val retrySummary: String = field(child(run, "agent_progress"), "summary")
     if ("accepted" == state && "unknown" == phase(run) && retrySummary.startsWith("Project Engineer:")) return DirectActivity(
         retrySummary,
@@ -236,7 +242,7 @@ internal fun IntentFlow.projectDirectActivity(
     val status = sessionStatus(run)
     if ("Braucht Antwort" == status) return inputActivity(run)
     if ("Fehlgeschlagen" == status) return DirectActivity(status, false)
-    if (runnerOffline(run)) return DirectActivity("Warte auf Runner-Verbindung …", false)
+    if (runnerOffline(run)) return DirectActivity(runnerFeedback(run, direct), false)
     if (!mutableListOf<String>(
             "Wartet auf Start",
             "Fertig",
@@ -410,7 +416,7 @@ internal fun IntentFlow.projectSessionStatus(c: JSONObject?, discussion: Boolean
             ) "In Bearbeitung" else "Wird fortgesetzt"
 
             "failed", "interrupted" -> "Fehlgeschlagen"
-            "unknown" -> "Wartet auf Runner-Rückmeldung"
+            "unknown" -> runnerFeedback(c)
             else -> "In Bearbeitung"
         }
 

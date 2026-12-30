@@ -319,6 +319,10 @@ class IntentDirectActivityTest {
         val waiting = flow.directActivity(direct, run, true, false, true)
         assertEquals(IntentFlow.DirectActivity("Wartet auf Runner-Rückmeldung", false), waiting)
         assertEquals(FactoryStyle.AMBER.toLong(), waiting.color().toLong())
+        flow.snapshot.put("runner_names", JSONObject().put("assigned", "Windows"))
+        run.put("runner_id", "assigned")
+        assertEquals("Wartet auf Runner-Rückmeldung: Windows",
+            flow.directActivity(direct, run, true, false, true).label())
         run.getJSONObject("agent_progress").put("phase", "succeeded")
         assertEquals(
             IntentFlow.DirectActivity("Bereit", false),

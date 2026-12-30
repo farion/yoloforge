@@ -182,9 +182,6 @@ internal fun ActivityConversation.renderMessages() {
             val defaultReasoning = owner.getString(R.string.reasoning_model_default)
             val model = if (run != null) SessionModels.details(flow.snapshot, run,defaultReasoning)
                 else initialOptions?.let { SessionModels.initialDetails(it,initialModel,initialReasoning,defaultReasoning) }.orEmpty()
-            val runner = IntentFlow.field(flow.runner(run), "name")
-            val details =
-                if (direct != null || composerVisible) if (model.isEmpty()) runner else if (runner.isEmpty()) model else model + " · " + runner else ""
             var activityLabel: String
             var activityColor: Int
             var statusVisible: Boolean
@@ -245,6 +242,10 @@ internal fun ActivityConversation.renderMessages() {
                 activityColor = FactoryStyle.PURPLE
                 statusVisible = true
             }
+            val runner = IntentFlow.field(flow.runner(run), "name")
+                .takeUnless { activityLabel.endsWith(": $it") }.orEmpty()
+            val details = if (direct != null || composerVisible)
+                listOf(model, runner).filter { it.isNotEmpty() }.joinToString(" · ") else ""
             activityRow.show(
                 ConversationActivityState(
                     activityLabel,

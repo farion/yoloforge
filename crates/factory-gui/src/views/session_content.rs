@@ -148,7 +148,6 @@ impl App {
             let id = ticket.execution_command?;
             s.commands.iter().find(|c| c.id == id)
         });
-        footer.details = self.session_execution_details(execution.or(starting_execution), direct.as_ref().and_then(|d| d.selection.as_ref()), project);
         footer.sync_status=direct.as_ref().and_then(|d|d.checkout_sync.as_ref()).map(crate::chat_sync_view::label);
         if direct_id.is_some() {
             let status = self.direct_tab_status(index);
@@ -159,6 +158,8 @@ impl App {
                 footer.status = implementation_startup_label(snapshot, ticket).map(|label| (label.into(), BLUE));
             }
         }
+        footer.details = self.session_footer_details(execution.or(starting_execution),
+            direct.as_ref().and_then(|d| d.selection.as_ref()), project, footer.status.as_ref().map(|(label, _)| label.as_ref()));
         // A second layout pass must not replay interaction with the question or composer.
         let passive_frame = ui.input(|input| !input.pointer.any_down()
             && input.smooth_scroll_delta == egui::Vec2::ZERO
