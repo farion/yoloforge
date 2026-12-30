@@ -3,7 +3,7 @@ mod worker;
 pub(crate) use worker::Source;
 
 use geometry::{ImageInfo, Tile, View};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub(crate) struct ImageViewer {
@@ -11,7 +11,8 @@ pub(crate) struct ImageViewer {
     info: Option<ImageInfo>,
     view: View,
     textures: BTreeMap<Tile, egui::TextureHandle>,
-    requested: Vec<Tile>,
+    loading: bool,
+    decoded: Vec<(Tile, egui::ColorImage)>,
     error: Option<String>,
     drag_pointer: Option<egui::Pos2>,
 }
@@ -27,12 +28,8 @@ impl ImageViewer {
             match reply {
                 worker::Reply::Ready(info) => self.info = Some(info),
                 worker::Reply::Pixels(pixels) => {
-                    let _span = crate::render_profile::Span::new("image.tiles_upload");
-                    self.textures.clear();
-                    for (tile, pixels) in pixels {
-                        let texture = ui.ctx().load_texture(format!("original-{tile:?}"), pixels, egui::TextureOptions::NEAREST);
-                        self.textures.insert(tile, texture);
-                    }
+                    self.loading = false;
+                    self.decoded = pixels;
                 }
                 worker::Reply::Failed(error) => self.error = Some(error),
             }
@@ -114,11 +111,24 @@ impl ImageViewer {
                 egui::FontId::proportional(14.0), ui.visuals().error_fg_color);
             return;
         };
-        if needed != self.requested {
-            if worker.requests.try_send(needed.clone()).is_ok() { self.requested = needed; }
-            else { ui.ctx().request_repaint(); }
+        // A reply may belong to a previous zoom or pan. Only upload and paint
+        // tiles matching this frame's source level and visible coordinates.
+        let visible: BTreeSet<_> = needed.into_iter().collect();
+        self.textures.retain(|tile, _| visible.contains(tile));
+        if !self.decoded.is_empty() {
+            let _span = crate::render_profile::Span::new("image.tiles_upload");
+            for (tile, pixels) in self.decoded.drain(..) {
+                if visible.contains(&tile) {
+                    let texture = ui.ctx().load_texture(format!("original-{tile:?}"), pixels, egui::TextureOptions::NEAREST);
+                    self.textures.insert(tile, texture);
+                }
+            }
         }
-        let bounds = self.view.bounds(info.size(), rect);
+        if !self.loading && visible.len() != self.textures.len() {
+            let missing = visible.into_iter().filter(|t| !self.textures.contains_key(t)).collect();
+            self.loading = worker.requests.try_send(missing).is_ok();
+        }
+        let bounds = self.view.bounds(info.size(), rect, ppp);
         for (tile, texture) in &self.textures {
             let original = info.tile_rect(*tile);
             let target = egui::Rect::from_min_size(bounds.min + original.min.to_vec2() * self.view.scale,
