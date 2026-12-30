@@ -85,9 +85,14 @@ async fn uploaded_clean_tip_waits_without_network_or_busy_events() {
 fn immediate_triggers_are_coalesced_in_the_automatic_workers_queue() {
     let backend = Backend::new(egui::Context::default());
     let project = ProjectId::new();
-    backend.take_over_local(project);
-    backend.take_over_local(project);
-    let mut queue = backend.local_sync_immediate.lock().unwrap();
+    let desktop = RequestId::new();
+    let dir = tempfile::tempdir().unwrap();
+    crate::personal_checkout::git(dir.path(), &["init", "-b", "main"]).unwrap();
+    for _ in 0..2 {
+        backend.runtime.block_on(backend.take_over_local(project, dir.path().to_str().unwrap().into(), desktop)).unwrap();
+    }
+    let shared = backend.shared.borrow();
+    let mut queue = shared.reads.sync.immediate.lock().unwrap();
     assert_eq!(queue.len(), 1);
     assert!(queue.remove(&project));
     assert!(!queue.remove(&project));
@@ -268,10 +273,11 @@ fn local_sync_starts_and_resumes_without_a_separate_sync_events_route() {
     let mut backend = Backend::new(egui::Context::default());
     backend.client = Some(FactoryClient::new_desktop(&server,
         "desktop-sync-test-token-at-least-32-bytes", RequestId::new()).unwrap());
+    backend.shared.borrow().reads.online.send_replace(true);
     backend.configure_local_copies(&server, &[copy]);
     for iteration in 0..2 {
         if iteration > 0 {
-            wake_local_sync(&backend.local_sync_wakeup, &FactoryEvent {
+            wake_local_sync(&backend.shared.borrow().reads.sync, &FactoryEvent {
                 sequence: 1, kind: "project.sync".into(), aggregate_id: project.to_string(),
                 created_unix_ms: 0, payload: Value::Null,
             });
@@ -310,18 +316,19 @@ fn local_sync_retries_a_failed_delivery_receipt_without_another_gui_event() {
     let url=format!("http://{}",listener.local_addr().unwrap());
     let server=backend.runtime.spawn(async move {axum::serve(listener,app).await.unwrap()});
     backend.client=Some(FactoryClient::new_desktop(&url,"desktop-sync-test-token-at-least-32-bytes",RequestId::new()).unwrap());
+    backend.shared.borrow().reads.online.send_replace(true);
     backend.configure_local_copies(&url,&[crate::persistence::LocalCopy {
         import_existing:false,server:url.clone(),project,path:directory.path().join("checkout").to_string_lossy().into_owned(),
     }]);
-    let mut failed=false;
+
     loop {
         match backend.rx.recv_timeout(Duration::from_secs(8)).expect("Receipt retries automatically").event {
-            Event::LocalSyncFailure(id,reason) if id==project => {assert!(!reason.is_empty());failed=true;}
+            Event::LocalSyncFailure(id,reason) if id==project => panic!("transient receipt failure: {reason}"),
             Event::LocalTarget(id,_) if id==project && attempts.load(Ordering::SeqCst)>=2 => break,
             _=>{},
         }
     }
-    assert!(failed);
+
     assert_eq!(attempts.load(Ordering::SeqCst),2);
     assert_eq!(reads.load(Ordering::SeqCst),1,"a receipt retry must not replay the checkout");
     server.abort();

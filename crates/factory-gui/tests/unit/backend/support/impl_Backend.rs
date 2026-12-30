@@ -1,5 +1,6 @@
 impl Backend {
     pub(crate) fn preview_server_for_test(&mut self, url: &str) {
+        self.shared.borrow().reads.online.send_replace(true);
         self.client = Some(FactoryClient::new_desktop(url,
             "desktop-preview-test-token-at-least-32-bytes", RequestId::new()).unwrap());
     }

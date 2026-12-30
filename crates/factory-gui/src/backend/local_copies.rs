@@ -7,6 +7,7 @@ pub(super) struct LocalSync {
 
 #[derive(Default)]
 pub(super) struct SyncWake {
+    pub(super) immediate: std::sync::Mutex<std::collections::BTreeSet<ProjectId>>,
     lanes: std::sync::Mutex<std::collections::BTreeMap<(ProjectId,String),std::sync::Arc<tokio::sync::Notify>>>,
 }
 
@@ -36,9 +37,15 @@ impl Backend {
         let Some(client)=self.client.clone() else {return;};
         #[cfg(test)]
         if self.manual_snapshots {return;}
+        let online = shared.reads.online.subscribe();
         for removed in shared.local_copies.iter().filter(|old|!copies.iter().any(|c|c.project==old.project)) {
             let client=client.clone();let project=removed.project;
-            self.runtime.spawn(async move {let _=perform_request(&client,"DELETE",&format!("/v1/projects/{project}/local-targets"),&Value::Null).await;});
+            let mut ready = online.clone();
+            self.runtime.spawn(async move {
+                if ready.wait_for(|v| *v).await.is_ok() {
+                    let _=perform_request(&client,"DELETE",&format!("/v1/projects/{project}/local-targets"),&Value::Null).await;
+                }
+            });
         }
         shared.local_copies=copies.clone();
         if let Some(worker)=shared.local_sync.as_ref() {
@@ -48,9 +55,7 @@ impl Backend {
         let mut sender=self.sender();
         sender.local_readers = Some(shared.reads.subscribers.clone());
         let desktop=self.desktop_id;
-        let changed=self.local_sync_wakeup.clone();
-        changed.lanes.lock().unwrap().clear();
-        let immediate=self.local_sync_immediate.clone();
+        let changed=shared.reads.sync.clone();
         let (settings,mut configuration)=tokio::sync::watch::channel(copies);
         let task=AbortTask(self.runtime.spawn(async move {
             let name=std::env::var("COMPUTERNAME").or_else(|_|std::env::var("HOSTNAME"))
@@ -72,7 +77,7 @@ impl Backend {
                     if active.contains_key(&key) {continue;}
                     let wake=changed.register(copy.project,copy.path.clone());
                     let task=workers.spawn(copy_worker(client.clone(),copy.clone(),sender.clone(),desktop,name.clone(),
-                        immediate.clone(),wake,permits.clone()));
+                        changed.clone(),wake,permits.clone(),online.clone()));
                     active.insert(key,(copy,task));
                 }
                 tokio::select! {
@@ -88,16 +93,29 @@ impl Backend {
         shared.local_sync=Some(LocalSync {_task:task,settings});
     }
 
-    pub(crate) fn take_over_local(&self, project: ProjectId) {
-        self.local_sync_immediate.lock().unwrap().insert(project);
-        self.local_sync_wakeup.project(project);
+    pub(crate) fn take_over_local(&self, project: ProjectId, path: String, desktop: RequestId)
+        -> tokio::task::JoinHandle<()> {
+        let sender = self.sender();
+        let wake = self.shared.borrow().reads.sync.clone();
+        // Persist independently of the worker: it may be waiting for presence,
+        // busy with a transfer, or torn down immediately after the click.
+        self.runtime.spawn_blocking(move || {
+            let scope = format!("{project}/{desktop}");
+            if let Err(error) = crate::personal_checkout::QuietPeriod::request_now(&path, &scope) {
+                sender.send(Event::LocalSyncFailure(project, error.to_string()));
+                return;
+            }
+            wake.immediate.lock().unwrap().insert(project);
+            wake.project(project);
+        })
     }
 }
 
 pub(super) async fn copy_worker(client: FactoryClient, copy: crate::persistence::LocalCopy, sender: Sender,
     desktop: Option<RequestId>, name: String,
-    immediate: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<ProjectId>>>,
-    changed: std::sync::Arc<tokio::sync::Notify>, permits: std::sync::Arc<tokio::sync::Semaphore>) {
+    sync: std::sync::Arc<SyncWake>,
+    changed: std::sync::Arc<tokio::sync::Notify>, permits: std::sync::Arc<tokio::sync::Semaphore>,
+    mut online: tokio::sync::watch::Receiver<bool>) {
     let mut watcher=None;
     let mut quiet=crate::personal_checkout::QuietPeriod::default();
     let mut retry=factory_platform::sync_retry::Retry::default();
@@ -105,10 +123,11 @@ pub(super) async fn copy_worker(client: FactoryClient, copy: crate::persistence:
     let mut sync_required=true;
     let mut force=false;
     loop {
-        force |= immediate.lock().unwrap().remove(&copy.project);
+        if online.wait_for(|ready| *ready).await.is_err() { return; }
+        force |= sync.immediate.lock().unwrap().remove(&copy.project);
         let mut report=project_sync::TargetReport {auto_submit_at_ms:None,name:name.clone(),path:copy.path.clone(),
             commit:None,phase:project_sync::TargetPhase::Waiting};
-        let result: anyhow::Result<bool>=async {
+        let attempt=async {
             if watcher.is_none() {
                 let wake=changed.clone();
                 watcher=Some(factory_platform::file_changes::FileChanges::new(move ||wake.notify_one())?);
@@ -122,8 +141,8 @@ pub(super) async fn copy_worker(client: FactoryClient, copy: crate::persistence:
             // Retry telemetry without replaying successful Git work.
             if let Some(saved)=pending_report.as_ref() {
                 let fresh=std::mem::replace(&mut report,saved.report.clone());
-                perform_request(&client,"PUT",&format!("/v1/projects/{}/local-targets",copy.project),
-                    &serde_json::json!(saved)).await.map_err(|error|anyhow::anyhow!(error.message))?;
+                client.management_request("PUT",&format!("/v1/projects/{}/local-targets",copy.project),
+                    &serde_json::json!(saved)).await?;
                 pending_report=None;
                 if !sync_required && !force && !quiet.wake_at().is_some_and(|at|at<=std::time::Instant::now()) {
                     return Ok(true);
@@ -139,13 +158,21 @@ pub(super) async fn copy_worker(client: FactoryClient, copy: crate::persistence:
                 force=false;
                 sync_required=false;
                 pending_report=Some(project_sync::LocalTargetReport {report:report.clone(),error:None});
-                perform_request(&client,"PUT",&format!("/v1/projects/{}/local-targets",copy.project),
-                    &serde_json::json!(pending_report.as_ref().expect("report saved"))).await
-                    .map_err(|error|anyhow::anyhow!(error.message))?;
+                client.management_request("PUT",&format!("/v1/projects/{}/local-targets",copy.project),
+                    &serde_json::json!(pending_report.as_ref().expect("report saved"))).await?;
                 pending_report=None;
             }
             Ok(complete)
-        }.await;
+        };
+        let result: anyhow::Result<bool> = tokio::select! {
+            biased;
+            status = online.changed() => {
+                if status.is_err() { return; }
+                sync_required = true;
+                continue;
+            }
+            result = attempt => result,
+        };
         let deadline=match result {
             Ok(true)=>{
                 force=false;
@@ -154,8 +181,8 @@ pub(super) async fn copy_worker(client: FactoryClient, copy: crate::persistence:
             },
             Ok(false)=>Some(std::time::Instant::now()+retry.next_delay()),
             Err(error)=>{
-                eprintln!("Local checkout {}/{}: {error:#}",copy.project,copy.path);
                 if !error.downcast_ref::<ClientError>().is_some_and(|e|e.transient()) {
+                    eprintln!("Local checkout {}/{}: {error:#}",copy.project,copy.path);
                     sender.send(Event::LocalSyncFailure(copy.project,error.to_string()));
                 }
                 if pending_report.is_none() {
@@ -171,6 +198,7 @@ pub(super) async fn copy_worker(client: FactoryClient, copy: crate::persistence:
         };
         sender.send(Event::LocalTarget(copy.project,report));
         tokio::select! {
+            status=online.changed()=>{if status.is_err(){return;} sync_required=true;},
             _=changed.notified()=>{sync_required=true;},
             _=async {
                 if let Some(due)=deadline {tokio::time::sleep_until(due.into()).await;}

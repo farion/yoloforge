@@ -21,7 +21,7 @@ impl Backend {
             return;
         };
         let sender = self.sender();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             sender.send(Event::Request(
                 id,
                 perform_request(&client, &method, &path, &body).await,
@@ -34,7 +34,7 @@ impl Backend {
         let client = self.client.clone()?;
         let ctx = self.ctx.clone();
         let (tx,rx) = tokio::sync::oneshot::channel();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             let _ = tx.send(perform_request(&client,method,&path,&body).await);
             ctx.request_repaint();
         });
@@ -47,7 +47,7 @@ impl Backend {
         use factory_protocol::desktop_reads::{PAGE_SIZE, TabStatus, TabStatusQuery};
         let Some(client) = self.client.clone() else { return; };
         let sender = self.sender();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             let mut statuses = Vec::new();
             for batch in tabs.chunks(PAGE_SIZE) {
                 let body = serde_json::json!(TabStatusQuery { tabs: batch.to_vec() });
@@ -64,7 +64,7 @@ impl Backend {
     pub(crate) fn project_sync_status(&self, project: ProjectId, request: u64, compare: bool) {
         let Some(client) = self.client.clone() else { return; };
         let sender = self.sender();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             let path = format!("/v1/projects/{project}/sync-status?compare={compare}");
             let view = perform_request(&client, "GET", &path, &Value::Null).await.ok()
                 .and_then(|value| serde_json::from_value(value).ok());
@@ -75,7 +75,7 @@ impl Backend {
     pub(crate) fn statistics(&self, target: crate::statistics::Target,request:RequestId) {
         let Some(client)=self.client.clone() else {return;};
         let sender=self.sender();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             let result=perform_request(&client,"GET",&target.path(),&Value::Null).await
                 .map_err(|error|error.message)
                 .and_then(|value|serde_json::from_value(value).map_err(|error|error.to_string()));
@@ -86,7 +86,7 @@ impl Backend {
     pub(crate) fn integrations(&self, project: ProjectId, revision: u64) {
         let Some(client) = self.client.clone() else { return; };
         let sender = self.sender();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             let path = format!("/v1/projects/{project}/integrations?pending_only=true");
             let result = perform_request(&client, "GET", &path, &Value::Null).await.and_then(decode_integration);
             sender.send(Event::IntegrationPage(project, revision, result));
@@ -96,7 +96,7 @@ impl Backend {
     pub(crate) fn local_targets(&self, project: ProjectId, request: u64, after: Option<String>) {
         let Some(client)=self.client.clone() else {return;};
         let sender=self.sender();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             let mut path=format!("/v1/projects/{project}/local-targets");
             if let Some(after)=after {path.push_str(&format!("?after={after}"));}
             let result=perform_request(&client,"GET",&path,&Value::Null).await.and_then(|value|
@@ -130,7 +130,7 @@ impl Backend {
     pub(super) fn project_merger_read(&self, project: ProjectId, requests: Vec<RequestId>, git_before: Option<u64>, git_integration: Option<u64>, tasks_before:Option<u64>, intent:Option<TicketId>) {
         let Some(client)=self.client.clone() else {return;};
         let sender=self.sender();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             let result=perform_request(&client,"POST",&format!("/v1/projects/{project}/merger/open"),
                 &serde_json::json!(project_sync::MergerQuery {requests,git_before,timeline:true,git_integration,tasks_before}))
                 .await.and_then(|value|serde_json::from_value(value)

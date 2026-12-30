@@ -106,7 +106,7 @@ pub(super) fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: Proj
                         }
                     }
                     if target.phase==wire::TargetPhase::LocalChanges {
-                        let blocker=design::offline(app.online).or(design::pending(app.sync_details.writing))
+                        let blocker=design::pending(app.sync_details.writing)
                             .or((state.head.is_none() || !state.conflict.is_empty()).then_some(crate::tr!("Zuerst den Factory-Stand in Synchronisation klären.")));
                         let label = if target.auto_submit_at_ms.is_some() { crate::tr!("Jetzt direkt übernehmen") }
                             else { crate::tr!("Lokale Änderungen einreichen") };
@@ -115,7 +115,7 @@ pub(super) fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: Proj
                         ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("test-submit-local-copy"),
                             submit.as_ref().map_or((egui::Rect::NOTHING,false), |link| (link.rect,link.enabled()))));
                         if submit.is_some_and(|link| link.clicked()) {
-                            app.backend.take_over_local(project);
+                            app.backend.take_over_local(project, target.path.clone(), target.desktop);
                         }
                     }
                 }

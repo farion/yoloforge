@@ -37,6 +37,7 @@ fn configuring_another_copy_preserves_an_inflight_healthy_worker() {
     let other=crate::persistence::LocalCopy {project:bad,path:broken.to_str().unwrap().into(),server:url.clone(),import_existing:false};
     let mut backend=Backend::new(egui::Context::default());
     backend.client=Some(FactoryClient::new(&url,&"x".repeat(32)).unwrap());
+    backend.shared.borrow().reads.online.send_replace(true);
     backend.configure_local_copies(&url,std::slice::from_ref(&copy));
     started.recv_timeout(Duration::from_secs(3)).unwrap();
     backend.configure_local_copies(&url,&[copy,other]);

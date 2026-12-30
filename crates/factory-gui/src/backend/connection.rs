@@ -12,8 +12,6 @@ impl Backend {
             sender_id: RequestId::new(),
             runtime: self.runtime.clone(), shared: self.shared.clone(), connection_revision: 0,
             tx, rx, ctx, client: None, desktop_id: None, connection: None,
-            local_sync_wakeup: self.local_sync_wakeup.clone(),
-            local_sync_immediate: self.local_sync_immediate.clone(),
             intent_archive_read: None, desktop_scope, desktop_pending: false, generation: 0,
             notification_epoch: self.notification_epoch.clone(), storage_tx: self.storage_tx.clone(),
             #[cfg(test)]
@@ -67,9 +65,14 @@ impl Backend {
                     if ack.send(result).is_ok() { write.sender.wake.send(&write.sender.ctx); }
                     continue;
                 }
-                if let Some(request) = write.request {
+                if let Some(mut request) = write.request {
                     if result.is_ok() {
-                        tokio::spawn(async move { request.sender.send(Event::Request(request.id, perform_request(&request.client, &request.method, &request.path, &request.body).await)); });
+                        tokio::spawn(async move {
+                            if request.online.wait_for(|ready| *ready).await.is_ok() {
+                                request.sender.send(Event::Request(request.id,
+                                    perform_request(&request.client, &request.method, &request.path, &request.body).await));
+                            }
+                        });
                     } else {
                         request.sender.send(Event::Request(request.id, Err(Failure { message: crate::tr!("Nicht gesendet: lokales Anfragejournal konnte nicht gespeichert werden.").into(), uncertain: false })));
                     }
@@ -91,8 +94,6 @@ impl Backend {
             client: None,
             desktop_id: None,
             connection: None,
-            local_sync_wakeup: Default::default(),
-            local_sync_immediate: Default::default(),
             intent_archive_read: None,
             desktop_scope,
             desktop_pending: false,
@@ -165,24 +166,30 @@ impl Backend {
         if self.manual_snapshots { return; }
         let sender = self.sender();
         let mut scope = self.desktop_scope.subscribe();
-        let local_sync_wakeup = self.local_sync_wakeup.clone();
         let common = self.shared.borrow().reads.clone();
         self.connection = Some(self.runtime.spawn(async move {
             let mut live_presence = false;
             let mut snapshots = SnapshotStatus::default();
-            let mut online = false;
+            let mut view_loaded = false;
             let (dirty_tx, mut dirty_rx) = tokio::sync::watch::channel(0_u64);
             let _subscription = common.subscribe(ReadSubscriber {
                 sender: sender.clone(), scope: scope.clone(), dirty: dirty_tx,
             });
+            let mut connected = common.online.subscribe();
+            common.start_presence(&client);
             let mut first = true;
             let mut window=crate::scroll_window::Window::default();
             let mut search_query=String::new();
             let mut shared_metadata=shared_metadata::Shared::default();
             loop {
+                if !*connected.borrow() || connected.has_changed().unwrap_or(true) {
+                    if connected.wait_for(|ready| *ready).await.is_err() { break; }
+                    first = true;
+                }
                 if !first {
-                    let delay = snapshot_retry_delay(online,live_presence);
+                    let delay = snapshot_retry_delay(view_loaded,live_presence);
                     tokio::select! {
+                        _ = connected.changed() => { first = true; continue; }
                         _ = scope.changed() => {},
                         _ = wait_for_snapshot(&mut dirty_rx,delay,Duration::from_millis(250)) => {},
                     }
@@ -192,6 +199,7 @@ impl Backend {
                 if query.q!=search_query {
                     search_query=query.q.clone();
                     tokio::select! {
+                        _ = connected.changed() => { first = true; continue; }
                         _=tokio::time::sleep(Duration::from_millis(250))=>{},
                         changed=scope.changed()=>{
                             if changed.is_err() {break;}
@@ -202,6 +210,8 @@ impl Backend {
                 }
                 let request=shared_metadata.prepare(&query);
                 let result=tokio::select! {
+                    biased;
+                    _ = connected.changed() => { first = true; continue; }
                     result=read_desktop_view(&request, |request| {
                         let client = &client;
                         async move { client.desktop_view(&request).await }
@@ -221,12 +231,12 @@ impl Backend {
                     Ok((view, peer)) => {
                         if !view.snapshot.server_capabilities.iter().any(|c| c == factory_core::INTENT_STATE_CAPABILITY) {
                             sender.send(Event::Snapshot(Err(crate::tr!("Für eindeutige Intent-Zustände ist ein Factory-Server-Update erforderlich. Aktualisiere den Server und verbinde dich erneut.").into())));
-                            online = false;
+                            view_loaded = false;
                             continue;
                         }
                         if !view.snapshot.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::SCROLL_CAPABILITY) {
                             sender.send(Event::Snapshot(Err(crate::tr!("Für automatische Listen ist ein Factory-Server-Update erforderlich.").into())));
-                            online=false;
+                            view_loaded=false;
                             continue;
                         }
                         if *scope.borrow()!=query { first=true; continue; }
@@ -234,6 +244,7 @@ impl Backend {
                          // resolve cache misses by global project ID, not view scope.
                           let mut view=window.receive(&query,view);
                           let mut project_details = tokio::select! {
+                              _ = connected.changed() => { first = true; continue; }
                               details = common.project_details.lock() => details,
                               _ = scope.changed() => { first = true; continue; }
                           };
@@ -254,6 +265,8 @@ impl Backend {
                              }
                          };
                          tokio::select! {
+                             biased;
+                             _ = connected.changed() => { first = true; continue; }
                              _ = fetch => {},
                              _ = scope.changed() => { first = true; continue; }
                          }
@@ -263,15 +276,15 @@ impl Backend {
                          let snapshot = &mut view.snapshot;
                          snapshot.tickets=view.rows.iter().map(factory_protocol::desktop_reads::IntentRow::list_ticket).collect();
                         snapshots.succeeded();
-                        online = true;
+                        view_loaded = true;
                         live_presence = snapshot.server_capabilities.iter()
                             .any(|capability| capability == DESKTOP_PRESENCE_CAPABILITY);
-                         if !common.observe(snapshot, &client, &local_sync_wakeup) { continue; }
+                         if !common.observe(snapshot, &client) { continue; }
                         sender.send(Event::SnapshotPeer(peer));
                           common.send_view(&sender,query.clone(),view,window.views());
                     }
                     Err(error) if snapshots.report_failure(&error) => {
-                        online = false;
+                        view_loaded = false;
                         let message = snapshot_error(&error);
                          if matches!(&error, ClientError::Http { status, .. } if matches!(status.as_u16(), 401 | 403)) {
                              sender.send(Event::SnapshotAuthRejected(message));
@@ -281,7 +294,10 @@ impl Backend {
                             sender.send(Event::Snapshot(Err(message)));
                         }
                     }
-                    Err(_) => { online = false; }
+                    Err(_) => {
+                        common.presence_changed.notify_one();
+                        view_loaded = false;
+                    }
                 }
             }
         }));
@@ -353,7 +369,7 @@ impl Backend {
     pub fn intent_context(&self,id: TicketId,before: Option<u64>) {
         let Some(client)=self.client.clone() else { return; };
         let sender=self.sender();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             if before.is_none() {
                 sender.send(Event::IntentDocument(id,client.intent_document(id).await.map(Box::new).map_err(|e|e.to_string())));
             } else {
@@ -365,7 +381,7 @@ impl Backend {
     pub fn refresh_intent_phases(&self,id: TicketId) {
         let Some(client)=self.client.clone() else { return; };
         let sender=self.sender();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             sender.send(Event::IntentPhaseRefresh(id,client.intent_context(id,None).await
                 .map(Box::new).map_err(|e|e.to_string())));
         });
@@ -374,7 +390,7 @@ impl Backend {
     pub fn session_context(&self,root: CommandId,before: Option<u64>) {
         let Some(client)=self.client.clone() else { return; };
         let sender=self.sender();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             sender.send(Event::SessionContext(root,before,client.session_context(root,before).await.map_err(|e|e.to_string())));
         });
     }
@@ -382,7 +398,7 @@ impl Backend {
     pub fn session_questions(&self,root: CommandId,ids: Vec<QuestionId>) {
         let Some(client)=self.client.clone() else {return;};
         let sender=self.sender();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             let result=client.management_request("POST","/v1/questions/details",
                 &serde_json::json!(desktop_reads::QuestionDetailQuery {ids:ids.clone()})).await
                 .map_err(|e|e.to_string()).and_then(|value|serde_json::from_value(value).map_err(|e|e.to_string()));
@@ -393,7 +409,7 @@ impl Backend {
     pub fn session_execution(&self, root: CommandId, id: CommandId) {
         let Some(client) = self.client.clone() else { return; };
         let sender = self.sender();
-        self.runtime.spawn(async move {
+        self.spawn_connected(async move {
             sender.send(Event::SessionExecution(root, id,
                 client.command_execution_context(id).await.map(|context| context.command).map_err(|e| e.to_string())));
         });
@@ -410,7 +426,6 @@ impl Backend {
             shared.revision += 1;
             self.connection_revision = shared.revision;
         }
-        self.local_sync_immediate.lock().unwrap().clear();
         self.desktop_pending=false;
         self.desktop_scope.send_replace(Default::default());
         self.cancel_intent_archive_read();
