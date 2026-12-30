@@ -176,7 +176,11 @@ pub(crate) fn status(app: &App, index: usize) -> Option<SessionTabStatus> {
             crate::tr!("Analysiere Intent")
         } else { crate::model::intent_status_label(intent) };
         if intent.pill_status() == "working" {
-            let mut activity = session_status(if pending { Working } else { session }, app.online);
+            // Session completion ends one agent turn, not the owning workflow.
+            // Between phases the Intent remains active even without a live turn.
+            let mut activity = session_status(if pending || matches!(session, Done | Idle) {
+                Working
+            } else { session }, app.online);
             if activity.working { activity.label = Some(label.into()); }
             return Some(activity);
         }
@@ -231,3 +235,6 @@ mod tests;
 #[cfg(test)]
 #[path = "../tests/unit/tab_activity/event_reads.rs"]
 mod event_reads;
+#[cfg(test)]
+#[path = "../tests/unit/tab_activity/workflow_completion.rs"]
+mod workflow_completion;

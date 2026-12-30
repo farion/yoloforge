@@ -721,6 +721,11 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
         }
         assert!(icon(&finished, "Reviewer", CLOCK, crate::app::AMBER));
 
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::IntegrationAgentMerge;
+        let merging = draw(&mut app, 1.05, vec![]);
+        assert_eq!(gear(&merging, header).expect("active Intent workflow").1, crate::app::BLUE);
+        assert_eq!(app.top_tab_status(app.active_tab - 1).label.as_deref(), Some("Agent Merge"));
+
         Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::IntegrationQueued;
         let integration = serde_json::from_value(json!({
             "progress":{"integration":1,"status":"queued","target_confirmed":false,"working":false},

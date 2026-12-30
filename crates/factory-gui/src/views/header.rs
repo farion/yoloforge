@@ -250,9 +250,10 @@ impl App {
         let phase = run.map_or(Idle, |run| self.run_tab_status(snapshot, ticket, run, &[run]));
         match phase {
             Working(color) => design::SessionTabStatus { label: Some(label.into()), glyph: design::status_icon(color), color, working: true },
+            // A completed phase is history while the Intent workflow is active.
+            Glyph(_, color, _) if color == GREEN => crate::directs::activity(label, BLUE, true),
             Glyph(glyph, color, label) => design::SessionTabStatus { label: Some(label.into()), glyph, color, working: false },
-            Promptable | Idle => design::SessionTabStatus { label: Some(phase.label().into()),
-                glyph: egui_phosphor::regular::MOON_STARS, color: MUTED, working: false },
+            Promptable | Idle => crate::directs::activity(label, BLUE, true),
         }
     }
 
