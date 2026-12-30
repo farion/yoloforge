@@ -33,7 +33,9 @@ internal fun MainActivity.toolLinks(source: String): BiConsumer<ToolKey, OpenCod
     }
 }
 
-internal fun MainActivity.fileLinks(source: String?): Consumer<String> {
+internal fun MainActivity.fileLinks(source: String?): Consumer<String> = workspaceLinks(source)
+
+private fun MainActivity.workspaceLinks(source: String?): MediaLinks {
     return MediaLinks { target, action ->
         val started = generation
         val name = target.substringBefore('#').substringBefore('?').substringAfterLast('/').substringAfterLast('\\')
@@ -74,6 +76,10 @@ internal fun MainActivity.fileLinks(source: String?): Consumer<String> {
                     downloadWorkspaceFile(api(), source, target, output, GlbPreviewPolicy.MAX_BYTES)
                     output.toByteArray()
                 })
+            }, links = MediaLinks { link, next ->
+                if (generation == started && !isFinishing && !isDestroyed) {
+                    previewLink(target, link)?.let { workspaceLinks(source).dispatch(it, next) }
+                }
             })
         dialog.show()
         val client: Api

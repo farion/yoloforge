@@ -487,6 +487,7 @@ use tool_details::tool_dialog_id;
 use tool_details::tool_detail_section;
 use tool_details::tool_details_link;
 pub(crate) use tool_details::show_tool_dialog;
+#[cfg(test)]
 use attachments::open_file_preview;
 pub(crate) use attachments::show_file_preview;
 #[cfg(test)]

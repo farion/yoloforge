@@ -6,6 +6,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OutputDialogPolicyTest {
+    @Test fun markdownFilePreviewUsesRichBlocksAndDocumentRelativeLinks() {
+        val content = "# Vergleich\n\n**Startwert**\n\n| Ansicht | Bild |\n|---|---|\n| Sonne | [A](detail.jpg) |"
+        val result = FilePreviewResult(content, 0)
+        val target = "assets/d/README.MD#section"
+        val blocks = requireNotNull(result.markdown(target))
+        assertTrue(blocks.any { it is RichTranscriptBlock.TableRow })
+        val visible = TranscriptRichTextProjection.textBlocks(blocks).joinToString()
+        assertTrue(visible.contains("Vergleich") && visible.contains("Sonne"))
+        assertFalse(visible.contains("**") || visible.contains("detail.jpg"))
+        assertNull(result.markdown("note.txt"))
+        assertEquals("assets/d/A+B.jpg", previewLink(target, "A+B.jpg"))
+        assertEquals("docs/test.md#abc", previewLink(target, "../../docs/test.md#abc"))
+        assertNull(previewLink(target, "../../../outside"))
+    }
+
     @Test fun activityWidthCapsOnlyWideScreens() {
         assertEquals(-1, ActivityContainerBounds.surfaceWidth(360, 1920))
         assertEquals(-1, ActivityContainerBounds.surfaceWidth(960, 1920))

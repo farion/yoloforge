@@ -247,11 +247,7 @@ pub(super) fn message_content(
         })
         .response;
     if let Some((target, action)) = target {
-        match action {
-            FileAction::Preview => open_file_preview(ui.ctx(), app, command, target),
-            FileAction::Save => app.backend.save_workspace_file(command, target),
-            FileAction::External => app.backend.open_external(app.backend.workspace_image_source(command, target)),
-        }
+        attachments::file_action(ui.ctx(), app, command, target, action);
     }
     if let Some(background) = background {
         let (fill, marker) = if factory_prompt { (FACTORY_BACKGROUND, PETROL) } else { (USER_BACKGROUND, BLUE) };

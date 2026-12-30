@@ -40,20 +40,24 @@ pub(super) fn render_markdown(ui: &mut egui::Ui, cache: &mut CommonMarkCache, te
 }
 
 pub(super) fn render_markdown_links(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, copy: bool, local: &mut impl FnMut(&str, FileAction)) {
+    render_with_limit(ui, cache, text, copy, MAX_MARKDOWN_BYTES, local);
+}
+
+pub(super) fn render_with_limit(ui: &mut egui::Ui, cache: &mut CommonMarkCache, text: &str, copy: bool, limit: usize, local: &mut impl FnMut(&str, FileAction)) {
     let literals = markdown_prepare::literals(ui.ctx(), text);
     if !literals.is_empty() {
         let mut start = 0;
         for range in literals.iter().cloned() {
-            render_markdown_links(ui, cache, &text[start..range.start], copy, local);
+            render_with_limit(ui, cache, &text[start..range.start], copy, limit, local);
             let source = &text[range.clone()];
             let block = ui.scope(|ui| read_text(ui, source, true));
             if copy { copy_block(ui, &block.response, || source.to_owned()); }
             start = range.end;
         }
-        render_markdown_links(ui, cache, &text[start..], copy, local);
+        render_with_limit(ui, cache, &text[start..], copy, limit, local);
         return;
     }
-    if text.len() > MAX_MARKDOWN_BYTES {
+    if text.len() > limit {
         // Expensive Markdown can fall back to plain text, never to hidden sections.
         let block = ui.scope(|ui| read_text(ui, text, true));
         if copy { copy_block(ui, &block.response, || text.to_owned()); }

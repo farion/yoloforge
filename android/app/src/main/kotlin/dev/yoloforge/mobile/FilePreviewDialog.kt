@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.concurrent.Callable
+import java.net.URI
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +37,23 @@ import java.util.function.BooleanSupplier
 import org.json.JSONException
 import org.json.JSONObject
 
+internal fun previewLink(document: String, link: String): String? {
+    if (!TranscriptMarkdown.localFileTarget(link)) return null
+    val relative = link.replace('\\', '/')
+    if (relative.startsWith('/') || relative.startsWith("file:", true) || relative.getOrNull(1) == ':') return link
+    val path = document.replace('\\', '/')
+    return runCatching {
+        URI.create(path.replace(" ", "%20")).resolve(relative.replace(" ", "%20")).toString()
+    }.getOrNull()?.takeUnless { it.startsWith("../") || it.contains("/../") }
+}
+
 internal data class FilePreviewResult(val text: String?, val label: Int) {
+    fun markdown(target: String): List<RichTranscriptBlock>? {
+        val extension = target.substringBefore('#').substringBefore('?').substringAfterLast('.', "").lowercase()
+        if (text == null || extension !in setOf("md", "markdown", "mdown", "mkd", "mkdn")) return null
+        return TranscriptRichTextProjection.markdown(text).takeIf { it.isNotEmpty() }
+    }
+
     companion object {
         fun project(reply: JSONObject): FilePreviewResult = when (reply.getString("status")) {
             "text" -> reply.getString("content").let {
@@ -60,10 +77,11 @@ internal class FilePreviewDialog(
     private val share: (() -> Unit)? = null,
     private val image: ((JSONObject) -> Unit)? = null,
     private val model: (() -> Unit)? = null,
+    links: MediaLinks? = null,
 ) : OutputDialogWindow(context, context.getString(R.string.open_code_file_preview),
     context.getString(android.R.string.cancel), null) {
     private val reads = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val body = FilePreviewBody(context, target, save, share)
+    private val body = FilePreviewBody(context, target, save, share, links)
     private var requested = false
 
     init { replaceContent(body, false, false) }
@@ -76,6 +94,7 @@ internal class FilePreviewDialog(
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { failed(); return@launch }
             val result = try { FilePreviewResult.project(reply) } catch (_: Exception) { failed(); return@launch }
+            val markdown = runInterruptible(Dispatchers.Default) { result.markdown(target) }
             if (isShowing && active.asBoolean) {
                 if (GlbPreviewPolicy.select(target, reply.optString("status")) && model != null) {
                     dismiss()
@@ -85,7 +104,7 @@ internal class FilePreviewDialog(
                     image.invoke(reply)
                 } else {
                     body.show(result.text ?: result.label.takeIf { it != 0 }?.let(context::getString),
-                        reply.optString("status") in listOf("text", "file", "too_large", "not_text"))
+                        reply.optString("status") in listOf("text", "file", "too_large", "not_text"), markdown)
                     if (result.text == null && result.label == 0) {
                         scroll.layoutParams = (scroll.layoutParams as android.widget.LinearLayout.LayoutParams).apply {
                             height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -115,13 +134,20 @@ internal class FilePreviewDialog(
 private class FilePreviewBody @JvmOverloads constructor(
     context: Context, private val target: String = "",
     private val save: (() -> Unit)? = null, private val share: (() -> Unit)? = null,
+    private val links: MediaLinks? = null,
 ) : AbstractComposeView(context) {
+    private var markdown by mutableStateOf<List<RichTranscriptBlock>?>(null)
     private var text by mutableStateOf<String?>(null)
     private var loading by mutableStateOf(true)
     private var actions by mutableStateOf(false)
 
     init { setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool) }
-    fun show(text: String?, actions: Boolean = false) { this.text = text; loading = false; this.actions = actions }
+    fun show(text: String?, actions: Boolean = false, markdown: List<RichTranscriptBlock>? = null) {
+        this.text = text
+        this.markdown = markdown
+        loading = false
+        this.actions = actions
+    }
 
     @Composable
     override fun Content() {
@@ -132,7 +158,10 @@ private class FilePreviewBody @JvmOverloads constructor(
                     if (loading) {
                         Box(Modifier.fillMaxWidth().height(360.dp)) { SkeletonScreen(ContentSkeleton.Kind.HISTORY) }
                     }
-                    text?.let {
+                    val blocks = markdown
+                    if (blocks != null) {
+                        Box(Modifier.padding(top = 12.dp)) { TranscriptRichText(blocks, links) }
+                    } else text?.let {
                         Text(it, Modifier.padding(top = 12.dp), color = Color(FactoryStyle.TEXT),
                             style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 14.sp,
                                 platformStyle = PlatformTextStyle(includeFontPadding = false)))

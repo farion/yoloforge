@@ -1,5 +1,32 @@
 use super::*;
 
+pub(super) fn file_action(ctx: &egui::Context, app: &mut App, command: CommandId, target: String, action: FileAction) {
+    match action {
+        FileAction::Preview => open_file_preview(ctx, app, command, target),
+        FileAction::Save => app.backend.save_workspace_file(command, target),
+        FileAction::External => app.backend.open_external(app.backend.workspace_image_source(command, target)),
+    }
+}
+
+pub(super) fn preview_link(document: &str, link: &str) -> Option<String> {
+    if !factory_protocol::file_preview::is_local(link) { return None; }
+    if link.starts_with(['/', '\\']) || url::Url::parse(link).is_ok() {
+        return Some(link.to_owned());
+    }
+    let path = document.replace('\\', "/");
+    if let Some(base) = url::Url::parse(&path).ok().filter(|url| url.scheme() == "file") {
+        return Some(base.join(link).ok()?.into());
+    }
+    let root = url::Url::parse("file:///workspace/").ok()?;
+    let drive = path.as_bytes().get(1) == Some(&b':');
+    let base = if drive { root.join(&format!("/{path}")) } else { root.join(&path) }.ok()?;
+    let resolved = base.join(link).ok()?;
+    let prefix = if path.starts_with('/') { "file://" } else if drive {
+        "file:///"
+    } else { root.as_str() };
+    resolved.as_str().strip_prefix(prefix).map(str::to_owned)
+}
+
 pub(super) fn open_file_preview(ctx: &egui::Context, app: &mut App, command: CommandId, target: String) {
     ctx.data_mut(|d| d.remove::<crate::glb_preview::Handle>(crate::glb_preview::id()));
     if let Some(name) = crate::image_viewer::workspace_image_name(&target) {
@@ -46,6 +73,7 @@ pub(crate) fn show_file_preview(ctx: &egui::Context, app: &mut App) {
     let actions = model.is_some() || matches!(dialog.result.lock().unwrap().as_ref(), Some(Ok(Preview::Text { .. } | Preview::Image { .. } | Preview::File { .. } | Preview::TooLarge | Preview::NotText)));
     let mut size = design::wide_dialog_content_size(ctx.content_rect().size());
     if compact { size.x = size.x.min(440.0); }
+    let mut clicked = None;
     let modal = egui::Modal::new(id)
         .frame(egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING))
         .show(ctx, |ui| {
@@ -69,7 +97,19 @@ pub(crate) fn show_file_preview(ctx: &egui::Context, app: &mut App) {
                     let result = dialog.result.lock().unwrap();
                     let error = match result.as_ref() {
                         None => { crate::skeleton::show(ui, crate::skeleton::Kind::History); return; }
-                        Some(Ok(Preview::Text { content })) if !content.is_empty() => { read_text(ui, content, true); return; }
+                        Some(Ok(Preview::Text { content })) if !content.is_empty() => {
+                            let path = dialog.target.split(['#', '?']).next().unwrap_or_default();
+                            if matches!(path.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).as_deref(),
+                                Some("md" | "markdown" | "mdown" | "mkd" | "mkdn")) {
+                                markdown_rendering::render_with_limit(ui, &mut app.markdown_cache, content, true,
+                                    factory_protocol::file_preview::LIMIT, &mut |link, action| {
+                                    clicked = preview_link(&dialog.target, link).map(|target| (target, action));
+                                });
+                            } else {
+                                read_text(ui, content, true);
+                            }
+                            return;
+                        }
                         Some(Ok(Preview::Text { .. })) => crate::tr!("Die Datei ist leer."),
                         Some(Ok(Preview::Image { .. })) => {
                             // The background read completed during this frame.
@@ -111,6 +151,8 @@ pub(crate) fn show_file_preview(ctx: &egui::Context, app: &mut App) {
     if modal.inner || modal.should_close() {
         ctx.data_mut(|d| d.remove::<crate::glb_preview::Handle>(crate::glb_preview::id()));
         ctx.data_mut(|d| d.remove::<FilePreviewDialog>(id));
+    } else if let Some((target, action)) = clicked {
+        file_action(ctx, app, dialog.command, target, action);
     }
 }
 
