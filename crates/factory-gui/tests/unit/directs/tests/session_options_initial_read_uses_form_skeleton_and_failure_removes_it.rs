@@ -407,10 +407,11 @@ fn chat_attention_and_connection_waits_are_not_normal_prompt_activity() {
         current_command_id: Some(command.id), preparation_failed: false };
     let runner = command.runner_id;
     s.session_states.insert(command.id, factory_protocol::interactive::InteractiveState::Working);
+    s.runner_names.insert(runner, "Windows".into());
     s.runners.iter_mut().find(|r| r.id == runner).unwrap().connection = ConnectionState::Unreachable;
     let waiting = status(s, &direct, true, false, false);
     assert_eq!((waiting.label.as_deref(), waiting.color, waiting.working),
-        (Some(crate::tr!("Warte auf Runner-Verbindung …")), AMBER, false));
+        (Some(format!("{}: Windows", crate::tr!("Wartet auf Runner-Rückmeldung")).as_str()), AMBER, false));
     let mut question = crate::tests::fixture().snapshot.as_ref().unwrap().questions[0].clone();
     question.command_id = s.commands[0].id;
     question.state = QuestionState::Pending;

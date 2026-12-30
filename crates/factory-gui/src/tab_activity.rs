@@ -142,8 +142,13 @@ pub(crate) fn direct_status(app: &App, index: usize) -> Option<SessionTabStatus>
     let summary=read.statuses.get(&target(app,&app.tabs[index],Some(server)))
         .filter(|_|read.server==Some(server))?;
     let direct=summary.direct.as_ref()?;
+    if summary.session == TabSessionStatus::WaitingRunner {
+        let snapshot = app.snapshot.as_deref()?;
+        let chat = snapshot.directs.iter().find(|d| Some(d.id) == app.tabs[index].direct_id);
+        return Some(crate::directs::runner_wait(snapshot, direct.command_id, chat));
+    }
     if matches!(summary.session,TabSessionStatus::Closed|TabSessionStatus::Stopped
-        |TabSessionStatus::Stopping|TabSessionStatus::Paused|TabSessionStatus::WaitingRunner) {
+        |TabSessionStatus::Stopping|TabSessionStatus::Paused) {
         return Some(session_status(summary.session,app.online));
     }
     use factory_protocol::interactive::InteractiveState;

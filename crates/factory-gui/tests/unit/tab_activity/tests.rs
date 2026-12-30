@@ -221,6 +221,15 @@ fn indexed_direct_status_tracks_server_responses_not_stale_snapshot_commands() {
             assert_eq!(app.tab_activity.request,request,"Tab selection must not request another status");
         }
     }
+    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.runner_names.insert(snapshot.commands[0].runner_id, "Windows".into());
+    receive(&mut app, request, vec![(key, TabStatus {
+        intent_state_changed_unix_ms: 0, direct: Some(factory_protocol::desktop_reads::DirectTabActivity {
+            command_id: direct.current_command_id, state: factory_protocol::interactive::InteractiveState::Preparing,
+        }), intent_status: None, awaiting_title: false, session: TabSessionStatus::WaitingRunner,
+    })]);
+    assert_eq!(icon(&app, 0), (egui_phosphor::regular::CLOCK, AMBER, false,
+        Some(format!("{}: Windows", crate::tr!("Wartet auf Runner-Rückmeldung")))));
     for detail in [
         "Wartet auf den laufenden Auftrag in dieser Session",
         "Wartet auf die Workspace-Vorbereitung",
@@ -465,6 +474,7 @@ fn direct_tab_list_composer_and_prompt_follow_the_same_turn() {
     // Working response must not be used to simulate changing snapshots.
 
     let ctx = app.backend.context().clone();
+    let runner_wait = format!("{}: Windows", crate::tr!("Wartet auf Runner-Rückmeldung"));
     let check = |app: &mut App, label: &str, working| {
         let output = ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
@@ -473,11 +483,15 @@ fn direct_tab_list_composer_and_prompt_follow_the_same_turn() {
         let mut text = vec![];
         for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
         assert!(text.iter().any(|line| line.starts_with(label)), "{label:?}: {text:?}");
+        if label == runner_wait {
+            assert!(text.iter().filter(|line| line.starts_with(label)).all(|line| line.matches("Windows").count() == 1));
+        }
         let dots = ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-opencode-working"))).unwrap();
         assert_eq!(dots.1, working);
         assert_eq!(icon(app, 0).2, working);
         assert_eq!(icon(app, 0).3.as_deref(), Some(label));
-        assert_eq!(icon(app, 0).1, if working { BLUE } else if label == crate::tr!("Bereit") { GREEN } else { PURPLE });
+        assert_eq!(icon(app, 0).1, if working { BLUE } else if label == runner_wait { AMBER }
+            else if label == crate::tr!("Bereit") { GREEN } else { PURPLE });
     };
     app.queued_session_prompts.insert((direct.id, 1), (None, Some(root),
         crate::conversation::SubmittedPrompt::new("Hallo", std::iter::empty())));
@@ -527,6 +541,17 @@ fn direct_tab_list_composer_and_prompt_follow_the_same_turn() {
     check(&mut app, &crate::tr!("Warte auf MCP: {}", "GitHub"), true);
     let request = ready_read(&mut app);
     let active = target(&app, &app.tabs[0], server(&app));
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let runner = snapshot.commands[0].runner_id;
+    snapshot.runners.iter_mut().find(|r| r.id == runner).unwrap().name = "Windows".into();
+    snapshot.runner_names.insert(runner, "Windows".into());
+    receive(&mut app, request, vec![(active, TabStatus {
+        intent_state_changed_unix_ms: 0,
+        direct: Some(factory_protocol::desktop_reads::DirectTabActivity {command_id:Some(root),
+            state:factory_protocol::interactive::InteractiveState::Preparing}),
+        intent_status: None, awaiting_title: false, session: TabSessionStatus::WaitingRunner,
+    })]);
+    check(&mut app, &runner_wait, false);
     receive(&mut app, request, vec![(active, TabStatus {
         intent_state_changed_unix_ms: 0,
         direct: Some(factory_protocol::desktop_reads::DirectTabActivity {command_id:Some(root),

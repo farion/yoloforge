@@ -169,11 +169,26 @@ pub(crate) fn input_status(s: &Snapshot, command: Option<CommandId>, continuatio
         else { crate::tr!("Deine Antwort erforderlich") }, PURPLE, false)
 }
 
+pub(crate) fn runner_wait(s: &Snapshot, command: Option<CommandId>, direct: Option<&Direct>) -> design::SessionTabStatus {
+    let runner = command.and_then(|id| s.commands.iter().find(|c| c.id == id).map(|c| c.runner_id))
+        .or_else(|| direct?.selection.as_ref().map(|selection| selection.runner_id));
+    let mut status = crate::tab_activity::session_status(desktop_reads::TabSessionStatus::WaitingRunner, true);
+    if let Some(id) = runner {
+        let name = s.runner_names.get(&id).filter(|name| !name.trim().is_empty())
+            .or_else(|| s.runners.iter().find(|r| r.id == id).map(|r| &r.name))
+            .filter(|name| !name.trim().is_empty()).cloned().unwrap_or_else(|| id.to_string());
+        if let Some(label) = &mut status.label {
+            label.to_mut().push_str(&format!(": {name}"));
+        }
+    }
+    status
+}
+
 pub(crate) fn status(s: &Snapshot, direct: &Direct, online: bool, sending: bool, ended: bool) -> design::SessionTabStatus {
     let active = |label: &'static str| activity(label, BLUE, true);
     let input = || input_status(s, direct.current_command_id, false);
     let failed = || activity(crate::tr!("Fehlgeschlagen"), RED, false);
-    let wait = || activity(crate::tr!("Warte auf Runner-Verbindung …"), AMBER, false);
+    let wait = || runner_wait(s, direct.current_command_id, Some(direct));
     if !online { return activity(crate::tr!("Keine Verbindung zur Factory."), AMBER, false); }
     if direct.state == DirectState::Archived { return activity(crate::tr!("Archiviert"), MUTED, false); }
     if sending { return active(crate::tr!("Wird gesendet …")); }

@@ -47,6 +47,11 @@ impl App {
 
     pub(crate) fn session_execution_details(&self, execution: Option<&RunnerCommand>,
         selection: Option<&factory_protocol::directs::DirectSelection>, project: ProjectId) -> String {
+        self.session_footer_details(execution, selection, project, None)
+    }
+
+    pub(super) fn session_footer_details(&self, execution: Option<&RunnerCommand>,
+        selection: Option<&factory_protocol::directs::DirectSelection>, project: ProjectId, status: Option<&str>) -> String {
         let catalog = self.models.factory.value.as_ref().map_or(&[][..], |settings| settings.accesses.as_slice());
         let model = execution.and_then(|c| self.snapshot.as_ref()?.session_models.get(&c.session_root()))
             .map(|model| {
@@ -79,6 +84,7 @@ impl App {
             .and_then(|id| self.snapshot.as_ref()?.runners.iter().find(|r| r.id == id));
         let actor=if execution.is_some_and(|c|c.runner_id.to_string()==FACTORY_EXECUTOR_ID) {Some("Factory".into())}
             else {runner.map(|r|r.name.clone())};
+        let actor = actor.filter(|name| !status.is_some_and(|label| label.ends_with(&format!(": {name}"))));
         model.into_iter().chain(actor).collect::<Vec<_>>().join(" · ")
     }
 
