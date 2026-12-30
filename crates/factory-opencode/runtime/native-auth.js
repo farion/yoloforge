@@ -1,7 +1,7 @@
 // Only the private central OpenCode host exposes this RPC. Factory authorizes the
 // access binding before calling it; runners cannot choose arbitrary credentials.
 export async function registerNativeAuth(ctx, Rpc, {
-  nativeDefinition, authorizeNativeRequest, catalog, activateNative = async () => {},
+  nativeDefinition, authorizeNativeRequest, catalog, observeCatalog, activateNative = async () => {},
 }) {
   const bindings = new Map()
   const connectionSchema = { type: "object", properties: {
@@ -74,6 +74,7 @@ export async function registerNativeAuth(ctx, Rpc, {
       ...inventory.provider ? {provider:clean(inventory.provider)} : {}}
   }
   await ctx.provider.transform(editor => {
+    observeCatalog?.(editor)
     for (const binding of bindings.values()) editor.add(binding.definition)
   })
   await ctx.rpc.register(definition, {

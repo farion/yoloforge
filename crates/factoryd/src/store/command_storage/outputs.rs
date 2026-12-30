@@ -151,7 +151,7 @@ fn text(row: &pg::Row,column: &str) -> pg::Result<String> {
     String::from_utf8(row.get::<_,Vec<u8>>(column)?).map_err(|_|pg::Error::Conversion)
 }
 
-fn output(row: &pg::Row) -> pg::Result<CommandOutput> {
+pub(super) fn output(row: &pg::Row) -> pg::Result<CommandOutput> {
     let id=|column|row.get::<_,String>(column)?.parse().map_err(|_|pg::Error::Conversion);
     Ok(match row.get::<_,String>("kind")?.as_str() {
         "target_git"=>CommandOutput::TargetGit {git_summary:text(row,"git_summary_utf8")?,git_succeeded:row.get("git_succeeded")?},
@@ -195,21 +195,18 @@ pub(super) fn read_termination(db: &Connection,ids: Vec<pg::Value>) -> Result<Ve
     read_table(db,ids,"runtime_termination_results")
 }
 
-fn read_table(db: &Connection,ids: Vec<pg::Value>,table: &str) -> Result<Vec<(String,CommandOutput)>> {
-    let fields=FIELDS.split(',').map(str::trim).map(|column| {
+pub(super) fn read_fields() -> String {
+    FIELDS.split(',').map(str::trim).map(|column| {
         if matches!(column,"removal_observed_ms"|"checkpoint_bytes") {format!("{column}::text AS {column}")}
         else {column.to_string()}
-    }).collect::<Vec<_>>().join(",");
+    }).collect::<Vec<_>>().join(",")
+}
+
+fn read_table(db: &Connection,ids: Vec<pg::Value>,table: &str) -> Result<Vec<(String,CommandOutput)>> {
+    let fields=read_fields();
     let mut statement=db.prepare(&format!("SELECT command_id,{fields} FROM {table} WHERE command_id=ANY($1::text[])"))?;
     Ok(statement.query_map(ids,|row|Ok((row.get::<_,String>("command_id")?,output(row)?)))?
         .collect::<pg::Result<Vec<_>>>()?)
-}
-
-pub(super) fn read(db: &Connection,commands: &mut BTreeMap<CommandId,RunnerCommand>,ids: Vec<pg::Value>) -> Result<()> {
-    for (id,output) in read_values(db,ids)? {
-        selected(commands,&id)?.result=Some(output);
-    }
-    Ok(())
 }
 
 #[cfg(test)]

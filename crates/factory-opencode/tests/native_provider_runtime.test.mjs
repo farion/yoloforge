@@ -47,7 +47,9 @@ for (const providerID of ["google","anthropic","openrouter","litellm","ollama","
       const transforms = [], hooks = []
       let records, handlers, ready, discoveries = 0, requiredCacheKeys = 0, phase="initial"
       const cacheKeys = []
+      let rebuilds = 0
       const rebuild = () => {
+        rebuilds++
         records = new Map([[providerID,structuredClone(template)]])
         for (const callback of transforms) callback(editor)
         for (const {provider,models} of records.values()) {
@@ -152,7 +154,9 @@ for (const providerID of ["google","anthropic","openrouter","litellm","ollama","
           ...providerID === "litellm" ? {endpoint:"https://models.example/v1"} : {},
         }
         const {access,...authorization} = request
+        const beforeResolve = rebuilds
         const snapshot = yield* handlers.resolve({...authorization,models:access.models})
+        assert.equal(rebuilds,beforeResolve,"read-only credential resolution must not rebuild providers")
         assert.equal(snapshot.provider.id,providerID)
         assert.equal(snapshot.models.length,1)
         assert.equal(snapshot.credential.refresh,undefined)

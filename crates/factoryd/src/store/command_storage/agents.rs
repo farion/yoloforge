@@ -131,19 +131,41 @@ fn selected_agent<'a>(commands: &'a mut BTreeMap<CommandId,RunnerCommand>,id: &s
 
 pub(super) fn read(db: &Connection,commands: &mut BTreeMap<CommandId,RunnerCommand>,ids: Vec<pg::Value>) -> Result<()> {
     let columns=COLUMNS.replace("context_knowledge_tokens","context_knowledge_tokens::text AS context_knowledge_tokens");
-    let mut statement=db.prepare(&format!("SELECT {columns},
+    // The command headers are already locked for writers. Read all independent
+    // one-to-one facts afterwards, including results of non-agent commands.
+    let fields=outputs::read_fields();
+    let mut statement=db.prepare(&format!("SELECT {columns},{fields},
+        a.command_id IS NOT NULL AS has_agent,r.command_id IS NOT NULL AS has_result,
+        p.command_id IS NOT NULL AS has_progress,p.session_id,p.message_id,p.phase,p.summary_utf8,
         EXISTS(SELECT 1 FROM command_repo_skills s WHERE s.command_id=a.command_id) AS has_repo,
         EXISTS(SELECT 1 FROM command_factory_skills s WHERE s.command_id=a.command_id) AS has_factory,
         EXISTS(SELECT 1 FROM command_local_mcps m WHERE m.command_id=a.command_id) AS has_local,
         EXISTS(SELECT 1 FROM command_remote_mcps m WHERE m.command_id=a.command_id) AS has_remote,
         EXISTS(SELECT 1 FROM command_attachments f WHERE f.command_id=a.command_id) AS has_files
-        FROM command_agents a WHERE command_id=ANY($1::text[])"))?;
+        FROM unnest($1::text[]) AS requested(command_id)
+        LEFT JOIN command_agents a USING(command_id)
+        LEFT JOIN command_results r USING(command_id)
+        LEFT JOIN command_progress p USING(command_id)"))?;
     let mut inventory=[false;5];
-    for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>("command_id")?,agent(row)?,
-        [row.get("has_repo")?,row.get("has_factory")?,row.get("has_local")?,row.get("has_remote")?,row.get("has_files")?])))? {
-        let (id,agent,present):(String,AgentSpec,[bool;5])=row?;
+    for row in statement.query_map(ids.clone(),|row|{
+        let progress=if row.get::<_,bool>("has_progress")? {
+            Some(AgentProgress {
+                session_id:row.get("session_id")?,message_id:row.get("message_id")?,
+                phase:read_phase(&row.get::<_,String>("phase")?)?,
+                summary:String::from_utf8(row.get("summary_utf8")?).map_err(|_|pg::Error::Conversion)?,
+            })
+        } else {None};
+        let spec=row.get::<_,bool>("has_agent")?.then(||agent(row)).transpose()?;
+        let result=row.get::<_,bool>("has_result")?.then(||outputs::output(row)).transpose()?;
+        let present:[bool;5]=[row.get("has_repo")?,row.get("has_factory")?,row.get("has_local")?,row.get("has_remote")?,row.get("has_files")?];
+        Ok((row.get::<_,String>("command_id")?,spec,result,progress,present))
+    })? {
+        let (id,spec,result,progress,present)=row?;
         for (any,found) in inventory.iter_mut().zip(present) { *any|=found; }
-        selected(commands,&id)?.agent_spec=Some(agent);
+        let command=selected(commands,&id)?;
+        command.agent_spec=spec;
+        command.result=result;
+        command.agent_progress=progress;
     }
     let [repo,factory,local,remote,files]=inventory;
     if repo {

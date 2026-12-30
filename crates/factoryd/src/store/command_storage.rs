@@ -132,18 +132,7 @@ pub(super) fn for_ids(db: &Connection,requested: &[CommandId]) -> Result<Vec<Run
         .map(|row|row.map(|command|(command.id,command))).collect::<pg::Result<BTreeMap<_,_>>>()?;
     if commands.len()!=keys.len() {return Err(StoreError::NotFound);}
     workspaces::read(db,&mut commands,ids.clone())?;
-    agents::read(db,&mut commands,ids.clone())?;
-    outputs::read(db,&mut commands,ids.clone())?;
-    let mut statement=db.prepare("SELECT command_id,session_id,message_id,phase,summary_utf8
-        FROM command_progress WHERE command_id=ANY($1::text[])")?;
-    for row in statement.query_map(ids,|row|Ok((row.get::<_,String>("command_id")?,AgentProgress {
-        session_id:row.get("session_id")?,message_id:row.get("message_id")?,
-        phase:read_phase(&row.get::<_,String>("phase")?)?,
-        summary:String::from_utf8(row.get("summary_utf8")?).map_err(|_|pg::Error::Conversion)?,
-    })))? {
-        let (id,progress)=row?;
-        selected(&mut commands,&id)?.agent_progress=Some(progress);
-    }
+    agents::read(db,&mut commands,ids)?;
     requested.iter().map(|id|commands.get(id).cloned().ok_or(StoreError::NotFound)).collect()
 }
 

@@ -5,6 +5,17 @@ from read_boundary_support import source, function
 
 
 class BackgroundBoundaries(unittest.TestCase):
+    def test_command_graph_reads_independent_facts_after_locking_headers(self):
+        project = "crates/factoryd/src/store/command_storage"
+        graph = function(project + ".rs", "for_ids")
+        self.assertLess(graph.index("FOR NO KEY UPDATE"), graph.index("agents::read("))
+        self.assertNotIn("FROM command_progress", graph)
+        facts = function(project + "/agents.rs", "read")
+        self.assertIn("FROM unnest($1::text[])", facts)
+        for table in ("command_agents", "command_results", "command_progress"):
+            self.assertIn("LEFT JOIN " + table, facts)
+        self.assertIn("outputs::output(row)", facts)
+
     def test_agent_view_checks_project_visibility_without_loading_project_configuration(self):
         body = function("crates/factoryd/src/store/project_agents.rs", "project_agents")
         self.assertNotIn("load_project(", body)

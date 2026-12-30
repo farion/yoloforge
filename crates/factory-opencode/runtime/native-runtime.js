@@ -59,15 +59,17 @@ export function nativePlugin(mode) {
           event => Effect.tryPromise(async () => callback(event))))},
       }
 
+      // Observe the broker's existing transform before it adds account aliases.
+      // Registering and disposing a transform per RPC rebuilds every provider twice.
+      let providers = new Map()
+      function observeCatalog(editor) {
+        providers = new Map(editor.list().map(item => [item.provider.id,item]))
+      }
+
       async function catalog(providerID, ids, endpoint, credential) {
         if (!(providerID in packages)) throw new Error("Unsupported native provider")
-        let template, templates = []
-        const registration = await pctx.provider.transform(editor => {
-          template = editor.get(providerID)
-          if (providerID === "litellm") templates = editor.list().flatMap(item => [...item.models.values()])
-        })
-        await registration.dispose()
         const available = (await pctx.model.list()).filter(model => model.providerID === providerID)
+        const template = providers.get(providerID)
         const known = new Map([...template?.models.values() ?? [],...available].map(model => [model.id,model]))
         const info = structuredClone(template?.provider ?? {id:providerID,name:providerID,activation:"enabled"})
         info.package ||= packages[providerID]
@@ -85,6 +87,7 @@ export function nativePlugin(mode) {
           headers:{...info.headers,...known.get(id)?.headers},
         }))
         if (providerID === "litellm" && endpoint) {
+          const templates = [...providers.values()].flatMap(item => [...item.models.values()])
           try {
             const response = await fetch(`${endpoint.replace(/\/v1\/?$/u,"")}/model/info`,{
               headers:credential?.key ? {authorization:`Bearer ${credential.key}`} : {},
@@ -182,7 +185,7 @@ export function nativePlugin(mode) {
       }
 
       const cleanup = yield* Effect.tryPromise(() => mode === "broker"
-        ? registerNativeAuth(pctx,Rpc,{nativeDefinition,authorizeNativeRequest,catalog,activateNative})
+        ? registerNativeAuth(pctx,Rpc,{nativeDefinition,authorizeNativeRequest,catalog,observeCatalog,activateNative})
         : registerNativeModels(pctx,{activateNative,definitions,
             scope:createHash("sha256").update(JSON.stringify([pctx.options.factory,pctx.options.key])).digest("hex")}))
       if (cleanup) yield* Effect.addFinalizer(() => Effect.sync(cleanup))
