@@ -1,5 +1,31 @@
 use super::*;
 
+impl Capture {
+    pub(in crate::store) fn assert_single_object_merge(self, repo: &Path) {
+        CAPTURES.with(|captures| {
+            let captures = captures.borrow();
+            let operations = captures.last().unwrap();
+            let mut merges = 0;
+            for operation in operations {
+                assert_eq!(Path::new(&operation.directory), repo);
+                let mut args = operation.args.iter().map(String::as_str);
+                let command = loop {
+                    match args.next().unwrap() {
+                        "-c" => { args.next().unwrap(); }
+                        arg => break arg,
+                    }
+                };
+                match command {
+                    "merge-tree" => merges += 1,
+                    "merge-base" => {}
+                    other => panic!("unexpected operation in object merge: {other}"),
+                }
+            }
+            assert_eq!(merges, 1);
+        });
+    }
+}
+
 #[test]
 fn stateless_batched_merges_keep_each_intents_git_owner_and_restore_scope() {
     let capture=Capture::start();

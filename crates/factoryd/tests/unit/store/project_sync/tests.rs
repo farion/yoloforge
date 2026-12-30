@@ -306,31 +306,45 @@ fn stateless_merge_fixture(normalization: bool) -> (tempfile::TempDir, String, S
 }
 
 #[test]
-fn stateless_git_retries_normalization_before_requesting_a_merger_agent() {
+fn stateless_git_hands_line_ending_conflicts_to_the_merger_without_retrying() {
     let (directory, root, left, right) = stateless_merge_fixture(true);
     let repo = directory.path();
-    assert!(!git(repo, &["merge-tree", "--write-tree", &left, &right]).unwrap().0);
     let original_file = std::fs::read(repo.join("file.txt")).unwrap();
     let original_status = checked(repo, &["status", "--porcelain=v1"]).unwrap();
-    let merge = merge_tips(repo, &left, std::slice::from_ref(&right)).unwrap().unwrap();
-    assert!(ancestor(repo, &left, &merge).unwrap());
-    assert!(ancestor(repo, &right, &merge).unwrap());
-    assert_eq!(checked(repo, &["show", &format!("{merge}:file.txt")]).unwrap(), "first\nright\nlast");
-    assert_eq!(merge_tips(repo, &left, &[right]).unwrap(), Some(merge));
+    let capture = crate::store::git_journal::Capture::start();
+    assert_eq!(merge_tips(repo, &left, &[right]).unwrap(), None);
+    capture.assert_single_object_merge(repo);
     assert_eq!(checked(repo, &["rev-parse", "HEAD"]).unwrap(), root);
     assert_eq!(std::fs::read(repo.join("file.txt")).unwrap(), original_file);
     assert_eq!(checked(repo, &["status", "--porcelain=v1"]).unwrap(), original_status);
-    assert!(!std::fs::read_dir(repo).unwrap().any(|entry|
-        entry.unwrap().file_name().to_string_lossy().starts_with("factory-merge-")));
 }
 
 #[test]
 fn stateless_git_never_forces_a_winner_for_real_content_conflicts() {
     let (directory, root, left, right) = stateless_merge_fixture(false);
     let repo = directory.path();
+    let capture = crate::store::git_journal::Capture::start();
     assert_eq!(merge_tips(repo, &left, &[right]).unwrap(), None);
+    capture.assert_single_object_merge(repo);
     assert_eq!(checked(repo, &["rev-parse", "HEAD"]).unwrap(), root);
     assert_eq!(std::fs::read(repo.join("file.txt")).unwrap(), b"first\r\nright\r\nlast\r\n");
+}
+
+#[test]
+fn stateless_git_bare_factory_merges_only_objects_and_reports_real_conflicts() {
+    for normalize in [false, true] {
+        let (directory, root, left, right) = stateless_merge_fixture(normalize);
+        let repo = directory.path().join("factory.git");
+        std::fs::rename(directory.path().join(".git"), &repo).unwrap();
+        checked(&repo, &["config", "core.bare", "true"]).unwrap();
+        std::fs::remove_file(repo.join("index")).unwrap();
+        let capture = crate::store::git_journal::Capture::start();
+        let result = merge_tips(&repo, &left, &[right]).unwrap();
+        capture.assert_single_object_merge(&repo);
+        assert_eq!(result, None);
+        assert!(!repo.join("index").exists());
+        assert_eq!(checked(&repo, &["rev-parse", "HEAD"]).unwrap(), root);
+    }
 }
 
 #[test]

@@ -236,17 +236,13 @@ pub(super) fn merge_tips(repo: &Path, base: &str, tips: &[String]) -> Result<Opt
             merged = tip.clone();
             continue;
         }
-        let output = git_output(repo, &["-c","merge.renormalize=true","merge-tree", "--write-tree", &merged, tip],
-            &[("GIT_ATTR_SOURCE",&merged)])?;
-        let clean=merge_succeeded(&output)?;
-        let text=String::from_utf8_lossy(&output.stdout);
-        let tree = text.lines().next().unwrap_or_default();
+        // A conflict belongs to the project Merger, never to another Git trial.
+        let output = git_output(repo, &["merge-tree", "--write-tree", &merged, tip], &[])?;
+        if !merge_succeeded(&output)? { return Ok(None); }
+        let text = String::from_utf8_lossy(&output.stdout);
+        let tree = text.trim();
         if !valid_git_oid(tree) {return Err(StoreError::Invalid("Git-Merge hat keinen gültigen Ergebnisbaum geliefert"));}
-        if clean {
-            merged = merge_commit(repo, tree, &merged, tip)?;
-        } else {
-            return Ok(None);
-        }
+        merged = merge_commit(repo, tree, &merged, tip)?;
     }
     Ok(Some(merged))
 }
