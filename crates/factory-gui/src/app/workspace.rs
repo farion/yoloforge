@@ -9,20 +9,30 @@ impl App {
     /// A deletion receipt and a missing restored chat invalidate the same
     /// navigation target. Neither should trigger another empty-chat DELETE.
     pub(crate) fn forget_direct(&mut self, id: CommandId) -> bool {
+        if let Some(snapshot) = &mut self.snapshot {
+            std::sync::Arc::make_mut(snapshot).directs.retain(|d| d.id != id);
+        }
+        self.close_direct_tab(id)
+    }
+
+    pub(crate) fn close_direct_tab(&mut self, id: CommandId) -> bool {
+        self.pending_chat_archive_questions.retain(|(server, chat)|
+            server != &self.server || *chat != id);
         if self.last_chat.as_ref().is_some_and(|(server, chat, _)|
             *server == self.server && chat.id == id) {
             self.last_chat = None;
         }
-        if let Some(snapshot) = &mut self.snapshot {
-            std::sync::Arc::make_mut(snapshot).directs.retain(|d| d.id != id);
-        }
         let Some(index) = self.tabs.iter().position(|tab| tab.direct_id == Some(id)) else {
             return false;
         };
+        self.close_tab(index);
+        true
+    }
+
+    pub(crate) fn close_tab(&mut self, index: usize) {
         self.tabs.remove(index);
         if self.active_tab == index + 1 { self.active_tab = 0; }
         else if self.active_tab > index + 1 { self.active_tab -= 1; }
-        true
     }
 
     pub(crate) fn restore_startup_workspace(&mut self) {

@@ -212,12 +212,7 @@ impl App {
                 ui.ctx().request_repaint();
             }
             if let Some(index) = close {
-                self.tabs.remove(index);
-                if self.active_tab == index + 1 {
-                    self.active_tab = 0;
-                } else if self.active_tab > index + 1 {
-                    self.active_tab -= 1;
-                }
+                self.close_tab(index);
             }
             ui.ctx().data_mut(|d| d.insert_temp(state_id, (scroll.state.offset.x, active_key, viewport_width)));
             #[cfg(test)]

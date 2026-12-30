@@ -47,6 +47,7 @@ pub struct Settings {
     pub desktop_notifications: bool,
     pub task_drafts: Vec<TaskDraft>,
     pub direct_intent_drafts: Vec<DirectIntentDraft>,
+    pub dismissed_chat_archive_questions: std::collections::BTreeSet<(String, CommandId)>,
     /// Local presentation state: successfully confirmed actions.
     pub executed_direct_actions: std::collections::BTreeSet<(String, CommandId, String)>,
     pub pending_direct_actions: std::collections::BTreeMap<u64, (String, CommandId, String)>,

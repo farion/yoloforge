@@ -440,13 +440,15 @@ impl FormDialog {
             if confirm.clicked() {
                 self.request = Some(app.write(&self.title, &self.method, self.path.clone(), self.body.clone()));
             }
-            let close = ui.button(crate::tr!("Abbrechen")).clicked();
+            let cancel = ui.button(crate::tr!("Abbrechen"));
+            #[cfg(test)]
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-confirmation-cancel"), cancel.rect));
             if let Some(id) = self.request.filter(|_| !rejected) {
                 if !app.in_flight.contains(&id) {
                     ui.label(crate::tr!("Die App gleicht die Zustellung automatisch ab."));
                 }
             }
-            close
+            cancel.clicked()
         })
     }
 

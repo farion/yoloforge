@@ -579,7 +579,10 @@ if let Some(request) = self
                                      } else if request.path == format!("/v1/directs/{}/archive", direct.id) {
                                          task_notice = Some(if direct.state == directs::DirectState::Open {
                                              crate::tr!("Chat aus dem Archiv geholt.")
-                                         } else { crate::tr!("Chat archiviert.") }.into());
+                                         } else {
+                                             self.close_direct_tab(direct.id);
+                                             crate::tr!("Chat archiviert.")
+                                         }.into());
                                      } else if request.path.ends_with("/prompt") {
                                         if request.server == self.server {
                                              if let Some(prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
