@@ -42083,6 +42083,22 @@
         ],
         "x-rust-source": "crates/factory-protocol/src/lib.rs"
       },
+      "protocol.IntentLineCounts": {
+        "type": "object",
+        "properties": {
+          "added": {
+            "type": "string"
+          },
+          "removed": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "added",
+          "removed"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+      },
       "protocol.IntentProblem": {
         "type": "object",
         "properties": {
@@ -44041,6 +44057,12 @@
           },
           "token_totals": {
             "$ref": "#/components/schemas/protocol.ObservedTokenTotals"
+          },
+          "intent_line_counts": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/protocol.IntentLineCounts"
+            }
           },
           "session_activity_unix_ms": {
             "type": "object",

@@ -73,6 +73,7 @@ pub struct DurableSnapshot {
     pub intent_problems: Vec<IntentProblem>,
     pub directs: Vec<factory_protocol::directs::Direct>,
     pub token_totals: ObservedTokenTotals,
+    pub intent_line_counts: std::collections::BTreeMap<TicketId, IntentLineCounts>,
     pub session_activity_unix_ms: std::collections::BTreeMap<String, u64>,
     pub command_failed_unix_ms: std::collections::BTreeMap<CommandId, u64>,
     pub editable_tasks: std::collections::BTreeMap<TicketId, Revision>,

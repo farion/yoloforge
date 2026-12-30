@@ -4,8 +4,21 @@ import java.math.BigInteger
 import java.util.Locale
 import org.json.JSONObject
 
+internal data class AcceptanceStats(val added: String, val removed: String, val tokens: String)
+
 /** Both list pills and Overview tooltips read the server's deduplicated totals. */
 internal object TokenTotals {
+    fun acceptanceStats(snapshot: JSONObject?, ticket: JSONObject): AcceptanceStats? {
+        if (!IntentFlow.permits(ticket, "accept")) return null
+        val lines = snapshot?.optJSONObject("intent_line_counts")?.optJSONObject(ticket.optString("id"))
+        val tokens = intent(snapshot, ticket)
+        if (lines == null && tokens.isEmpty()) return null
+        return AcceptanceStats(
+            lines?.let { "+${it.getString("added")}" }.orEmpty(),
+            lines?.let { "-${it.getString("removed")}" }.orEmpty(), tokens
+        )
+    }
+
     @JvmStatic
     fun label(snapshot: JSONObject?, group: String, id: String?): String {
         val totals = IntentFlow.child(IntentFlow.child(snapshot, "token_totals"), group)

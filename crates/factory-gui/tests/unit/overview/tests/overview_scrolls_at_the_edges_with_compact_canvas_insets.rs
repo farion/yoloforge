@@ -1,4 +1,32 @@
 #[test]
+fn acceptance_cards_show_colored_net_lines_and_tokens_once() {
+    for page in [Page::Overview, Page::Tasks] {
+        let mut app = crate::tests::fixture();
+        app.settings.page = page;
+        app.factory_flow.motion = false;
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.questions.clear();
+        s.tickets[0].status = TicketState::WaitingAcceptance;
+        let id = s.tickets[0].id;
+        s.token_totals.by_intent.insert(id, 987654);
+        s.intent_line_counts.insert(id, factory_protocol::IntentLineCounts {
+            added: "321".into(), removed: "0".into(),
+        });
+        let size = egui::vec2(1920.0, 900.0);
+        frame(&mut app, size, vec![]);
+        let output = frame(&mut app, size, vec![]);
+        let labels: Vec<_> = output.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(t) if t.galley.job.text.contains("987.654 Tks") => Some(&t.galley.job),
+            _ => None,
+        }).collect();
+        assert_eq!(labels.len(), 1, "{page:?}");
+        assert_eq!(labels[0].text, "+321  -0  987.654 Tks");
+        assert_eq!(labels[0].sections[0].format.color, crate::app::GREEN);
+        assert_eq!(labels[0].sections[1].format.color, crate::app::RED);
+    }
+}
+
+#[test]
 fn overview_scrolls_at_the_edges_with_compact_canvas_insets() {
     for size in [egui::vec2(800.0, 600.0), egui::vec2(1680.0, 900.0)] {
         for right_edge in [false, true] {

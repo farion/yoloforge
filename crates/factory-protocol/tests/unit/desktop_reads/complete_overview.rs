@@ -24,17 +24,23 @@ fn overview_exceeds_old_page_and_byte_limits_without_losing_rows_or_context() {
     let command=CommandId::new();
     response.snapshot.intent_routing_commands.insert(oldest,command);
     response.snapshot.token_totals.by_intent.insert(oldest,1234);
+    response.snapshot.intent_line_counts.insert(oldest, crate::IntentLineCounts {
+        added: "0".into(), removed: "51".into(),
+    });
     let bytes=encode_view_response(&response,"overview").unwrap();
     assert!(bytes.len()>RESPONSE_LIMIT);
     let decoded:ViewResponse=serde_json::from_slice(&bytes).unwrap();
     assert_eq!(decoded.rows,response.rows);
     assert_eq!(decoded.snapshot.intent_routing_commands[&oldest],command);
     assert_eq!(decoded.snapshot.token_totals.by_intent[&oldest],1234);
+    assert_eq!(decoded.snapshot.intent_line_counts, response.snapshot.intent_line_counts);
     assert!(decoded.next.is_none() && decoded.previous.is_none());
     for view in ["tasks","sessions","infrastructure","intent","metadata",""] {
         assert_eq!(view_response_limit(view),Some(RESPONSE_LIMIT));
         assert!(matches!(encode_view_response(&response,view),Err(ResponseEncodingError::TooLarge(_))));
     }
+    assert!(shrink_intent_page(&mut response, false));
+    assert!(!response.snapshot.intent_line_counts.contains_key(&oldest));
 }
 
 #[test]

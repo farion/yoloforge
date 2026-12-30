@@ -1,6 +1,24 @@
 //! Store snapshot_reads.
 use super::*;
 
+pub(super) fn acceptance_lines(tx: &Transaction<'_>, tickets: &[Ticket])
+    -> Result<std::collections::BTreeMap<TicketId, IntentLineCounts>> {
+    let ids = tickets.iter().filter(|t| t.status.permits("accept"))
+        .map(|t| t.id.to_string()).collect::<Vec<_>>();
+    if ids.is_empty() { return Ok(Default::default()); }
+    let mut statement = tx.prepare("SELECT a.scope_id,a.amount::text,r.amount::text
+        FROM statistics_totals a JOIN statistics_totals r
+        USING (scope_kind,scope_id,section,dimension)
+        WHERE a.scope_kind='intent' AND a.scope_id=ANY($1::text[])
+        AND a.section='files' AND a.dimension='' AND a.metric='net_added' AND r.metric='net_removed'")?;
+    let rows = statement.query_map([ids], |row| Ok((row.get::<_,String>(0)?,
+        IntentLineCounts { added: row.get(1)?, removed: row.get(2)? })))?;
+    rows.map(|row| {
+        let (id, counts) = row?;
+        Ok((id.parse().map_err(|_| StoreError::Internal)?, counts))
+    }).collect()
+}
+
 impl Store {
     pub(super) fn snapshot_with_usage(&self, include_usage: bool, paged_intents: bool) -> Result<DurableSnapshot> {
         let mut timing = DbTiming::new(if include_usage { "desktop_snapshot" } else { "snapshot" });
@@ -121,6 +139,7 @@ impl Store {
             }
             failed
         };
+        let intent_line_counts = if include_usage { acceptance_lines(&tx, &tickets)? } else { Default::default() };
         let token_totals = if include_usage {
             self.cached_token_totals()?
         } else {
@@ -170,6 +189,7 @@ impl Store {
             intent_problems,
             directs,
             token_totals,
+            intent_line_counts,
             session_activity_unix_ms,
             command_failed_unix_ms,
             editable_tasks,
