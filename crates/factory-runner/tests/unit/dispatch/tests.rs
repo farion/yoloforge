@@ -1,4 +1,46 @@
 use super::*;
+
+#[tokio::test]
+async fn silent_prompt_recovery_wakes_only_the_due_command_without_revision_change() {
+    let mut worker = scope(ProjectId::new(), "worktrees/silent");
+    worker.command.state = CommandState::Accepted;
+    let command = worker.command.clone();
+    let mut other = command.clone();
+    other.id = CommandId::new();
+    let mut lanes = Lanes::default();
+    let pending = vec![command.clone(), other.clone()];
+    lanes.received(pending.clone(), Some(7), None);
+    for item in &pending { lanes.observed.insert(item.id, (item.clone(), None)); }
+    let mut execution: agent::Execution = serde_json::from_value(serde_json::json!({
+        "workspace":{"path":"worktrees/silent","branch":"test","base_commit":"a".repeat(40)},
+        "endpoint":"http://localhost","session_attempted":true,"prompt_attempted":true
+    })).unwrap();
+    execution.recovery = Some(factory_protocol::AgentRecoveryAction::DeliverPrompt);
+    assert!(matches!(PassState::after_observation(AgentPhase::Unknown, Some(&execution)),
+        PassState::RecheckAt(_)));
+    execution.recovery = Some(factory_protocol::AgentRecoveryAction::WaitForPromptReceipt);
+    execution.idle_without_result_since_ms = Some(startup::unix_ms() - 4_000);
+    let now = std::time::Instant::now();
+    let pass = PassState::after_observation(AgentPhase::Starting, Some(&execution));
+    let PassState::RecheckAt(due) = pass else { panic!("missing prompt recovery deadline") };
+    assert!((5_000..=6_100).contains(&due.duration_since(now).as_millis()));
+    lanes.start(worker, move |_| (Ok(pass), Output::new()));
+    tokio::time::timeout(Duration::from_secs(2), lanes.changed.notified()).await.unwrap();
+    lanes.collect(&health::Health::default()).await.unwrap();
+    lanes.received(pending, Some(7), None);
+    assert_eq!(lanes.retry_deadline(), Some(due));
+    lanes.expire_rechecks(due - Duration::from_millis(1));
+    assert!(lanes.unchanged(&command));
+    lanes.expire_rechecks(due);
+    assert!(!lanes.unchanged(&command));
+    assert!(lanes.unchanged(&other));
+    assert_eq!(lanes.retry_deadline(), None);
+    execution.recovery = None;
+    execution.idle_without_result_since_ms = None;
+    for phase in [AgentPhase::Running, AgentPhase::WaitingInput] {
+        assert_eq!(PassState::after_observation(phase, Some(&execution)), PassState::Waiting);
+    }
+}
 #[test]
 fn streaming_bursts_have_one_fixed_deadline_and_never_delay_stop_or_completion() {
     let mut lanes=Lanes::default();

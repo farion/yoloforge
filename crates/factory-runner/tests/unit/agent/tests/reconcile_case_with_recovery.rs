@@ -335,11 +335,18 @@ async fn reconcile_case_with_recovery(
         return;
     }
     if initial_worker {
+        use crate::dispatch::PassState;
         mode.store(18, Ordering::SeqCst);
-        assert_eq!(step(&journal, &mut record, &args, None).await.unwrap().phase, AgentPhase::Starting);
+        let waiting = step(&journal, &mut record, &args, None).await.unwrap();
+        assert_eq!(waiting.phase, AgentPhase::Starting);
+        assert!(matches!(PassState::after_observation(waiting.phase, record.agent.as_ref()),
+            PassState::RecheckAt(_)), "An empty session emits no event when the grace period expires");
         assert_eq!(posts.load(Ordering::SeqCst), 0, "Wait for native projection before retrying");
         record.agent.as_mut().unwrap().idle_without_result_since_ms=Some(1);
-        assert_eq!(step(&journal, &mut record, &args, None).await.unwrap().phase, AgentPhase::Unknown);
+        let failed = step(&journal, &mut record, &args, None).await.unwrap();
+        assert_eq!(failed.phase, AgentPhase::Unknown);
+        assert!(matches!(PassState::after_observation(failed.phase, record.agent.as_ref()),
+            PassState::RecheckAt(_)), "A lost POST response requires another observation");
         assert_eq!(posts.load(Ordering::SeqCst), 1, "Fake rejects the same-ID redelivery");
         assert!(record.agent.as_ref().unwrap().prompt_attempted);
         assert_eq!(step(&journal, &mut record, &args, None).await.unwrap().phase, AgentPhase::Starting);

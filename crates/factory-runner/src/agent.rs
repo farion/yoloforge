@@ -125,7 +125,7 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/agent/support/release_
 // in its durable inbox (including across either process restarting). Only wake
 // an idle session, and only its oldest Factory user item; never interrupt a turn.
 
-const INACTIVE_RESULT_GRACE_MS: u64 = 10_000;
+pub(crate) const INACTIVE_RESULT_GRACE_MS: u64 = 10_000;
 
 // Only isolated, tool-denied automatic evaluations may be repeated.
 // Never apply this to workers, discussions, or continuation sessions.

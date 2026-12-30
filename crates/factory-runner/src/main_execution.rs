@@ -236,6 +236,7 @@ pub(super) async fn commands(
     // Keep an in-flight long poll while native events or lane completions wake
     // individual command passes. A transport deadline is not a work trigger.
     lanes.collect(health).await?;
+    lanes.expire_rechecks(std::time::Instant::now());
     let pending=lanes.pending();
     startup_readiness.retain(&pending);
     for command in lanes.order(&pending, known) {
@@ -686,6 +687,7 @@ pub(super) async fn process_command(client: &FactoryClient, journal: &Journal, a
                 tokio::task::block_in_place(|| journal.save(&record))?;
                 report(client, journal, registration, record, args).await?;
             } else {
+                disposition = dispatch::PassState::after_observation(progress.phase, record.agent.as_ref());
                 if !reported_running {
                     client.observe_agent_report(
                             args.id,

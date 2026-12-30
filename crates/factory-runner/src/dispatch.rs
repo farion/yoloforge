@@ -7,7 +7,36 @@ mod policy;
 
 type Output = HashMap<CommandId, factory_opencode::LiveOutput>;
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub(super) enum PassState { Waiting, Again, Retry }
+pub(super) enum PassState { Waiting, Again, Retry, RecheckAt(std::time::Instant) }
+
+impl PassState {
+    // A silent native session cannot wake the runner when its grace period ends.
+    // Re-enter the normal observation path; the deadline never authorizes a POST.
+    pub(super) fn after_observation(phase: AgentPhase, execution: Option<&agent::Execution>) -> Self {
+        use factory_protocol::AgentRecoveryAction as Action;
+        let recovery = execution.and_then(|a| a.recovery);
+        if matches!(phase, AgentPhase::WaitingInput | AgentPhase::Succeeded
+            | AgentPhase::Failed | AgentPhase::Interrupted) {
+            return Self::Waiting;
+        }
+        let now = std::time::Instant::now();
+        if let Some(since) = execution.and_then(|a| a.idle_without_result_since_ms) {
+            let elapsed = startup::unix_ms().saturating_sub(since);
+            if elapsed < agent::INACTIVE_RESULT_GRACE_MS {
+                return Self::RecheckAt(now + Duration::from_millis(agent::INACTIVE_RESULT_GRACE_MS - elapsed));
+            }
+        }
+        if phase == AgentPhase::Starting
+            || phase == AgentPhase::Unknown && execution.is_none()
+            || matches!(recovery, Some(Action::DeliverPrompt | Action::DeliverFollowup
+                | Action::WaitForPromptReceipt | Action::ReconnectOpenCode | Action::RestoreSession))
+            || execution.is_some_and(|a| a.idle_without_result_since_ms.is_some())
+        {
+            return Self::RecheckAt(now + Duration::from_secs(3));
+        }
+        Self::Waiting
+    }
+}
 type Pass = (Result<PassState>, Output);
 
 pub(super) async fn deliver_output(client:&FactoryClient,journal:&Journal,args:&Args,
@@ -102,6 +131,7 @@ pub(super) struct Lanes {
     output: Output,
     last_output: HashMap<CommandId,std::time::Instant>,
     output_due: HashMap<CommandId,std::time::Instant>,
+    recheck_due: HashMap<CommandId,std::time::Instant>,
     changed: Arc<tokio::sync::Notify>,
     observed: HashMap<CommandId,(RunnerCommand,Option<(u64,u64)>)>,
     pending: Vec<RunnerCommand>,
@@ -138,7 +168,17 @@ impl Lanes {
     pub fn receive_failed(&mut self) {self.receive=None;}
     pub fn pending(&self)->Vec<RunnerCommand> {self.pending.clone()}
     pub fn retry_deadline(&self)->Option<std::time::Instant> {
-        self.publication_retry_after.values().chain(self.output_due.values()).copied().min()
+        self.publication_retry_after.values().chain(self.output_due.values())
+            .chain(self.recheck_due.values()).copied().min()
+    }
+
+    pub(super) fn expire_rechecks(&mut self, now: std::time::Instant) {
+        self.recheck_due.retain(|id, due| {
+            if *due > now { return true; }
+            self.observed.remove(id);
+            self.output_due.remove(id);
+            false
+        });
     }
 
     // Send the first visible change immediately. While streaming, use the
@@ -196,6 +236,7 @@ impl Lanes {
         self.output.retain(|id, _| pending.iter().any(|c| c.id == *id));
         self.last_output.retain(|id,_|pending.iter().any(|c|c.id==*id));
         self.output_due.retain(|id,_|pending.iter().any(|c|c.id==*id));
+        self.recheck_due.retain(|id,_|pending.iter().any(|c|c.id==*id));
         self.reported_wait.retain(|id,_|pending.iter().any(|c|c.id==*id));
         self.publication_retry_after.retain(|id,_|pending.iter().any(|c|c.id==*id));
         self.rejected_state.retain(|id,_| {
@@ -227,6 +268,9 @@ impl Lanes {
             for live in output.values() {live.wake_on_change(&self.changed);}
             self.output.extend(output);
             health.command(&format!("Command {id}"), &result);
+            if let Ok(PassState::RecheckAt(due)) = &result {
+                self.recheck_due.insert(id, *due);
+            }
             if publication::is_approved_publication(&lane.scope.command) && result.is_err() {
                 // Backoff occupies no execution lane, worktree or model turn.
                 self.publication_retry_after.insert(id,
@@ -313,6 +357,7 @@ impl Lanes {
         }
         self.reported_wait.remove(&command.id);
         if output_only {self.last_output.insert(command.id,std::time::Instant::now());}
+        else {self.recheck_due.remove(&command.id);}
         self.observed.insert(command.id,(command.clone(),revisions));
         let (client, args, health, readiness) = (client.clone(), args.clone(), health.clone(), readiness.clone());
         let journal = journal.maintenance_lane()?;
