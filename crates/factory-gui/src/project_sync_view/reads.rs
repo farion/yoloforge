@@ -28,10 +28,15 @@ pub(super) fn scope(app: &App) -> Option<(u64, BootId, ProjectId)> {
         .then_some((app.backend.generation, snapshot.boot_id, app.settings.project?))
 }
 
+pub(super) fn sync_cursor(project:ProjectId, navigation:Option<&factory_protocol::desktop_reads::NavigationCounts>,
+    fallback:u64)->u64 {
+    navigation.filter(|n|n.project_id==project).and_then(|n|n.sync_revision).unwrap_or(fallback)
+}
+
 pub(crate) fn poll_status(app: &mut App, ctx: &egui::Context) {
     let scope = scope(app);
-    let revision=app.navigation_counts.as_ref().filter(|n|Some(n.project_id)==app.settings.project)
-        .and_then(|n|n.sync_revision).unwrap_or_else(||app.snapshot.as_ref().map_or(0,|snapshot|snapshot.event_cursor));
+    let revision=scope.map_or(0,|(_,_,project)|sync_cursor(project,app.navigation_counts.as_ref(),
+        app.snapshot.as_ref().map_or(0,|snapshot|snapshot.event_cursor)));
     let source=(revision,
         app.active_tab == 0 && app.settings.page == Page::Synchronization);
     let read = &mut app.sync_status;
@@ -161,7 +166,8 @@ pub(super) fn request_details(app: &mut App, project: ProjectId, (integrations, 
     let details = &mut app.sync_details;
     if details.pending() || !app.online || !app.backend.is_connected() || (!integrations && !targets) { return; }
     details.refresh = false;
-    details.source_cursor=app.snapshot.as_ref().map(|snapshot|snapshot.event_cursor);
+    details.source_cursor=app.snapshot.as_ref().map(|snapshot|
+        sync_cursor(project,app.navigation_counts.as_ref(),snapshot.event_cursor));
     details.request = details.request.wrapping_add(1);
     details.loading = integrations;
     details.targets_loading = targets;

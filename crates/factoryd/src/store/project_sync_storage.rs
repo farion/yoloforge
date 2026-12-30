@@ -11,40 +11,47 @@ pub(super) fn query(db: &Connection,suffix: &str,values: impl pg::Params) -> Res
 }
 
 pub(super) fn query_base(db: &Connection,suffix: &str,values: impl pg::Params) -> Result<BTreeMap<ProjectId,wire::State>> {
-    let mut statement=db.prepare(&format!("SELECT p.project_id,p.head,p.revision::text AS revision,
-        p.bootstrap_ms::text AS bootstrap_ms FROM project_sync p {suffix}"))?;
-    let mut states=statement.query_map(values,|row|Ok((
-        row.get::<_,String>("project_id")?.parse().map_err(|_|pg::Error::Conversion)?,
-        wire::State {head:row.get("head")?,
-            revision:row.get::<_,String>("revision")?.parse().map_err(|_|pg::Error::Conversion)?,
-            bootstrap_ms:row.get::<_,String>("bootstrap_ms")?.parse().map_err(|_|pg::Error::Conversion)?,
-            ..Default::default()},
-    )))?.collect::<pg::Result<BTreeMap<ProjectId,wire::State>>>()?;
-    if states.is_empty() {return Ok(states);}
-    let ids=params![states.keys().map(ToString::to_string).collect::<Vec<_>>()];
-    let mut statement=db.prepare("SELECT project_id,source_key,observed_oid,replaced_oid
-        FROM active_sync_sources WHERE project_id=ANY($1::text[]) ORDER BY project_id,source_key")?;
-    for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,
-        row.get::<_,Option<String>>(2)?,row.get::<_,Option<String>>(3)?)))? {
-        let (project,key,observed,replaced)=row?;
-        let state=selected(&mut states,&project)?;
-        if let Some(oid)=observed {state.observed.insert(key.clone(),oid);}
-        if let Some(oid)=replaced {state.replace.insert(key,oid);}
-    }
-    let mut statement=db.prepare("SELECT project_id,oid FROM project_sync_conflicts
-        WHERE project_id=ANY($1::text[]) ORDER BY project_id,position")?;
-    for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)))? {
-        let (project,oid)=row?;
-        selected(&mut states,&project)?.conflict.push(oid);
-    }
-    let mut statement=db.prepare("SELECT project_id,runner_key,blocked_reason,repair_request
-        FROM active_sync_runner_state WHERE project_id=ANY($1::text[]) ORDER BY project_id,runner_key")?;
-    for row in statement.query_map(ids,|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,
-        row.get::<_,Option<String>>(2)?,row.get::<_,Option<String>>(3)?)))? {
-        let (project,key,blocked,repair)=row?;
-        let state=selected(&mut states,&project)?;
-        if let Some(reason)=blocked {state.blocked.insert(key.clone(),reason);}
-        if let Some(request)=repair {state.repairs.insert(key,request.parse().map_err(|_|StoreError::Internal)?);}
+    // Independent child sets share one statement snapshot. UNION ALL avoids
+    // multiplying sources by runners; LEFT JOIN keeps newly created projects.
+    let mut statement=db.prepare(&format!("SELECT p.project_id,p.head,p.revision::text,p.bootstrap_ms::text,
+        child.source_key,child.observed_oid,child.replaced_oid,child.runner_key,child.blocked_reason,
+        child.repair_request,child.oid
+        FROM project_sync p LEFT JOIN LATERAL (
+            SELECT source_key,observed_oid,replaced_oid,NULL::text AS runner_key,NULL::text AS blocked_reason,
+                NULL::text AS repair_request,NULL::text AS oid,NULL::bigint AS position
+            FROM active_sync_sources WHERE project_id=p.project_id
+            UNION ALL
+            SELECT NULL,NULL,NULL,runner_key,blocked_reason,repair_request,NULL,NULL
+            FROM active_sync_runner_state WHERE project_id=p.project_id
+            UNION ALL
+            SELECT NULL,NULL,NULL,NULL,NULL,NULL,oid,position
+            FROM project_sync_conflicts WHERE project_id=p.project_id
+        ) child ON true {suffix} ORDER BY p.project_id,child.position"))?;
+    let mut states=BTreeMap::new();
+    for row in statement.query_map(values,|row| {
+        let project=row.get::<_,String>(0)?.parse::<ProjectId>().map_err(|_|pg::Error::Conversion)?;
+        let state=match states.entry(project) {
+            std::collections::btree_map::Entry::Occupied(entry)=>entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry)=>entry.insert(wire::State {
+                head:row.get(1)?,revision:row.get::<_,String>(2)?.parse().map_err(|_|pg::Error::Conversion)?,
+                bootstrap_ms:row.get::<_,String>(3)?.parse().map_err(|_|pg::Error::Conversion)?,
+                ..Default::default()
+            }),
+        };
+        if let Some(key)=row.get::<_,Option<String>>(4)? {
+            if let Some(oid)=row.get(5)? {state.observed.insert(key.clone(),oid);}
+            if let Some(oid)=row.get(6)? {state.replace.insert(key,oid);}
+        }
+        if let Some(key)=row.get::<_,Option<String>>(7)? {
+            if let Some(reason)=row.get(8)? {state.blocked.insert(key.clone(),reason);}
+            if let Some(request)=row.get::<_,Option<String>>(9)? {
+                state.repairs.insert(key,request.parse().map_err(|_|pg::Error::Conversion)?);
+            }
+        }
+        if let Some(oid)=row.get(10)? {state.conflict.push(oid);}
+        Ok(())
+    })? {
+        row?;
     }
     Ok(states)
 }

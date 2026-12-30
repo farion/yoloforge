@@ -54,11 +54,8 @@ impl Store {
         }
         let sources=owners.keys().cloned().collect::<Vec<_>>();
         let latest=latest_archive_sequence(&tx,&sources,None)?;
-        let (rows,latest)=super::super::conversation_order::headers(&tx,&sources,None,None,None,latest,true)?;
-        let seqs=rows.iter().map(|row|row.0).collect::<Vec<_>>();
-        let physical=tx.prepare("SELECT sequence,command_id,fingerprint,message_id FROM archive_messages WHERE sequence=ANY($1::text[]::bigint[])")?
-            .query_map([seqs.iter().map(ToString::to_string).collect::<Vec<_>>()],
-                |r|Ok((r.get::<_,u64>(0)?,(r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?))))?.collect::<pg::Result<BTreeMap<_,_>>>()?;
+        let super::super::conversation_order::Headers {rows,latest,physical}=
+            super::super::conversation_order::headers(&tx,&sources,None,None,None,latest,true)?;
         let authors=super::answer_provenance::authors(tx,&sources,physical.values().map(|v|v.2.clone()).collect())?;
         let mut hash=Sha256::new();
         serde_json::to_writer(&mut hash,&(&owners,&rows,latest,&physical,authors.iter().collect::<Vec<_>>()))?;
@@ -103,7 +100,8 @@ impl Store {
         let status = if child.is_none() { super::super::archive_state_storage::status(&tx, id)? } else { None };
         let sources=if let Some((_,sources))=&family {sources.clone()} else {engineer_archive_sources(&tx,id)?};
         let latest_content=latest_archive_sequence(&tx,&sources,child)?;
-        let (rows,latest_sequence)=super::super::conversation_order::headers(&tx,&sources,child,after,before,latest_content,false)?;
+        let super::super::conversation_order::Headers {rows,latest:latest_sequence,..}=
+            super::super::conversation_order::headers(&tx,&sources,child,after,before,latest_content,false)?;
         let rows=rows.into_iter().map(
             |(sequence,revision,captured,bytes,position,cursor)|factory_core::conversation_order::PageRow {
                 sequence,revision,captured,bytes,position,cursor,

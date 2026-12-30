@@ -1,6 +1,20 @@
 use super::*;
 
 #[test]
+fn sync_details_ignore_unrelated_events_and_fall_back_for_legacy_snapshots() {
+    let project=ProjectId::new();
+    let mut counts=factory_protocol::desktop_reads::NavigationCounts {
+        project_id:project,sync_revision:Some(42),..Default::default()
+    };
+    assert_eq!(sync_cursor(project,Some(&counts),100),sync_cursor(project,Some(&counts),105));
+    counts.sync_revision=Some(43);
+    assert_eq!(sync_cursor(project,Some(&counts),105),43);
+    assert_eq!(sync_cursor(ProjectId::new(),Some(&counts),105),105);
+    counts.sync_revision=None;
+    assert_eq!(sync_cursor(project,Some(&counts),106),106);
+}
+
+#[test]
 fn successful_sync_status_waits_for_a_changed_source_or_view_not_a_timer() {
     let now=Instant::now();
     let mut read=StatusRead {polled:Some(now),source:Some((10,false)),..Default::default()};

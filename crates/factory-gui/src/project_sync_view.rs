@@ -555,7 +555,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
     }
     let (integrations,targets) = detail_endpoints(&snapshot);
     let endpoints=(integrations,targets && current_view(app,project).is_none_or(|view|view.copies.is_none()));
-    if app.sync_details.source_cursor!=Some(snapshot.event_cursor) {
+    if app.sync_details.source_cursor!=Some(sync_cursor(project,app.navigation_counts.as_ref(),snapshot.event_cursor)) {
         app.sync_details.refresh=true;
     }
     let can_read = app.online && app.backend.is_connected() && (endpoints.0 || endpoints.1);

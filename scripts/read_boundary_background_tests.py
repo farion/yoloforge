@@ -5,6 +5,16 @@ from read_boundary_support import source, function
 
 
 class BackgroundBoundaries(unittest.TestCase):
+    def test_sync_base_uses_one_snapshot_without_multiplying_independent_receipts(self):
+        body = function("crates/factoryd/src/store/project_sync_storage.rs", "query_base")
+        self.assertEqual(body.count("db.prepare("), 1)
+        self.assertIn("LEFT JOIN LATERAL", body)
+        self.assertIn("ORDER BY p.project_id,child.position", body)
+        branches = body.split("LEFT JOIN LATERAL", 1)[1].split(") child ON true", 1)[0].split("UNION ALL")
+        self.assertEqual(len(branches), 3)
+        for table in ("active_sync_sources", "active_sync_runner_state", "project_sync_conflicts"):
+            self.assertEqual(sum(f"FROM {table} WHERE project_id=p.project_id" in branch for branch in branches), 1)
+
     def test_agent_policy_does_not_lock_a_project_to_inspect_one_question(self):
         body = function("crates/factoryd/src/store/agent_policy.rs", "retire_untriggered")
         scan, write = body.split("drop(tx);")
