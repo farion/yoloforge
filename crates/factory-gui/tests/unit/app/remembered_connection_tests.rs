@@ -26,14 +26,42 @@ fn follow_up_save_asks_before_archiving_and_cancel_keeps_chat_open() {
                 assert!(matches!(app.dialog, Some(Dialog::Form(ref form))
                     if form.path == path && form.body["archived"] == true && form.request.is_none()));
                 assert!(app.pending_chat_archive_questions.is_empty());
-                // Closing the confirmation is not permission to archive.
-                app.dialog = None;
+                for _ in 0..3 {
+                    let _ = ctx.run(egui::RawInput::default(), |ctx| app.draw_dialog(ctx));
+                }
+                let cancel = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-confirmation-cancel"))).unwrap();
+                let _ = ctx.run(egui::RawInput {
+                    events: crate::tests::click_events(cancel.center()), ..Default::default()
+                }, |ctx| app.draw_dialog(ctx));
+                assert!(app.dialog.is_none());
+                app.settings = serde_json::from_value(serde_json::to_value(&app.settings).unwrap()).unwrap();
+                app.pending_chat_archive_questions.push((app.server.clone(), direct));
                 let _ = ctx.run(egui::RawInput::default(), |ctx| app.draw_dialog(ctx));
             }
             assert!(app.dialog.is_none());
             assert!(app.settings.pending.is_empty());
+            let other = CommandId::new();
+            app.pending_chat_archive_questions.push((app.server.clone(), other));
+            let _ = ctx.run(egui::RawInput::default(), |ctx| app.draw_dialog(ctx));
+            assert!(matches!(app.dialog, Some(Dialog::Form(ref form))
+                if form.path == format!("/v1/directs/{other}/archive")));
         }
     }
+}
+
+#[test]
+fn closing_archived_chat_preserves_active_neighbor_and_other_archive_questions() {
+    let mut app = crate::tests::fixture();
+    let project = ProjectId::new();
+    let archived = CommandId::new();
+    let active = CommandId::new();
+    app.open_direct_tab(project, archived, None, "A".into());
+    app.open_direct_tab(project, active, None, "B".into());
+    let other = ("other-server".to_owned(), archived);
+    app.pending_chat_archive_questions = vec![(app.server.clone(), archived), other.clone()];
+    assert!(app.close_direct_tab(archived));
+    assert_eq!(app.tabs[app.active_tab - 1].direct_id, Some(active));
+    assert_eq!(app.pending_chat_archive_questions, vec![other]);
 }
 
 #[test]

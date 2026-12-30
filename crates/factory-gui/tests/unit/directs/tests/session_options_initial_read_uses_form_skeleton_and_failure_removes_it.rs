@@ -706,6 +706,9 @@ fn directs_list_excludes_intent_work_and_plus_opens_the_confirmed_direct() {
     app.backend.emit_for_test(crate::backend::Event::Request(request_id, Ok(json!(created))));
     app.receive();
     assert_eq!(app.snapshot.as_ref().unwrap().directs.iter().find(|d| d.id == created.id).unwrap().state, DirectState::Archived);
+    assert!(app.tabs.iter().all(|tab| tab.direct_id != Some(created.id)));
+    assert_eq!(app.active_tab, 0);
+    app.open_direct(&created);
     assert_eq!(app.tabs[app.active_tab - 1].direct_id, Some(created.id));
     for _ in 0..3 { let _ = draw(&mut app, vec![]); }
     let text = crate::tests::hover_frame_text(&ctx, trash_center(), |events| draw(&mut app, events));

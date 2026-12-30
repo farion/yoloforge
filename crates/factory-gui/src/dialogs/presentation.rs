@@ -89,6 +89,7 @@ impl Dialog {
 
     pub fn form(title: &str, help: &str, method: &str, path: String, body: Value) -> Self {
         Self::Form(FormDialog {
+            follow_up_archive: None,
             settings_baseline: None,
             draft_delete: None,
             id: RequestId::new(),

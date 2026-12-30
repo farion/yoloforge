@@ -10,15 +10,28 @@ impl App {
     pub(crate) fn draw_dialog(&mut self, ctx: &egui::Context) {
         if let Some(mut dialog) = self.dialog.take() {
             let close = dialog.show(ctx, self);
+            if close {
+                if let Dialog::Form(form) = &dialog {
+                    if let Some(key) = form.follow_up_archive.as_ref().filter(|_| form.request.is_none()) {
+                        self.settings.dismissed_chat_archive_questions.insert(key.clone());
+                        self.settings_dirty = true;
+                    }
+                }
+            }
             if !close && self.dialog.is_none() {
                 self.dialog = Some(dialog);
             }
         }
         if self.dialog.is_none() {
-            if let Some(index) = self.pending_chat_archive_questions.iter().position(|(server, _)| server == &self.server) {
-                let (_, id) = self.pending_chat_archive_questions.remove(index);
+            while let Some(index) = self.pending_chat_archive_questions.iter().position(|(server, _)| server == &self.server) {
+                let key @ (_, id) = self.pending_chat_archive_questions.remove(index);
+                if self.settings.dismissed_chat_archive_questions.contains(&key) { continue; }
                 crate::directs::confirm_archive_id(self, id);
+                if let Some(Dialog::Form(form)) = &mut self.dialog {
+                    form.follow_up_archive = Some(key);
+                }
                 ctx.request_repaint();
+                break;
             }
         }
         // Draw last so the image owns the backdrop and Escape, not the dialog below.

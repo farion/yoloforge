@@ -174,6 +174,7 @@ struct QuestionAnswer {
     images: Vec<PromptImage>,
 }
 pub struct FormDialog {
+    pub(crate) follow_up_archive: Option<(String, CommandId)>,
     pub(crate) settings_baseline: Option<Value>,
     pub(crate) draft_delete: Option<TicketId>,
     pub id: RequestId,

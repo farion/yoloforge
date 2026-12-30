@@ -15,6 +15,12 @@ internal data class DirectAction(private val kind: Kind, private val source: Str
     fun consumeOnOpen(): Boolean = false
 
     companion object {
+        fun keepOpenKey(server: String, chat: String) = "direct-action/keep-open/$server/$chat"
+
+        fun closesChat(result: JSONObject, openChat: String?): Boolean =
+            !openChat.isNullOrEmpty() && result.optString("id") == openChat &&
+                result.optString("state") == "archived"
+
         fun answerId(row: ConversationHistory.Message): String =
             IntentFlow.field(row.value(), "id").ifEmpty { "${row.source()}/${row.sequence()}" }
 

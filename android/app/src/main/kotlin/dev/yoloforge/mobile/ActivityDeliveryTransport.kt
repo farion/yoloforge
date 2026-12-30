@@ -340,7 +340,7 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                                 loading(false)
                              }
                          }
-                         if (followUpChat != null) confirmChatArchive(followUpChat)
+                         if (followUpChat != null) confirmChatArchive(followUpChat, client.base)
                     } catch (failure: Exception) {
                         if (generation == started) loading(false)
                         Log.w("YoloForge", "Could not clear submitted intent draft", failure)
@@ -434,7 +434,14 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                     if (generation == started && reason != null) loading(false)
                     markSnapshotDirty()
                     val live = liveConversation
-                    if (live != null && live.directId == result.optString("id")) {
+                    if (DirectAction.closesChat(result, openDirect)) {
+                        if (live?.directId == openDirect) {
+                            live?.close()
+                            liveConversation = null
+                        }
+                        openDirect = null
+                        showSection()
+                    } else if (live != null && live.directId == result.optString("id")) {
                         live.update(intentFlow(), live.run, null, result)
                         live.requestSnapshot()
                     }

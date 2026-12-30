@@ -8,6 +8,27 @@ import org.junit.Test
 
 class DirectActionTest {
     @Test
+    fun keepOpenAppliesAcrossAnswersOnlyInTheSameFactoryChat() {
+        val saved = DirectAction.keepOpenKey("factory", "chat")
+        DevicePreferencesFormat.validateValues(mapOf(saved to true))
+        for (answer in listOf("first", "second")) {
+            val chat = DirectAction.followUpChat("/v1/directs/chat/finish/intent/$answer")!!
+            assertEquals(saved, DirectAction.keepOpenKey("factory", chat))
+        }
+        assertNotEquals(saved, DirectAction.keepOpenKey("other", "chat"))
+        assertNotEquals(saved, DirectAction.keepOpenKey("factory", "other"))
+    }
+
+    @Test
+    fun onlySuccessfulArchiveClosesTheMatchingChat() {
+        val result = JSONObject().put("id", "chat").put("state", "archived")
+        assertTrue(DirectAction.closesChat(result, "chat"))
+        assertFalse(DirectAction.closesChat(result, "other"))
+        assertFalse(DirectAction.closesChat(result, null))
+        assertFalse(DirectAction.closesChat(result.put("state", "open"), "chat"))
+    }
+
+    @Test
     fun followUpReceiptSurvivesArchiveAndOnlyReplacesItsAnswer() {
         val direct = JSONObject()
         val first = ConversationHistory.Message("command", JSONObject().put("id", "answer"), 7, 1)
