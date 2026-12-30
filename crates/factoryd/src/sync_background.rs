@@ -19,11 +19,13 @@ pub async fn run(store: Store, stopping: Arc<AtomicBool>) {
     }
     let wakeup = store.scheduler_wakeup();
     let reader=store.clone();
+    let maintenance=Arc::new(std::sync::Mutex::new(BTreeMap::<ProjectId,Instant>::new()));
     drive(move || {
         let store=reader.clone();
         async move {store.next_sync_work().await}
     }, move |id, mut completed| {
         let store=store.clone();
+        let maintenance=maintenance.clone();
         async move {
             tokio::task::spawn_blocking(move || {
                 for (index,(operation, work)) in [
@@ -39,6 +41,20 @@ pub async fn run(store: Store, stopping: Arc<AtomicBool>) {
                         Ok(())=>completed[index]=true,
                         Err(error)=>eprintln!("{operation} for {id} failed: {error:?}; retrying"),
                     }
+                }
+                // Piggyback on project activity; no idle scans, SQL leases or
+                // maintenance in the HTTP path. A busy ref lock is retried
+                // independently of successful sync work.
+                let due=maintenance.lock().unwrap().get(&id).is_none_or(|next|*next<=Instant::now());
+                if due {
+                    let delay=match store.pack_sync_refs(id) {
+                        Ok(())=>86400,
+                        Err(error)=>{
+                            eprintln!("Git pack-refs for {id} failed: {error:?}");
+                            300
+                        }
+                    };
+                    maintenance.lock().unwrap().insert(id,Instant::now()+std::time::Duration::from_secs(delay));
                 }
                 completed
             }).await.unwrap_or([false;3])

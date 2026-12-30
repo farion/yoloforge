@@ -53,6 +53,8 @@ async fn native_roundtrip(format:&str) {
     git(&root,&["clone","--bare",&factory_platform::git_path(&work).unwrap(),
         &factory_platform::git_path(&server_repo).unwrap()]).unwrap();
     git(&server_repo,&["update-ref",&format!("refs/factory/commits/{base}"),&base]).unwrap();
+    git(&server_repo,&["pack-refs","--all"]).unwrap();
+    assert!(!server_repo.join(format!("refs/factory/commits/{base}")).exists());
     let repo=server_repo.clone();
     let transferred=Arc::new(AtomicUsize::new(0));
     let bytes=transferred.clone();
@@ -101,6 +103,7 @@ async fn native_roundtrip(format:&str) {
     let next=commit(&destination,"new result");
     for _ in 0..2 {
         client.push_git_objects(project,None,&destination,std::slice::from_ref(&next)).await.unwrap();
+        git(&server_repo,&["pack-refs","--all"]).unwrap();
     }
     assert_eq!(git(&server_repo,&["rev-parse","main"]).unwrap(),base,"Transport must not integrate");
     assert_eq!(git(&server_repo,&["rev-parse",&format!("refs/factory/incoming/{next}")]).unwrap(),next);

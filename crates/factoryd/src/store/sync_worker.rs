@@ -1,6 +1,15 @@
 use super::*;
 
 impl Store {
+    /// Keep receive-pack from opening thousands of loose transport refs on
+    /// every advertisement. Git owns the locks and preserves concurrent updates.
+    pub(crate) fn pack_sync_refs(&self, project: ProjectId) -> Result<()> {
+        let repo=self.2.join(project.to_string());
+        if !repo.join("HEAD").is_file() {return Ok(());}
+        project_sync::checked(&repo,&["pack-refs","--all"])?;
+        Ok(())
+    }
+
     pub(crate) fn connected_sync_desktops(&self) -> Vec<RequestId> {
         self.0.work_wakeups.sync.connected_desktops().into_iter()
             .filter_map(|id| id.parse().ok()).collect()
