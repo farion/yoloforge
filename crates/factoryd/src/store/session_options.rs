@@ -116,6 +116,12 @@ fn context(tx: &Transaction<'_>, root: CommandId) -> Result<(RunnerCommand, Work
     }
 }
 
+// A session preference belongs to the next turn. It never mutates the
+// accepted command or its live tool permissions.
+fn mcp_editable(spec: &AgentSpec) -> bool {
+    !spec.read_only && !spec.discussion && spec.role != MERGER_ROLE
+}
+
 fn options(tx: &Connection, command: &RunnerCommand, project: ProjectId) -> Result<SessionOptions> {
     let spec = command.agent_spec.as_ref().ok_or(StoreError::WorkConflict)?;
     let root = command.session_root();
@@ -130,7 +136,7 @@ fn options(tx: &Connection, command: &RunnerCommand, project: ProjectId) -> Resu
         reasoning: reasoning(tx, root)?.unwrap_or_else(||spec.profile.reasoning_variant.clone()
             .map_or(Reasoning::ModelDefault,|id|Reasoning::Variant {id})),
         optional_mcps,
-        mcp_editable: !spec.read_only && !spec.discussion && spec.role != MERGER_ROLE,
+        mcp_editable: mcp_editable(spec),
     })
 }
 
@@ -145,9 +151,6 @@ impl Store {
     pub fn set_session_options(&self, root: CommandId, body: SetSessionOptions, supported: &[RunnerId]) -> Result<bool> {
         self.mutate(body.request_id,&format!("session.options/{root}"),&body,|tx| {
             let (command, owner) = context(tx,root)?;
-            if matches!(body.change, SessionOptionChange::OptionalMcps(_)) && !super::manual_sessions::idle(tx,&command)? {
-                return Err(StoreError::Invalid("Warte, bis der laufende OpenCode-Turn beendet ist."));
-            }
             if owner.runner_id != super::factory_merger::actor() && !supported.contains(&owner.runner_id) {
                 return Err(StoreError::Invalid("The session runner is offline or does not support session settings"));
             }
@@ -176,10 +179,11 @@ impl Store {
                     tx.wake_command_on_commit(command.runner_id,command.id);
                 }
                 SessionOptionChange::OptionalMcps(ids) => {
-                    if !options(tx,&command,owner.project_id)?.mcp_editable {
+                    if !command.agent_spec.as_ref().is_some_and(mcp_editable) {
                         return Err(StoreError::Invalid("This session does not allow MCP tools"));
                     }
-                    super::mcp::resolve(tx,owner.project_id,ids)?;
+                    let grants = super::mcp::project(tx, owner.project_id)?;
+                    let ids = super::mcp::reconcile_optional(&grants, ids, &[])?;
                     tx.execute("INSERT INTO session_mcp_overrides(root_id) VALUES($1) ON CONFLICT DO NOTHING",[root.to_string()])?;
                     tx.execute("DELETE FROM session_optional_mcps WHERE root_id=$1",[root.to_string()])?;
                     for id in ids {

@@ -72,13 +72,16 @@ fn direct_turn_is_durable_and_follow_up_leaves_session_open() {
     assert_eq!(options.model.model_id, "model");
     assert!(options.optional_mcps.is_empty());
     assert!(store.set_session_options(agent.id, SetSessionOptions {request_id:RequestId::new(),
-        change:SessionOptionChange::OptionalMcps(vec![])}, &[runner]).is_err());
+        change:SessionOptionChange::OptionalMcps(vec![])}, &[runner]).unwrap());
     assert!(store.snapshot().unwrap().tickets.is_empty());
     assert_eq!(store.set_direct_archived(direct.id, archive(false)).unwrap().state, DirectState::Open);
     store.acknowledge(runner, agent.id, ack()).unwrap();
     let running = AgentProgress { session_id: agent.session_id(), message_id: agent_message_id(agent.id),
         phase: AgentPhase::Running, summary: "OpenCode execution active".into() };
     store.observe_agent(runner, agent.id, ObserveAgent { ownership_epoch: agent.ownership_epoch, progress: running }).unwrap();
+    assert!(store.set_session_options(agent.id, SetSessionOptions {request_id:RequestId::new(),
+        change:SessionOptionChange::OptionalMcps(vec![])}, &[runner]).unwrap());
+    assert_eq!(store.pending(runner).unwrap()[0].id, agent.id);
     let followup = |prompt: &str| PromptSession { request_id: RequestId::new(), prompt: prompt.into(), images: vec![], files: vec![] };
     let one = followup("First queued direction");
     let two = followup("Second queued direction");

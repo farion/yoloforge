@@ -1,4 +1,20 @@
 #[test]
+fn stateless_mcp_preference_is_editable_for_chat_but_preserves_role_restrictions() {
+    let mut spec: AgentSpec = serde_json::from_value(serde_json::json!({
+        "role":factory_protocol::directs::ROLE, "prompt":"Continue", "profile":ExecutionProfile::default()
+    })).unwrap();
+    assert!(mcp_editable(&spec));
+    spec.read_only = true;
+    assert!(!mcp_editable(&spec));
+    spec.read_only = false;
+    spec.discussion = true;
+    assert!(!mcp_editable(&spec));
+    spec.discussion = false;
+    spec.role = MERGER_ROLE.into();
+    assert!(!mcp_editable(&spec));
+}
+
+#[test]
 fn stateless_rework_preserves_yolo_702_session_model_instead_of_original_intent_pin() {
     let mut spec: AgentSpec = serde_json::from_value(serde_json::json!({
         "prompt":"Continue", "profile":ExecutionProfile {

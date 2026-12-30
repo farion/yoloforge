@@ -21,6 +21,12 @@ pub(super) fn native_inbox_open(state: CommandState, phase: Option<AgentPhase>, 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum PromptAdmission { Native, DirectContinuation, Other }
 
+pub(super) fn queued_chat_admission(
+    current: &factory_core::AgentSpec, selected: Option<&factory_core::McpProfile>,
+) -> PromptAdmission {
+    prompt_admission(selected.is_none_or(|profile| profile.matches(current)), true, PromptDelivery::Queue)
+}
+
 pub(super) fn prompt_admission(native: bool, direct: bool, delivery: PromptDelivery) -> PromptAdmission {
     // Steering/interruption must never silently become a queued execution.
     if native { PromptAdmission::Native }

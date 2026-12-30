@@ -1,4 +1,23 @@
 #[test]
+fn stateless_running_chat_applies_mcp_changes_on_the_next_turn() {
+    use factory_core::{AgentSpec, ExecutionProfile, McpProfile};
+    let mut current: AgentSpec = serde_json::from_value(serde_json::json!({
+        "prompt":"Continue", "profile":ExecutionProfile::default(),
+        "remote_mcps":[{"id":"openart","name":"OpenArt","revision":3}]
+    })).unwrap();
+    assert!(native_inbox_open(CommandState::Accepted, Some(AgentPhase::Running), true, false));
+    let selected = McpProfile::from_agent(&current);
+    current.remote_mcps.clear();
+    assert_eq!(queued_chat_admission(&current, None), PromptAdmission::Native);
+    assert_eq!(queued_chat_admission(&current, Some(&selected)), PromptAdmission::DirectContinuation);
+    assert!(current.remote_mcps.is_empty());
+    current.remote_mcps = selected.remote.clone();
+    assert_eq!(queued_chat_admission(&current, Some(&selected)), PromptAdmission::Native);
+    assert_eq!(queued_chat_admission(&current, Some(&McpProfile::default())), PromptAdmission::DirectContinuation);
+    assert!(selected.matches(&current));
+}
+
+#[test]
 fn stateless_native_prompt_admission_respects_the_turn_boundary() {
     for state in [CommandState::Pending, CommandState::Accepted] {
         for phase in [None, Some(AgentPhase::Starting), Some(AgentPhase::Running), Some(AgentPhase::WaitingInput)] {

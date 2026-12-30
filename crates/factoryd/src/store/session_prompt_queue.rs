@@ -270,7 +270,14 @@ impl Store {
             let native = !direct_deferred && native_inbox_open(command.state,
                 command.agent_progress.as_ref().map(|p| p.phase),
                 supported.contains(&owner.runner_id), sealed(tx, command.id)?);
-            let admission = prompt_admission(native, direct.is_some(), delivery);
+            // A native inbox message reuses the active command's immutable
+            // grants. A changed tool selection needs a new Chat turn.
+            let admission = if native && direct.is_some() && delivery == PromptDelivery::Queue {
+                let selected = super::session_options::mcps(tx, root, owner.project_id)?;
+                logic::queued_chat_admission(spec, selected.as_ref())
+            } else {
+                prompt_admission(native, direct.is_some(), delivery)
+            };
             if admission != PromptAdmission::Native {
                 // Clients choose the native endpoint from a snapshot. A seal,
                 // completion or an older deferred prompt can win that race.

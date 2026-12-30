@@ -148,7 +148,7 @@ fn selected_ids(grants: &ProjectLocalMcps, optional: &[String]) -> Result<Vec<St
     Ok(wanted)
 }
 
-fn reconcile_optional(grants: &ProjectLocalMcps, requested: &[String], _previous: &[String]) -> Result<Vec<String>> {
+pub(super) fn reconcile_optional(grants: &ProjectLocalMcps, requested: &[String], _previous: &[String]) -> Result<Vec<String>> {
     Ok(requested.iter().filter(|id| grants.optional.contains(id))
         .cloned().collect::<BTreeSet<_>>().into_iter().collect())
 }
