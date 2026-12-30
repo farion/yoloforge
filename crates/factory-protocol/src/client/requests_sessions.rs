@@ -5,22 +5,25 @@ use super::*;
 #[path = "../../tests/unit/client/session_reports.rs"]
 mod tests;
 
+pub(super) fn compressed(json:&[u8])->Result<Option<Vec<u8>>,ClientError> {
+    use std::io::Write;
+    if json.len()<8192 {return Ok(None);}
+    let mut encoder=flate2::write::GzEncoder::new(Vec::new(),flate2::Compression::fast());
+    let bytes=encoder.write_all(json).and_then(|_|encoder.finish())
+        .map_err(|e|ClientError::Transport(e.to_string()))?;
+    Ok((bytes.len()<json.len()).then_some(bytes))
+}
+
 impl FactoryClient {
     fn session_report(&self,request:reqwest::RequestBuilder,body:&impl serde::Serialize)
         ->Result<reqwest::RequestBuilder,ClientError> {
-        use std::io::Write;
         if !self.gzip_reports.load(std::sync::atomic::Ordering::Relaxed) {
             return Ok(request.json(body));
         }
         let json=serde_json::to_vec(body).map_err(|e|ClientError::Transport(e.to_string()))?;
         let request=request.header(header::CONTENT_TYPE,"application/json");
-        if json.len()>=8192 {
-            let mut encoder=flate2::write::GzEncoder::new(Vec::new(),flate2::Compression::fast());
-            let compressed=encoder.write_all(&json).and_then(|_|encoder.finish())
-                .map_err(|e|ClientError::Transport(e.to_string()))?;
-            if compressed.len()<json.len() {
-                return Ok(request.header(header::CONTENT_ENCODING,"gzip").body(compressed));
-            }
+        if let Some(bytes)=compressed(&json)? {
+            return Ok(request.header(header::CONTENT_ENCODING,"gzip").body(bytes));
         }
         Ok(request.body(json))
     }
@@ -154,6 +157,9 @@ impl FactoryClient {
         id: CommandId,
         epoch: u64,
     ) -> Result<Option<Compaction>, ClientError> {
+        if let Some(result)=self.reports.report(&self.base,runner,registration,id,ReportKind::Compaction,&serde_json::json!({"epoch":epoch})).await {
+            return result;
+        }
         Self::decode(
             self.http
                 .get(format!(
@@ -212,6 +218,9 @@ impl FactoryClient {
         id: CommandId,
         body: &ReportArchive,
     ) -> Result<ArchiveStatus, ClientError> {
+        if let Some(result)=self.reports.report(&self.base,runner,registration,id,ReportKind::Archive,body).await {
+            return result;
+        }
         Self::decode(
             self.session_report(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/archive",self.base))
                 .header(RUNNER_HEADER, registration.to_string()),body)?
@@ -223,6 +232,9 @@ impl FactoryClient {
 
     pub async fn report_subagent(&self, runner: RunnerId, registration: RegistrationId, id: CommandId,
         body: &crate::subagents::ReportSubagent) -> Result<bool, ClientError> {
+        if let Some(result)=self.reports.report(&self.base,runner,registration,id,ReportKind::Subagent,body).await {
+            return result;
+        }
         Self::decode(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/subagents",self.base))
             .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
     }
@@ -237,8 +249,12 @@ impl FactoryClient {
                 sessions:if shell.is_none(){body.sessions.clone()}else{vec![]},
                 shells:shell.cloned().into_iter().collect(),
             };
-            if !Self::decode::<bool>(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/navigation",self.base))
-                .header(RUNNER_HEADER,registration.to_string()).json(&page).send().await).await? {
+            let received=match self.reports.report(&self.base,runner,registration,id,ReportKind::Navigation,&page).await {
+                Some(result)=>result?,
+                None=>Self::decode::<bool>(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/navigation",self.base))
+                    .header(RUNNER_HEADER,registration.to_string()).json(&page).send().await).await?,
+            };
+            if !received {
                 return Err(ClientError::InvalidResponse);
             }
         }
@@ -270,10 +286,11 @@ impl FactoryClient {
         let mut pending=body.pages().map_err(|_|ClientError::InvalidResponse)?;
         pending.reverse();
         while let Some(page)=pending.pop() {
-            let bytes=serde_json::to_vec(&page).map_err(|_|ClientError::InvalidResponse)?;
-            let result=Self::decode::<bool>(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/statistics-source",self.base))
-                .header(RUNNER_HEADER,registration.to_string()).header(header::CONTENT_TYPE,"application/json")
-                .body(bytes).send().await).await;
+            let result=match self.reports.report(&self.base,runner,registration,id,ReportKind::Statistics,&page).await {
+                Some(result)=>result,
+                None=>Self::decode::<bool>(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/statistics-source",self.base))
+                    .header(RUNNER_HEADER,registration.to_string()).json(&page).send().await).await,
+            };
             match result {
                 Ok(true)=>{},
                 Ok(false)=>return Ok(false),
@@ -454,6 +471,9 @@ impl FactoryClient {
         id: CommandId,
         body: &ReportExcerpt,
     ) -> Result<SessionExcerpt, ClientError> {
+        if let Some(result)=self.reports.report(&self.base,runner,registration,id,ReportKind::Excerpt,body).await {
+            return result;
+        }
         Self::decode(
             self.session_report(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/excerpt",self.base))
                 .header(RUNNER_HEADER, registration.to_string()),body)?
@@ -512,6 +532,9 @@ impl FactoryClient {
         &self, runner: RunnerId, registration: RegistrationId, id: CommandId,
         body: &SessionPromptQueuePoll,
     ) -> Result<Option<QueuedSessionPrompt>, ClientError> {
+        if let Some(result)=self.reports.report(&self.base,runner,registration,id,ReportKind::PromptQueue,body).await {
+            return result;
+        }
         Self::decode(self.http.post(format!(
             "{}/v1/runners/{runner}/commands/{id}/prompt-queue", self.base))
             .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
@@ -553,6 +576,9 @@ impl FactoryClient {
         &self, runner: RunnerId, registration: RegistrationId, id: CommandId,
         body: &SessionInterruptPoll,
     ) -> Result<Option<RequestId>, ClientError> {
+        if let Some(result)=self.reports.report(&self.base,runner,registration,id,ReportKind::Interrupt,body).await {
+            return result;
+        }
         Self::decode(self.http.post(format!(
             "{}/v1/runners/{runner}/commands/{id}/interrupt", self.base))
             .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
@@ -562,6 +588,9 @@ impl FactoryClient {
         &self, runner: RunnerId, registration: RegistrationId, id: CommandId,
         body: &crate::directs::SessionSelectionPoll,
     ) -> Result<Option<crate::directs::SessionSelectionUpdate>, ClientError> {
+        if let Some(result)=self.reports.report(&self.base,runner,registration,id,ReportKind::Selection,body).await {
+            return result;
+        }
         Self::decode(self.http.post(format!(
             "{}/v1/runners/{runner}/commands/{id}/selection", self.base))
             .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
@@ -574,6 +603,9 @@ impl FactoryClient {
         id: CommandId,
         epoch: u64,
     ) -> Result<Option<StreamControl>, ClientError> {
+        if let Some(result)=self.reports.report(&self.base,runner,registration,id,ReportKind::Control,&serde_json::json!({"epoch":epoch})).await {
+            return result;
+        }
         Self::decode(
             self.http
                 .get(format!(
@@ -631,6 +663,9 @@ impl FactoryClient {
         id: CommandId,
         body: &QuestionSnapshot,
     ) -> Result<Vec<RunnerQuestion>, ClientError> {
+        if let Some(result)=self.reports.report(&self.base,runner,registration,id,ReportKind::Questions,body).await {
+            return result;
+        }
         Self::decode(
             self.http
                 .post(format!(
@@ -688,6 +723,9 @@ impl FactoryClient {
         id: CommandId,
         body: &ObserveAgent,
     ) -> Result<RunnerCommand, ClientError> {
+        if let Some(result)=self.reports.report(&self.base,runner,registration,id,ReportKind::Observe,body).await {
+            return result;
+        }
         Self::decode(
             self.http
                 .post(format!(
@@ -704,6 +742,9 @@ impl FactoryClient {
 
     pub async fn observe_agent_report(&self,runner:RunnerId,registration:RegistrationId,id:CommandId,
         body:&ObserveAgentReport) -> Result<RunnerCommand,ClientError> {
+        if let Some(result)=self.reports.report(&self.base,runner,registration,id,ReportKind::Observe,body).await {
+            return result;
+        }
         Self::decode(self.http.post(format!("{}/v1/runners/{runner}/commands/{id}/observe",self.base))
             .header(RUNNER_HEADER,registration.to_string()).json(body).send().await).await
     }

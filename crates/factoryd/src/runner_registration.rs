@@ -33,13 +33,15 @@ pub(super) fn valid_runner_registration(body: &RegisterRunner) -> bool {
 }
 
 async fn prepare_registration<T>(
-    registry: &RwLock<Registry>, body: &RegisterRunner,
+    registry: &RwLock<Registry>, body: &RegisterRunner, previous:Option<RegistrationId>,
     preparation: impl std::future::Future<Output = Result<T, Response>>,
 ) -> Result<(RegistrationId, T), Response> {
     let id = {
         let mut registry = registry.write().await;
         match registry.entries.get_mut(&body.id) {
             Some(existing) if existing.input.instance_id == body.instance_id => existing.registration,
+            Some(existing) if previous==Some(existing.registration) && existing.presence.disconnected()
+                => RegistrationId::new(),
             Some(existing) if !existing.departed
                 && ConnectionState::from_age(existing.seen.elapsed()) != ConnectionState::Unreachable => {
                 existing.presence.replacement_attempt();
@@ -90,7 +92,8 @@ pub(super) async fn register(
         .filter(|value| !value.is_empty() && value.len() <= 2048 && !value.contains('\0'));
     let (store, runner, preferred) = (app.store.clone(), body.id, body.name.clone());
     let no_intents=body.capabilities.iter().any(|c|c==NO_INTENTS_CAPABILITY);
-    let prepared = prepare_registration(&app.registry, &body, async {
+    let previous=headers.get(RUNNER_HEADER).and_then(|v|v.to_str().ok()).and_then(|v|v.parse().ok());
+    let prepared = prepare_registration(&app.registry, &body, previous, async {
         let name = match tokio::task::spawn_blocking(move || {
             let name=store.identify_runner(runner, &preferred, workspace)?;
             store.set_runner_intent_policy(runner,no_intents)?;
@@ -175,7 +178,7 @@ pub(super) async fn register(
         }
     }
     app.store.signal_sync_event();
-    ([(axum::http::header::ACCEPT_ENCODING,"gzip")],registration(&app, id)).into_response()
+    ([("accept-encoding","gzip"),(factory_protocol::REPORT_STREAM_HEADER,"1")],registration(&app, id)).into_response()
 }
 
 pub(super) async fn depart(

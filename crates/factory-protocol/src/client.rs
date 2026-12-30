@@ -3,6 +3,7 @@ use anyhow::{ensure, Context, Result};
 use reqwest::{header, Client, StatusCode, Url};
 use std::{fmt, time::Duration};
 mod live;
+mod report_stream;
 mod snapshot_upload;
 mod native_git;
 mod command_changes;
@@ -43,6 +44,7 @@ pub struct FactoryClient {
     base: String,
     ping_ms: std::sync::Arc<std::sync::atomic::AtomicU64>,
     gzip_reports: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    reports: std::sync::Arc<report_stream::Streams>,
     snapshot_uploads: snapshot_upload::Uploads,
     git_headers: std::sync::Arc<Vec<String>>,
     command_changes:command_changes::Changes,
@@ -384,6 +386,7 @@ impl FactoryClient {
             base: url.trim_end_matches('/').to_owned(),
             ping_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
             gzip_reports: Default::default(),
+            reports: std::sync::Arc::new(report_stream::Streams::new(builder().http1_only().build()?)),
             snapshot_uploads: Default::default(),
             git_headers: std::sync::Arc::new(headers.iter().map(|(key,value)|
                 format!("{}: {}",key.as_str(),value.to_str().expect("validated HTTP header"))).collect()),
@@ -536,7 +539,14 @@ impl FactoryClient {
     pub async fn register_with_workspace(
         &self, body: &RegisterRunner, native_boot: Option<&NativeRunnerBoot>, workspace: Option<&std::path::Path>,
     ) -> Result<Registration, ClientError> {
+        self.register_successor(body,native_boot,workspace,None).await
+    }
+    pub async fn register_successor(
+        &self, body:&RegisterRunner,native_boot:Option<&NativeRunnerBoot>,workspace:Option<&std::path::Path>,
+        previous:Option<RegistrationId>,
+    )->Result<Registration,ClientError> {
         let mut request = self.http.post(format!("{}/v1/runners/register", self.base)).json(body);
+        if let Some(previous)=previous {request=request.header(RUNNER_HEADER,previous.to_string());}
         if let Some(boot) = native_boot {
             request = request.header(NATIVE_RUNNER_BOOT_HEADER, format!("{}:{}", boot.machine, boot.boot));
         }
@@ -548,7 +558,9 @@ impl FactoryClient {
         }
         let response=request.send().await.map_err(ClientError::request)?;
         let gzip=response.headers().get(header::ACCEPT_ENCODING).is_some_and(|v|v=="gzip");
+        let reports=response.headers().get(REPORT_STREAM_HEADER).is_some_and(|v|v=="1");
         let registration=Self::decode(Ok(response)).await?;
+        self.reports.enable(reports);
         self.gzip_reports.store(gzip,std::sync::atomic::Ordering::Relaxed);
         Ok(registration)
     }

@@ -34411,6 +34411,100 @@
         }
       }
     },
+    "/v1/runners/{id}/reports": {
+      "get": {
+        "operationId": "get_v1_runners_id_reports",
+        "tags": [
+          "runner_reports"
+        ],
+        "summary": "Connect",
+        "description": "Implemented by `runner_reports::connect` in `crates/factoryd/src/runner_reports.rs`.",
+        "x-rust-handler": "runner_reports::connect",
+        "x-rust-source": "crates/factoryd/src/runner_reports.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "2"
+              ],
+              "default": "2"
+            }
+          },
+          {
+            "name": "x-factory-runner-registration",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current registration ID from runner registration; invalidated by re-registration."
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "WebSocket live reports, negotiated by x-factory-report-stream: 1 on registration. Text JSON or binary gzip JSON [command_id, kind, body]. Kinds archive, statistics, navigation, subagent, interrupt, selection, prompt_queue, questions, observe and excerpt use their HTTP request bodies. Control, termination and compaction reads use lowercase kind and {epoch}. One ordered JSON [status, response] receipt per report."
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 2 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/runners/{id}/registrations/{registration}": {
       "delete": {
         "operationId": "delete_v1_runners_id_registrations_registration",

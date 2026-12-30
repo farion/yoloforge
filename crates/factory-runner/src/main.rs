@@ -516,7 +516,8 @@ async fn run(mut args: Args, departure: Departure, control:Option<&control::Cont
                 };
             let checkout_verification = factory_protocol::project_sync::CHECKOUT_VERIFICATION_CAPABILITY;
             let workspace = args.workspace_root.as_deref();
-            let mut result = client.register_with_workspace(&input, native_boot.as_ref(), workspace).await;
+            let mut result = client.register_successor(&input, native_boot.as_ref(), workspace,
+                journal.previous_registration()?).await;
             if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {
                 // Retry without the new capability before dropping existing features.
                 input.capabilities.retain(|c| c != checkout_verification
@@ -585,6 +586,7 @@ async fn run(mut args: Args, departure: Departure, control:Option<&control::Cont
         match result {
             Ok(current) => {
                 if registration.is_none() {
+                    journal.remember_registration(current.registration_id)?;
                     println!("Runner {} connected; boot {}", args.id, current.boot_id);
                     if let Some(path) = args.workspace_root.as_deref().and_then(|path| workspace::git_path(path).ok()) {
                         let (client, id, reg) = (client.clone(), args.id, current.registration_id);

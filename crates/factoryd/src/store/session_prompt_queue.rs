@@ -140,11 +140,16 @@ impl Store {
     }
 
     pub fn poll_session_interrupt(&self, runner: RunnerId, id: CommandId, poll: SessionInterruptPoll) -> Result<Option<RequestId>> {
+        if poll.settled.is_none() {
+            let db=self.0.read().map_err(|_|StoreError::Internal)?;
+            let (_,pending)=super::work::inventory_access(&db,id,runner,poll.ownership_epoch,super::work::Inventory::Interrupt)?;
+            if !pending {return Ok(None);}
+        }
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction()?;
         // A stop is higher priority than queue admission, pause and finalization.
         // Ownership/authentication still apply, but none of those phases veto it.
-        let command = super::work::command(&tx, id, runner, poll.ownership_epoch)?;
+        let command = super::work::command_access(&tx, id, runner, poll.ownership_epoch,true)?;
         if command.state != CommandState::Accepted {
             tx.execute("UPDATE session_interrupts SET settled=TRUE WHERE command_id=$1", [id.to_string()])?;
             tx.commit()?;
@@ -572,7 +577,7 @@ fn waiting_turn_can_settle(deferred: bool, native_pending: bool, question_open: 
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/session_prompt_queue/support/stateless_waiting_turn_releases_only_an_accepted_continuation.rs"));
 
 fn check_poll(tx: &Transaction<'_>, runner: RunnerId, id: CommandId, epoch: u64, after: u64) -> Result<()> {
-    let command = super::work::command(tx, id, runner, epoch)?;
+    let command = super::work::command_access(tx, id, runner, epoch,true)?;
     if command.state != CommandState::Accepted || command.kind != CommandKind::RunAgent
         || super::termination::active(tx, command.stream_id)?
         || super::controls::load(tx, command.stream_id)?.is_some_and(|c| c.state != PauseState::Released)

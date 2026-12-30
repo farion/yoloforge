@@ -7,10 +7,11 @@ const SERVER: &str = "http://schema.invalid";
 // 36 differs from 37 only by measurement storage and the two import columns.
 // Seed historical data through the current typed writer, never an old codec.
 pub(super) fn prepare_supported(journal: &Journal, version: u32) {
-    assert!(matches!(version, 36 | 37 | 38 | 39 | 40));
+    assert!(matches!(version, 36..=41));
+    journal.db.execute_batch("ALTER TABLE identity DROP COLUMN last_registration;").unwrap();
     if version==40 {
         journal.db.execute_batch("ALTER TABLE chat_checkout_turns DROP COLUMN unfinished_contents;").unwrap();
-    } else {
+    } else if version<40 {
         journal.db.execute_batch("DROP TABLE chat_checkout_turns;").unwrap();
     }
     if version < 39 {
@@ -139,7 +140,7 @@ fn existing_identity_is_checked_before_upgrade_or_wal() {
 
 #[test]
 fn bridge_preserves_every_original_cell_statistics_cursor_and_terminal_receipt() {
-    for old in [36, 37, 38, 39, 40] {
+    for old in 36..=41 {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("journal");
         let runner = RunnerId::new();
@@ -181,6 +182,21 @@ fn bridge_preserves_every_original_cell_statistics_cursor_and_terminal_receipt()
             assert_eq!(journal.session_interrupt_generation(record.command.id).unwrap(), 1);
         }
     }
+}
+
+#[test]
+fn replacement_registration_is_bound_to_the_exclusively_locked_journal() {
+    let dir=tempfile::tempdir().unwrap();
+    let path=dir.path().join("journal");
+    let runner=RunnerId::new();
+    let journal=Journal::open(&path,SERVER,runner).unwrap();
+    assert_eq!(journal.previous_registration().unwrap(),None);
+    let id=RegistrationId::new();
+    journal.remember_registration(id).unwrap();
+    assert!(Journal::open(&path,SERVER,runner).is_err());
+    drop(journal);
+    assert!(Journal::open(&path,SERVER,RunnerId::new()).is_err());
+    assert_eq!(Journal::open(&path,SERVER,runner).unwrap().previous_registration().unwrap(),Some(id));
 }
 
 #[test]

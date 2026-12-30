@@ -110,7 +110,6 @@ impl Store {
             direct.state = DirectState::Open;
             validate_turn(&body)?;
             super::statistics::user_prompt(tx,body.request_id,"chat",&direct.id.to_string())?;
-            let project = project(tx, direct.project_id)?;
             if direct.selection.is_some() != body.selection.is_none() {
                 return Err(StoreError::Invalid("Chat settings can only be set on the first prompt"));
             }
@@ -127,6 +126,7 @@ impl Store {
             let mut pinned_mcps = None;
             if let Some(selection) = &body.selection {
                 validate_chat_runner(runner_supports_directs)?;
+                let project = project(tx, direct.project_id)?;
                 let model = match &selection.model {
                     Some(model) => Some(model.clone()),
                     None => super::models::role_selection(tx, project.id, "implementer")?,
@@ -220,7 +220,9 @@ pub(super) fn queue_followup(tx: &Transaction<'_>, direct: &mut Direct, input: &
     let current = direct.current_command_id.ok_or(StoreError::WorkConflict)?;
     super::workflow_storage::insert_queued_prompt(tx, current, input, Some(direct.id))?;
     super::session_options::pin_queued_selection(tx,current,input.request_id)?;
-    advance(tx, direct)?;
+    // Both admission paths reconcile the locked Direct before queueing.
+    // Inserting the prompt changes the queue, not the preceding command.
+    completion::advance_reconciled(tx, direct)?;
     save(tx, direct)?;
     direct.queue_wait=load(tx,direct.id)?.queue_wait;
     event(tx, "direct.prompted", direct.id.to_string(), direct)?;
@@ -568,18 +570,16 @@ pub(super) fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn
         let absent = tx.query_row("SELECT EXISTS(SELECT 1 FROM cancelled_prompts_without_session WHERE command_id=$1)",
             [id.to_string()], |r|r.get::<_,bool>(0))?;
         let next = logic::predecessor_after_unsent_turn(&prior, absent);
-        if next == Some(id) { break; }
-        previous = next;
-    }
-    if !direct.release_agent {
-        if let Some(id) = previous {
-            let project = super::relational::load_project(tx, direct.project_id)?;
-            let current = chat_workspace(&project);
-            let prior = super::command_storage::load(tx, id)?;
-            if prior.runner_id != owner.runner_id || !logic::chat_can_continue(&prior, &current) {
-                previous = None;
+        if next == Some(id) {
+            if !direct.release_agent {
+                let project = super::relational::load_project(tx, direct.project_id)?;
+                if prior.runner_id != owner.runner_id || !logic::chat_can_continue(&prior, &chat_workspace(&project)) {
+                    previous = None;
+                }
             }
+            break;
         }
+        previous = next;
     }
     let mut skills = super::skills::selected(tx, direct.project_id)?;
     let mut mcps = if let Some(root) = direct.root_command_id {
@@ -602,25 +602,25 @@ pub(super) fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn
     // the user's input, on first turns and continuations alike.
     let prompt = logic::turn_prompt(&user_prompt);
     let original = (prompt != user_prompt).then_some(user_prompt);
-    let mut command = Store::enqueue_with_pins(tx, stream_id, &EnqueueCommand {
+    let command = Store::enqueue_chat_turn(tx, stream_id, &EnqueueCommand {
         request_id: turn.request_id.unwrap_or_default(),
         expected_revision: owner.revision,
         kind: CommandKind::RunAgent,
         prompt: Some(prompt),
-    }, previous, role(direct), model.as_ref(), Some((&skills, &mcps)), None, false, None)?;
-    let agent = command.agent_spec.as_mut().ok_or(StoreError::Internal)?;
-    let reasoning = direct.root_command_id.map(|root|super::session_options::reasoning(tx,root)).transpose()?.flatten()
-        .unwrap_or_else(||selection.reasoning.clone());
-    let effective = factory_protocol::models::ModelSelection {
-        access_id:agent.profile.provider_id.clone(),model_id:agent.profile.model_id.clone(),
-    };
-    agent.profile.reasoning_variant = super::models::reasoning_for_role(tx,direct.project_id,"implementer",&effective,&reasoning)?
-        .variant().map(str::to_owned);
-    if let Some((_,variant)) = pinned {agent.profile.reasoning_variant=variant;}
-    agent.user_prompt = original;
-    agent.files = turn.files;
-    agent.images = turn.images;
-    super::work::save_command(tx, &command, "pending")?;
+    }, previous, role(direct), model.as_ref(), (&skills, &mcps), |agent| {
+        let reasoning = direct.root_command_id.map(|root|super::session_options::reasoning(tx,root)).transpose()?.flatten()
+            .unwrap_or_else(||selection.reasoning.clone());
+        let effective = factory_protocol::models::ModelSelection {
+            access_id:agent.profile.provider_id.clone(),model_id:agent.profile.model_id.clone(),
+        };
+        agent.profile.reasoning_variant = super::models::reasoning_for_role(tx,direct.project_id,"implementer",&effective,&reasoning)?
+            .variant().map(str::to_owned);
+        if let Some((_,variant)) = pinned {agent.profile.reasoning_variant=variant;}
+        agent.user_prompt = original;
+        agent.files = turn.files;
+        agent.images = turn.images;
+        Ok(())
+    })?;
     if previous.is_none() {
         direct.root_command_id = Some(command.id);
     }

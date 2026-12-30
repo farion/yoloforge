@@ -28,7 +28,7 @@ async fn stateless_slow_registration_does_not_block_heartbeat_writers_or_authent
     let (release, blocked) = tokio::sync::oneshot::channel();
     let runner = input.id;
     let pending = tokio::spawn(async move {
-        prepare_registration(&pending_registry, &input, async {
+        prepare_registration(&pending_registry, &input, None, async {
             started.send(()).unwrap();
             blocked.await.unwrap();
             Ok("prepared")
@@ -58,14 +58,29 @@ async fn stateless_registration_conflicts_precede_database_work_and_departed_ins
     let (registry, mut input, registration) = fixture();
     input.instance_id = InstanceId::new();
     let registry = RwLock::new(registry);
-    let rejected = prepare_registration::<()>(&registry, &input, async {
+    let rejected = prepare_registration::<()>(&registry, &input, None, async {
         panic!("Conflicting instances must not reach database work");
     }).await;
     assert_eq!(rejected.unwrap_err().status(), StatusCode::CONFLICT);
     registry.write().await.entries.get_mut(&input.id).unwrap().departed = true;
-    let (new_id, ()) = prepare_registration(&registry, &input, async { Ok(()) })
+    let (new_id, ()) = prepare_registration(&registry, &input, None, async { Ok(()) })
         .await.unwrap_or_else(|_| panic!("Departed instance may be replaced"));
     assert_ne!(new_id, registration);
+}
+
+#[tokio::test]
+async fn stateless_restart_only_replaces_the_matching_disconnected_registration() {
+    let (mut registry,mut input,old)=fixture();
+    input.instance_id=InstanceId::new();
+    registry.entries.get_mut(&input.id).unwrap().presence.simulate_connection(true);
+    let registry=RwLock::new(registry);
+    let attempt=|prior|prepare_registration(&registry,&input,prior,async {Ok(())});
+    assert_eq!(attempt(Some(old)).await.unwrap_err().status(),StatusCode::CONFLICT);
+    registry.write().await.entries.get_mut(&input.id).unwrap().presence.simulate_connection(false);
+    for prior in [None,Some(RegistrationId::new())] {
+        assert_eq!(attempt(prior).await.unwrap_err().status(),StatusCode::CONFLICT);
+    }
+    assert_ne!(attempt(Some(old)).await.unwrap().0,old);
 }
 
 #[test]

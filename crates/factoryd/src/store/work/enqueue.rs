@@ -341,6 +341,28 @@ impl Store {
         intent_recovery: bool, manual_turn: bool, reviewed_workspace: Option<&WorkspaceSpec>, deferred: bool,
         intent_key: Option<&str>,
     ) -> Result<RunnerCommand> {
+        Self::enqueue_configured(tx,id,body,previous,role,pinned,integrations,target_git,result_origin,
+            verbatim,intent_recovery,manual_turn,reviewed_workspace,deferred,intent_key,|_|Ok(()))
+    }
+
+    pub(super) fn enqueue_chat_turn(
+        tx:&Transaction<'_>,id:StreamId,body:&EnqueueCommand,previous:Option<CommandId>,role:&str,
+        pinned:Option<&factory_protocol::models::ModelSelection>,
+        integrations:(&super::skills::SkillProfile,&McpProfile),
+        configure:impl FnOnce(&mut AgentSpec)->Result<()>,
+    )->Result<RunnerCommand> {
+        Self::enqueue_configured(tx,id,body,previous,role,pinned,Some(integrations),None,None,
+            false,false,false,None,false,None,configure)
+    }
+
+    fn enqueue_configured(
+        tx: &Transaction<'_>, id: StreamId, body: &EnqueueCommand, previous: Option<CommandId>,
+        role: &str, pinned: Option<&factory_protocol::models::ModelSelection>,
+        integrations: Option<(&super::skills::SkillProfile, &McpProfile)>,
+        target_git: Option<TargetGitPlan>, result_origin: Option<ProjectCheckpointOrigin>, verbatim: bool,
+        intent_recovery: bool, manual_turn: bool, reviewed_workspace: Option<&WorkspaceSpec>, deferred: bool,
+        intent_key: Option<&str>, configure:impl FnOnce(&mut AgentSpec)->Result<()>,
+    ) -> Result<RunnerCommand> {
         if super::factory_orchestrator::is_role(role) {
             if previous.is_some() {
                 return Err(StoreError::Invalid("Orchestrator evaluations use fresh Factory sessions"));
@@ -424,9 +446,9 @@ impl Store {
         if busy && !deferred {
             return Err(StoreError::WorkConflict);
         }
-        let mut workspace_spec = if chat {
-            let project = super::relational::load_project(tx, owner.project_id)?;
-            Some(super::directs::chat_workspace(&project))
+        let chat_project=chat.then(||super::relational::load_project(tx,owner.project_id)).transpose()?;
+        let mut workspace_spec = if let Some(project)=&chat_project {
+            Some(super::directs::chat_workspace(project))
         } else if let Some(workspace) = reviewed_workspace {
             Some(workspace.clone())
         } else if matches!(
@@ -551,11 +573,17 @@ impl Store {
                     ));
                 }
             }
-            let mut project=super::relational::load_project(tx,owner.project_id)?;
-            if let Some(previous) = previous.filter(|_| direct || manual_turn) {
-                let previous=super::command_storage::select(tx,"SELECT id FROM commands WHERE id=$1 AND stream_id=$2",
-                    params![previous.to_string(),id.to_string()])?.pop().ok_or(StoreError::WorkConflict)?;
-                project.profile = previous.agent_spec.ok_or(StoreError::WorkConflict)?.profile;
+            let mut project=match chat_project {Some(project)=>project,None=>super::relational::load_project(tx,owner.project_id)?};
+            let predecessor=previous.map(|_|super::command_storage::select(tx,"SELECT c.id FROM commands c
+                LEFT JOIN command_agents a ON a.command_id=c.id LEFT JOIN command_results r ON r.command_id=c.id
+                WHERE c.stream_id=$1 AND c.kind='run_agent'
+                AND NOT ((COALESCE(a.role,'')=$2 OR COALESCE(a.direct_merge_prompt,false))
+                    AND c.state='succeeded' AND COALESCE(r.publication_confirmed_prefix,false))
+                ORDER BY c.rowid DESC NULLS LAST,c.id DESC LIMIT 1",
+                params![id.to_string(),APPROVED_PUBLICATION_ROLE])?.pop().ok_or(StoreError::NotFound)).transpose()?;
+            if predecessor.as_ref().map(|p|p.id)!=previous {return Err(StoreError::WorkConflict);}
+            if let Some(parent) = predecessor.as_ref().filter(|_| direct || manual_turn) {
+                project.profile = parent.agent_spec.as_ref().ok_or(StoreError::WorkConflict)?.profile.clone();
             }
             let (repo_skills, local_mcps) = if supervised {
                 (super::skills::SkillProfile::default(), McpProfile::default())
@@ -587,17 +615,7 @@ impl Store {
                 line(&project.profile.provider_id, 120)?;
                 line(&project.profile.model_id, 200)?;
             }
-            let continuation = if let Some(previous) = previous {
-                let parent=super::command_storage::select(tx,"SELECT c.id FROM commands c
-                    LEFT JOIN command_agents a ON a.command_id=c.id LEFT JOIN command_results r ON r.command_id=c.id
-                    WHERE c.stream_id=$1 AND c.kind='run_agent'
-                    AND NOT ((COALESCE(a.role,'')=$2 OR COALESCE(a.direct_merge_prompt,false))
-                        AND c.state='succeeded' AND COALESCE(r.publication_confirmed_prefix,false))
-                    ORDER BY c.rowid DESC NULLS LAST,c.id DESC LIMIT 1",
-                    params![id.to_string(),APPROVED_PUBLICATION_ROLE])?.pop().ok_or(StoreError::NotFound)?;
-                if parent.id != previous {
-                    return Err(StoreError::WorkConflict);
-                }
+            let continuation = if let Some(parent) = predecessor {
                 // A turn rejected before submission never changed the native
                 // session and has no archive to wait for.
                 let mut parent = parent;
@@ -764,6 +782,7 @@ impl Store {
             || matches!(role, "" | "implementer") && !owner.ticket_ids.is_empty()) {
             value.agent_progress = Some(factory_protocol::directs::startup_progress(&value, "runner", ""));
         }
+        if let Some(agent)=value.agent_spec.as_mut() {configure(agent)?;}
         if !deferred {
             Self::queue_command(tx, &mut owner, &mut value)?;
             if value.kind == CommandKind::Checkpoint {

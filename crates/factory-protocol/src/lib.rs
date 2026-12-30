@@ -2,6 +2,13 @@
 use factory_core::*;
 pub mod directs;
 pub mod subagents;
+pub const REPORT_STREAM_HEADER:&str="x-factory-report-stream";
+#[derive(Clone,Copy,Debug,Serialize,Deserialize)]
+#[serde(rename_all="snake_case")]
+pub enum ReportKind {
+    Archive, Statistics, Navigation, Subagent, Control, Termination, Compaction,
+    Interrupt, Selection, PromptQueue, Questions, Observe, Excerpt,
+}
 pub mod statistics;
 pub mod releases;
 pub mod settings_values;

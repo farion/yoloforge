@@ -2,6 +2,7 @@ mod http_router;
 pub use http_router::{router,router_with_shutdown,router_with_model_gateway};
 mod runner_registration;
 mod runner_presence;
+mod runner_reports;
 use runner_registration::*;
 #[macro_use]
 mod process_logging;

@@ -381,6 +381,9 @@ impl FactoryClient {
         id: CommandId,
         epoch: u64,
     ) -> Result<Option<RuntimeTermination>, ClientError> {
+        if let Some(result)=self.reports.report(&self.base,runner,registration,id,ReportKind::Termination,&serde_json::json!({"epoch":epoch})).await {
+            return result;
+        }
         Self::decode(
             self.http
                 .get(format!(

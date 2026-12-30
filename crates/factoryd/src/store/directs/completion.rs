@@ -64,8 +64,12 @@ pub(super) fn reconcile_terminal_stream(tx: &Transaction<'_>, command: &RunnerCo
 }
 
 pub(in super::super) fn advance(tx: &Transaction<'_>, direct: &mut Direct) -> Result<bool> {
-    use super::super::workflow_storage as storage;
     reconcile_current(tx, direct)?;
+    advance_reconciled(tx,direct)
+}
+
+pub(super) fn advance_reconciled(tx:&Transaction<'_>,direct:&mut Direct)->Result<bool> {
+    use super::super::workflow_storage as storage;
     if direct.state == DirectState::Archived || busy(tx, direct)? { return Ok(false); }
     if tx.query_row("SELECT paused FROM active_projects WHERE id=$1",
         [direct.project_id.to_string()], |r| r.get::<_, bool>(0))? { return Ok(false); }

@@ -217,9 +217,14 @@ pub(super) fn queued_selection(db: &Connection, request: RequestId) -> Result<Op
 impl Store {
     pub fn poll_session_selection(&self, runner: RunnerId, id: CommandId, body: SessionSelectionPoll)
         -> Result<Option<SessionSelectionUpdate>> {
+        if body.settled.is_none() {
+            let db=self.0.read().map_err(|_|StoreError::Internal)?;
+            let (_,pending)=super::work::inventory_access(&db,id,runner,body.ownership_epoch,super::work::Inventory::Selection)?;
+            if !pending {return Ok(None);}
+        }
         let mut db = self.0.get().map_err(|_|StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let command = super::work::command(&tx,id,runner,body.ownership_epoch)?;
+        let command = super::work::command_access(&tx,id,runner,body.ownership_epoch,true)?;
         let root = command.session_root();
         if let Some(settled) = body.settled {
             tx.execute("UPDATE session_selection_delivery SET settled=true WHERE root_id=$1 AND request_id=$2 AND command_id=$3",
@@ -228,6 +233,7 @@ impl Store {
         let pending: Option<String> = tx.query_row("SELECT request_id FROM session_selection_delivery
             WHERE root_id=$1 AND command_id=$2 AND NOT settled",params![root.to_string(),id.to_string()],|row|row.get(0)).optional()?;
         let update = if let Some(request) = pending {
+            let command=super::command_storage::load(&tx,id)?;
             let owner = super::work::stream(&tx,command.stream_id)?;
             let model = continuation_model(&tx,&command)?;
             let preference = reasoning(&tx,root)?.unwrap_or_default();

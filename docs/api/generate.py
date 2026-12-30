@@ -514,6 +514,9 @@ def document(gateway=False):
             op["responses"]["400"] = response({"type": "string"}, "OAuth did not complete", "text/html")
         if path.endswith("/events/stream"):
             op["responses"]["200"] = response({"type": "string"}, "SSE stream; event IDs support Last-Event-ID and query cursor. Swagger UI does not render endless streams.", "text/event-stream")
+        if path == "/v1/runners/{id}/reports":
+            op["responses"].pop("200", None)
+            op["responses"]["101"] = {"description": "WebSocket live reports, negotiated by x-factory-report-stream: 1 on registration. Text JSON or binary gzip JSON [command_id, kind, body]. Kinds archive, statistics, navigation, subagent, interrupt, selection, prompt_queue, questions, observe and excerpt use their HTTP request bodies. Control, termination and compaction reads use lowercase kind and {epoch}. One ordered JSON [status, response] receipt per report."}
         if path.startswith("/v1/runners/") and path.endswith("/presence"):
             op["responses"]["200"] = response({"type": "string"},
                 "Continuous Runner presence SSE. Disconnect means offline immediately; replacement connections fence stale disconnects. Queue delivery does not close this transport.",

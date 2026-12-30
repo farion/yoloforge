@@ -1,6 +1,27 @@
 use super::*;
 use std::collections::BTreeMap;
 
+#[cfg(test)]
+#[path = "../../../tests/unit/store/desktop_reads/snapshot_tests.rs"]
+mod snapshot_tests;
+
+#[derive(serde::Serialize)]
+struct ContextHead {
+    ticket:IntentRow,
+    integration:Option<IntentIntegration>,
+    integration_pending:bool,
+    runner_offline:bool,
+}
+
+impl ContextHead {
+    fn snapshot_key(&self,snapshot:&str)->Result<[u8;32]> {
+        use sha2::{Digest,Sha256};
+        let mut digest=Sha256::new();
+        serde_json::to_writer(&mut digest,&(snapshot,self))?;
+        Ok(digest.finalize().into())
+    }
+}
+
 pub(super) fn execution_workspaces(tx:&Transaction<'_>,commands:&[RunnerCommand])->Result<BTreeMap<CommandId,String>> {
     let ids=commands.iter().map(|command|command.id.to_string()).collect::<Vec<_>>();
     let mut statement=tx.prepare("SELECT c.id,COALESCE(NULLIF(b.workspace,''),NULLIF(e.workspace_path,'')) AS path
@@ -53,7 +74,8 @@ impl Store {
     pub fn intent_context(&self, ticket: TicketId, before: Option<u64>) -> Result<IntentContext> {
         let mut db=self.0.read().map_err(|_|StoreError::Internal)?;
         let tx=db.read_transaction()?;
-        self.intent_context_read(&tx,ticket,before,false)
+        let head=self.intent_head(&tx,ticket,before)?;
+        self.intent_context_read(&tx,head,before,false)
     }
 
     pub(crate) fn intent_document(&self, ticket: TicketId) -> Result<super::super::prepared_intents::Prepared> {
@@ -61,22 +83,45 @@ impl Store {
         // ticket revision even if the runner publishes during this read.
         let mut db=self.0.read().map_err(|_|StoreError::Internal)?;
         let tx=db.read_transaction()?;
-        let context=self.intent_context_read(&tx,ticket,None,true)?;
+        // Repeatable Read fixes visibility for every relational section.
+        // Include running transactions, not just xmax: an older writer can
+        // commit a correction without advancing xmax. Refresh time-sensitive
+        // leases and the independent integration projection on every request.
+        let head=self.intent_head(&tx,ticket,None)?;
+        let snapshot:String=tx.query_row("SELECT pg_current_snapshot()::text",[],|row|row.get(0))?;
+        let key=head.snapshot_key(&snapshot)?;
+        let cache=self.4.lock().map_err(|_|StoreError::Internal)?.documents.clone();
+        if let Some(hit)=cache.same_snapshot(key) {return Ok(hit);}
+        let context=self.intent_context_read(&tx,head,None,true)?;
         let ids=context.commands.iter().filter(|c|c.kind==CommandKind::RunAgent && c.state!=CommandState::Pending)
             .map(|c|c.id).collect::<Vec<_>>();
         let settings=Self::intent_settings_in(&tx,ticket,context.intent.revision)?;
         let document=IntentDocument {context,archives:Default::default(),payload:Self::task_payload_in(&tx,ticket)?,
             inputs:Self::intent_inputs_read(&tx,ticket,None,true)?,
             history:Self::history_in(&tx,ticket,None,"",true)?,settings};
-        self.complete_intent_conversations(&tx,&ids,document)
+        let prepared=self.complete_intent_conversations(&tx,&ids,document)?;
+        cache.remember(key,&prepared);
+        Ok(prepared)
     }
 
-    fn intent_context_read(&self, tx:&Transaction<'_>,ticket: TicketId, before: Option<u64>, complete: bool) -> Result<IntentContext> {
+    fn intent_head(&self,tx:&Transaction<'_>,ticket:TicketId,before:Option<u64>)->Result<ContextHead> {
         if before.is_some_and(|id|id>i64::MAX as u64) { return Err(StoreError::Invalid("Invalid intent cursor")); }
         let ticket=intent_rows(&tx,"SELECT t.id FROM tickets t
             JOIN active_projects p ON p.id=t.project_id
             WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
             [ticket.to_string()])?.pop().ok_or(StoreError::NotFound)?;
+        let (integration,integration_pending) = if before.is_none() {
+            match intent_integration_source(&tx,&ticket)? {
+                Some((sequence,paused,revision))=>self.observed_intent_integration(&tx,ticket.project_id,sequence,paused,revision)?,
+                None=>(None,false),
+            }
+        } else {(None,false)};
+        let runner_offline=super::super::scheduler::offline_restart_available(&tx,&ticket)?;
+        Ok(ContextHead {ticket,integration,integration_pending,runner_offline})
+    }
+
+    fn intent_context_read(&self, tx:&Transaction<'_>,head:ContextHead, before: Option<u64>, complete: bool) -> Result<IntentContext> {
+        let ContextHead {ticket,integration,integration_pending,runner_offline}=head;
         // Controller runs belong to the reviewed Intent, not to the controller
         // stream's input ownership. UNION also deduplicates any owned review.
         let mut statement = tx.prepare("SELECT c.rowid,c.id FROM intent_input_commands own
@@ -93,12 +138,6 @@ impl Store {
         } else { None };
         let mut selected=records.into_iter().map(|(_,id)|id.parse().map_err(|_|StoreError::Internal))
             .collect::<Result<Vec<_>>>()?;
-        let (integration,integration_pending) = if before.is_none() {
-            match intent_integration_source(&tx,&ticket)? {
-                Some((sequence,paused,revision))=>self.observed_intent_integration(&tx,ticket.project_id,sequence,paused,revision)?,
-                None=>(None,false),
-            }
-        } else {(None,false)};
         // Resolve all known owners before loading the relational command graph.
         // Legacy tickets may have only a pinned execution; several integration
         // tasks can also refer to the same command.
@@ -148,7 +187,6 @@ impl Store {
         }
         super::super::structured_storage::attach_question_receipt_times(&tx, &mut questions)?;
         let problem = super::super::desktop::intent_problems_for(&tx,Some(ticket.id))?.into_iter().next();
-        let runner_offline = super::super::scheduler::offline_restart_available(&tx,&ticket)?;
         let workspaces=execution_workspaces(&tx,&commands)?;
         Ok(IntentContext { workspaces,intent:ticket,streams,commands,questions,next_before,problem,runner_offline,integration,integration_pending,review_outcomes })
     }

@@ -97,7 +97,13 @@ fn stateless_late_commits_publish_history_under_their_own_delivery_position() {
     assert!(migration.contains("UPDATE events SET delivery=position WHERE sequence=NEW.sequence"));
     assert!(migration.contains("COALESCE(delivery,sequence) AS sequence,sequence AS history_id"));
     let archive=include_str!("../../../src/store/archive_stream.rs");
-    assert!(archive.contains("SELECT sequence,history_id FROM factory_event_feed"));
+    let headers=include_str!("../../../src/store/desktop.rs").split_once("fn stream_headers(").unwrap().1;
+    assert!(archive.contains("Self::stream_headers(&tx,after,limit.min(4))"));
+    assert!(headers.contains("project_id,history_id FROM factory_event_feed"));
+    assert!(headers.contains("rev.event_sequence=e.history_id"));
+    assert!(headers.contains("THEN e.history_id END"));
+    assert!(headers.contains("references.insert(event.sequence,value)"));
+    assert!(archive.contains("references.get(&event.sequence)"));
     let history=include_str!("../../../src/store/structured_storage/events.rs");
     assert!(history.contains("payloads.remove(&history)"));
     for installer in [include_str!("../../../src/store/bootstrap/bridge.rs"),

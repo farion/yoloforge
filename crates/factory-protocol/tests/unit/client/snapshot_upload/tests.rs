@@ -38,6 +38,7 @@ pub(in crate::client) async fn server(replies: Vec<(&'static str, &'static str, 
 pub(in crate::client) fn client(base: String) -> FactoryClient {
     FactoryClient {
         gzip_reports: Default::default(),
+        reports: std::sync::Arc::new(crate::client::report_stream::Streams::new(reqwest::Client::new())),
         queue_wait_seconds:0,
         queue_observer:None,
         command_changes:Default::default(),

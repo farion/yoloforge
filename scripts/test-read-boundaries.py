@@ -619,9 +619,17 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("migrate_event_replay_contracts", step)
 
     def test_integration_timelines_are_observed_in_existing_background_not_view_requests(self):
-        context = function("crates/factoryd/src/store/desktop_reads.rs", "intent_context_read")
-        self.assertIn("observed_intent_integration(", context)
-        self.assertNotIn("integration_detail(", context)
+        path = "crates/factoryd/src/store/desktop_reads.rs"
+        head = function(path, "intent_head")
+        self.assertIn("observed_intent_integration(", head)
+        self.assertIn("offline_restart_available(", head)
+        for name in ("intent_context", "intent_document"):
+            read = function(path, name)
+            self.assertIn("self.intent_head(", read)
+            self.assertNotIn("integration_detail(", read)
+        document = function(path, "intent_document")
+        self.assertLess(document.index("self.intent_head("), document.index("cache.same_snapshot("))
+        self.assertNotIn("integration_detail(", head + function(path, "intent_context_read"))
         observe = function("crates/factoryd/src/store/integration_observations.rs", "observed_intent_integration")
         self.assertNotIn("integration_projection(", observe)
         self.assertNotIn("factory_background_enqueue", observe)

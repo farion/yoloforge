@@ -1,5 +1,11 @@
 use super::*;
 
+impl Transport {
+    pub(crate) fn simulate_connection(&mut self,online:bool) {
+        if online {self.connect(1);} else {assert!(self.disconnect(1));}
+    }
+}
+
 #[tokio::test]
 async fn stateless_presence_reconnect_keeps_fresh_runner_online_but_rejects_stale_or_departed_registrations() {
     let runner=RunnerId::new();

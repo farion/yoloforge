@@ -15,4 +15,12 @@ fn stateless_chat_starts_without_factory_workspace_preparation() {
     assert!(admission.contains("enqueue_turn(tx, &mut direct, turn)?"));
     assert!(!admission.contains("prepare_turn("));
     assert!(!admission.contains("save_direct_pending_turn("));
+    let turn=source.split_once("fn enqueue_turn(").unwrap().1.split_once("\n}").unwrap().0;
+    assert!(!turn.contains("save_command("),"A chat must not rewrite a previously published command");
+    let enqueue=include_str!("../../../../../src/store/work/enqueue.rs");
+    assert!(enqueue.find("configure(agent)?").unwrap()<enqueue.rfind("Self::queue_command(").unwrap());
+    for path in [source,include_str!("../../../../../src/store/session_prompt_queue.rs")] {
+        let caller=path.split_once("queue_followup(tx,").unwrap().0;
+        assert!(caller.contains("reconcile_current(tx,"),"Reconcile before inserting a follow-up");
+    }
 }

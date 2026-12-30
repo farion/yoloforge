@@ -31,27 +31,24 @@ impl Store {
         // Header pages used to contain no native bodies. Bound the number of
         // full (up to 8 MiB) frames held by one connection during replay.
         if !(1..=500).contains(&limit) {return Err(StoreError::Invalid("Invalid event limit"));}
-        let mut page=self.event_headers(after,limit.min(4))?;
-        let sequences=page.events.iter().filter(|e|matches!(e.kind.as_str(),
-            "archive.updated"|"release.started"|"release.finished"))
-            .map(|e|e.sequence).collect::<Vec<_>>();
-        if sequences.is_empty() {return Ok(page);}
         let mut db=self.0.read().map_err(|_|StoreError::Internal)?;
         let tx=db.read_transaction()?;
-        let mapping=tx.prepare("SELECT sequence,history_id FROM factory_event_feed WHERE sequence=ANY($1::bigint[])")?
-            .query_map([sequences.iter().map(ToString::to_string).collect::<Vec<_>>()],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,u64>(1)?)))?
-            .collect::<pg::Result<Vec<_>>>()?;
-        let mut payloads=super::structured_storage::event_payloads_by_sequences(&tx,
-            &mapping.iter().map(|(_,id)|*id).collect::<Vec<_>>())?;
-        let revisions=mapping.into_iter().filter_map(|(cursor,id)|payloads.remove(&id).map(|p|(cursor,p)))
-            .collect::<BTreeMap<_,_>>();
-        for event in page.events.iter_mut().filter(|e|e.kind.starts_with("release.")) {
-            attach_release(event, revisions.get(&event.sequence).ok_or(StoreError::Internal)?)?;
+        // Header, typed archive revision and native content share one snapshot.
+        // Only release events need the general history decoder.
+        let (mut page,references)=Self::stream_headers(&tx,after,limit.min(4))?;
+        let releases=page.events.iter_mut().filter(|e|matches!(e.kind.as_str(),"release.started"|"release.finished"))
+            .collect::<Vec<_>>();
+        if !releases.is_empty() {
+            let ids=releases.iter().map(|e|references.get(&e.sequence).copied().ok_or(StoreError::Internal))
+                .collect::<Result<Vec<_>>>()?;
+            let payloads=super::structured_storage::event_payloads_by_sequences(&tx,&ids)?;
+            for (event,id) in releases.into_iter().zip(ids) {
+                attach_release(event,payloads.get(&id).ok_or(StoreError::Internal)?)?;
+            }
         }
         for event in page.events.iter_mut().filter(|e|e.kind=="archive.updated") {
             let id:CommandId=event.aggregate_id.parse().map_err(|_|StoreError::Internal)?;
-            let revision=revisions.get(&event.sequence).and_then(serde_json::Value::as_u64)
-                .ok_or(StoreError::Internal)?;
+            let revision=*references.get(&event.sequence).ok_or(StoreError::Internal)?;
             // New content and position-only corrections have different indexes.
             // Select them independently instead of joining the entire history
             // against its ordering rows for each subscriber and revision.

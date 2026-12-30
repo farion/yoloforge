@@ -4,6 +4,7 @@ async fn management_timeout_is_not_reported_as_an_unreachable_factory() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let client = FactoryClient {
         gzip_reports: Default::default(),
+        reports: std::sync::Arc::new(crate::client::report_stream::Streams::new(reqwest::Client::new())),
         command_changes:Default::default(),
         last_intent:Default::default(),
         queue_wait_seconds:0,

@@ -11,7 +11,11 @@ class ModelSelectionBoundaries(unittest.TestCase):
         self.assertIn("REFERENCES commands(id) ON DELETE CASCADE", delivery)
         self.assertIn("settled boolean NOT NULL DEFAULT false", delivery)
         server = function("crates/factoryd/src/store/session_options.rs", "poll_session_selection")
-        self.assertIn("super::work::command(&tx,id,runner,body.ownership_epoch)", server)
+        self.assertLess(server.index("inventory_access(&db,id,runner,body.ownership_epoch,super::work::Inventory::Selection)"),
+                        server.index("if !pending"))
+        self.assertLess(server.index("super::work::command_access(&tx,id,runner,body.ownership_epoch,true)"),
+                        server.index("UPDATE session_selection_delivery"))
+        self.assertLess(server.index("if let Some(request) = pending"), server.index("command_storage::load("))
         self.assertIn("request_id=$2 AND command_id=$3", server)
         self.assertIn("command_id=$2 AND NOT settled", server)
         runner = function("crates/factory-runner/src/agent/followups.rs", "deliver_selection")

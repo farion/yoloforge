@@ -12,7 +12,7 @@ pub(super) fn validate(db: &Connection, server: &str, runner: RunnerId) -> Resul
         ensure!(objects == 0, "runner journal schema 0 is not empty");
         return Ok(version);
     }
-    ensure!(matches!(version, 36 | 37 | 38 | 39 | 40 | SCHEMA_VERSION),
+    ensure!(matches!(version, 36..=SCHEMA_VERSION),
         "unsupported runner journal schema {version}; upgrade through release 0.2.142 first");
     let (saved_server, saved_runner): (String, String) = db.query_row(
         "SELECT server,runner FROM identity WHERE id=1", [],
@@ -47,7 +47,7 @@ pub(super) fn install(tx: &Transaction<'_>, version: u32, server: &str, runner: 
             tx.execute_batch("ALTER TABLE statistics_sessions ADD COLUMN import_error TEXT NOT NULL DEFAULT '';
                 ALTER TABLE statistics_sessions ADD COLUMN import_registration TEXT NOT NULL DEFAULT '';")?;
         }
-        37 | 38 | 39 | 40 => {}
+        37..=41 => {}
         SCHEMA_VERSION => return Ok(()),
         _ => anyhow::bail!("unsupported runner journal schema {version}"),
     }
@@ -56,8 +56,21 @@ pub(super) fn install(tx: &Transaction<'_>, version: u32, server: &str, runner: 
             ALTER TABLE checkpoint_operations ADD COLUMN reasoning_variant TEXT;")?;
     }
     if version < 40 {tx.execute_batch(chat_sync::DDL)?;}
-    tx.execute_batch("ALTER TABLE chat_checkout_turns ADD COLUMN unfinished_contents TEXT;")?;
-    // Schema 39 retains the immutable reasoning selection on restart.
+    if version < 41 {tx.execute_batch("ALTER TABLE chat_checkout_turns ADD COLUMN unfinished_contents TEXT;")?;}
+    tx.execute_batch("ALTER TABLE identity ADD COLUMN last_registration TEXT;")?;
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     Ok(())
+}
+
+impl Journal {
+    pub(crate) fn previous_registration(&self)->Result<Option<RegistrationId>> {
+        let value:Option<String>=self.db.query_row("SELECT last_registration FROM identity WHERE id=1",[],|row|row.get(0))?;
+        Ok(value.map(|id|id.parse()).transpose()?)
+    }
+
+    pub(crate) fn remember_registration(&self,id:RegistrationId)->Result<()> {
+        self.db.execute("UPDATE identity SET last_registration=?1 WHERE id=1 AND last_registration IS NOT ?1",
+            [id.to_string()])?;
+        Ok(())
+    }
 }

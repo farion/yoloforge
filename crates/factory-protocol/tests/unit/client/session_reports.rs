@@ -1,5 +1,97 @@
 use super::*;
 
+#[tokio::test]
+async fn cancelled_control_read_cannot_consume_or_replay_a_late_receipt() {
+    use axum::{Router,routing::get,extract::ws::{WebSocketUpgrade,Message}};
+    use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
+    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base=format!("http://{}",listener.local_addr().unwrap());
+    let runner=RunnerId::new();
+    let command=CommandId::new();
+    let registration=RegistrationId::new();
+    let calls=Arc::new(AtomicUsize::new(0));
+    let connections=calls.clone();
+    let seen=Arc::new(tokio::sync::Notify::new());
+    let received=seen.clone();
+    let app=Router::new().route("/v1/runners/{runner}/reports",get(move |ws:WebSocketUpgrade| {
+        let index=connections.fetch_add(1,Ordering::SeqCst);
+        let received=received.clone();
+        async move {ws.on_upgrade(move|mut socket|async move {
+            let Some(Ok(Message::Text(raw)))=socket.recv().await else {panic!("missing control probe")};
+            let value:serde_json::Value=serde_json::from_str(&raw).unwrap();
+            assert_eq!(value,serde_json::json!([command,"control",{"epoch":index+1}]));
+            if index==0 {
+                received.notify_one();
+                let _=socket.recv().await;
+                return;
+            }
+            let error=ApiError {code:ErrorCode::WorkConflict,message:"owner changed".into(),
+                request_id:RequestId::new(),current_revision:Some(Revision(8))};
+            socket.send(Message::Text(serde_json::to_string(&(409,error)).unwrap().into())).await.unwrap();
+        })}
+    }));
+    let server=tokio::spawn(async move {axum::serve(listener,app).await.unwrap()});
+    let client=FactoryClient::new(&base,&"x".repeat(32)).unwrap();
+    client.reports.enable(true);
+    tokio::select! {
+        _=seen.notified()=>{},
+        result=client.runner_control(runner,registration,command,1)=>panic!("{result:?}"),
+    }
+    let result=client.runner_control(runner,registration,command,2).await;
+    assert!(matches!(result,Err(ClientError::Http {status:StatusCode::CONFLICT,
+        code:Some(ErrorCode::WorkConflict),current_revision:Some(Revision(8)),..})));
+    assert_eq!(calls.load(Ordering::SeqCst),2);
+    server.abort();
+}
+
+#[tokio::test]
+async fn negotiated_archive_reports_reuse_transport_and_fence_replacement_receipts() {
+    use axum::{Router,routing::get,extract::ws::{WebSocketUpgrade,Message}};
+    use std::{io::Read,sync::{Arc,atomic::{AtomicUsize,Ordering}}};
+    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base=format!("http://{}",listener.local_addr().unwrap());
+    let runner=RunnerId::new();
+    let command=CommandId::new();
+    let first=RegistrationId::new();
+    let second=RegistrationId::new();
+    let count=Arc::new(AtomicUsize::new(0));
+    let connections=count.clone();
+    let app=Router::new().route("/v1/runners/{runner}/reports",get(move |headers:header::HeaderMap,ws:WebSocketUpgrade| {
+        let index=connections.fetch_add(1,Ordering::SeqCst);
+        async move {
+            assert_eq!(headers[RUNNER_HEADER],if index==0 {first}else{second}.to_string());
+            assert_eq!(headers[header::AUTHORIZATION],format!("Bearer {}","x".repeat(32)));
+            ws.on_upgrade(move|mut socket|async move {
+                while let Some(Ok(frame))=socket.recv().await {
+                    let mut raw=String::new();
+                    match frame {
+                        Message::Text(s)=>raw.push_str(&s),
+                        Message::Binary(b)=>{flate2::read::GzDecoder::new(b.as_ref()).read_to_string(&mut raw).unwrap();},
+                        _=>break,
+                    }
+                    let (id,kind,report):(CommandId,String,ReportArchive)=serde_json::from_str(&raw).unwrap();
+                    assert_eq!((id,kind.as_str(),report.ownership_epoch),(command,"archive",42));
+                    let ack=ArchiveStatus {revision:report.batch.revision,session_id:report.batch.session_id,
+                        captured_unix_ms:report.batch.captured_unix_ms,final_scan_complete:false};
+                    socket.send(Message::Text(serde_json::to_string(&(200,ack)).unwrap().into())).await.unwrap();
+                }
+            })
+        }
+    }));
+    let server=tokio::spawn(async move {axum::serve(listener,app).await.unwrap()});
+    let client=FactoryClient::new(&base,&"x".repeat(32)).unwrap();
+    client.reports.enable(true);
+    for (revision,registration) in [(1,first),(2,first),(3,second)] {
+        let report=ReportArchive {ownership_epoch:42,batch:ArchiveBatch {session_id:"session".into(),
+            revision,captured_unix_ms:100,final_scan_complete:false,
+            messages:vec![serde_json::json!({"text":"λ".repeat(if revision==2 {9012}else{4})})]}};
+        let ack=client.report_archive(runner,registration,command,&report).await.unwrap();
+        assert_eq!(ack.revision,revision);
+    }
+    assert_eq!(count.load(Ordering::SeqCst),2);
+    server.abort();
+}
+
 #[test]
 fn stateless_report_compression_preserves_json_and_legacy_servers() {
     let base="http://127.0.0.1:7432";
