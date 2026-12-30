@@ -52,27 +52,40 @@ impl Store {
             let id:CommandId=event.aggregate_id.parse().map_err(|_|StoreError::Internal)?;
             let revision=revisions.get(&event.sequence).and_then(serde_json::Value::as_u64)
                 .ok_or(StoreError::Internal)?;
-            let rows=tx.prepare("SELECT m.sequence,m.sample_revision,m.captured_unix_ms,
-                h.identity_sequence,o.native_position,o.after_native,root.rowid,o.changed_sequence
-                FROM archive_messages m
-                JOIN command_agents a ON a.command_id=m.command_id
+            // New content and position-only corrections have different indexes.
+            // Select them independently instead of joining the entire history
+            // against its ordering rows for each subscriber and revision.
+            let rows=tx.prepare("WITH owner AS MATERIALIZED (
+                SELECT root.id,root.rowid FROM command_agents a
                 JOIN commands root ON root.id=COALESCE(a.continuation_root,a.command_id)
-                JOIN archive_conversation_messages h ON h.command_id=m.command_id
-                    AND h.child_id='' AND h.message_id=m.message_id
-                LEFT JOIN archive_conversation_order o ON o.root_id=root.id AND o.child_id=''
-                    AND o.message_id=m.message_id
-                WHERE m.command_id=$1 AND m.child_session_id IS NULL
-                    AND (m.sample_revision=$2 OR (m.sequence=h.content_sequence AND m.sample_revision<$2
-                        AND o.changed_sequence>COALESCE((SELECT previous.sequence FROM archive_messages previous
-                            WHERE previous.command_id=$1 AND previous.child_session_id IS NULL
-                                AND previous.sample_revision<$2 ORDER BY previous.sequence DESC LIMIT 1),0)))
-                ORDER BY m.sequence")?.query_map(params![id.to_string(),revision],|r| {
-                    Ok((r.get::<_,u64>(0)?,r.get::<_,u64>(1)?,r.get::<_,u64>(2)?,
+                WHERE a.command_id=$1
+            ), fresh AS MATERIALIZED (
+                SELECT sequence,message_id,sample_revision,captured_unix_ms,fingerprint FROM archive_messages
+                WHERE command_id=$1 AND child_session_id IS NULL AND sample_revision=$2
+            )
+            SELECT m.sequence,m.sample_revision,m.captured_unix_ms,
+                h.identity_sequence,o.native_position,o.after_native,root.rowid,o.changed_sequence,m.fingerprint
+                FROM fresh m CROSS JOIN owner root
+                JOIN archive_conversation_messages h ON h.command_id=$1 AND h.child_id='' AND h.message_id=m.message_id
+                LEFT JOIN archive_conversation_order o ON o.root_id=root.id AND o.child_id='' AND o.message_id=m.message_id
+            UNION ALL
+            SELECT m.sequence,m.sample_revision,m.captured_unix_ms,
+                h.identity_sequence,o.native_position,o.after_native,root.rowid,o.changed_sequence,m.fingerprint
+                FROM owner root JOIN archive_conversation_order o ON o.root_id=root.id AND o.child_id=''
+                JOIN archive_conversation_messages h ON h.command_id=$1 AND h.child_id='' AND h.message_id=o.message_id
+                JOIN archive_messages m ON m.sequence=h.content_sequence AND m.command_id=$1 AND m.message_id=h.message_id
+                WHERE m.child_session_id IS NULL AND m.sample_revision<$2
+                    AND o.changed_sequence>COALESCE((SELECT previous.sequence FROM archive_messages previous
+                        WHERE previous.command_id=$1 AND previous.child_session_id IS NULL
+                            AND previous.sample_revision<$2 ORDER BY previous.sequence DESC LIMIT 1),0)
+            ORDER BY 1")?.query_map(params![id.to_string(),revision],|r| {
+                    Ok(((r.get::<_,u64>(0)?,r.get::<_,u64>(1)?,r.get::<_,u64>(2)?,
                         r.get::<_,u64>(3)?,r.get::<_,Option<u64>>(4)?,r.get::<_,Option<bool>>(5)?,
-                        r.get::<_,u64>(6)?,r.get::<_,Option<u64>>(7)?))
+                        r.get::<_,u64>(6)?,r.get::<_,Option<u64>>(7)?),r.get::<_,String>(8)?))
                 })?.collect::<pg::Result<Vec<_>>>()?;
-            let seqs=rows.iter().map(|r|r.0).collect::<Vec<_>>();
-            let bodies=super::structured_storage::archive_messages_by_sequences(&tx,&seqs)?;
+            let cache=self.4.lock().map_err(|_|StoreError::Internal)?.archive_bodies.clone();
+            let (rows,keys):(Vec<_>,Vec<_>)=rows.into_iter().map(|(row,hash)|(row,(row.0,hash))).unzip();
+            let bodies=cache.load(&tx,keys)?;
             let status=super::archive_state_storage::status(&tx,id)?;
             event.payload["archive"]=serde_json::to_value(stream_window(revision,rows,bodies,status)?)?;
         }

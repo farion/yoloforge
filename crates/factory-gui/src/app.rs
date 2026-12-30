@@ -523,6 +523,7 @@ impl App {
                 Event::Statistics(target,request,result) => crate::statistics::receive(self,target,request,result),
                 Event::StatisticsChanged(id) => crate::statistics::changed(self,&id),
                 Event::SessionDataChanged(event) => {
+                    self.mcp_settings.changed(event.as_ref());
                     self.archive_event(event.as_ref());
                     crate::intent_history_view::changed(self,event.as_ref());
                     crate::tab_activity::changed(self,event.as_ref());

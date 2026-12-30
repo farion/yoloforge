@@ -54,7 +54,8 @@ struct Editor<T> {
     draft: Option<T>,
     pending: Option<(u64, bool)>,
     load_failed: bool,
-    checked_at: Option<Instant>,
+    dirty: bool,
+    retry_at: Option<Instant>,
 }
 
 impl<T> Default for Editor<T> {
@@ -64,16 +65,16 @@ impl<T> Default for Editor<T> {
             draft: None,
             pending: None,
             load_failed: false,
-            checked_at: None,
+            dirty: false,
+            retry_at: None,
         }
     }
 }
 
 impl<T: Clone + DeserializeOwned + PartialEq> Editor<T> {
-    fn schedule_sync(&self, app: &mut App) {
-        if let Some(at) = self.checked_at.filter(|_| app.online && self.pending.is_none()) {
-            app.schedule_tick(at + Duration::from_secs(3));
-        }
+    fn invalidate(&mut self) {
+        self.dirty = self.saved.is_some() || self.pending.is_some();
+        self.retry_at = None;
     }
 
     fn accept(&mut self, value: T, writing: bool) {
@@ -83,7 +84,7 @@ impl<T: Clone + DeserializeOwned + PartialEq> Editor<T> {
             self.draft = Some(value.clone());
         }
         self.saved = Some(value);
-        self.checked_at = Some(Instant::now());
+        self.retry_at = None;
         self.load_failed = false;
     }
 
@@ -94,18 +95,24 @@ impl<T: Clone + DeserializeOwned + PartialEq> Editor<T> {
         if let Some((id, false)) = self.pending {
             if let Some(result) = app.responses.remove(&id) {
                 self.pending = None;
-                self.checked_at = Some(Instant::now());
                 if let Some(value) = result.ok().and_then(|v| serde_json::from_value(v).ok()) {
                     self.accept(value, false);
+                } else {
+                    self.dirty = true;
+                    self.retry_at = Some(Instant::now() + Duration::from_secs(3));
                 }
             }
         }
-        if app.online && self.pending.is_none()
-            && self.checked_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(3))
-        {
+        if app.online && self.pending.is_none() && self.dirty {
+            if let Some(at) = self.retry_at.filter(|at| *at > Instant::now()) {
+                app.schedule_tick(at);
+                return;
+            }
+            // Consume only events preceding this read. An event in flight
+            // schedules one follow-up even if the response still looks current.
+            self.dirty = false;
             self.pending = Some((ephemeral(app, "GET", path.into(), Value::Null), false));
         }
-        self.schedule_sync(app);
     }
 
     /// Returns true only for a confirmed save.
@@ -150,12 +157,38 @@ impl<T: Clone + DeserializeOwned + PartialEq> Editor<T> {
         if self.saved.is_none() && self.pending.is_some() {
             crate::skeleton::show(ui, crate::skeleton::Kind::Form);
         }
-        self.schedule_sync(app);
         saved
     }
 
     fn save(&mut self, app: &mut App, path: &str, value: Value) {
         self.pending = Some((ephemeral(app, "PUT", path.into(), value), true));
+    }
+}
+
+impl Settings {
+    pub(crate) fn changed(&mut self, event: Option<&factory_protocol::FactoryEvent>) {
+        match event.map(|e|e.kind.as_str()) {
+            None => {
+                self.catalog.invalidate();
+                self.choices.invalidate();
+                self.remote.entries.invalidate();
+                for editor in self.projects.values_mut() {editor.invalidate();}
+            }
+            Some("project.mcp.local") => {
+                if let Some(id)=event.and_then(|e|e.aggregate_id.parse::<ProjectId>().ok()) {
+                    if let Some(editor)=self.projects.get_mut(&id) {editor.invalidate();}
+                }
+            }
+            Some("mcp.catalog") => {
+                self.catalog.invalidate();
+                self.choices.invalidate();
+            }
+            Some("mcp.remote"|"mcp.remote.removed") => {
+                self.remote.entries.invalidate();
+                self.choices.invalidate();
+            }
+            _ => {}
+        }
     }
 }
 

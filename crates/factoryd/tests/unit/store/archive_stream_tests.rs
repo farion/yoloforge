@@ -41,6 +41,23 @@ fn stateless_archive_stream_reuses_native_bodies_and_positions_without_follow_up
 }
 
 #[test]
+fn stateless_archive_stream_keeps_position_corrections_alongside_fresh_content() {
+    let rows=vec![(4,1,100,4,Some(3),Some(false),1,Some(15)),
+                  (11,3,200,7,None,None,1,None)];
+    let page=stream_window(3,rows,BTreeMap::from([(4,json!({"id":"moved"})),
+        (11,json!({"id":"edited","text":"current"}))]),None).unwrap();
+    assert_eq!(page.entries.iter().map(|e|(e.sequence,e.sample_revision)).collect::<Vec<_>>(),[(4,1),(11,3)]);
+    assert_eq!(page.positions[&4],factory_core::conversation_order::position(1,3,false).unwrap());
+    assert_eq!(page.positions[&11],7);
+    assert_eq!(page.next_after,15);
+    let source=include_str!("../../../src/store/archive_stream.rs");
+    let (fresh,moved)=source.split_once("UNION ALL").unwrap();
+    assert!(fresh.contains("sample_revision=$2"));
+    assert!(moved.contains("m.sample_revision<$2") && moved.contains("m.sequence=h.content_sequence"));
+    assert!(moved.contains("o.changed_sequence>") && moved.contains("cache.load(&tx,keys)"));
+}
+
+#[test]
 fn stateless_archive_stream_event_persists_only_the_existing_revision_reference() {
     let source=include_str!("../../../src/store/archive.rs");
     let save=source.find("save_status(&tx, id, &fingerprint, &status)").unwrap();

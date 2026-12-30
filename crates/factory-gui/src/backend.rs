@@ -367,7 +367,7 @@ impl CommonReads {
                                 if matches!(event.kind.as_str(), "release.started"|"release.finished") {
                                     reader.sender.send(Event::ReleaseChanged(event.clone()));
                                 }
-                                if crate::tab_activity::event_relevant(&event.kind) || matches!(event.kind.as_str(),"archive.updated"|"archive.subagents"|"archive.file") {
+                                if crate::tab_activity::event_relevant(&event.kind) || matches!(event.kind.as_str(),"archive.updated"|"archive.subagents"|"archive.file"|"project.mcp.local") || event.kind.starts_with("mcp.") {
                                     reader.sender.send(Event::SessionDataChanged(Some(event.clone())));
                                 }
                                 if event.kind.starts_with("models.") {

@@ -1,6 +1,41 @@
 use super::*;
 
 #[test]
+fn cached_mcp_reads_follow_scoped_events_and_reconnect_without_idle_requests() {
+    let mut app=crate::tests::fixture();
+    app.online=true;
+    let project=ProjectId::new();
+    let other=ProjectId::new();
+    let grants=ProjectLocalMcps {revision:Revision(1),required:vec![],optional:vec![]};
+    for id in [project,other] {
+        app.mcp_settings.projects.entry(id).or_default().accept(grants.clone(),false);
+    }
+    app.mcp_settings.choices.accept(vec![],false);
+    tick(&mut app);
+    assert!(app.mcp_settings.projects.values().all(|e|e.pending.is_none()));
+    let event=factory_protocol::FactoryEvent {sequence:1,kind:"project.mcp.local".into(),
+        aggregate_id:project.to_string(),created_unix_ms:1,payload:Value::Null};
+    app.mcp_settings.changed(Some(&event));
+    tick(&mut app);
+    let (first,false)=app.mcp_settings.projects[&project].pending.unwrap() else {panic!()};
+    assert!(app.mcp_settings.projects[&other].pending.is_none());
+    assert!(app.mcp_settings.choices.pending.is_none());
+    for _ in 0..10 {app.mcp_settings.changed(Some(&event));}
+    app.responses.insert(first,Ok(json!(grants)));
+    tick(&mut app);
+    let (second,false)=app.mcp_settings.projects[&project].pending.unwrap() else {panic!()};
+    assert_ne!(first,second);
+    app.responses.insert(second,Ok(json!(grants)));
+    tick(&mut app);
+    assert!(app.mcp_settings.projects[&project].pending.is_none());
+    app.mcp_settings.changed(None);
+    tick(&mut app);
+    assert!(app.mcp_settings.projects.values().all(|e|e.pending.is_some()));
+    assert!(app.mcp_settings.choices.pending.is_some());
+    assert!(app.mcp_settings.catalog.pending.is_none());
+}
+
+#[test]
 fn two_open_guis_refresh_grants_without_rebasing_a_local_draft() {
     let project = ProjectId::new();
     let initial = ProjectLocalMcps {
