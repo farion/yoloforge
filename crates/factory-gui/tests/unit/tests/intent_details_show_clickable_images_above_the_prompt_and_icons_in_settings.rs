@@ -687,10 +687,11 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
         Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection = ConnectionState::Unreachable;
         let waiting = draw(&mut app, 0.43, vec![]);
         assert!(gear(&waiting, header).is_none());
-        assert!(icon(&waiting, "Implementer", CLOCK, crate::app::AMBER));
+        assert!(icon(&waiting, "Implementer", CLOCK, crate::app::MUTED));
         let status = app.top_tab_status(app.active_tab - 1);
-        assert_eq!((status.glyph, status.color, status.working), (CLOCK, crate::app::AMBER, false));
+        assert_eq!((status.glyph, status.color, status.working), (CLOCK, crate::app::MUTED, false));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection = ConnectionState::Online;
+        assert_eq!(app.top_tab_status(app.active_tab - 1).color, crate::app::BLUE);
 
         let _ = draw(&mut app, 0.45, click_events(rect("Discussion").center()));
         assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(discussion_id));

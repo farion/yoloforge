@@ -45887,6 +45887,16 @@
       "protocol.desktop_reads.TabStatus": {
         "type": "object",
         "properties": {
+          "runner_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.RunnerId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "intent_status": {
             "anyOf": [
               {

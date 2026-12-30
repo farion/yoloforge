@@ -536,7 +536,7 @@ fn tile_tooltip_shows_prompt_metadata_and_ten_clipped_log_rows_without_headings(
         let root = s.commands[0].id;
         s.commands[0].agent_spec.as_mut().unwrap().profile.model_id = "test-model".into();
         let status = card(s, &s.tickets[0]).status_label(s).into_owned();
-        let milestones = intent_milestones(s, &s.tickets[0]).summary();
+        let milestones = intent_milestones(&s.tickets[0], card(s, &s.tickets[0]).offline).summary();
         let long = format!("Log 10 {}", "long line ".repeat(100));
         let log_text = (0..10).map(|row| format!("Log {row}"))
             .chain(std::iter::once(long.clone())).collect::<Vec<_>>().join("\n\n");

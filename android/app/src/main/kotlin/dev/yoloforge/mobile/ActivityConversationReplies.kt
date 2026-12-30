@@ -65,7 +65,7 @@ internal fun ActivityConversation.updatePhaseTabs(flow: IntentFlow, owner: JSONO
                 })!!
             val orchestratorSelected = showingOrchestrator()
             val intentSelected = intentPane == IntentPane.INTENT
-            val key = IntentFlow.field(
+            val key = flow.presentationRunnerId(owner, run) + "/" + IntentFlow.field(
                 owner,
                 "id"
             ) + "/" + showLogs + "/" + showIntegration + "/" + integrator + "/" + orchestratorSelected + "/" + intentSelected + "/" + IntentFlow.field(
@@ -174,10 +174,11 @@ internal fun ActivityConversation.updatePhaseTabs(flow: IntentFlow, owner: JSONO
                         )
                     } else null,
                     emptyList()))
+            val runner = infrastructureObservations.connections.intent(flow, owner, run)
             fun timed(entry: PhaseSelectorView.Entry): PhaseSelectorView.Entry = entry.copy(
                 intentState = if (entry.icon == R.drawable.ic_clock && owner != null) IntentFlow.state(owner) else null,
                 stateSince = owner?.optLong("state_changed_unix_ms") ?: 0L,
-                attempts = entry.attempts.map { timed(it) })
+                runner = runner, attempts = entry.attempts.map { timed(it) })
             phaseStrip!!.render(entries.map { timed(it) })
 
         }

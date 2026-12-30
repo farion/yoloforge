@@ -72,7 +72,7 @@ impl SessionPromptFooter {
                     }
                     return;
                 }
-                self.indicator = Some(crate::conversation::WorkingIndicator::reserve(ui));
+                self.indicator = Some(crate::conversation::WorkingIndicator::reserve(ui).with_offline(self.runner_offline));
                 if self.status.is_some() || self.sync_status.is_some() {
                     let mut details = egui::text::LayoutJob::default();
                     let font_id = egui::TextStyle::Monospace.resolve(ui.style());

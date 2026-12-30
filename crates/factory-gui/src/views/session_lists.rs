@@ -230,7 +230,8 @@ impl App {
                                     self.navigate(Target::Task(project, ticket.id));
                                 }
                                 let status = crate::tr!("Wartend");
-                                 crate::app::status_badge(ui, status, pill_status_color(status));
+                                 design::runner_badge(ui, status.into(), pill_status_color(status), self.online,
+                                     crate::runner_status::Offline::intent(&s, ticket));
                             });
                         });
                     });
@@ -250,6 +251,9 @@ impl App {
                              self.project_activity_card(ui, &s, project, c, &session_index);
                              return;
                          }
+                         let offline = if self.sessions_closed { Default::default() }
+                             else if let Some(t) = session_index.last_task(c) { crate::runner_status::Offline::intent(&s, t) }
+                             else { crate::runner_status::Offline::assigned(&s, runner_offline_for_command(&s, c).then_some(c.runner_id)) };
                          let _row=design::task_row_frame().show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.spacing_mut().item_spacing.y=4.0;
@@ -275,7 +279,7 @@ impl App {
                                     ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new(("test-session-row-title",c.session_root())),_title.rect));
                                 });
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min),|ui| {
-                                     ui.scope(|ui|crate::app::status_badge(ui,status,color)).response.on_hover_text(session_status(&s,&c));
+                                     ui.scope(|ui|design::runner_badge(ui,status.into(),color,self.online,offline)).response.on_hover_text(session_status(&s,&c));
                                       design::token_pill(ui, tokens.as_deref());
                                       if let Some(role) = role {
                                           badge(ui, role, MUTED);
@@ -296,6 +300,7 @@ impl App {
                                              label.on_hover_text(task_preview_source(&s, ticket));
                                          }
                                     }
+                                     if let Some(name) = offline.name() { ui.colored_label(MUTED, name); }
                                      let _activity=ui.colored_label(MUTED,crate::tr!("Zuletzt aktiv {}", timestamp(session_index.activity(c)))).on_hover_text(crate::tr!("Letzte bekannte Änderung an Ausführung, Fragen oder zugeordneter Aufgabe; kein Verbindungs-Heartbeat."));
                                     #[cfg(test)]
                                     ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new(("test-session-row-activity",c.session_root())),_activity.rect));
@@ -357,12 +362,13 @@ impl App {
         command: &RunnerCommand, index: &SessionListIndex<'_>) {
         let root = command.session_root();
         let (status, color) = project_activity_pill(command);
+        let offline = crate::runner_status::Offline::assigned(s, runner_offline_for_command(s, command).then_some(command.runner_id));
         let can_open = command.kind != CommandKind::PrepareWorkspace;
         let has_questions = can_open && s.questions.iter().any(|q| q.session_id == command.session_id() && needs_answer(q));
-        let card = design::intent_list_card(ui, color.gamma_multiply(0.8), can_open, |ui| {
+        let card = design::intent_list_card(ui, offline.color(color).gamma_multiply(0.8), can_open, |ui| {
             let (_title, _) = design::intent_list_header(ui, &session_title(s, command),
                 s.token_totals.by_session.get(&root).copied(), has_questions.then_some(design::FLOW_PILL_ACTION_SIZE.x),
-                |ui, width| design::IntentCardPill::status(ui, "", status, color, None, width),
+                |ui, width| design::IntentCardPill::status(ui, "", status, color, None, width).with_runner(offline),
                 |ui| {
                     let questions = design::intent_card_pill_action(ui, egui_phosphor::regular::QUESTION,
                         crate::tr!("Zu den Fragen"), design::offline(self.online));
@@ -375,8 +381,8 @@ impl App {
             } else if let Some(progress) = &command.agent_progress {
                 design::intent_list_preview(ui, &progress.summary, 3);
             }
-            design::intent_list_metadata(ui, format!("{} · {}", intent_run_role(command),
-                crate::tr!("Zuletzt aktiv {}", timestamp(index.activity(command)))))
+            design::intent_list_metadata(ui, offline.metadata(format!("{} · {}", intent_run_role(command),
+                crate::tr!("Zuletzt aktiv {}", timestamp(index.activity(command))))))
                 .on_hover_text(crate::tr!("Letzte bekannte Änderung an Ausführung, Fragen oder zugeordneter Aufgabe; kein Verbindungs-Heartbeat."));
         });
         #[cfg(test)]
@@ -388,13 +394,15 @@ impl App {
         session_index: &SessionListIndex<'_>) {
         ui.push_id(("manual-session", direct.id), |ui| {
             let index = self.tabs.iter().position(|tab| tab.direct_id == Some(direct.id));
-            let status = self.direct_current_activity(s, direct, index);
+            let status = self.direct_current_activity_status(s, direct, index);
+            let offline = crate::runner_status::Offline::direct(s, direct, &status);
             let (label, color) = (status.label.as_deref().unwrap_or_default(), status.color);
+            let shown = offline.label(label);
             let reference = direct.reference.as_deref().unwrap_or_default();
-            let card = design::intent_list_card(ui, color.gamma_multiply(0.8), true, |ui| {
+            let card = design::intent_list_card(ui, offline.color(color).gamma_multiply(0.8), true, |ui| {
                 let (_title, _) = design::intent_list_header(ui, crate::directs::card_title(s, direct),
                     direct.root_command_id.and_then(|id| s.token_totals.by_session.get(&id).copied()), None,
-                    |ui, width| design::IntentCardPill::status(ui, reference, label, color, None, width), |_| {});
+                    |ui, width| design::IntentCardPill::status(ui, reference, &shown, color, None, width).with_runner(offline), |_| {});
                 #[cfg(test)]
                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-manual-session-title", direct.id)), _title.rect));
                 if let Some(prompt) = direct.current_command_id.and_then(|id| session_index.command(id))
@@ -402,8 +410,9 @@ impl App {
                     .map(|spec| spec.user_prompt.as_deref().unwrap_or(&spec.prompt)) {
                     design::intent_list_preview(ui, prompt, 3);
                 }
-                design::intent_list_metadata(ui, format!("{} · {}", crate::tr!("Manuell"),
-                    crate::tr!("Zuletzt aktiv {}", timestamp(session_index.direct_activity(direct)))));
+                let metadata = format!("{} · {}", crate::tr!("Manuell"),
+                    crate::tr!("Zuletzt aktiv {}", timestamp(session_index.direct_activity(direct))));
+                design::intent_list_metadata(ui, if shown == label { offline.metadata(metadata) } else { metadata });
             });
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-manual-session-card", direct.id)), card.rect));

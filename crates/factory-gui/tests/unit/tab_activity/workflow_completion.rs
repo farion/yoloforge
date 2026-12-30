@@ -11,7 +11,7 @@ fn completed_agent_turn_cannot_complete_an_active_intent_tab() {
     for state in TicketState::ALL.iter().copied().filter(|state| state.pill_status() == "working") {
         for session in [TabSessionStatus::Done, TabSessionStatus::Idle, TabSessionStatus::Working] {
             receive(&mut app, request, vec![(key, TabStatus {
-                intent_status: Some(state), intent_state_changed_unix_ms: 0,
+                intent_status: Some(state), runner_id: None, intent_state_changed_unix_ms: 0,
                 awaiting_title: false, session, direct: None,
             })]);
             let status = app.top_tab_status(0);
@@ -27,7 +27,7 @@ fn completed_agent_turn_cannot_complete_an_active_intent_tab() {
         (TicketState::Done, GREEN, false),
     ] {
         receive(&mut app, request, vec![(key, TabStatus {
-            intent_status: Some(state), intent_state_changed_unix_ms: crate::overview::now_ms(),
+            intent_status: Some(state), runner_id: None, intent_state_changed_unix_ms: crate::overview::now_ms(),
             awaiting_title: false, session: TabSessionStatus::Done, direct: None,
         })]);
         let status = app.top_tab_status(0);
@@ -47,7 +47,7 @@ fn active_workflow_keeps_real_session_interruptions_visible() {
         TabSessionStatus::WaitingRunner, TabSessionStatus::Paused,
     ] {
         receive(&mut app, request, vec![(key, TabStatus {
-            intent_status: Some(TicketState::InProgress), intent_state_changed_unix_ms: 0,
+            intent_status: Some(TicketState::InProgress), runner_id: None, intent_state_changed_unix_ms: 0,
             awaiting_title: false, session, direct: None,
         })]);
         assert_eq!(super::tests::icon(&app, 0), {

@@ -513,6 +513,7 @@ internal object Infrastructure {
         internal var navigationSnapshot: JSONObject? = null
         internal var latest: JSONObject? = null
         private var presence: JSONObject? = null
+        val connections = RunnerConnections()
         internal var clients: List<JSONObject>? = mutableListOf<JSONObject>()
 
         fun clear() {
@@ -520,6 +521,7 @@ internal object Infrastructure {
             navigationSnapshot = null
             latest = null
             presence = null
+            connections.update(null)
             clients = mutableListOf<JSONObject>()
         }
 
@@ -537,6 +539,7 @@ internal object Infrastructure {
             if (this.endpoint != endpoint) return
             if (snapshot != null) {
                 presence = snapshot
+                connections.update(snapshot)
                 latest = snapshot
             }
             if (clients != null) this.clients = clients

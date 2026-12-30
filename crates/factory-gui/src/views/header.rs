@@ -232,7 +232,8 @@ impl App {
         if self.tabs[index].direct_id.is_some() {
             return self.direct_tab_status(index);
         }
-        crate::tab_activity::status(self, index).unwrap_or_else(|| self.header_tab_status(index))
+        let status = crate::tab_activity::status(self, index).unwrap_or_else(|| self.header_tab_status(index));
+        crate::tab_activity::offline(self, index, &status).tab(status)
     }
 
     pub(super) fn intent_header_status(&self, snapshot: &Snapshot, ticket: &Ticket, run: Option<&RunnerCommand>) -> design::SessionTabStatus {
@@ -261,6 +262,11 @@ impl App {
     /// status in the tab and at the composer. The archive marker tracks prompt
     /// delivery, not whether the session is executing a turn.
     pub(super) fn direct_tab_status(&self, index: usize) -> design::SessionTabStatus {
+        let status = self.direct_tab_activity(index);
+        crate::tab_activity::offline(self, index, &status).tab(status)
+    }
+
+    fn direct_tab_activity(&self, index: usize) -> design::SessionTabStatus {
         use factory_protocol::desktop_reads::TabSessionStatus::*;
         use crate::directs::activity;
         let tab = &self.tabs[index];

@@ -1,4 +1,5 @@
 {
+  "{} (offline)": ["{} (offline)", "{} (offline)"],
   "Synchronisierung läuft": ["Synchronisierung läuft", "Synchronizing"],
   "Lokal verfügbar": ["Lokal verfügbar", "Available locally"],
   "Synchronisierung fehlgeschlagen – {}": ["Synchronisierung fehlgeschlagen – {}", "Synchronization failed – {}"],

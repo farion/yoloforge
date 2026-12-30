@@ -235,7 +235,7 @@ pub(crate) enum TaskStatus { Running, Waiting, Succeeded, Failed }
 const ACTIVITY_RING: [(f32, f32); 6] = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (1.0, 2.0), (0.0, 2.0), (0.0, 1.0)];
 const ACTIVITY_TICK_MS: u64 = 100;
 
-pub(crate) struct WorkingIndicator(egui::Painter, egui::Response);
+pub(crate) struct WorkingIndicator(egui::Painter, egui::Response, bool);
 
 // Draw after interaction with the composer and transcript, so an answer can
 // start the wave in the same frame even when its button is in the transcript.

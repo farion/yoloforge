@@ -134,9 +134,15 @@ impl IntentMilestones {
             completed: status.completed_milestones(),
             working: input.is_none() && (status.milestone_working()
                 || (status == factory_core::TicketState::IntegrationQueued && merging)),
+            offline: false,
             integration_skipped: status == factory_core::TicketState::WaitingAcceptance,
             input,
         }
+    }
+
+    pub(crate) fn with_runner(mut self, offline: crate::runner_status::Offline) -> Self {
+        self.offline = offline.is_offline();
+        self
     }
 
     pub(super) fn stages() -> [(&'static str, &'static str); 5] {
@@ -167,7 +173,8 @@ impl IntentMilestones {
     }
 
     pub(super) fn color(&self, index: usize, pulse: f32) -> Color32 {
-        if self.input == Some(index) { crate::app::PURPLE }
+        if self.offline { crate::app::MUTED }
+        else if self.input == Some(index) { crate::app::PURPLE }
         else if index < self.completed { crate::app::GREEN }
         else if index == self.completed && self.working { crate::app::BLUE.gamma_multiply(pulse) }
         else { Color32::from_gray(128) }
@@ -212,6 +219,12 @@ pub(crate) fn flow_status_text(status: &str) -> &str {
 }
 
 impl IntentCardPill {
+    pub(crate) fn with_runner(mut self, offline: crate::runner_status::Offline) -> Self {
+        self.offline = offline.is_offline();
+        self.color = offline.color(self.color);
+        self
+    }
+
     pub(crate) fn status(ui: &egui::Ui, reference: &str, status: &str, color: Color32, gear_angle: Option<f32>, max_width: f32) -> Self {
         let status = flow_status_text(status);
         let text = if reference.is_empty() { status.to_owned() } else { format!("{reference}: {status}") };
@@ -229,7 +242,7 @@ impl IntentCardPill {
         let galley = ui.painter().layout_job(elided_text_job(text, egui::FontId::proportional(FLOW_CARD_META_SIZE),
             FLOW_STATUS_TEXT, (max_width - insets).max(1.0), 1));
         let width = (galley.size().x.ceil() + insets).min(max_width);
-        Self { galley, color, icon, gear_angle, width }
+        Self { galley, color, icon, gear_angle, width, offline: false }
     }
 
     pub(crate) fn width(&self) -> f32 { self.width }
@@ -247,7 +260,7 @@ impl IntentCardPill {
         ui.painter().rect_filled(rect, FLOW_PILL_RADIUS, pill_fill(self.color));
         paint_status_contents(&ui.painter().with_clip_rect(rect), rect,
             if self.icon.is_some() { 21.0 } else { 6.0 }, self.galley,
-            self.icon.map(|glyph| (12.0, self.color, self.gear_angle.unwrap_or(0.0), glyph)));
+            self.icon.map(|glyph| (12.0, self.color, self.gear_angle.unwrap_or(0.0), glyph)), self.offline);
     }
 }
 

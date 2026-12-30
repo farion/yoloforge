@@ -71,19 +71,20 @@ internal fun InfoTooltipScreen(info: InfoTooltip) {
 
 @Composable
 internal fun ComposeStatusPill(text: String, color: Int, modifier: Modifier = Modifier,
-    icon: Int = FactoryStyle.labeledStatusIcon(text, color)) {
+    icon: Int = FactoryStyle.labeledStatusIcon(text, color), offline: Boolean = false) {
+    val ink = if (offline) Color(0xffdcdcdc) else Color.White
     val motion = remember { ValueAnimator.areAnimatorsEnabled() }
     val angle = if (icon == R.drawable.ic_gear_six && color == FactoryStyle.BLUE && motion) {
         val angle by rememberInfiniteTransition(label = "Status activity").animateFloat(0f, 360f,
             infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "Status icon rotation")
         angle
     } else 0f
-    Row(modifier.background(Color(FactoryStyle.pillFill(color)), RoundedCornerShape(6.dp))
+    Row(modifier.background(Color(FactoryStyle.pillFill(if (offline) FactoryStyle.MUTED else color)), RoundedCornerShape(6.dp))
         .semantics { stateDescription = text }.padding(horizontal = 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (icon != 0) Icon(painterResource(icon), null,
-            Modifier.padding(end = 4.dp).size(12.dp).rotate(angle), tint = Color.White)
-        Text(text, color = Color.White, fontSize = 12.sp, lineHeight = 14.sp,
+            Modifier.padding(end = 4.dp).size(12.dp).rotate(angle), tint = ink)
+        Text(text, color = ink, fontSize = 12.sp, lineHeight = 14.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

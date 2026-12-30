@@ -161,6 +161,8 @@ impl App {
         }
         footer.details = self.session_footer_details(execution.or(starting_execution),
             direct.as_ref().and_then(|d| d.selection.as_ref()), project, footer.status.as_ref().map(|(label, _)| label.as_ref()));
+        let current = self.top_tab_status(index);
+        crate::tab_activity::offline(self, index, &current).footer(&mut footer);
         // A second layout pass must not replay interaction with the question or composer.
         let passive_frame = ui.input(|input| !input.pointer.any_down()
             && input.smooth_scroll_delta == egui::Vec2::ZERO

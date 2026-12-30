@@ -138,7 +138,8 @@ internal fun ActivityConversation.update(
                     IntentFlow.implementationFollowupStatus(ticket, reopeningRevision)
                 else
                     ""
-                val key = online.toString() + "/" + loadingIntentContext + "/" + IntentFlow.field(
+                val key = flow.presentationRunnerId(namedIntent, run) +
+                    "/" + online + "/" + loadingIntentContext + "/" + IntentFlow.field(
                     ticket,
                     "revision"
                 ) + "/" + (if (run == null) "waiting" else "session") + "\n" + title + "\n" + status + "/" + headerActivity + "\n" + followupStatus + "\n" +
@@ -155,10 +156,11 @@ internal fun ActivityConversation.update(
                     clarificationDrafts.clear()
                     if (namedIntent != null) {
                         bindIntentTitle(screenHeading!!, namedIntent, true)
-                        if (headerActivity == null) titleStatus!!.showIntent(status, namedIntent)
+                        val runner = infrastructureObservations.connections.intent(flow, namedIntent, run)
+                        if (headerActivity == null) titleStatus!!.showIntent(status, namedIntent, runner)
                         else titleStatus!!.show(
                             if (headerActivity == PhaseStatus.WORKING) status else getString(headerActivity.label),
-                            headerActivity.color, headerActivity.icon)
+                            headerActivity.color, headerActivity.icon, runner)
                     } else {
                         titleStatus!!.hide()
                         screenHeading!!.setTag(null)
@@ -361,12 +363,7 @@ internal fun ActivityConversation.renderPassive() {
             passiveRenderKey = key
             messages.removeAllViews()
             if (details) {
-                if (!blockerDetail.isEmpty()) intentIntegrationLabel(
-                    messages,
-                    blockerDetail,
-                    FactoryStyle.RED
-                )
-                if (recovery != null) renderIntentRecovery(messages, recovery, ticket!!)
+                if (support != null) renderIntentSupport(messages, ticket!!, support)
                 intentIntegrationLabel(messages, "Prompt", FactoryStyle.TEXT)
                 intentDetailBlankLine(messages)
                 if (intentPayload != null && intentPayload!!.optLong("revision") >= ticket!!.optLong(

@@ -67,11 +67,11 @@ impl TaskDialog {
         if let Some((s, intent)) = snapshot.as_deref().zip(intent) {
             if self.read_only && intent.execution_command.is_none() {
                 let status = task_display_status(s, intent);
-                history_line(ui, intent.updated_unix_ms, status, crate::views::status_color(status));
+                history_line(ui, intent.updated_unix_ms, status, crate::runner_status::Offline::intent(s, intent).color(crate::views::status_color(status)));
             }
             if let Some(reason) = task_runner_blocker(s, intent) {
                 design::routing_note_spacing(ui);
-                history_line(ui, intent.updated_unix_ms, reason, AMBER);
+                history_line(ui, intent.updated_unix_ms, reason, crate::runner_status::Offline::intent(s, intent).color(AMBER));
             }
             // The current execution and queued/running review should be reachable
             // even before the paginated journal has returned.
@@ -93,12 +93,13 @@ impl TaskDialog {
         }
         let mut entries = self.history.entries.iter().filter(|entry| entry.message != DISCUSSION_OPEN_NOTE).peekable();
         if entries.peek().is_none() {
-            if let Some((ticket, note)) = app.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t| t.id == ticket))
-                .and_then(|t| visible_routing_note(t).map(|note| (t, note)))
+            if let Some((s, ticket, note)) = snapshot.as_deref().zip(intent)
+                .and_then(|(s,t)| visible_routing_note(t).map(|note| (s, t, note)))
             {
                 design::routing_note_spacing(ui);
                 history_line(ui, ticket.updated_unix_ms, note,
-                    crate::views::intent_wait_color(ticket.status, ticket.state_changed_unix_ms),
+                    crate::runner_status::Offline::intent(s, ticket)
+                        .color(crate::views::intent_wait_color(ticket.status, ticket.state_changed_unix_ms)),
                 );
             } else if app.online && !self.history.loading && self.history.error.is_none() {
                 ui.colored_label(MUTED, crate::tr!("Noch keine Einträge."));
@@ -193,6 +194,8 @@ impl TaskDialog {
                         |level| design::history_color(level, ui.visuals().text_color()));
                     (summary, color)
                 };
+                let color = app.snapshot.as_deref().and_then(|s| s.tickets.iter().find(|t| Some(t.id) == self.draft.ticket)
+                    .map(|t| crate::runner_status::Offline::intent(s, t).color(color))).unwrap_or(color);
                 let link = (app.online && c.kind == CommandKind::RunAgent)
                     .then(|| if standalone { crate::tr!("Anzeigen") } else { crate::tr!("OpenCode anzeigen") });
                 let font = egui::TextStyle::Body.resolve(ui.style());
@@ -333,7 +336,8 @@ impl TaskDialog {
             snapshot.and_then(|s| s.runners.iter().find(|r| r.id == id))
                 .map_or(crate::tr!("Runner nicht verfügbar"), |r| r.name.as_str())
         });
-        let text = crate::tr!("Zuordnung: {title}", title = runner);
+        let marked = snapshot.zip(ticket).and_then(|(s,t)| crate::runner_status::Offline::intent(s,t).name());
+        let text = crate::tr!("Zuordnung: {title}", title = marked.as_deref().unwrap_or(runner));
         let detail = snapshot.zip(assigned)
             .map_or_else(|| text.clone(), |(s, c)| format!("{text}\n{}", session_title(s, c)));
         ui.add(egui::Label::new(text).truncate()).on_hover_text(detail);

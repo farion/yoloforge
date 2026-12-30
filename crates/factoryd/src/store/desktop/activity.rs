@@ -83,7 +83,8 @@ impl Store {
                 WHEN d.preparation_failed THEN 'failed'
                 WHEN turn.status IS NOT NULL THEN turn.status
                 ELSE 'idle'
-            END,intent.state_changed_ms
+            END,intent.state_changed_ms,
+            COALESCE(intent.runner_id, turn.runner_id, stream.runner_id)
             FROM unnest($1::text[],$2::text[],$3::text[]) WITH ORDINALITY AS tab(project,root,intent,position)
             LEFT JOIN directs d ON d.id=tab.root AND d.project_id=tab.project
             LEFT JOIN tickets requested_intent ON requested_intent.id=tab.intent AND requested_intent.project_id=tab.project
@@ -100,7 +101,7 @@ impl Store {
             LEFT JOIN command_agents agent ON agent.command_id=root.id
             LEFT JOIN session_closures closed ON closed.root_command_id=root.id AND stream.id IS NOT NULL
             LEFT JOIN LATERAL (
-                SELECT CASE
+                SELECT c.runner_id, CASE
                     WHEN termination.state='stopped' THEN 'stopped'
                     WHEN termination.state IS NOT NULL THEN 'stopping'
                     WHEN control.state<>'released' THEN 'paused'
@@ -136,7 +137,8 @@ impl Store {
                 ORDER BY c.rowid DESC NULLS LAST LIMIT 1
             ) turn ON true
             LEFT JOIN LATERAL (
-                SELECT t.status,t.state_changed_ms, (t.prompt IS NOT NULL AND t.intent_title IS NULL) AS awaiting_title
+                SELECT t.status,t.state_changed_ms,
+                    COALESCE(execution.runner_id, t.requested_runner, requested.runner_id) AS runner_id, (t.prompt IS NOT NULL AND t.intent_title IS NULL) AS awaiting_title
                 FROM (
                     SELECT tab.intent AS id, 0 AS priority, NULL::numeric AS turn_time WHERE tab.intent IS NOT NULL
                     UNION ALL SELECT agent.review_of, 1, NULL WHERE tab.intent IS NULL
@@ -155,16 +157,20 @@ impl Store {
                         JOIN tickets unassigned ON unassigned.id=st.ticket_id
                         WHERE tab.intent IS NULL AND st.stream_id=stream.id AND unassigned.execution_command IS NULL
                 ) candidates JOIN tickets t ON t.id=candidates.id AND t.project_id=tab.project
+                LEFT JOIN commands execution ON execution.id=t.execution_command
+                LEFT JOIN commands requested ON requested.id=t.requested_session
                 WHERE NOT EXISTS (SELECT 1 FROM deleted_intents deleted WHERE deleted.ticket_id=t.id)
                 ORDER BY candidates.priority,candidates.turn_time DESC NULLS LAST,t.created_ms DESC,t.id DESC LIMIT 1
             ) intent ON true
             ORDER BY tab.position"))?;
         stmt.query_map(params![projects, roots, intents, online.to_vec(), FACTORY_EXECUTOR_ID,
             QUESTION_AUTOMATION_PENDING, FACTORY_HANDOFF_ACTION], |row| {
-            Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<bool>>(1)?, row.get::<_, String>(2)?, row.get::<_, Option<u64>>(3)?))
+            Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<bool>>(1)?, row.get::<_, String>(2)?, row.get::<_, Option<u64>>(3)?,
+                row.get::<_, Option<String>>(4)?.map(|id|id.parse().map_err(|_|pg::Error::Conversion)).transpose()?))
         })?.map(|row| {
-            let (intent, awaiting_title, session, since) = row?;
+            let (intent, awaiting_title, session, since, runner_id) = row?;
             Ok(TabStatus {
+                runner_id,
                 intent_status: intent.as_deref().map(super::super::relational::read_status).transpose()?,
                 intent_state_changed_unix_ms: since.unwrap_or_default(),
                 awaiting_title: awaiting_title.unwrap_or_default(),
@@ -200,6 +206,7 @@ impl Store {
                         I::Working|I::Finalizing|I::Recovering=>S::Working,
                     };
                 }
+                status.runner_id = command.map(|c| c.runner_id).or_else(|| direct.selection.as_ref().map(|s| s.runner_id));
                 status.direct=Some(factory_protocol::desktop_reads::DirectTabActivity {command_id:direct.current_command_id,state});
             }
             Ok(statuses)

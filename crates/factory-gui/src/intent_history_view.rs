@@ -450,6 +450,10 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
             },app.online);
             footer.status=status.label.map(|label|(label,status.color));
         }
+        if app.session_prompt_transferring(index) {
+            footer.status = Some((crate::tr!("Nachricht wird übertragen …").into(), crate::app::BLUE));
+        }
+        crate::runner_status::Offline::intent(&snapshot, &ticket).footer(&mut footer);
         if let Some(q)=question {
             if question_metadata_only(q) {
                 if app.tabs[index].question_details_failed {
@@ -473,9 +477,6 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
                 crate::dialogs::TaskDialog::intent_session(app,ticket.project_id,id));
             composer.show_session_prompt(ui,app,blocked,&mut footer);
             app.session_prompts.insert(stable,composer);
-        }
-        if app.session_prompt_transferring(index) {
-            footer.status = Some((crate::tr!("Nachricht wird übertragen …").into(), crate::app::BLUE));
         }
         footer.ensure_visible(ui);
         let active=app.online && app.session_working_for(index,snapshot.questions.iter()

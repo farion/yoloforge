@@ -53,10 +53,11 @@ internal fun MainActivity.intentDetails(ticket: JSONObject?) {
     openTicket = ticket.optString("id")
     intentDetailActions(header, flow, ticket, command, run)
     val status = flow.status(ticket).orEmpty()
+    val runner = infrastructureObservations.connections.intent(flow, ticket)
     collectionContent(labels = listOf(status)) {
         ActionHelp(flow.statusDescription(ticket).orEmpty(), null) {
             ComposeStatusPill(status, intentWaitColor(IntentFlow.state(ticket),
-                ticket.optLong("state_changed_unix_ms"), IntentFlow.intentColor(ticket)))
+                ticket.optLong("state_changed_unix_ms"), IntentFlow.intentColor(ticket)), offline = runner.offline())
         }
     }
     if (IntentFlow.state(ticket).allowsRunnerReassignment(
@@ -87,14 +88,13 @@ internal fun MainActivity.intentDetails(ticket: JSONObject?) {
             else getString(R.string.model_selection, selection))
         if (reads.modelFailed) IntentLiteralScreen("Modellauswahl konnte nicht geladen werden.", FactoryStyle.RED)
     }
-    val runnerLabel =
-        "Runner: " + intentRunnerLabel(
+    val runnerLabel = intentRunnerLabel(
             if (assigned == null) IntentFlow.field(
                 ticket,
                 "requested_runner"
             ) else IntentFlow.field(assigned, "runner_id")
         )
-    collectionContent(labels = listOf(runnerLabel)) { IntentMetadataScreen(runnerLabel) }
+    collectionContent(labels = listOf("Runner: $runnerLabel")) { IntentMetadataScreen(runner.assignment(runnerLabel)) }
     val routingNote = IntentFlow.visibleRoutingNote(ticket)
     if (!routingNote.isEmpty()) collectionContent(labels = listOf(routingNote)) { IntentLiteralScreen(routingNote) }
     for (question in flow.intentClarifications(ticket)) inlineQuestion(question, page!!)

@@ -381,6 +381,8 @@ class ConnectionHeaderTest {
         copy.put("fresh", false)
         assertEquals(ProjectSync.Status.COPY_OFFLINE, sync.copyStatus(copy, true))
         copy.put("fresh", true).put("phase", "idle").put("commit", "old")
-        assertEquals(ProjectSync.Status.QUEUED, sync.copyStatus(copy, true))
+        assertEquals(ProjectSync.Status.LOCAL_BEHIND, sync.copyStatus(copy, true))
+        copy.put("phase", "waiting")
+        assertEquals(ProjectSync.Status.CHECKOUT_WAITING, sync.copyStatus(copy, true))
     }
 }

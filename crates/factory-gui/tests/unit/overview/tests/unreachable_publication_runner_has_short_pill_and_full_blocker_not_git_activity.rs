@@ -22,7 +22,7 @@ fn unreachable_publication_runner_has_short_pill_and_full_blocker_not_git_activi
     // The transcript still belongs to the source, not the live merger.
     assert_eq!(current_intent_run(&s, &s.tickets[0]).unwrap().id, source);
     let tile = card(&s, &s.tickets[0]);
-    let detail = "Wartet auf Runner „Windows“ – nicht erreichbar. Review freigegeben; Integration ausstehend.";
+    let detail = "Wartet auf Runner „Windows (offline)“ – nicht erreichbar. Review freigegeben; Integration ausstehend.";
     assert_eq!(tile.status_label(&s), "Wartet auf Runner");
     assert_eq!(intent_status_description(&s, &s.tickets[0]), detail);
     assert_eq!(tile.stage, Stage::Validation);

@@ -118,6 +118,7 @@ impl App {
             ))
         };
         let status = status.as_ref().map(|(label, color)| (label.as_ref(), *color));
+        let offline = intent.map(|(s,t)| crate::runner_status::Offline::intent(s,t)).unwrap_or_default();
         let accept = intent.and_then(|(s, ticket)| self.intent_accept_control(s, ticket));
         let more_action = (egui_phosphor::regular::DOTS_THREE, crate::tr!("Weitere OpenCode-Aktionen"));
         let direct = tab.direct_id.and_then(|id| snapshot.as_ref()?.directs.iter().find(|d| d.id == id)).filter(|d| !d.release_agent);
@@ -154,7 +155,7 @@ impl App {
                         (egui_phosphor::regular::TRASH,
                             crate::project_agents::cleanup_title(role), (!self.online).then_some(crate::tr!("Offline"))),
                         (egui_phosphor::regular::LIST_CHECKS, crate::tr!("Sessions auswählen"), None),
-                    ], status);
+                    ], status, offline);
                     crate::project_agents::show_session_actions(self, ui, index, role, Some(choose), delete);
                     Some((more, None, false, false))
                 } else if let Some(direct) = direct.filter(|d| d.state != factory_protocol::directs::DirectState::Archived) {
@@ -165,7 +166,7 @@ impl App {
                             (!self.online).then_some(crate::tr!("Offline"))),
                         (egui_phosphor::regular::BOOK, crate::tr!("Chat archivieren"), archive_blocked),
                         (egui_phosphor::regular::TRASH, crate::tr!("Chat löschen"), delete_blocked),
-                    ], status);
+                    ], status, crate::tab_activity::offline(self, index, &self.direct_tab_status(index)));
                     open_statistics = statistics.clicked();
                     #[cfg(test)]
                     ui.data_mut(|d| {
@@ -180,7 +181,7 @@ impl App {
                         (egui_phosphor::regular::CHART_BAR, crate::tr!("Statistik"),
                             (!self.online).then_some(crate::tr!("Offline"))),
                         (egui_phosphor::regular::TRASH, crate::tr!("Chat löschen"), delete_blocked),
-                    ], status);
+                    ], status, Default::default());
                     open_statistics = statistics.clicked();
                     #[cfg(test)]
                     ui.data_mut(|d| {
@@ -194,7 +195,7 @@ impl App {
                         (egui_phosphor::regular::CHART_BAR, crate::tr!("Statistik"),
                             (!self.online).then_some(crate::tr!("Offline"))),
                         (egui_phosphor::regular::LIST, crate::tr!("Zu Abschnitt springen"), None),
-                    ], status, accept);
+                    ], status, accept, offline);
                      crate::intent_history_view::navigation(self,ui,index,&jump);
                     open_statistics = statistics.clicked();
                     #[cfg(test)]
@@ -205,7 +206,7 @@ impl App {
                         (more_action.0, more_action.1, None),
                         (egui_phosphor::regular::CHART_BAR, crate::tr!("Statistik"),
                             (!self.online).then_some(crate::tr!("Offline"))),
-                    ], status, accept);
+                    ], status, accept, offline);
                     open_statistics = statistics.clicked();
                     #[cfg(test)]
                     ui.data_mut(|d| d.insert_temp(egui::Id::new("test-statistics-button"), statistics.rect));
@@ -281,6 +282,7 @@ impl App {
         let mut choice = None;
         let mut log = None;
         ui.horizontal_wrapped(|ui| {
+            let offline = crate::runner_status::Offline::intent(snapshot, ticket);
             let details = ticket.draft || tab.phase_log == Some("intent");
             if self.intent_details_control(ui, ticket.id, details) && !details { log = Some("intent"); }
             for role in ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Integrator"] {
@@ -299,7 +301,7 @@ impl App {
                         self.run_tab_status(snapshot, ticket, run, &group));
                     let id = ui.make_persistent_id(("intent-stage-tab", ticket.id, role));
                      let (button, _) = ui.add_enabled_ui(enabled, |ui|
-                         design::run_tab(ui, id, role, active, status, false, self.factory_flow.animations_enabled())).inner;
+                         design::run_tab(ui, id, role, active, offline.phase(status), false, self.factory_flow.animations_enabled())).inner;
                     #[cfg(test)]
                     ui.data_mut(|data| {
                         data.insert_temp(egui::Id::new(("test-session-role", role)), button.rect);
@@ -358,7 +360,7 @@ impl App {
                 };
                 let status = self.run_tab_status(snapshot, ticket, run, &attempts);
                 let id = ui.make_persistent_id(("intent-stage-tab", ticket.id, role));
-                let (tab, menu) = design::run_tab(ui, id, &title, active, status,
+                let (tab, menu) = design::run_tab(ui, id, &title, active, offline.phase(status),
                      attempts.len() > 1, self.factory_flow.animations_enabled());
                 #[cfg(test)]
                 ui.data_mut(|data| {

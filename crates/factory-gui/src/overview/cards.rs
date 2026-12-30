@@ -137,7 +137,7 @@ pub(super) fn card_border_color(
     animate: bool,
     clock: u64,
 ) -> Color32 {
-    let color = card.color(snapshot);
+    let color = card.offline.color(card.color(snapshot));
     let intensity = if card.waiting && animate {
         0.65 + 0.25 * (clock as f32 / 330.0).sin()
     } else if card.active || card.waiting || card.failure.is_some() || card.success {
@@ -215,6 +215,7 @@ pub(super) fn draw_card(
     let at = |x, y| rect.min + egui::vec2(x, y);
     // Measure against the stable lane width, never rounded animated edges.
     let content_width=card_width-2.0*CARD_INSET;
+    let offline = c.offline;
     let status_pill_color = c.color(s);
     let status = c.status_label(s);
     let border_color = card_border_color(s, c, animate, clock);
@@ -228,11 +229,11 @@ pub(super) fn draw_card(
         status_pill_color,
         c.status_gear_angle(animate, clock),
         content_width,
-    ).paint(ui, at(CARD_INSET, CARD_PILL_TOP));
+    ).with_runner(offline).paint(ui, at(CARD_INSET, CARD_PILL_TOP));
     let title = task_intent_text(c.ticket);
     ui.painter().galley(at(CARD_INSET,CARD_TITLE_TOP),card_title(ui,title.clone(),card_width),
         ui.visuals().text_color());
-    let actor = c.merge_activity().map_or_else(|| card_actor(s, c), str::to_owned);
+    let actor = offline.name().unwrap_or_else(|| c.merge_activity().map_or_else(|| card_actor(s, c), str::to_owned));
     let profile = c.command
         .or_else(|| c.ticket.requested_session.and_then(|id|
             s.commands.iter().find(|command| command.id == id)))
@@ -243,7 +244,7 @@ pub(super) fn draw_card(
     let metadata = model.as_ref().map_or_else(|| actor.clone(), |model| format!("{actor} · {model}"));
     let activity_height = if activity.is_some() { activity_height(ui) } else { 0.0 };
     let body_height = rect.height() - activity_height;
-    let milestones = intent_milestones(s, c.ticket);
+    let milestones = intent_milestones(c.ticket, offline);
     let milestone_rect = design::IntentMilestones::rect(rect.right() - CARD_INSET, rect.bottom() - 16.0);
     if let Some(detail) = &c.runner_wait {
         let title_height = card_title(ui, task_intent_text(c.ticket), card_width).size().y;
@@ -269,10 +270,10 @@ pub(super) fn draw_card(
         let width = (ui.ctx().content_rect().width() - 24.0).clamp(64.0, 440.0);
         ui.set_width(width);
         design::tooltip_title(ui, if reference.is_empty() { crate::tr!("Intent") } else { reference });
-        design::IntentCardPill::status(ui, reference, &status, status_pill_color, None, width).show(ui);
+        design::IntentCardPill::status(ui, reference, &status, status_pill_color, None, width).with_runner(offline).show(ui);
         design::token_pill(ui, design::token_label(crate::model::task_tokens(s,c.ticket)).as_deref());
         ui.add(egui::Label::new(egui::RichText::new(
-            intent_status_description(s,c.ticket)).color(status_pill_color)).wrap());
+            intent_status_description(s,c.ticket)).color(offline.color(status_pill_color))).wrap());
         if let Some(activity) = c.merge_activity() {
             ui.label(activity);
         }
@@ -326,17 +327,8 @@ pub(crate) fn card_model_label(profile: &ExecutionProfile, accesses: &[ModelAcce
 
 pub(super) fn card_actor(s: &Snapshot, card: &Card<'_>) -> String {
     let project = s.projects.iter().find(|project| project.id == card.ticket.project_id);
-    // The Orchestrator's host is not an execution placement decision. A fixed
-    // Intent assignment is already final while title/MCP analysis is running.
-    let runner_id = (card.stage == Stage::Routing).then_some(card.ticket.requested_runner).flatten()
-        .or_else(|| card.command
-        .map(|command| command.runner_id)
-        .or_else(|| card.ticket.requested_session.and_then(|id|
-            s.commands.iter().find(|command| command.id == id).map(|command| command.runner_id)))
-        .or_else(|| s.streams.iter().rev()
-            .find(|stream| stream.ticket_ids.contains(&card.ticket.id))
-            .map(|stream| stream.runner_id)))
-        .or(card.ticket.requested_runner)
+    if let Some(name) = card.offline.name() { return name; }
+    let runner_id = crate::runner_status::intent_runner(s, card.ticket, card.command)
         .or_else(|| project.and_then(|project| project.setup.as_ref().map(|setup| setup.runner_id)))
         .or_else(|| s.scheduler_policies.iter()
             .find(|policy| policy.project_id == card.ticket.project_id)

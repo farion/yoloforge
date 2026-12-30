@@ -40,6 +40,8 @@ pub struct TabStatusQuery {
 /// A compact status summary, returned in the order of the requested tabs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TabStatus {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runner_id: Option<RunnerId>,
     pub intent_status: Option<TicketState>,
     #[serde(default)]
     pub intent_state_changed_unix_ms: u64,

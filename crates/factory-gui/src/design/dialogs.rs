@@ -144,7 +144,7 @@ pub fn dialog_header(ui: &mut egui::Ui, title: &str) -> egui::Response {
 }
 
 pub fn dialog_header_with_logo(ui: &mut egui::Ui, title: &str, project: Option<&factory_core::Project>) -> egui::Response {
-    content_header_impl(ui, title, [], None, None, false, true, project, 0).0.expect("dialog close button")
+    content_header_impl(ui, title, [], None, None, false, true, project, 0, Default::default()).0.expect("dialog close button")
 }
 
 pub(crate) fn single_line_title(title: &str) -> String {
@@ -162,14 +162,15 @@ pub fn content_header<const N: usize>(
     status: Option<(&str, Color32)>, pill_action: Option<(&str, &str, Option<&str>)>,
     single_line: bool, with_close: bool,
 ) -> (Option<egui::Response>, [egui::Response; N], Option<egui::Response>) {
-    content_header_impl(ui, title, actions.map(|(glyph, label)| (glyph, label, None)), status, pill_action, single_line, with_close, None, 0)
+    content_header_impl(ui, title, actions.map(|(glyph, label)| (glyph, label, None)), status, pill_action, single_line, with_close, None, 0, Default::default())
 }
 
 pub fn intent_content_header<const N: usize>(
     ui: &mut egui::Ui, title: &str, actions: [(&str, &str, Option<&str>); N],
     status: Option<(&str, Color32)>, pill_action: Option<(&str, &str, Option<&str>)>,
+    offline: crate::runner_status::Offline,
 ) -> ([egui::Response; N], Option<egui::Response>) {
-    let (_, actions, accept) = content_header_impl(ui, title, actions, status, pill_action, true, false, None, 0);
+    let (_, actions, accept) = content_header_impl(ui, title, actions, status, pill_action, true, false, None, 0, offline);
     (actions, accept)
 }
 
@@ -178,21 +179,23 @@ pub fn intent_content_header<const N: usize>(
 pub fn intent_history_content_header<const N: usize>(
     ui: &mut egui::Ui, title: &str, actions: [(&str, &str, Option<&str>); N],
     status: Option<(&str, Color32)>, pill_action: Option<(&str, &str, Option<&str>)>,
+    offline: crate::runner_status::Offline,
 ) -> ([egui::Response; N], Option<egui::Response>) {
-    let (_, actions, accept) = content_header_impl(ui, title, actions, status, pill_action, true, false, None, 1.min(N));
+    let (_, actions, accept) = content_header_impl(ui, title, actions, status, pill_action, true, false, None, 1.min(N), offline);
     (actions, accept)
 }
 
 pub fn session_content_header<const N: usize>(
     ui: &mut egui::Ui, title: &str, actions: [(&str, &str, Option<&str>); N], status: Option<(&str, Color32)>,
+    offline: crate::runner_status::Offline,
 ) -> [egui::Response; N] {
-    content_header_impl(ui, title, actions, status, None, true, false, None, 0).1
+    content_header_impl(ui, title, actions, status, None, true, false, None, 0, offline).1
 }
 
 pub(super) fn content_header_impl<const N: usize>(
     ui: &mut egui::Ui, title: &str, actions: [(&str, &str, Option<&str>); N],
     status: Option<(&str, Color32)>, pill_action: Option<(&str, &str, Option<&str>)>,
-    single_line: bool, with_close: bool, logo: Option<&factory_core::Project>, adjacent_actions: usize,
+    single_line: bool, with_close: bool, logo: Option<&factory_core::Project>, adjacent_actions: usize, offline: crate::runner_status::Offline,
 ) -> (Option<egui::Response>, [egui::Response; N], Option<egui::Response>) {
     let width = ui.available_width();
     let logo_width = logo.as_ref().map_or(0.0, |_| HEADER_LOGO_SIZE + 8.0);
@@ -263,7 +266,7 @@ pub(super) fn content_header_impl<const N: usize>(
         let mut pill = ui.new_child(egui::UiBuilder::new().id_salt("title-status")
             .layout(egui::Layout::top_down(egui::Align::LEFT))
             .max_rect(egui::Rect::from_min_size(origin, pill_size)));
-        let _response = show_compact_status_pill(&mut pill, text, color, galley);
+        let _response = show_compact_status_pill(&mut pill, text, color, galley, offline);
         #[cfg(test)]
         ui.data_mut(|data| data.insert_temp(egui::Id::new("test-intent-title-pill"), _response.rect));
     }

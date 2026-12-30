@@ -83,7 +83,7 @@ pub fn session_choice(
             (size.y / 2.0).round() as u8,
             pill_fill(color),
         );
-        paint_status_contents(ui.painter(), pill_rect, 24.0, galley, Some((14.0, color, 0.0, glyph)));
+        paint_status_contents(ui.painter(), pill_rect, 24.0, galley, Some((14.0, color, 0.0, glyph)), false);
         pill_rect
     });
     #[cfg(test)]

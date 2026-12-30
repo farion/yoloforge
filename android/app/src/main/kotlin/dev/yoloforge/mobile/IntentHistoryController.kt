@@ -57,11 +57,12 @@ internal fun ActivityConversation.updateUnifiedHistory(flow: IntentFlow, current
             else if (ended) getString(if (failed) R.string.phase_failed else if (paused) R.string.phase_paused else R.string.phase_finished)
             else flow.conversationStatus(execution, intent)
         val color = if (sending) FactoryStyle.BLUE else if (ended) if (failed) FactoryStyle.RED else if (paused) FactoryStyle.AMBER else FactoryStyle.GREEN else flow.conversationColor(execution, intent)
-        if (sending) titleStatus?.show(label, color, R.drawable.ic_gear_six)
-        else titleStatus?.showIntent(flow.conversationStatus(execution, intent), intent)
+        val placement = infrastructureObservations.connections.intent(flow, intent, execution)
+        if (sending) titleStatus?.show(label, color, R.drawable.ic_gear_six, placement)
+        else titleStatus?.showIntent(flow.conversationStatus(execution, intent), intent, placement)
         activityRow.show(ConversationActivityState(label,
             color, details, true, true, active,
-            if (execution == null) phase else null, intent.optLong("state_changed_unix_ms")))
+            if (execution == null) phase else null, intent.optLong("state_changed_unix_ms"), runner = placement))
         transcript.visibility = View.VISIBLE
         updateUnifiedComposer()
     }

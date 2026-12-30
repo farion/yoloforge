@@ -178,7 +178,7 @@ internal fun MainActivity.sessionList() {
             IntentFlow.field(direct, "root_command_id"),
             run,
             direct.optLong("created_unix_ms"),
-            Runnable { directSession(direct) })
+            Runnable { directSession(direct) }, infrastructureObservations.connections.chat(flow, direct, run, status.color()))
         empty = false
     }
     if (empty) emptyList(list, "Keine Chats in dieser Ansicht.")
@@ -187,7 +187,7 @@ internal fun MainActivity.sessionList() {
 
 internal fun MainActivity.sessionListCard(
     list: LinearLayout, reference: String, title: String?, preview: String, role: String,
-    status: String?, color: Int, root: String, run: JSONObject?, created: Long, open: Runnable
+    status: String?, color: Int, root: String, run: JSONObject?, created: Long, open: Runnable, runner: RunnerPresentation
 ) {
     val tokens = TokenTotals.label(snapshot, "by_session", root)
     var activity = created
@@ -203,7 +203,7 @@ internal fun MainActivity.sessionListCard(
     if (activity > 0) metadata.add("Zuletzt aktiv " + date(activity))
     val card = WorkCardView(this)
     card.show(WorkCard(title.orEmpty(), reference, status.orEmpty(), color,
-        preview = IntentFlow.listPreview(preview).orEmpty(), metadata = metadata.joinToString(" · "), tokens = tokens), open::run)
+        runner = runner, preview = IntentFlow.listPreview(preview).orEmpty(), metadata = metadata.joinToString(" · "), tokens = tokens), open::run)
     list.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 }
 

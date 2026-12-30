@@ -32,20 +32,21 @@ import androidx.compose.ui.unit.sp
 
 internal data class PhasePill(val text: String = "", val color: Int = FactoryStyle.MUTED,
     val icon: Int = 0, val visible: Boolean = false,
-    val intentState: IntentState? = null, val stateSince: Long = 0)
+    val intentState: IntentState? = null, val stateSince: Long = 0,
+    val runner: RunnerPresentation = RunnerPresentation())
 
 /** Observable presentation, not an unattached native widget used as a state container. */
 internal class PhaseStatusState {
     var value by mutableStateOf(PhasePill())
         private set
-    fun show(text: String, color: Int, icon: Int = FactoryStyle.labeledStatusIcon(text, color)) {
-        value = PhasePill(text, color, icon, true)
+    fun show(text: String, color: Int, icon: Int = FactoryStyle.labeledStatusIcon(text, color), runner: RunnerPresentation = RunnerPresentation()) {
+        value = PhasePill(text, color, icon, true, runner = runner)
     }
     fun hide() { value = value.copy(visible = false) }
-    fun showIntent(text: String, ticket: org.json.JSONObject) {
+    fun showIntent(text: String, ticket: org.json.JSONObject, runner: RunnerPresentation) {
         val color = IntentFlow.intentColor(ticket)
         value = PhasePill(text, color, FactoryStyle.labeledStatusIcon(text, color), true,
-            IntentFlow.state(ticket), ticket.optLong("state_changed_unix_ms"))
+            IntentFlow.state(ticket), ticket.optLong("state_changed_unix_ms"), runner)
     }
 }
 
@@ -77,7 +78,7 @@ internal fun PhaseSelectorScreen(entries: List<PhaseSelectorView.Entry>, pill: P
         }
         Box(Modifier.weight(1f).padding(start = 8.dp).testTag("phase-status-slot"), contentAlignment = Alignment.CenterEnd) {
             if (pill.visible) ComposeStatusPill(pill.text, intentWaitColor(pill.intentState, pill.stateSince, pill.color),
-                Modifier.fillMaxWidth().testTag("phase-pill"), icon = pill.icon)
+                Modifier.fillMaxWidth().testTag("phase-pill"), icon = pill.icon, offline = pill.runner.offline())
         }
     }
 }

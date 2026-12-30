@@ -111,18 +111,22 @@ pub fn runner_offline_for_command(s: &Snapshot, c: &RunnerCommand) -> bool {
 /// owns the transcript. Never mistake that completed source for the merger.
 pub(crate) fn intent_waiting_runner<'a>(s: &'a Snapshot, t: &Ticket) -> Option<&'a factory_protocol::RunnerView> {
     if !matches!(t.status.pill_status(), "working" | "technical") { return None; }
+    let command = live_intent_command(s, t, current_intent_run(s, t))?;
+    s.runners.iter().find(|r| r.id == command.runner_id && r.connection == ConnectionState::Unreachable)
+}
+
+pub(crate) fn live_intent_command<'a>(s: &'a Snapshot, t: &Ticket, current: Option<&'a RunnerCommand>) -> Option<&'a RunnerCommand> {
     let live = |c: &&RunnerCommand| matches!(c.state, CommandState::Pending | CommandState::Accepted);
     let execution = s.commands.iter().find(|c| Some(c.id) == t.execution_command).filter(live);
-    let command = execution.filter(|c| direct_merge_source(c).is_some()
+    execution.filter(|c| direct_merge_source(c).is_some()
             || c.agent_spec.as_ref().is_some_and(|spec| spec.role == APPROVED_PUBLICATION_ROLE))
-        .or_else(|| current_intent_run(s, t).filter(live))
-        .or(execution)?;
-    s.runners.iter().find(|r| r.id == command.runner_id && r.connection == ConnectionState::Unreachable)
+        .or_else(|| current.filter(live))
+        .or(execution)
 }
 
 pub(crate) fn intent_runner_wait_description(s: &Snapshot, t: &Ticket) -> Option<String> {
     let runner = intent_waiting_runner(s, t)?;
-    let blocker = crate::tr!("Wartet auf Runner „{}“ – nicht erreichbar.", runner.name);
+    let blocker = crate::tr!("Wartet auf Runner „{}“ – nicht erreichbar.", crate::runner_status::marked(&runner.name));
     let next = match t.status {
         TicketState::IntegrationQueued | TicketState::IntegrationRetry | TicketState::IntegrationAgentMerge
         | TicketState::IntegrationCheckoutBlocked | TicketState::IntegrationCheckoutResume | TicketState::TargetMainPending =>

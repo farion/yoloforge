@@ -21,7 +21,7 @@ fn setup()->(App,TabStatusTarget,u64) {
 }
 
 fn idle()->TabStatus {
-    TabStatus {intent_state_changed_unix_ms:0,direct:None,intent_status:None,
+    TabStatus {runner_id: None, intent_state_changed_unix_ms:0,direct:None,intent_status:None,
         awaiting_title:false,session:TabSessionStatus::Idle}
 }
 
