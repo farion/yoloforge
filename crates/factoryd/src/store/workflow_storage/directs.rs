@@ -46,16 +46,7 @@ pub(super) fn direct_row(row: &pg::Row) -> pg::Result<Direct> {
     })
 }
 
-pub(in super::super) fn query_directs(db: &Connection, sql: &str, values: impl pg::Params) -> Result<Vec<Direct>> {
-    let mut stmt = db.prepare(sql)?;
-    let mut directs = stmt.query_map(values, direct_row)?.collect::<pg::Result<Vec<_>>>()?;
-    let commands = directs.iter().filter(|d| d.state != DirectState::Archived)
-        .filter_map(|d| d.current_command_id.map(|id| id.to_string())).collect::<Vec<_>>();
-    let decisions = super::super::directs::completed_decisions(db, &commands)?;
-    for direct in &mut directs {
-        direct.decision_pending = direct.state != DirectState::Archived
-            && direct.current_command_id.is_some_and(|id| decisions.contains(&id.to_string()));
-    }
+pub(in super::super) fn refresh_queue_waits(db:&Connection,directs:&mut [Direct])->Result<()> {
     let waits = db.prepare("SELECT d.id,p.paused,
         EXISTS(SELECT 1 FROM session_prompt_queue q WHERE q.deferred_direct_id=d.id)
             OR EXISTS(SELECT 1 FROM direct_pending_turns t WHERE t.direct_id=d.id) AS queued,
@@ -70,12 +61,26 @@ pub(in super::super) fn query_directs(db: &Connection, sql: &str, values: impl p
             Ok((r.get::<_,String>(0)?, super::super::directs::logic::queue_wait(
                 r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get::<_,Option<String>>(5)?)))
         })?.collect::<pg::Result<BTreeMap<_,_>>>()?;
-    for direct in &mut directs {
+    for direct in directs {
         direct.queue_wait = waits.get(&direct.id.to_string()).cloned().flatten();
     }
+    Ok(())
+}
+
+pub(in super::super) fn query_directs(db: &Connection, sql: &str, values: impl pg::Params) -> Result<Vec<Direct>> {
+    let mut stmt = db.prepare(sql)?;
+    let mut directs = stmt.query_map(values, direct_row)?.collect::<pg::Result<Vec<_>>>()?;
+    if directs.is_empty() {return Ok(directs);}
+    let commands = directs.iter().filter(|d| d.state != DirectState::Archived)
+        .filter_map(|d| d.current_command_id.map(|id| id.to_string())).collect::<Vec<_>>();
+    let decisions = super::super::directs::completed_decisions(db, &commands)?;
+    for direct in &mut directs {
+        direct.decision_pending = direct.state != DirectState::Archived
+            && direct.current_command_id.is_some_and(|id| decisions.contains(&id.to_string()));
+    }
+    refresh_queue_waits(db,&mut directs)?;
     super::super::chat_checkout_sync::project_status(db,&mut directs)?;
     let ids = directs.iter().map(|d| d.id.to_string()).collect::<Vec<_>>();
-    if ids.is_empty() { return Ok(directs); }
     let mut idx = BTreeMap::new();
     for (i, d) in directs.iter().enumerate() { idx.insert(d.id.to_string(), i); }
     let mut stmt = db.prepare(
@@ -172,14 +177,14 @@ pub(in super::super) fn save_direct(tx: &Transaction<'_>, d: &Direct) -> Result<
     tx.execute(
         "INSERT INTO directs(id,project_id,stream_id,release_agent,state,created_ms,selection_runner,
             model_access_id,model_id,optional_mcps_selected,root_command_id,current_command_id,preparation_failed,
-            deferred_release_command_id)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+            deferred_release_command_id,reasoning_variant)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
          ON CONFLICT(id) DO UPDATE SET stream_id=EXCLUDED.stream_id,release_agent=EXCLUDED.release_agent,
             state=EXCLUDED.state,created_ms=EXCLUDED.created_ms,selection_runner=EXCLUDED.selection_runner,
             model_access_id=EXCLUDED.model_access_id,model_id=EXCLUDED.model_id,
             optional_mcps_selected=EXCLUDED.optional_mcps_selected,root_command_id=EXCLUDED.root_command_id,
             current_command_id=EXCLUDED.current_command_id,preparation_failed=EXCLUDED.preparation_failed,
-            deferred_release_command_id=EXCLUDED.deferred_release_command_id",
+            deferred_release_command_id=EXCLUDED.deferred_release_command_id,reasoning_variant=EXCLUDED.reasoning_variant",
         params![
             d.id.to_string(),
             d.project_id.to_string(),
@@ -195,18 +200,14 @@ pub(in super::super) fn save_direct(tx: &Transaction<'_>, d: &Direct) -> Result<
             d.current_command_id.map(|v| v.to_string()),
             d.preparation_failed,
             d.deferred_release_command_id.map(|v| v.to_string()),
+            sel.and_then(|selection|selection.reasoning.stored()),
         ],
     )?;
-    tx.execute("UPDATE directs SET reasoning_variant=$2 WHERE id=$1",
-        params![d.id.to_string(),sel.and_then(|selection|selection.reasoning.stored())])?;
     tx.execute("DELETE FROM direct_optional_mcps WHERE direct_id=$1", [d.id.to_string()])?;
-    if let Some(list) = sel.and_then(|s| s.optional_mcps.as_ref()) {
-        for (pos, mcp_id) in list.iter().enumerate() {
-            tx.execute(
-                "INSERT INTO direct_optional_mcps(direct_id,position,mcp_id) VALUES($1,$2,$3)",
-                params![d.id.to_string(), pos, mcp_id],
-            )?;
-        }
+    if let Some(list) = sel.and_then(|s| s.optional_mcps.as_ref()).filter(|ids|!ids.is_empty()) {
+        tx.execute("INSERT INTO direct_optional_mcps(direct_id,position,mcp_id)
+            SELECT $1,ord-1,id FROM unnest($2::text[]) WITH ORDINALITY AS input(id,ord)",
+            params![d.id.to_string(),list.clone()])?;
     }
     Ok(())
 }

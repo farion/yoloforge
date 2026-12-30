@@ -225,7 +225,7 @@ pub(super) fn queue_followup(tx: &Transaction<'_>, direct: &mut Direct, input: &
     // Inserting the prompt changes the queue, not the preceding command.
     completion::advance_reconciled(tx, direct, Some(command))?;
     save(tx, direct)?;
-    direct.queue_wait=load(tx,direct.id)?.queue_wait;
+    super::workflow_storage::refresh_queue_waits(tx,std::slice::from_mut(direct))?;
     event(tx, "direct.prompted", direct.id.to_string(), direct)?;
     Ok(())
 }

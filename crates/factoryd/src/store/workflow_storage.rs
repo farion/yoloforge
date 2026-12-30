@@ -808,5 +808,6 @@ pub(super) use directs::direct_by_root;
 #[cfg(test)]
 use directs::lifecycle_direct_by_stream_sql;
 pub(super) use directs::direct_by_stream;
+pub(super) use directs::refresh_queue_waits;
 pub(super) use directs::save_direct;
 pub(super) use directs::clear_direct_pending_turn;

@@ -5,6 +5,15 @@ from read_boundary_support import source, function
 
 
 class BackgroundBoundaries(unittest.TestCase):
+    def test_chat_completion_uses_persisted_turn_without_replaying_admission(self):
+        body = function("crates/factoryd/src/store/directs/completion.rs", "completed")
+        self.assertLess(body.index("direct.current_command_id !="), body.index("advance_reconciled("))
+        self.assertIn("advance_reconciled(tx,&mut direct,Some(command))", body)
+        self.assertIn("if advanced || preparation", body)
+        self.assertNotIn("load(tx,", body)
+        self.assertIn("refresh_queue_waits(", body)
+        self.assertIn('event(tx, "direct.state"', body)
+
     def test_intent_settings_select_only_granted_ids_without_executable_mcp_profiles(self):
         body = function("crates/factoryd/src/store/tasks.rs", "intent_settings_in")
         self.assertIn("TASK_OPTIONAL_IDS", body)

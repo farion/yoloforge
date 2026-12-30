@@ -185,48 +185,15 @@ pub(in super::super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand)
     // Historical Engineer receipts remain readable, but cannot create release
     // requests, reopen sessions or admit another queued turn.
     if direct.release_agent { return Ok(()); }
-    if direct.release_agent && command.state==CommandState::Succeeded {
-        if let Some(CommandOutput::Agent{agent})=&command.result {
-            if factory_protocol::project_checks::release_request(&agent.summary).is_some() {
-                tx.execute("INSERT INTO project_engineer_release_requests(command_id) VALUES($1)
-                    ON CONFLICT(command_id) DO NOTHING",[command.id.to_string()])?;
-            }
-        }
+    // Both completion paths just persisted the terminal command, progress and
+    // stream in this transaction. Reconciliation is for replay and recovery.
+    let preparation=command.kind==CommandKind::PrepareWorkspace;
+    if preparation {direct.preparation_failed=true;}
+    let advanced=advance_reconciled(tx,&mut direct,Some(command))?;
+    if advanced || preparation {
+        save(tx,&direct)?;
     }
-    if command.kind == CommandKind::PrepareWorkspace {
-        direct.preparation_failed = true;
-    }
-    if direct.release_agent && matches!(&command.result, Some(CommandOutput::Agent { agent })
-        if agent.phase == AgentPhase::Failed
-            && matches!(agent.summary.as_str(), release_protocol::AGENT_SESSION_MISSING | release_protocol::AGENT_LOCATION_CHANGED))
-        && command.agent_spec.as_ref().is_some_and(|spec| spec.continuation.is_some())
-    {
-        let spec = command.agent_spec.as_ref().ok_or(StoreError::Internal)?;
-        // Older first turns stored the composed prompt without its original input.
-        let prompt = spec.user_prompt.as_deref().unwrap_or_else(|| {
-            if spec.continuation.is_none() {
-                spec.prompt.strip_prefix(release_protocol::AGENT_INSTRUCTIONS)
-                    .and_then(|text| text.strip_prefix("\n\n")).unwrap_or(&spec.prompt)
-            } else { &spec.prompt }
-        });
-        let turn = Turn { request_id: None, prompt: prompt.into(), images: spec.images.clone(), files: spec.files.clone(),
-            mcps: Some(McpProfile { local: spec.local_mcps.clone(), remote: spec.remote_mcps.clone() }) };
-        let fallback_turn = Turn { request_id: None, prompt: turn.prompt.clone(), images: turn.images.clone(), files: turn.files.clone(), mcps: turn.mcps.clone() };
-        direct.root_command_id = None;
-        tx.execute_batch("SAVEPOINT release_agent_reopen")?;
-        match enqueue_turn(tx, &mut direct, turn, Some(command)) {
-            Ok(()) => tx.execute_batch("RELEASE release_agent_reopen")?,
-            Err(StoreError::Invalid(_) | StoreError::WorkConflict) => {
-                tx.execute_batch("ROLLBACK TO release_agent_reopen; RELEASE release_agent_reopen")?;
-                direct.preparation_failed = true;
-                super::super::workflow_storage::save_direct_pending_turn(tx, direct.id, &fallback_turn)?;
-            }
-            Err(e) => return Err(e),
-        }
-    }
-    advance(tx, &mut direct)?;
-    save(tx, &direct)?;
-    direct.queue_wait=load(tx,direct.id)?.queue_wait;
+    super::super::workflow_storage::refresh_queue_waits(tx,std::slice::from_mut(&mut direct))?;
     event(tx, "direct.state", direct.id.to_string(), &direct)?;
     Ok(())
 }
