@@ -7,8 +7,12 @@ const SERVER: &str = "http://schema.invalid";
 // 36 differs from 37 only by measurement storage and the two import columns.
 // Seed historical data through the current typed writer, never an old codec.
 pub(super) fn prepare_supported(journal: &Journal, version: u32) {
-    assert!(matches!(version, 36 | 37 | 38 | 39));
-    journal.db.execute_batch("DROP TABLE chat_checkout_turns;").unwrap();
+    assert!(matches!(version, 36 | 37 | 38 | 39 | 40));
+    if version==40 {
+        journal.db.execute_batch("ALTER TABLE chat_checkout_turns DROP COLUMN unfinished_contents;").unwrap();
+    } else {
+        journal.db.execute_batch("DROP TABLE chat_checkout_turns;").unwrap();
+    }
     if version < 39 {
         journal.db.execute_batch("ALTER TABLE command_inputs DROP COLUMN agent_reasoning_variant;
             ALTER TABLE checkpoint_operations DROP COLUMN reasoning_variant;").unwrap();
@@ -113,7 +117,7 @@ fn schema_zero_requires_a_truly_empty_database() {
 
 #[test]
 fn existing_identity_is_checked_before_upgrade_or_wal() {
-    for old in [36, 37, 38, 39] {
+    for old in [36, 37, 38, 39, 40] {
         for wrong_server in [false, true] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("journal");
@@ -135,7 +139,7 @@ fn existing_identity_is_checked_before_upgrade_or_wal() {
 
 #[test]
 fn bridge_preserves_every_original_cell_statistics_cursor_and_terminal_receipt() {
-    for old in [36, 37, 38, 39] {
+    for old in [36, 37, 38, 39, 40] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("journal");
         let runner = RunnerId::new();

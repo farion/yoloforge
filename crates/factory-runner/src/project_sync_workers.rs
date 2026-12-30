@@ -31,11 +31,11 @@ fn identity(input: &Input, lane: &Lane) -> serde_json::Value {
 #[cfg(test)]
 pub(crate) async fn maintain(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: &Path,
     connection: watch::Receiver<Option<factory_protocol::Registration>>) {
-    maintain_with_turns(client,args,reg,journal,connection,Arc::new(Notify::new())).await;
+    maintain_with_turns(client,args,reg,journal,connection,Default::default()).await;
 }
 
 pub(crate) async fn maintain_with_turns(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: &Path,
-    mut connection: watch::Receiver<Option<factory_protocol::Registration>>, turns_changed: Arc<Notify>) {
+    mut connection: watch::Receiver<Option<factory_protocol::Registration>>, turns_changed: crate::journal::chat_sync::CheckoutEvents) {
     let mut lanes = BTreeMap::<(ProjectId,Lane), watch::Sender<Input>>::new();
     let mut external_lanes = BTreeMap::<ProjectId, watch::Sender<wire::Project>>::new();
     let mut tasks = tokio::task::JoinSet::new();
@@ -45,9 +45,6 @@ pub(crate) async fn maintain_with_turns(client: &FactoryClient, args: &Args, reg
     let mut reconnect = 0;
     let mut cursor = None;
     loop {
-        let turn_event=turns_changed.notified();
-        tokio::pin!(turn_event);
-        turn_event.as_mut().enable();
         let result = async {
             // Read the event cursor before the snapshot, including after a lost connection.
             let current = match cursor {
@@ -66,8 +63,7 @@ pub(crate) async fn maintain_with_turns(client: &FactoryClient, args: &Args, reg
                 if project.external.is_some() {
                     if let Some(lane) = external_lanes.get(&project.id) {
                         lane.send_if_modified(|old| {
-                            let changed = old.external!=project.external || old.branch!=project.branch
-                                || old.state.observed.get("external")!=project.state.observed.get("external");
+                            let changed = old.external!=project.external || old.branch!=project.branch;
                             if changed { *old=project.clone(); }
                             changed
                         });
@@ -89,7 +85,9 @@ pub(crate) async fn maintain_with_turns(client: &FactoryClient, args: &Args, reg
                     } else {
                         let (tx, rx) = watch::channel(input.clone());
                         lanes.insert(key, tx);
-                        tasks.spawn(project_worker(client.clone(),args.clone(),reg,root.clone(),journal.to_owned(),rx,permits.clone(),target));
+                        let changed=if target==Lane::Checkout {turns_changed.for_project(input.project.id)}
+                            else {Arc::new(Notify::new())};
+                        tasks.spawn(project_worker(client.clone(),args.clone(),reg,root.clone(),journal.to_owned(),rx,permits.clone(),target,changed));
                     }
                 }
             }
@@ -112,11 +110,6 @@ pub(crate) async fn maintain_with_turns(client: &FactoryClient, args: &Args, reg
             },
         }
         tokio::select! {
-            _=&mut turn_event=>{
-                for ((_,lane),input) in &lanes {
-                    if *lane==Lane::Checkout {input.send_modify(|_|{});}
-                }
-            },
             event=client.wait_sync_event(cursor.expect("snapshot cursor"),Some((args.id,reg)))=>{
                 match event {
                     Ok(current)=>{cursor=Some(current);retry.reset();},
@@ -145,8 +138,7 @@ pub(crate) async fn maintain_with_turns(client: &FactoryClient, args: &Args, reg
 }
 
 async fn project_worker(client: FactoryClient, args: Args, reg: RegistrationId, root: PathBuf,
-    journal: PathBuf, mut input: watch::Receiver<Input>, permits: Arc<Semaphore>, lane: Lane) {
-    let changed = Arc::new(Notify::new());
+    journal: PathBuf, mut input: watch::Receiver<Input>, permits: Arc<Semaphore>, lane: Lane, changed: Arc<Notify>) {
     let mut watcher = None;
     let mut quiet = QuietPeriod::default();
     let mut retry = Retry::default();
@@ -259,21 +251,9 @@ async fn checkout(client: &FactoryClient, args: &Args, reg: RegistrationId, root
         let parent=Path::new(path).parent().context("Runner main parent missing")?;
         ensure!(Path::new(path).canonicalize()?==Path::new(path) && parent.canonicalize()?==parent,
             "Runner-Projekt-Checkout wurde durch einen Link ersetzt; ursprünglichen Projektordner wiederherstellen");
-        let pending=tokio::task::block_in_place(|| -> Result<_> {
-            let Some(lock)=factory_platform::checkout::try_lock(path)? else {return Ok(None)};
-            Ok(Some(crate::journal::chat_sync::checkout_turns(journal,path,&lock)?))
-        }).unwrap_or_else(|error| {
-            eprintln!("Chat-Inhaltsvergleich wird in der Checkout-Pipeline mit Git-Reparatur wiederholt: {error:#}");
-            None
-        });
-        if let Some(pending)=pending.filter(|pending|!pending.completed.is_empty()) {
-            let _=client.report_chat_checkout(args.id,reg,id,&factory_protocol::directs::ChatCheckoutReport {
-                commands:pending.completed,oid:None,error:None,
-            }).await;
-        }
         client.synchronize_checkout_guarded(id,path,false,state,wire::QuietOwner::Runner(args.id,reg),
             &mut report,quiet,&local_sources,|lock|tokio::task::block_in_place(||{
-                let observed=crate::journal::chat_sync::checkout_turns(journal,path,lock)?;
+                let observed=crate::journal::chat_sync::checkout_turns(journal,path,lock,request.is_some())?;
                 let force=request.is_some() || !observed.completed.is_empty();
                 let active=observed.active;
                 *turns.lock().unwrap()=observed;
@@ -286,8 +266,8 @@ async fn checkout(client: &FactoryClient, args: &Args, reg: RegistrationId, root
             if !turns.active && !turns.completed.is_empty() {
                 let scope=format!("{id}/runner/{}",args.id);
                 let submitted=tokio::task::block_in_place(||factory_platform::checkout::submitted(path,&scope))?;
-                let submitted_snapshot=matches!(report.phase,wire::TargetPhase::Waiting|wire::TargetPhase::Current)
-                    || report.phase==wire::TargetPhase::LocalChanges && submitted.is_some() && submitted==report.commit;
+                let submitted_snapshot=report.phase==wire::TargetPhase::Current
+                    || submitted.is_some() && submitted==report.commit;
                 if submitted_snapshot {
                     let oid=report.commit.clone().context("Chat-Sync hat keinen eingereichten Commit")?;
                     for (oid,commands) in tokio::task::block_in_place(||
@@ -300,7 +280,7 @@ async fn checkout(client: &FactoryClient, args: &Args, reg: RegistrationId, root
                 }
             }
             client.checkout_report(id,wire::QuietOwner::Runner(args.id,reg),&report).await?;
-            if let Some(request)=request.filter(|_|can_complete) {
+            if let Some(request)=request.filter(|_|can_complete && !(turns.active && report.phase==wire::TargetPhase::LocalChanges)) {
                 client.finish_runner_checkout(args.id,reg,id,request).await?;
             }
             Ok(true)
@@ -337,9 +317,7 @@ async fn external_worker(client: FactoryClient, runner: RunnerId, reg: Registrat
             super::step_external(&client,runner,reg,&root,project).await
         }.await;
         let delay=match result {
-            // External servers cannot deliver local filesystem events. Probe
-            // only this source, independently of internal checkout work.
-            Ok(())=>{retry.reset();Some(std::time::Duration::from_secs(60))},
+            Ok(())=>{retry.reset();None},
             Err(error)=>{eprintln!("Externe Git-Quelle: {error:#}; automatischer Neuversuch folgt");Some(retry.next_delay())},
         };
         tokio::select! {

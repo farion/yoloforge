@@ -17,7 +17,7 @@ fn navigation_and_remote_copy_use_the_same_status_color_and_wait_icon() {
         ..Default::default()
     };
     for (phase, expected, color) in [
-        (wire::TargetPhase::Waiting, Status::IntegrationWaiting, BLUE),
+        (wire::TargetPhase::Waiting, Status::CheckoutWaiting, BLUE),
         (wire::TargetPhase::Syncing, Status::Syncing, BLUE),
         (wire::TargetPhase::LocalChanges, Status::LocalChanges, AMBER),
         (wire::TargetPhase::Unavailable, Status::Retrying, RED),
@@ -84,7 +84,7 @@ fn transport_presence_keeps_unchanged_remote_copy_online_and_updates_both_projec
     };
     app.sync_status.scope=scope(&app);
     receive_status(&mut app,project,0,Some(view.clone()));
-    assert_eq!(summary(&app),Status::IntegrationWaiting);
+    assert_eq!(summary(&app),Status::CheckoutWaiting);
     let state=state(&app,project).unwrap().clone();
     assert!(target_connected(&app,&local_targets(&app,project)[0]));
     let ctx=app.backend.context().clone();
@@ -104,7 +104,7 @@ fn transport_presence_keeps_unchanged_remote_copy_online_and_updates_both_projec
     assert!(!target_connected(&app,&local_targets(&app,project)[0]));
     assert_eq!(summary(&app),Status::Current);
     app.header_presence.as_mut().unwrap().connected_desktops=Some(vec![desktop]);
-    assert_eq!(summary(&app),Status::IntegrationWaiting);
+    assert_eq!(summary(&app),Status::CheckoutWaiting);
     view.copies.as_mut().unwrap().entries[0].phase=wire::TargetPhase::Current;
     view.copies.as_mut().unwrap().entries[0].commit=state.head.clone();
     receive_status(&mut app,project,0,Some(view));

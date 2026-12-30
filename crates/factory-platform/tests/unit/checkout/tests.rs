@@ -2,6 +2,37 @@ use super::*;
 mod restart_failures;
 
 #[test]
+fn incoming_fast_forward_preserves_staging_and_rejects_overlapping_writes_without_stashing() {
+    let dir=tempfile::tempdir().unwrap();
+    let root=dir.path();
+    let path=root.to_str().unwrap();
+    prepare(path,"main").unwrap();
+    std::fs::write(root.join("work"),"original").unwrap();
+    let base=commit(root,"base");
+    let upstream=tempfile::tempdir().unwrap();
+    git(root,&["clone","--",".",&crate::git_path(upstream.path()).unwrap()]).unwrap();
+    std::fs::write(upstream.path().join("incoming"),"new").unwrap();
+    let first=commit(upstream.path(),"new file");
+    std::fs::write(upstream.path().join("work"),"overlap").unwrap();
+    let second=commit(upstream.path(),"same file");
+    import(path,&second,&factory_repository(upstream.path(),&second)).unwrap();
+    std::fs::write(root.join("work"),"staged").unwrap();
+    git(root,&["add","work"]).unwrap();
+    std::fs::write(root.join("work"),"unstaged").unwrap();
+    std::fs::write(root.join("draft"),"untracked").unwrap();
+    git(root,&["config","merge.autoStash","true"]).unwrap();
+    assert_eq!(current(path).unwrap(),Some(base));
+    assert!(fast_forward(path,&first,true).unwrap());
+    assert!(fast_forward(path,&second,true).is_err());
+    assert_eq!(current(path).unwrap(),Some(first));
+    assert_eq!(git(root,&["show",":work"]).unwrap(),"staged");
+    assert_eq!(std::fs::read(root.join("work")).unwrap(),b"unstaged");
+    assert_eq!(std::fs::read(root.join("draft")).unwrap(),b"untracked");
+    assert_eq!(std::fs::read(root.join("incoming")).unwrap(),b"new");
+    assert!(git(root,&["stash","list"]).unwrap().is_empty());
+}
+
+#[test]
 fn index_lock_failure_identifies_the_write_and_preserves_the_lock_and_files() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().to_str().unwrap();
@@ -404,7 +435,7 @@ fn dropping_checkout_lock_releases_it_with_a_duplicated_descriptor() {
     let guard = lock(path).unwrap();
     // dup and fork both retain the same open file description. Hold a
     // duplicate to reproduce the interval between a concurrent fork and exec.
-    let inherited = guard.0.try_clone().unwrap();
+    let inherited = guard.file.try_clone().unwrap();
     assert!(lock(path).is_err(), "A live owner must exclude another checkout operation");
     drop(guard);
     let next = lock(path).expect("A stale inherited descriptor must not extend ownership");

@@ -503,7 +503,7 @@ async fn local_sync_defers_while_submission_holds_the_checkout_lock() {
     drop(active_chat);
     std::fs::write(dir.path().join("partial.txt"),"Unfinished Runner Chat").unwrap();
     assert!(sync_checkout(&client,&copy,&mut report,&sender,state(),None).await.unwrap());
-    assert_eq!(report.phase,TargetPhase::Waiting,"A separate desktop worker respects durable Runner Chat occupancy");
+    assert_eq!(report.phase,TargetPhase::LocalChanges,"Desktop must not stage unfinished files");
     assert_eq!(personal_checkout::current(path).unwrap(),Some(head.clone()));
     assert_eq!(std::fs::read_to_string(dir.path().join("partial.txt")).unwrap(),"Unfinished Runner Chat");
     let ended_chat=personal_checkout::lock(path).unwrap();

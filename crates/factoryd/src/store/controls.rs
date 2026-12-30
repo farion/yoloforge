@@ -142,10 +142,20 @@ pub(super) fn stream_status(
         _ => fallback,
     })
 }
-pub(super) fn completed(tx: &Transaction<'_>, stream: StreamId, command: CommandId) -> Result<()> {
-    if let Some(mut control) = load(tx, stream)? {
-        if control.command_id == Some(command)
-            && !matches!(
+pub(super) fn confirmed_chat_stop(command: &RunnerCommand, control: &StreamControl) -> bool {
+    factory_protocol::directs::is_chat(command) && control.stream_id == command.stream_id
+        && control.command_id == Some(command.id) && control.action == ControlAction::Pause
+        && control.proof.is_none() && control.state == PauseState::SessionInterrupted
+}
+
+pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<()> {
+    if let Some(mut control) = load(tx, command.stream_id)? {
+        if control.command_id != Some(command.id) {return Ok(());}
+        if confirmed_chat_stop(command,&control) {
+            control.state=PauseState::Released;
+            control.summary="Chat beendet.".into();
+            save(tx,&control)?;
+        } else if !matches!(
                 control.state,
                 PauseState::Released | PauseState::SessionInterrupted
             )

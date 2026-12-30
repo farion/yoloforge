@@ -127,6 +127,7 @@ pub(super) fn ready(db: &Connection, id: ProjectId, runner: Option<RunnerId>, oi
 
 fn save(db: &Transaction<'_>, id: ProjectId, s: &wire::State) -> Result<()> {
     super::project_sync_storage::save(db,id,s)?;
+    db.sync_project_on_commit(id);
     db.wake_sync_on_commit();
     Ok(())
 }
@@ -687,7 +688,7 @@ impl Store {
         }
         if s.blocked != before {
             s.revision=s.revision.checked_add(1).ok_or(StoreError::Internal)?;
-            save(&db, id, &s)?;
+            super::project_sync_storage::save(&db,id,&s)?;
             append_event(&db, "project.sync", &id.to_string(), &s.revision)?;
         }
         if error.is_some() {
@@ -707,6 +708,7 @@ impl Store {
         db.execute("INSERT INTO project_sync_ready VALUES($1,$2,$3,$4) ON CONFLICT(project_id,runner_id) DO UPDATE SET oid=excluded.oid,seen_ms=excluded.seen_ms",
             params![id.to_string(), runner.to_string(), oid, now])?;
         if !was_ready {
+            db.sync_project_on_commit(id);
             db.query_row("SELECT factory_background_project($1)",[id.to_string()],|_|Ok(()))?;
             db.wake_runner_on_commit(runner);
         }

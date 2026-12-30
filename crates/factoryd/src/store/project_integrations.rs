@@ -254,6 +254,7 @@ fn advance(db: &Transaction<'_>, project: ProjectId, old: &str, new: &str) -> Re
     let revision: u64 = db.query_row("UPDATE project_sync SET head=$1,revision=revision+1
         WHERE project_id=$2 AND head=$3 RETURNING revision::text", params![new,project.to_string(),old], super::sync_targets::decode_revision)?;
     append_event(db, "project.sync", &project.to_string(), &revision)?;
+    db.sync_project_on_commit(project);
     db.wake_sync_on_commit();
     Ok(())
 }
@@ -341,7 +342,7 @@ impl Store {
         let id = Self::queue_integration(&db, project, &source, None, &input.oid)?;
         db.commit()?;
         drop(conn);
-        self.wake_scheduler();
+        // background_integrations enqueues this project transactionally.
         entry(&*self.0.read().map_err(|_| StoreError::Internal)?
             .read_transaction().map_err(|_| StoreError::Internal)?, project, id)
     }
@@ -700,7 +701,6 @@ impl Store {
         let row = entry(&db, project, sequence)?;
         super::intent_state::integration_transition(&db,project,sequence)?;
         db.commit()?;
-        self.wake_scheduler();
         Ok(row)
     }
 

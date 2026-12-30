@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-pub(crate) const SCHEMA_VERSION: u32 = 40;
+pub(crate) const SCHEMA_VERSION: u32 = 41;
 
 mod schema;
 mod storage;
@@ -62,6 +62,7 @@ pub struct Journal {
     claims_changed: Arc<tokio::sync::Notify>,
     writes: Arc<Mutex<()>>,
     changed: Arc<tokio::sync::Notify>,
+    pub(crate) checkout_events: chat_sync::CheckoutEvents,
 }
 
 struct JournalLock(File);
@@ -277,7 +278,7 @@ impl Journal {
         )?;
         ensure!(json_artifacts == 0, "runner journal schema must not contain JSON checks or projections");
         tx.commit()?;
-        Ok(Self { db, path: path.canonicalize()?, lock: Arc::new(JournalLock(lock)), work_claims: Default::default(), claims_changed:Default::default(), writes: Default::default(),changed:Default::default() })
+        Ok(Self { db, path: path.canonicalize()?, lock: Arc::new(JournalLock(lock)), work_claims: Default::default(), claims_changed:Default::default(), writes: Default::default(),changed:Default::default(),checkout_events:Default::default() })
     }
 
     /// A separate SQLite connection on the maintenance thread; share the
@@ -287,7 +288,7 @@ impl Journal {
         predicates::register(&db)?;
         db.busy_timeout(Duration::from_secs(3))?;
         db.execute_batch("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;")?;
-        Ok(Self { db, path: self.path.clone(), lock: self.lock.clone(), work_claims: self.work_claims.clone(), claims_changed:self.claims_changed.clone(), writes: self.writes.clone(),changed:self.changed.clone() })
+        Ok(Self { db, path: self.path.clone(), lock: self.lock.clone(), work_claims: self.work_claims.clone(), claims_changed:self.claims_changed.clone(), writes: self.writes.clone(),changed:self.changed.clone(),checkout_events:self.checkout_events.clone() })
     }
 
     pub(crate) fn path(&self) -> &Path {
@@ -367,11 +368,20 @@ impl Journal {
     }
 
     pub fn save(&self, record: &Record) -> Result<()> {
-        self.write(|tx| {
+        let completed=self.write(|tx| {
+            let completed=factory_protocol::directs::is_chat(&record.command)
+                && matches!(&record.result,Some(CommandOutput::Agent{agent}) if matches!(agent.phase,
+                    AgentPhase::Succeeded|AgentPhase::Failed|AgentPhase::Interrupted))
+                && !tx.query_row("SELECT EXISTS(SELECT 1 FROM command_agent_results
+                    WHERE command_id=?1 AND source='local' AND phase IN ('succeeded','failed','interrupted'))",
+                    [record.command.id.to_string()],|r|r.get::<_,bool>(0))?;
             statistics::boundary_changed(tx,record)?;
             storage::save_record_in(tx, record, true)?;
-            statistics::enqueue(tx,record)
-        })
+            statistics::enqueue(tx,record)?;
+            Ok(completed)
+        })?;
+        if completed {self.checkout_events.completed(record);}
+        Ok(())
     }
 
     pub(crate) fn failed_inbox_cancellation_requested(&self, id: CommandId) -> Result<bool> {

@@ -34,7 +34,7 @@ pub(super) async fn maintain_local(client: &FactoryClient, journal: &Journal, ar
     let _worktree_cleanup_stop=worktree_cleanup::start(client.clone(),journal.maintenance_lane()?,
         args.clone(),registration,health.clone());
     let _project_sync = connected_sync::spawn_durable(connection, {
-        let changed=journal.changed();
+        let changed=journal.checkout_events.clone();
         let (client, args, journal) = (client.clone(), args.clone(), journal.path().to_owned());
         move |connection| {
             let changed=changed.clone();

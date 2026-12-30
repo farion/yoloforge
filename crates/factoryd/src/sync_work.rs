@@ -53,7 +53,9 @@ impl SyncWork {
 }
 
 pub(crate) fn project_event(kind: &str) -> bool {
-    matches!(kind, "project.created" | "project.updated" | "project.mirror" | "project.sync"
+    // project.sync also carries passive checkout and integration telemetry.
+    // Its actual Git inputs are scheduled by the corresponding writer.
+    matches!(kind, "project.created" | "project.updated" | "project.mirror"
         | "project.deleted" | "project.paused" | "project.setup" | "project.automatic_setup")
 }
 

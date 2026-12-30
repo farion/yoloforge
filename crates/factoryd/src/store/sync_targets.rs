@@ -128,7 +128,10 @@ impl Store {
         let matches:bool=db.query_row("SELECT project_id=$2 AND runner_id=$3 FROM runner_checkout_requests WHERE request_id=$1",
             params![request.to_string(),project.to_string(),runner.to_string()],|r|r.get(0))?;
         if !matches {return Err(StoreError::RequestConflict);}
-        if count>0 {super::sync_targets::changed(&db,project)?;}
+        if count>0 {
+            super::sync_targets::changed(&db,project)?;
+            db.wake_sync_on_commit();
+        }
         db.commit()?;
         Ok(())
     }
@@ -140,6 +143,7 @@ impl Store {
             WHERE project_id=$1 AND runner_id=$2 AND request_id=$3 AND NOT completed",
             params![project.to_string(),runner.to_string(),request.to_string()])?>0 {
             super::sync_targets::changed(&db,project)?;
+            db.wake_sync_on_commit();
         }
         db.commit()?;
         Ok(())
@@ -187,7 +191,10 @@ impl Store {
             phase=excluded.phase,seen_ms=excluded.seen_ms,auto_submit_at_ms=excluded.auto_submit_at_ms,error=excluded.error",
             params![project.to_string(),desktop.to_string(),input.name,input.path,input.commit,phase,now,input.auto_submit_at_ms,error])?;
         super::chat_checkout_sync::record_deliveries(&db,project)?;
-        if changed {super::sync_targets::changed(&db,project)?;}
+        if changed {
+            super::sync_targets::changed(&db,project)?;
+            db.sync_project_on_commit(project);
+        }
         db.commit()?;
         Ok(())
     }

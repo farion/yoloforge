@@ -1,6 +1,23 @@
-//! Chat execution fences and immediate triggers for the existing checkout worker.
+//! Unfinished-file protection and terminal triggers for the checkout worker.
 use super::*;
 use factory_platform::checkout as git;
+
+#[derive(Clone,Default)]
+pub(crate) struct CheckoutEvents(Arc<Mutex<std::collections::BTreeMap<ProjectId,Arc<tokio::sync::Notify>>>>);
+
+impl CheckoutEvents {
+    pub(crate) fn for_project(&self,id:ProjectId)->Arc<tokio::sync::Notify> {
+        self.0.lock().unwrap().entry(id).or_default().clone()
+    }
+
+    pub(super) fn completed(&self,record:&Record) {
+        let Some(agent)=&record.agent else {return};
+        if let Some(id)=Path::new(&agent.workspace.path).file_name()
+            .and_then(|v|v.to_str()).and_then(|v|v.parse().ok()) {
+            self.for_project(id).notify_one();
+        }
+    }
+}
 
 pub(super) const DDL: &str = "
 CREATE TABLE chat_checkout_turns(
@@ -42,7 +59,7 @@ pub(crate) struct CheckoutTurns {
     pub completed: Vec<CommandId>,
 }
 
-pub(crate) fn checkout_turns(journal: &Path, path: &str, lock: &git::CheckoutLock) -> Result<CheckoutTurns> {
+pub(crate) fn checkout_turns(journal: &Path, path: &str, lock: &git::CheckoutLock, manual: bool) -> Result<CheckoutTurns> {
     // Sync also maintains provisioned projects before any command journal exists.
     // Do not create an empty SQLite database just to observe an idle checkout.
     if !journal.try_exists()? {
@@ -57,49 +74,64 @@ pub(crate) fn checkout_turns(journal: &Path, path: &str, lock: &git::CheckoutLoc
     // without transforming the indexed workspace_path column.
     let key=factory_platform::git_path(Path::new(path))?;
     capture_completed(&db,path,&key)?;
-    let mut statement=db.prepare("SELECT t.command_id,t.changed,r.phase,c.state
+    let mut statement=db.prepare("SELECT t.command_id,t.changed,r.phase,c.state,t.unfinished_contents
         FROM chat_checkout_turns t JOIN commands c ON c.id=t.command_id
         JOIN agent_executions a ON a.command_id=t.command_id
         LEFT JOIN command_agent_results r ON r.command_id=t.command_id AND r.source='local'
         WHERE a.workspace_path IN (?1,?2) AND t.settled=0")?;
     let rows=statement.query_map([key.as_ref(),path],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<bool>>(1)?,
-        r.get::<_,Option<String>>(2)?,r.get::<_,String>(3)?)))?
+        r.get::<_,Option<String>>(2)?,r.get::<_,String>(3)?,r.get::<_,Option<String>>(4)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut turns=CheckoutTurns::default();
-    for (command,changed,phase,state) in rows {
+    let mut unfinished=Vec::new();
+    for (command,changed,phase,state,partial) in rows {
         let terminal=matches!(phase.as_deref(),Some("succeeded"|"failed"|"interrupted"))
             || matches!(state.as_str(),"succeeded"|"failed");
         if !terminal {turns.active=true;}
         else if phase.as_deref()==Some("succeeded") && changed==Some(true) {
             turns.completed.push(command.parse()?);
+        } else if let Some(partial)=partial {
+            unfinished.push((command,partial));
         }
     }
-    // Older, already running sessions have no baseline. They still fence the
-    // checkout; an upgrade must never commit a live session's partial work.
+    // Older sessions have no baseline; protect their open files too.
     turns.active |= db.query_row("SELECT EXISTS(SELECT 1 FROM agent_executions a
         JOIN commands c ON c.id=a.command_id JOIN command_inputs i ON i.command_id=c.id
         LEFT JOIN command_agent_results r ON r.command_id=c.id AND r.source='local'
         WHERE a.workspace_path IN (?1,?2) AND i.agent_role='direct' AND a.prompt_attempted=1
         AND c.state NOT IN ('succeeded','failed') AND COALESCE(r.phase,'') NOT IN ('succeeded','failed','interrupted'))",
         [key.as_ref(),path],|r|r.get::<_,bool>(0))?;
+    // A stopped writer is gone, but its exact partial snapshot must not be
+    // published by the quiet timer or a simultaneous successful turn.
+    if !turns.active && !unfinished.is_empty() {
+        let contents=git::changes(path)?.map(|value|value.to_string());
+        for (command,partial) in unfinished {
+            if !manual && contents.as_ref()==Some(&partial) {
+                turns.active=true;
+            } else {
+                db.execute("UPDATE chat_checkout_turns SET settled=1,unfinished_contents=NULL WHERE command_id=?1",[command])?;
+            }
+        }
+    }
     turns.active=factory_platform::checkout_claims::reconcile(lock,&journal.to_string_lossy(),turns.active)?;
     Ok(turns)
 }
 
 fn capture_completed(db: &Connection, path: &str, key: &str) -> Result<()> {
-    let rows=db.prepare("SELECT t.command_id,t.before_head,t.before_contents,r.phase='succeeded' FROM chat_checkout_turns t
+    let rows=db.prepare("SELECT t.command_id,t.before_contents,r.phase='succeeded' FROM chat_checkout_turns t
         JOIN agent_executions a ON a.command_id=t.command_id
         JOIN command_agent_results r ON r.command_id=t.command_id AND r.source='local'
         WHERE a.workspace_path IN (?1,?2) AND t.changed IS NULL AND r.phase IN ('succeeded','failed','interrupted')")?
         .query_map([key,path],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,
-            r.get::<_,Option<String>>(2)?,r.get::<_,bool>(3)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            r.get::<_,bool>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     if rows.is_empty() {return Ok(());}
-    let head=git::current(path)?;
     let contents=git::changes(path)?.map(|v|v.to_string());
-    for (command,before_head,before_contents,succeeded) in rows {
-        let changed=head!=before_head || contents!=before_contents;
-        db.execute("UPDATE chat_checkout_turns SET changed=?2,settled=CASE WHEN ?2 AND ?3 THEN 0 ELSE 1 END
-            WHERE command_id=?1 AND changed IS NULL",params![command,changed,succeeded])?;
+    for (command,before_contents,succeeded) in rows {
+        // A concurrent Factory fast-forward changes HEAD, not the Chat's edits.
+        let changed=contents.is_some() && contents!=before_contents;
+        db.execute("UPDATE chat_checkout_turns SET changed=?2,settled=NOT ?2,
+            unfinished_contents=CASE WHEN ?2 AND NOT ?3 THEN ?4 END
+            WHERE command_id=?1 AND changed IS NULL",params![command,changed,succeeded,contents])?;
     }
     Ok(())
 }

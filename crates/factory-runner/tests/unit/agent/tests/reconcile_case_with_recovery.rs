@@ -581,6 +581,15 @@ async fn reconcile_case_with_recovery(
     let journal = Journal::open(args.journal.as_ref().unwrap(), &args.server, runner).unwrap();
     let mut record = journal.receive(command).unwrap();
     assert_eq!(record.excerpt, Some(excerpt));
+    let original=record.command.agent_spec.as_ref().unwrap().role.clone();
+    record.command.agent_spec.as_mut().unwrap().role=factory_protocol::directs::ROLE.into();
+    for (state,expected) in [(2,PauseState::SessionInterrupted),(7,PauseState::InterruptUnverified),
+        (8,PauseState::SessionInterrupted)] {
+        mode.store(state,Ordering::SeqCst);
+        assert_eq!(pause(&journal,&mut record,&args).await.unwrap().0,expected);
+    }
+    record.command.agent_spec.as_mut().unwrap().role=original;
+    mode.store(2,Ordering::SeqCst);
     assert_eq!(
         pause(&journal, &mut record, &args).await.unwrap().0,
         PauseState::InterruptUnverified

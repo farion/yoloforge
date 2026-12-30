@@ -45,7 +45,7 @@ fn personal_copy_status(app: &App, copy: &crate::persistence::LocalCopy) -> (cra
         wire::TargetPhase::LocalChanges if report.auto_submit_at_ms.is_some() =>
             (SyncBar::Technical,crate::tr!("Lokale Änderungen – warte auf automatische Übernahme")),
         wire::TargetPhase::LocalChanges=>(SyncBar::Action,crate::tr!("Lokale Änderungen einreichen")),
-        wire::TargetPhase::Waiting if report.commit.is_some() => (SyncBar::Technical,crate::tr!("Warte auf Integration")),
+        wire::TargetPhase::Waiting => (SyncBar::Technical,crate::tr!("Warte auf Sync")),
         wire::TargetPhase::Current if report.commit.is_some()
             && report.commit.as_ref()==state.and_then(|state|state.head.as_ref())=>(SyncBar::Current,crate::tr!("Synchron")),
         wire::TargetPhase::Current if state.and_then(|state|state.head.as_ref()).is_none() =>
@@ -159,7 +159,7 @@ pub(crate) fn target_removed(app: &mut App, project: ProjectId, desktop: Request
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Status { Retrying, CheckFailed, ConnectionWaiting, IntegrationWaiting, LocalChanges, LocalBehind, Syncing, Current, Offline, Queued, Unknown }
+enum Status { Retrying, CheckFailed, ConnectionWaiting, CheckoutWaiting, IntegrationWaiting, LocalChanges, LocalBehind, Syncing, Current, Offline, Queued, Unknown }
 
 impl Status {
     fn runner_label(self) -> &'static str {
@@ -172,6 +172,7 @@ impl Status {
             Self::Retrying => crate::tr!("Synchronisation blockiert"),
             Self::CheckFailed => crate::tr!("Integrationsprüfung fehlgeschlagen"),
             Self::IntegrationWaiting => crate::tr!("Warte auf Integration"),
+            Self::CheckoutWaiting => crate::tr!("Warte auf Sync"),
             Self::ConnectionWaiting => crate::tr!("Warte auf Verbindung"),
             Self::LocalChanges => crate::tr!("Lokale Änderungen vorhanden"),
             Self::LocalBehind => crate::tr!("Lokale Kopie nicht synchron"),
@@ -186,7 +187,7 @@ impl Status {
         match self {
             Self::Retrying | Self::CheckFailed => RED,
             Self::LocalChanges => AMBER,
-            Self::Syncing | Self::Queued | Self::IntegrationWaiting | Self::LocalBehind | Self::ConnectionWaiting => BLUE,
+            Self::Syncing | Self::Queued | Self::CheckoutWaiting | Self::IntegrationWaiting | Self::LocalBehind | Self::ConnectionWaiting => BLUE,
             Self::Unknown | Self::Offline => MUTED,
             Self::Current => GREEN,
         }
@@ -298,7 +299,7 @@ fn runner_status(row: &Row, checkout: Option<&wire::RunnerCheckout>) -> Status {
     match checkout.report.phase {
         wire::TargetPhase::Current => row.status,
         wire::TargetPhase::LocalChanges => Status::LocalChanges,
-        wire::TargetPhase::Waiting => Status::IntegrationWaiting,
+        wire::TargetPhase::Waiting => Status::CheckoutWaiting,
         wire::TargetPhase::Unavailable => Status::Retrying,
         wire::TargetPhase::Syncing => Status::Syncing,
     }
@@ -324,13 +325,13 @@ fn checkout_write_reason(app: &App, write: &PendingWrite) -> &'static str {
 }
 
 fn checkout_wait_reason(checkout: &wire::RunnerCheckout, connected: bool, head: Option<&str>) -> Option<&'static str> {
+    if checkout.error.is_some() {return None;}
     if checkout.request.is_some() && checkout.report.phase != wire::TargetPhase::Syncing {
         return Some(if connected { crate::tr!("Übernahme eingereiht; wartet auf den Hintergrund-Sync des Runners.") }
             else { crate::tr!("Übernahme eingereiht; startet nach Wiederverbindung des Runners.") });
     }
-    if checkout.report.phase == wire::TargetPhase::Waiting {
-        return Some(if head.is_none() { crate::tr!("Wartet auf den ersten Factory-Referenzstand.") }
-            else { crate::tr!("Lokaler Stand eingereicht; wartet auf Integration in den Factory-Stand.") });
+    if checkout.report.phase == wire::TargetPhase::Waiting && head.is_none() {
+        return Some(crate::tr!("Wartet auf den ersten Factory-Referenzstand."));
     }
     None
 }
@@ -393,9 +394,9 @@ fn summary(app: &App) -> Status {
     // A concrete pending upload is more informative than a passive checkout wait.
     if targets.contains(&Status::LocalChanges)
         || rows.iter().any(|row|row.status==Status::LocalChanges) { return Status::LocalChanges; }
-    if targets.contains(&Status::IntegrationWaiting)
-        || rows.iter().any(|row| row.status == Status::IntegrationWaiting) {
-        return Status::IntegrationWaiting;
+    if targets.contains(&Status::CheckoutWaiting)
+        || rows.iter().any(|row| row.status == Status::CheckoutWaiting) {
+        return Status::CheckoutWaiting;
     }
     if rows.iter().any(|row| row.connected && row.status == Status::Unknown) { return Status::Unknown; }
     if targets.contains(&Status::LocalBehind) {return Status::LocalBehind;}

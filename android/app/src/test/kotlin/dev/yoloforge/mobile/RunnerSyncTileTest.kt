@@ -67,7 +67,8 @@ class RunnerSyncTileTest {
         val checkout = JSONObject().put("phase", "waiting")
         val action = SyncAction("Integrate") {}
         val waiting = runnerCheckoutTile(null, checkout, true, "", action)
-        assertEquals(listOf("Lokaler Stand eingereicht; wartet auf Integration in den Factory-Stand."), waiting.messages)
+        assertTrue(waiting.messages.isEmpty())
+        assertEquals("Warte auf Sync", waiting.status.runnerLabel())
         assertNull(waiting.secondaryAction)
         assertEquals(listOf("Wartet auf den ersten Factory-Referenzstand."),
             runnerCheckoutTile(null, checkout, true, "", action, false).messages)

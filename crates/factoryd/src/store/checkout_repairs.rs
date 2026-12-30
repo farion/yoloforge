@@ -49,6 +49,7 @@ impl Store {
                 db.execute("UPDATE project_runner_checkouts SET repair_required=false
                     WHERE project_id=$1 AND runner_id=$2",params![project,runner.to_string()])?;
                 super::sync_targets::changed(&db,id)?;
+                db.wake_sync_on_commit();
                 continue;
             }
             // An unavailable provider or a failed repair retains a timed,
@@ -89,6 +90,7 @@ impl Store {
                 db.execute("INSERT INTO runner_checkout_repair_commands(command_id,project_id,runner_id,generation)
                     VALUES($1,$2,$3,$4)",params![command.id.to_string(),project,runner.to_string(),generation])?;
                 super::sync_targets::changed(&db,id)?;
+                db.wake_sync_on_commit();
                 Ok(())
             })();
             if let Err(error)=result {
