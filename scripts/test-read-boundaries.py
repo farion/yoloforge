@@ -388,7 +388,8 @@ class ReadBoundaries(unittest.TestCase):
         body = function("crates/factoryd/src/live.rs", "stream_response")
         idle = body.split("if feed.pending.is_empty()", 1)[1].split("let store =", 1)[0]
         self.assertLess(body.index("changed.as_mut().enable()"), body.index("store.desktop_stream_events("))
-        self.assertIn("feed.caught_up=(page.events.len()<limit as usize).then_some(changed)", body)
+        self.assertIn("(page.events.len()<limit as usize).then(||changed.shared())", body)
+        self.assertIn("feed.caught_up=wake.clone()", body)
         self.assertIn("feed.caught_up.take()", idle)
         self.assertIn("_=&mut changed=>break", idle)
         self.assertIn("sync_desktop_connected(desktop)", idle)

@@ -46,6 +46,7 @@ pub fn router_with_shutdown(
         token_hash: (!token.is_empty()).then(|| Sha256::digest(token.as_bytes()).into()),
         boot_id: BootId::new(),
         snapshot_work: snapshot_work::Gate::new(store.0.reader_capacity()),
+        live_pages: Default::default(),
         store,
         stopping,
         mcp_probes: Default::default(),

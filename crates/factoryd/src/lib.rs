@@ -173,6 +173,7 @@ struct App {
     mcp_probes: Arc<tokio::sync::Mutex<mcp_probe::Probes>>,
     releases: Arc<tokio::sync::Mutex<releases::Runners>>,
     snapshot_work: snapshot_work::Gate,
+    live_pages: live::Pages,
     // Admission happens before collecting a large binary body, not after it has
     // already consumed memory while waiting for a database writer.
     bundle_uploads: Arc<tokio::sync::Semaphore>,

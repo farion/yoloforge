@@ -1,6 +1,26 @@
 use super::*;
 use axum::response::sse::{Event, KeepAlive, Sse};
+use futures_util::FutureExt;
 use std::{collections::VecDeque, convert::Infallible, time::Duration};
+type Wake = futures_util::future::Shared<std::pin::Pin<Box<tokio::sync::futures::OwnedNotified>>>;
+type Page = tokio::sync::OnceCell<Option<(VecDeque<Arc<FactoryEvent>>,Option<Wake>)>>;
+
+#[derive(Clone,Default)]
+pub(super) struct Pages(Arc<tokio::sync::Mutex<std::collections::HashMap<(bool,u64),std::sync::Weak<Page>>>>);
+
+impl Pages {
+    // Only overlap identical reads. A later subscriber must obtain a fresh
+    // snapshot even if a slow peer is still sending the previous page.
+    async fn join(&self, headers_only:bool, cursor:u64)->Arc<Page> {
+        let mut pages=self.0.lock().await;
+        pages.retain(|_,page|page.strong_count()!=0);
+        let slot=pages.entry((headers_only,cursor)).or_default();
+        if let Some(page)=slot.upgrade().filter(|page|!page.initialized()) {return page;}
+        let page=Arc::new(Page::new());
+        *slot=Arc::downgrade(&page);
+        page
+    }
+}
 #[derive(serde::Deserialize)]
 pub(super) struct EventCursor {
     #[serde(default)]
@@ -12,8 +32,8 @@ struct Feed {
     app: App,
     principal: Principal,
     cursor: u64,
-    pending: VecDeque<FactoryEvent>,
-    caught_up:Option<std::pin::Pin<Box<tokio::sync::futures::OwnedNotified>>>,
+    pending: VecDeque<Arc<FactoryEvent>>,
+    caught_up:Option<Wake>,
 }
 pub(super) async fn event_stream(
     State(app): State<App>,
@@ -105,31 +125,32 @@ async fn stream_response(
                     let output = Event::default()
                         .id(event.sequence.to_string())
                         .event("factory")
-                        .json_data(&event)
+                        .json_data(event.as_ref())
                         .ok()?;
                     return Some((Ok::<_, Infallible>(output), feed));
                 }
                 let store = feed.app.store.clone();
                 let cursor = feed.cursor;
                 let headers_only = feed.headers_only;
-                // Arm before the snapshot. A short page already proves that
-                // there is no further row; retain the notification across SSE
-                // yields so a concurrent commit cannot be lost while draining.
-                let mut changed=Box::pin(store.events_changed().clone().notified_owned());
-                changed.as_mut().enable();
-                let limit=if headers_only {4} else {100};
-                let page = tokio::task::spawn_blocking(move || {
-                    if headers_only {
-                        store.desktop_stream_events(cursor, limit)
-                    } else {
-                        store.events(cursor, limit)
-                    }
-                })
-                .await
-                .ok()?
-                .ok()?;
-                feed.caught_up=(page.events.len()<limit as usize).then_some(changed);
-                feed.pending = page.events.into();
+                let read=feed.app.live_pages.join(headers_only,cursor).await;
+                let (events,wake)=read.get_or_init(||async move {
+                    // Even subscribers joining after a concurrent commit need
+                    // the notification armed BEFORE the shared snapshot.
+                    let mut changed=Box::pin(store.events_changed().clone().notified_owned());
+                    changed.as_mut().enable();
+                    let limit=if headers_only {4} else {100};
+                    let page = tokio::task::spawn_blocking(move || {
+                        if headers_only {
+                            store.desktop_stream_events(cursor, limit)
+                        } else {
+                            store.events(cursor, limit)
+                        }
+                    }).await.ok()?.ok()?;
+                    let wake=(page.events.len()<limit as usize).then(||changed.shared());
+                    Some((page.events.into_iter().map(Arc::new).collect(),wake))
+                }).await.as_ref()?;
+                feed.caught_up=wake.clone();
+                feed.pending=events.clone();
             }
         },
     );
@@ -137,3 +158,7 @@ async fn stream_response(
         .keep_alive(KeepAlive::new().interval(Duration::from_secs(10)))
         .into_response()
 }
+
+#[cfg(test)]
+#[path="../tests/unit/live_pages.rs"]
+mod tests;
