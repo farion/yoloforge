@@ -40,6 +40,9 @@ struct Registration {
 #[derive(Clone)]
 pub struct Gateway(Arc<Inner>);
 
+type NativeGrant=(String,String,Vec<String>);
+type NativeRequest=tokio::sync::OnceCell<Option<Value>>;
+
 struct Inner {
     central: Registration,
     keys: Vec<[u8; 32]>,
@@ -48,6 +51,7 @@ struct Inner {
     #[cfg(test)]
     copilot_test_upstream: Option<String>,
     pending: tokio::sync::Mutex<BTreeMap<String, PendingAuth>>,
+    resolving: tokio::sync::Mutex<BTreeMap<NativeGrant,std::sync::Weak<NativeRequest>>>,
     usage_cache: tokio::sync::Mutex<BTreeMap<String, usage::Cached>>,
     usage_view: tokio::sync::Mutex<usage::UsageView>,
     google_usage: tokio::sync::Mutex<google_usage::Cache>,
@@ -111,6 +115,7 @@ impl Gateway {
             google_usage: Default::default(),
             google_usage_wake: Default::default(),
             status_observations: Default::default(),
+            resolving: Default::default(),
         })))
     }
 
@@ -233,6 +238,26 @@ impl Gateway {
     }
 
     async fn native_access_snapshot(&self, alias: &str, credential_id: &str, models: &[String]) -> Option<Value> {
+        // Every caller has already checked its own runner token and current grant.
+        // Share only overlapping RPCs. No completed credential is held by the map.
+        let key=(alias.to_owned(),credential_id.to_owned(),models.to_vec());
+        let request={
+            let mut active=self.0.resolving.lock().await;
+            active.retain(|_,entry|entry.strong_count()!=0);
+            match active.get(&key).and_then(|entry|entry.upgrade()).filter(|rpc|rpc.get().is_none()) {
+                Some(rpc)=>rpc,
+                None=>{
+                    let rpc=Arc::new(NativeRequest::new());
+                    active.insert(key,Arc::downgrade(&rpc));
+                    rpc
+                }
+            }
+        };
+        let value=request.get_or_init(||self.resolve_native(alias,credential_id,models)).await.as_ref()?;
+        (value["credential"]["expires"].as_u64()?>crate::unix_ms()).then(||value.clone())
+    }
+
+    async fn resolve_native(&self, alias: &str, credential_id: &str, models: &[String]) -> Option<Value> {
         let input = self.native_input(alias,credential_id,models).await?;
         let response = self.0.client.post(format!("{}/api/rpc/yoloforge.native-auth/resolve",
             self.0.central.url.trim_end_matches('/')))

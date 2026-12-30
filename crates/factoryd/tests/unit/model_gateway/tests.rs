@@ -323,6 +323,7 @@ async fn factory_auth_is_central_and_independent_accesses_stream_without_account
         upstream: format!("{mock}/responses"),
         copilot_test_upstream: None,
         pending: Default::default(),
+        resolving: Default::default(),
         usage_cache: Default::default(),
         usage_view: Default::default(),
         google_usage: Default::default(),
