@@ -235,13 +235,17 @@ pub(super) fn title_choices(db: &Connection, project_id: ProjectId) -> Result<BT
         .filter(|(id, _)| optional.contains(id)).collect())
 }
 
+// Same sorted intersection as reconcile_optional, without hydrating executable
+// configuration, arguments or runner permissions for an ID-only selection.
+pub(super) const TASK_OPTIONAL_IDS:&str="ARRAY(
+    SELECT DISTINCT o.mcp_id COLLATE \"C\" AS selected
+    FROM task_optional_mcps o JOIN project_mcp_grants g ON g.mcp_id=o.mcp_id
+    WHERE o.ticket_id=t.id AND g.project_id=t.project_id AND NOT g.required
+    ORDER BY selected)";
+
 pub(super) fn task_optional(db: &Connection, ticket: TicketId) -> Result<Vec<String>> {
-    let project_id = db.query_row("SELECT project_id FROM tickets WHERE id=$1",
-        [ticket.to_string()], |row| row.get::<_, String>(0))?;
-    let project_id = project_id.parse().map_err(|_| StoreError::Internal)?;
-    let grants = project(db, project_id)?;
-    let previous = super::catalog_storage::load_task_mcps(db, ticket)?.map_or_else(Vec::new, |(_, opt)| opt);
-    reconcile_optional(&grants, &previous, &previous)
+    Ok(db.query_row(&format!("SELECT {TASK_OPTIONAL_IDS} FROM tickets t WHERE t.id=$1"),
+        [ticket.to_string()],|r|r.get(0))?)
 }
 
 pub(super) fn default_optional(db: &Connection, project_id: ProjectId) -> Result<Vec<String>> {

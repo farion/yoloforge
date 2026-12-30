@@ -444,18 +444,20 @@ impl Store {
     pub fn intent_settings(&self, id: TicketId) -> Result<IntentSettings> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
-        let revision = tx.query_row("SELECT revision FROM tickets t WHERE id=$1
-            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
-            [id.to_string()], |row| row.get::<_, u64>(0)).optional()?.ok_or(StoreError::NotFound)?;
-        Self::intent_settings_in(&tx,id,Revision(revision))
+        Self::intent_settings_in(&tx,id)
     }
 
-    pub(super) fn intent_settings_in(tx:&Transaction<'_>,id:TicketId,revision:Revision)->Result<IntentSettings> {
+    pub(super) fn intent_settings_in(tx:&Transaction<'_>,id:TicketId)->Result<IntentSettings> {
+        let (revision,include_project_knowledge,grill_me,local_mcps)=tx.query_row(
+            &format!("SELECT t.revision,t.project_knowledge_enabled,
+                EXISTS(SELECT 1 FROM intent_interviews i WHERE i.ticket_id=t.id),{}
+                FROM tickets t WHERE t.id=$1
+                AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+                super::mcp::TASK_OPTIONAL_IDS),
+            [id.to_string()],|r|Ok((Revision(r.get(0)?),r.get(1)?,r.get(2)?,r.get(3)?)))
+            .optional()?.ok_or(StoreError::NotFound)?;
         Ok(IntentSettings {
-            revision,
-            include_project_knowledge: super::intent_knowledge::enabled(tx, id)?,
-            grill_me: interview_enabled(tx, id)?,
-            local_mcps: super::mcp::task_optional(tx, id)?,
+            revision,include_project_knowledge,grill_me,local_mcps,
             models: super::catalog_storage::load_task_models(tx, id)?,
         })
     }

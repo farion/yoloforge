@@ -5,6 +5,15 @@ from read_boundary_support import source, function
 
 
 class BackgroundBoundaries(unittest.TestCase):
+    def test_intent_settings_select_only_granted_ids_without_executable_mcp_profiles(self):
+        body = function("crates/factoryd/src/store/tasks.rs", "intent_settings_in")
+        self.assertIn("TASK_OPTIONAL_IDS", body)
+        self.assertIn("deleted_intents", body)
+        self.assertNotIn("load_task_mcps", body)
+        selection = function("crates/factoryd/src/store/mcp.rs", "task_optional")
+        self.assertIn("TASK_OPTIONAL_IDS", selection)
+        self.assertNotIn("load_task_mcps", selection)
+
     def test_command_graph_reads_independent_facts_after_locking_headers(self):
         project = "crates/factoryd/src/store/command_storage"
         graph = function(project + ".rs", "for_ids")

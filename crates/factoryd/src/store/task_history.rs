@@ -55,17 +55,18 @@ impl Store {
     fn history(&self, id: TicketId, before: Option<u64>, role: &str) -> Result<TaskHistoryPage> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
         let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
-        Self::history_in(&db,id,before,role,false)
-    }
-
-    pub(super) fn history_in(db:&Transaction<'_>, id: TicketId, before: Option<u64>, role: &str, complete:bool) -> Result<TaskHistoryPage> {
-        let id = id.to_string();
         let exists: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM tickets WHERE id=$1)", [&id], |r| r.get(0),
+            "SELECT EXISTS(SELECT 1 FROM tickets WHERE id=$1)", [id.to_string()], |r| r.get(0),
         )?;
         if !exists {
             return Err(StoreError::NotFound);
         }
+        Self::history_in(&db,id,before,role,false)
+    }
+
+    // Both callers already checked ticket visibility in this transaction.
+    pub(super) fn history_in(db:&Transaction<'_>, id: TicketId, before: Option<u64>, role: &str, complete:bool) -> Result<TaskHistoryPage> {
+        let id = id.to_string();
         // Consult the assignment journal, not all commands on a reused session.
         let mut statement = db.prepare(
             &format!("WITH history_start(sequence) AS (

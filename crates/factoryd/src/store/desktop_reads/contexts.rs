@@ -118,7 +118,7 @@ impl Store {
         let context=self.intent_context_read(&tx,head,None,true)?;
         let ids=context.commands.iter().filter(|c|c.kind==CommandKind::RunAgent && c.state!=CommandState::Pending)
             .map(|c|c.id).collect::<Vec<_>>();
-        let settings=Self::intent_settings_in(&tx,ticket,context.intent.revision)?;
+        let settings=Self::intent_settings_in(&tx,ticket)?;
         let document=IntentDocument {context,archives:Default::default(),payload:Self::task_payload_in(&tx,ticket)?,
             inputs:Self::intent_inputs_read(&tx,ticket,None,true)?,
             history:Self::history_in(&tx,ticket,None,"",true)?,settings};
