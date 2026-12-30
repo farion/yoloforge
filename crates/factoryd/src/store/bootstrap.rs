@@ -6,7 +6,7 @@ mod current;
 /// Release 0.2.142 is the oldest supported bridge input. The next cleanup
 /// release must raise this to 190 and remove `bridge`, not use a calendar switch.
 pub(super) const MINIMUM_SCHEMA: u32 = 166;
-pub(super) const CURRENT_SCHEMA: u32 = 195;
+pub(super) const CURRENT_SCHEMA: u32 = 196;
 
 fn validate_existing(version: i64) -> anyhow::Result<()> {
     anyhow::ensure!((i64::from(MINIMUM_SCHEMA)..=i64::from(CURRENT_SCHEMA)).contains(&version),
@@ -17,6 +17,8 @@ fn validate_existing(version: i64) -> anyhow::Result<()> {
 impl Store {
     pub(super) fn initialize(path: &Path, mut db: Connection) -> anyhow::Result<Self> {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Only competing schema installers need serialization, including first install.
+        tx.execute_batch("SELECT pg_advisory_xact_lock(hashtextextended(current_schema(),74320196))")?;
         let initialized: bool = tx.query_row(
             "SELECT to_regclass(format('%I.factory_schema',current_schema())) IS NOT NULL", [], |row| row.get(0))?;
         if initialized {

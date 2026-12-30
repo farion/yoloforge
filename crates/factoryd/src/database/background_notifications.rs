@@ -40,8 +40,15 @@ async fn listen(url: &str, schema: &str, setup: &str,
     if *bootstrap {
         client.batch_execute("INSERT INTO background_work(kind,project_id)
             SELECT kind,id FROM projects CROSS JOIN
-            (VALUES('orchestration'),('statistics'),('decisions'),('tokens'),('purges'),('desktop'),('capacity')) work(kind)
-            ON CONFLICT(kind,project_id) DO UPDATE SET revision=excluded.revision,ready_ms=0").await?;
+            (VALUES('orchestration'),('scheduler'),('desktop'),('capacity'),('tokens')) work(kind)
+            UNION ALL SELECT 'supervisor',project_id FROM supervisor_policies WHERE enabled
+            UNION SELECT 'supervisor',project_id FROM supervisor_evaluations WHERE resolved=0
+            UNION SELECT 'purges',t.project_id FROM input_purges p JOIN tickets t ON t.id=p.ticket_id
+                WHERE p.complete=0 AND ((p.prepared=0 AND p.checked_ms=0) OR (p.prepared=1 AND NOT EXISTS
+                    (SELECT 1 FROM input_purge_jobs j WHERE j.ticket_id=p.ticket_id AND j.complete=0)))
+            UNION SELECT kind,p.id FROM (SELECT min(id) AS id FROM projects) p CROSS JOIN
+                (VALUES('statistics'),('decisions')) work(kind) WHERE p.id IS NOT NULL
+            ON CONFLICT(kind,project_id,producer) DO NOTHING").await?;
     }
     *bootstrap = false;
     wakeups.auth.connected();

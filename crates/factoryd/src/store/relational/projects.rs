@@ -26,7 +26,7 @@ pub(in super::super) fn save_project(tx: &Transaction<'_>, project: &Project) ->
         Some(ProjectRunnerMapping::Automatic) => (Some("automatic"), None),
         Some(ProjectRunnerMapping::Runner(runner)) => (Some("runner"), Some(runner.to_string())),
     };
-    tx.execute("INSERT INTO projects(id,revision,key,name,repository,base_branch,created_ms,deleted,
+    if tx.execute("INSERT INTO projects(id,revision,key,name,repository,base_branch,created_ms,deleted,
         paused,max_sessions,mapping_kind,mapping_runner,logo_digest,profile_toolchain,
         profile_start_command,profile_test_command,profile_provider_id,profile_model_id,
         context_tokenizer,context_knowledge_tokens)
@@ -38,13 +38,14 @@ pub(in super::super) fn save_project(tx: &Transaction<'_>, project: &Project) ->
             profile_toolchain=EXCLUDED.profile_toolchain,profile_start_command=EXCLUDED.profile_start_command,
             profile_test_command=EXCLUDED.profile_test_command,profile_provider_id=EXCLUDED.profile_provider_id,
             profile_model_id=EXCLUDED.profile_model_id,context_tokenizer=EXCLUDED.context_tokenizer,
-            context_knowledge_tokens=EXCLUDED.context_knowledge_tokens",
+            context_knowledge_tokens=EXCLUDED.context_knowledge_tokens
+        WHERE projects.revision=EXCLUDED.revision-1",
         params![project.id.to_string(),project.revision.0,project.key,project.name,project.repository,
             project.base_branch,project.created_unix_ms,project.deleted,project.paused,project.max_sessions,
             mapping_kind,mapping_runner,logo_digest,project.profile.toolchain,project.profile.start_command,
             project.profile.test_command,project.profile.provider_id,project.profile.model_id,
             project.profile.context_planning.as_ref().map(|c|tokenizer(c.tokenizer)),
-            project.profile.context_planning.as_ref().map(|c|c.knowledge_tokens)])?;
+            project.profile.context_planning.as_ref().map(|c|c.knowledge_tokens)])?!=1 {return Err(StoreError::WorkConflict);}
     tx.execute(
         "DELETE FROM project_runner_bindings WHERE project_id=$1",
         [project.id.to_string()],

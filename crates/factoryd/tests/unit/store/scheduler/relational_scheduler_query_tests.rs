@@ -29,8 +29,9 @@ fn stateless_automatic_and_manual_admission_share_the_serialized_writer_boundary
     }
     let database=include_str!("../../../../src/database/transaction.rs");
     assert!(database.contains("self.start(IsolationLevel::ReadCommitted, false, true)"));
-    assert!(database.contains("if workflow { wait(tx.batch_execute(WORKFLOW_LOCK))?; }"));
-    assert!(database.contains("SELECT pg_advisory_xact_lock(hashtextextended((current_schemas(false))[array_length(current_schemas(false),1)],74320001))"));
+    assert!(!database.contains("WORKFLOW_LOCK"));
+    let capacity=include_str!("../../../../src/store/scheduler/capacity.rs");
+    assert!(capacity.contains("SELECT max_sessions FROM projects WHERE id=$1 AND NOT deleted FOR NO KEY UPDATE"));
     let store=include_str!("../../../../src/store.rs");
     assert!(store.contains("let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;"));
     let work=include_str!("../../../../src/store/work.rs");

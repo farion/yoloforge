@@ -11,8 +11,9 @@ pub(crate) struct Observation {
     pub aggregates: Aggregates,
 }
 
-#[derive(Default,PartialEq,Eq)]
+#[derive(Clone,Default,PartialEq,Eq)]
 pub(crate) struct Aggregates {
+    pub ranks: BTreeMap<ProjectId,i32>,
     pub navigation: BTreeMap<ProjectId,NavigationCounts>,
     pub counts: BTreeMap<ProjectId,IntentCounts>,
     pub picker: BTreeMap<ProjectId,ProjectPickerEntry>,
@@ -40,10 +41,10 @@ impl Store {
         changed:&BTreeSet<ProjectId>) -> Result<()> {
         let Some(mut db)=self.0.try_desktop_observation() else { return Err(StoreError::WorkConflict); };
         let tx=db.read_transaction()?;
-        let overview=project_sync::Overview::load(&tx,project_sync::states(&tx)?,crate::unix_ms())?;
+        let previous=self.observed_desktop();
+        let overview=project_sync::Overview::refresh(&tx,previous.as_ref().map(|p|&p.overview),changed)?;
         let releasing=self.active_release_runners_in(&tx)?;
         let activity=self.runner_activity_in(&tx,runners)?;
-        let previous=self.observed_desktop();
         let aggregates=desktop_reads::aggregate_observations(&tx,&online,changed,
             previous.as_ref().map(|previous|&previous.aggregates))?;
         let remaining=self.refresh_integration_observations(&tx,changed)?;
@@ -69,7 +70,7 @@ impl Store {
             if cache.desktop_generation==cache.desktop_published_generation {return Ok(());}
             cache.desktop_generation
         };
-        let mut db=self.0.background_write()?;
+        let mut db=self.0.background("desktop")?;
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         event(&tx,"desktop.aggregates","desktop".into(),&Revision(generation))?;
         tx.commit()?;

@@ -65,5 +65,7 @@ pub(super) fn install(tx: &Transaction<'_>) -> anyhow::Result<()> {
     tx.execute_batch(SQL)?;
     tx.execute_batch(native::SQL)?;
     tx.execute_batch(history::SQL)?;
+    tx.execute_batch(include_str!("../../../postgres/196_targeted_work.sql"))?;
+    tx.execute_batch(include_str!("../../../postgres/196_purge_inputs.sql"))?;
     Ok(())
 }

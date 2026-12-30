@@ -23,7 +23,7 @@ pub(super) fn states(db: &Connection) -> Result<BTreeMap<ProjectId, wire::State>
     super::project_sync_storage::query(db,"WHERE EXISTS(SELECT 1 FROM active_projects a WHERE a.id=p.project_id)",[])
 }
 
-#[derive(Default)]
+#[derive(Clone,Default)]
 pub(crate) struct Overview {
     states: BTreeMap<ProjectId, wire::State>,
     confirmed: BTreeMap<(RunnerId, ProjectId), (String, u64)>,
@@ -38,17 +38,27 @@ impl Overview {
         })).collect()
     }
 
-    pub(super) fn load(db: &Connection, states: BTreeMap<ProjectId, wire::State>, now: u64) -> Result<Self> {
-        Self::load_receipts(db, states, now, None)
+    pub(super) fn refresh(db:&Connection, previous:Option<&Self>, changed:&std::collections::BTreeSet<ProjectId>) -> Result<Self> {
+        let Some(previous)=previous else {return Self::load_receipts(db,states(db)?,None);};
+        let ids=changed.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let states=super::project_sync_storage::query(db,"WHERE p.project_id=ANY($1::text[])
+            AND EXISTS(SELECT 1 FROM active_projects a WHERE a.id=p.project_id)",[ids.clone()])?;
+        let fresh=Self::load_receipts(db,states,Some(ids))?;
+        let mut next=previous.clone();
+        next.states.retain(|project,_|!changed.contains(project));
+        next.confirmed.retain(|(_,project),_|!changed.contains(project));
+        next.states.extend(fresh.states);
+        next.confirmed.extend(fresh.confirmed);
+        Ok(next)
     }
 
-    fn load_receipts(db: &Connection, states: BTreeMap<ProjectId, wire::State>, _now: u64, project: Option<ProjectId>) -> Result<Self> {
-        let filter = if project.is_some() { " AND r.project_id=$2" } else { "" };
+    fn load_receipts(db: &Connection, states: BTreeMap<ProjectId, wire::State>, projects: Option<Vec<String>>) -> Result<Self> {
+        let filter = if projects.is_some() { " AND r.project_id=ANY($2::text[])" } else { "" };
         // A receipt belongs to a registration and immutable head, not a timer.
         // The registry fences it by registered_unix_ms; registration deletes
         // old receipts before admitting that Runner again.
         let mut args = vec![1u64.to_value()];
-        if let Some(project) = project { args.push(project.to_string().to_value()); }
+        if let Some(projects) = projects { args.push(projects.to_value()); }
         let mut stmt = db.prepare(&format!("SELECT r.project_id,r.runner_id,r.oid,r.seen_ms FROM project_sync_ready r
             JOIN active_projects p ON p.id=r.project_id WHERE r.seen_ms>=$1{filter}"))?;
         let rows = stmt.query_map(args, |r| Ok((
@@ -488,7 +498,7 @@ impl Store {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
         let state = state(&tx, project)?;
-        let overview = Overview::load_receipts(&tx, state.clone().map(|state| (project, state)).into_iter().collect(), crate::unix_ms(), Some(project))?;
+        let overview = Overview::load_receipts(&tx, state.clone().map(|state| (project, state)).into_iter().collect(), Some(vec![project.to_string()]))?;
         let requires_input = super::project_sync_storage::requires_input(&tx, project)?;
         tx.commit()?;
         Ok((state, overview, requires_input))

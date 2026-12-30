@@ -133,7 +133,7 @@ fn count_runner_command(activity: &mut RunnerActivity, state: &str, phase: Optio
 }
 
 const EVENT_HISTORY_SQL: &str = "SELECT sequence,kind,aggregate_id,created_unix_ms,
-    entity_state,command_kind,agent_phase,runner_id FROM events WHERE sequence<$1
+    entity_state,command_kind,agent_phase,runner_id FROM factory_event_feed WHERE sequence<$1
     ORDER BY sequence DESC NULLS LAST LIMIT 101";
 
 fn event_history_summary(
@@ -329,7 +329,7 @@ impl Store {
             COALESCE(e.project_id,t.project_id,s.project_id,qs.project_id,p.id,d.project_id),
             COALESCE(ca.continuation_root,c.id,qa.continuation_root,qc.id),
             t.id
-            FROM (SELECT sequence,kind,aggregate_id,created_unix_ms,project_id FROM events
+            FROM (SELECT sequence,kind,aggregate_id,created_unix_ms,project_id FROM factory_event_feed
                 WHERE sequence>$1 ORDER BY sequence LIMIT $2) e
             LEFT JOIN tickets t ON t.id=e.aggregate_id
             LEFT JOIN commands c ON c.id=e.aggregate_id
@@ -370,7 +370,7 @@ impl Store {
         let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let mut events = super::structured_storage::query_events(
             &db,
-            "SELECT sequence,kind,aggregate_id,created_unix_ms FROM events WHERE sequence>$1 ORDER BY sequence NULLS FIRST LIMIT 100",
+            "SELECT sequence,kind,aggregate_id,created_unix_ms,history_id FROM factory_event_feed WHERE sequence>$1 ORDER BY sequence NULLS FIRST LIMIT 100",
             [after],
         )?;
         for e in &mut events {

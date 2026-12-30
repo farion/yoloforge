@@ -49,7 +49,8 @@ async fn receive_session_interrupts(app:App,runner:RunnerId,headers:HeaderMap,
     principal:Principal,streaming:bool)->Result<Vec<CommandId>,Response> {
     let channel = app.store.session_interrupt_wakeup(runner);
     let cached=std::sync::Arc::new(crate::work_wakeup::RevisionRead::<Vec<CommandId>>::default());
-    crate::work_wakeup::receive_with_events(&channel,streaming.then(||app.store.events_changed()),
+    let access=app.store.0.work_wakeups.background("auth");
+    crate::work_wakeup::receive_with_events(&channel,streaming.then_some(access.as_ref()),
         tokio::time::Instant::now()+std::time::Duration::from_secs(if streaming {3600} else {20}), || async {
             if app.stopping.load(std::sync::atomic::Ordering::Acquire) {
                 return Err(error(StatusCode::SERVICE_UNAVAILABLE,ErrorCode::Internal,"Server stopping"));

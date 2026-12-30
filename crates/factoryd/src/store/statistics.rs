@@ -109,7 +109,7 @@ impl Store {
     /// Dedicated background consumer. Bounded source pages, no external calls,
     /// no request-time computation. Queue removal and projection commit together.
     pub fn refresh_statistics_step(&self) -> Result<usize> {
-        let mut db = self.0.projection()?;
+        let mut db = self.0.background("statistics")?;
         let tx = db.projection_transaction()?;
         let locked: bool = tx.query_row("SELECT pg_try_advisory_xact_lock(74320152)", [], |r|r.get(0))?;
         if !locked { return Err(StoreError::WorkConflict); }
@@ -263,12 +263,12 @@ impl Store {
         // An empty outbox is the common case. Do not acquire the global workflow
         // writer every statistics tick just to discover there is nothing to send.
         {
-            let db=self.0.projection()?;
+            let db=self.0.background("statistics")?;
             let pending:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM statistics_notifications)",
                 [],|row|row.get(0))?;
             if !pending {return Ok(0);}
         }
-        let mut db=self.0.background_write()?;
+        let mut db=self.0.background("statistics")?;
         let tx=db.transaction()?;
         let notifications=tx.prepare("SELECT scope_kind,scope_id,updated_ms FROM statistics_notifications
             ORDER BY queued_ms,scope_kind,scope_id LIMIT 16 FOR UPDATE SKIP LOCKED")?
@@ -508,7 +508,7 @@ struct StatisticEvent {
 fn event_headers(tx:&Transaction<'_>,after:u64,command:Option<CommandId>)->Result<Vec<StatisticEvent>> {
     // Historical headers are authoritative typed event attributes. Never
     // reconstruct old command prompts/attachments just to read their phase.
-    Ok(tx.prepare("SELECT sequence,kind,aggregate_id,created_unix_ms,command_kind,entity_state,agent_phase,command_id,source_command_id FROM events
+    Ok(tx.prepare("SELECT sequence,kind,aggregate_id,created_unix_ms,command_kind,entity_state,agent_phase,command_id,source_command_id FROM factory_event_feed
          WHERE sequence>$1 AND (kind IN ('command.created','command.updated','validation.pending','validation.approved',
               'validation.rework_queued','validation.retry_queued'))
          AND ($2::text IS NULL OR (aggregate_id=$2 AND kind IN ('command.created','command.updated')))
@@ -582,7 +582,7 @@ fn update_open_activity(tx:&Transaction<'_>,changed:&mut BTreeSet<(String,String
         JOIN commands c ON c.id=a.command_id LEFT JOIN command_progress p ON p.command_id=c.id
         WHERE a.command_id=ANY($1::text[])
           AND (a.kind IS NOT NULL OR EXISTS(SELECT 1 FROM statistics_sources s WHERE s.source='activity/open/'||a.command_id))
-          AND NOT EXISTS(SELECT 1 FROM events e WHERE e.aggregate_id=a.command_id
+          AND NOT EXISTS(SELECT 1 FROM factory_event_feed e WHERE e.aggregate_id=a.command_id
               AND e.kind IN ('command.created','command.updated') AND e.sequence>a.sequence)
         ORDER BY a.command_id")?
         .query_map([commands.to_vec()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,u64>(2)?,

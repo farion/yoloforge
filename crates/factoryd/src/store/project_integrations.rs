@@ -428,7 +428,7 @@ impl Store {
     fn process_integration(&self, project: ProjectId, sequence: u64) -> Result<wire::Integration> {
         let token=RequestId::new().to_string();
         let (row,head,tips)={
-            let mut conn=self.0.get().map_err(|_|StoreError::Internal)?;
+            let mut conn=self.0.background("orchestration")?;
             let db=conn.transaction()?;
             // Only this submission is claimed. Uploads and conflict agents do
             // not own the bare repository's target ref. advance() checks that
@@ -477,7 +477,7 @@ impl Store {
             }
             Ok::<_,StoreError>(merged)
         })();
-        let mut conn = self.0.get().map_err(|_| StoreError::Internal)?;
+        let mut conn = self.0.background("orchestration")?;
         let db = conn.transaction()?;
         capture.save(&db,project,Some(sequence))?;
         if candidate.is_err() {
@@ -486,7 +486,7 @@ impl Store {
         }
         let merged=candidate?;
         let paused: bool = db.query_row("SELECT paused FROM active_projects WHERE id=$1", [project.to_string()], |r| r.get(0))?;
-        let claimed: bool=db.query_row("SELECT processing_token=$1 FROM project_integrations WHERE sequence=$2",
+        let claimed: bool=db.query_row("SELECT processing_token=$1 FROM project_integrations WHERE sequence=$2 FOR UPDATE",
             params![token,sequence],|r|r.get::<_,Option<bool>>(0).map(|v|v.unwrap_or(false)))?;
         if !claimed {return entry(&db,project,sequence);}
         if paused || entry(&db, project, sequence)?.status != Status::Queued || base(&db, project)? != head {
@@ -536,7 +536,7 @@ impl Store {
 
     fn integration_tick_in(&self,project:Option<ProjectId>)->Result<()> {
         self.finish_proposals(project)?;
-        let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut db_lease = self.0.background("orchestration")?;
         let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
         let now = super::super::unix_ms();
         let query=READY_INTEGRATIONS.replace("WHERE i.status='queued'",
@@ -551,7 +551,7 @@ impl Store {
                 eprintln!("Projektintegration {project}/{sequence}: {error:?}");
                 // Retry only this submission. Later independent commits do
                 // not depend on its technical failure or backoff.
-                let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
+                let mut connection = self.0.background("orchestration")?;
                 let db = connection.transaction()?;
                 db.execute(
                     "UPDATE project_integrations SET retry_after_ms=$1,processing_failed=true,
@@ -570,7 +570,7 @@ impl Store {
 
     fn finish_proposals(&self,project:Option<ProjectId>) -> Result<()> {
         let rows={
-            let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+            let mut db_lease=self.0.background("orchestration")?;
             let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
             // Waiting/failed validations own no queue slot. Missing/interrupted
             // validations do have an executable next step: queue the candidate.
@@ -597,7 +597,7 @@ impl Store {
                 // One broken proposal must not suppress the queue and other
                 // projects' validated results on every scheduler tick.
                 eprintln!("Projektfreigabe {project}/{sequence}: {error:?}");
-                let db=self.0.get().map_err(|_|StoreError::Internal)?;
+                let db=self.0.background("orchestration")?;
                 db.execute("UPDATE project_integrations SET retry_after_ms=$1
                     WHERE sequence=$2 AND status='proposed' AND base_oid=$3 AND resolution_oid=$4",
                     params![crate::unix_ms().saturating_add(PROCESSING_RETRY_MS),sequence,base,resolution])?;
@@ -721,7 +721,7 @@ impl Store {
     }
 
     fn personal_merger_tick(&self,project:Option<ProjectId>) -> Result<()> {
-        let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
+        let mut connection = self.0.background("orchestration")?;
         let db = connection.transaction()?;
         super::project_checks::recover_lease_interruptions(&db,project)?;
         let now = super::super::unix_ms();

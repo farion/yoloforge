@@ -38,7 +38,7 @@ pub enum StoreError {
     ReadProjectionPending,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 195;
+pub const SCHEMA_VERSION: u32 = 196;
 impl From<pg::Error> for StoreError {
     fn from(_error: pg::Error) -> Self {
         eprintln!("Store database operation failed: {_error:?}");
@@ -143,6 +143,7 @@ impl Store {
         let fingerprint=mutation::fingerprint(operation,body)?;
         let mut db=self.0.get().map_err(|_|StoreError::Internal)?;
         let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        lock_request(&tx,id)?;
         let applied=structured_storage::request_receipt_applied(&tx,id,&fingerprint,None)?;
         let response=current(&tx,applied)?;
         if !applied {
@@ -170,6 +171,7 @@ impl Store {
         let legacy = legacy.map(fingerprint_for).transpose()?;
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        lock_request(&tx,id)?;
         let response=mutation::apply(
             ||authorize(&tx),
             ||structured_storage::load_request_receipt(&tx,id,&fingerprint,legacy.as_deref()),
@@ -530,7 +532,7 @@ impl Store {
         }
         let events = structured_storage::query_events(
             &db,
-            "SELECT sequence,kind,aggregate_id,created_unix_ms FROM events WHERE sequence>$1 ORDER BY sequence NULLS FIRST LIMIT $2",
+            "SELECT sequence,kind,aggregate_id,created_unix_ms,history_id FROM factory_event_feed WHERE sequence>$1 ORDER BY sequence NULLS FIRST LIMIT $2",
             params![after, limit],
         )?;
         let next_cursor = events.last().map_or(after, |e| e.sequence);
@@ -658,6 +660,14 @@ mod snapshots;
 pub(crate) mod work;
 mod workspace_recovery;
 
+// A receipt does not yet exist at first admission. Fence that request identity
+// only; READ COMMITTED then sees the winning receipt after a concurrent replay.
+fn lock_request(tx:&Transaction<'_>,id:RequestId)->Result<()> {
+    tx.query_row("SELECT pg_advisory_xact_lock(hashtextextended($1,74320197))",
+        [id.to_string()],|_|Ok(()))?;
+    Ok(())
+}
+
 fn append_event(tx: &Connection, kind: &str, id: &str, payload: &impl Serialize) -> Result<u64> {
     structured_storage::insert_event(tx, kind, id, &serde_json::to_value(payload)?)
 }
@@ -669,7 +679,7 @@ fn event(tx: &Transaction<'_>, kind: &str, id: String, payload: &impl Serialize)
     // command inputs (answers, compaction, steering) identify the command.
     // This closes the old timer-only wakeup gap without polling or waking
     // unrelated runners for a session-local input.
-    if matches!(kind,"stream.updated"|"stream.control.retry"|"question.updated")
+    if matches!(kind,"stream.control.retry"|"question.updated")
         || kind=="session.compaction" && payload["state"]=="requested" {
         if let Some(runner)=payload["runner_id"].as_str().and_then(|id|id.parse().ok()) {
             tx.wake_runner_on_commit(runner);

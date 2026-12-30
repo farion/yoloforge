@@ -7,10 +7,8 @@ mod incremental;
 
 #[derive(Default)]
 pub(super) struct Cache {
-    cursor: Option<(u64,u64)>,
     totals: ObservedTokenTotals,
-    projection: incremental::Shared,
-    assignments: Option<Arc<Assignments>>,
+    projects: BTreeMap<ProjectId,(Arc<Assignments>,incremental::Shared)>,
 }
 
 #[derive(Clone,Default)]
@@ -19,12 +17,6 @@ struct Assignments {
     prompts: BTreeMap<String,CommandId>,
     identities: BTreeMap<CommandId,(ProjectId,CommandId,u64)>,
 }
-
-// These change execution/interaction status, never immutable command identity
-// or Intent assignment. Unknown/new event kinds conservatively invalidate.
-const STATUS_ONLY_EVENTS: &[&str] = &[
-    "command.updated","question.created","question.updated","statistics.updated","desktop.aggregates","direct.attention",
-];
 
 fn assignment_refresh_required(initialized: bool, changed: bool) -> bool {
     !initialized || changed
@@ -141,39 +133,28 @@ impl Store {
         Ok(self.5.read().map_err(|_|StoreError::Internal)?.totals.clone())
     }
 
-    pub fn refresh_token_totals(&self) -> Result<()> {
+    pub(crate) fn refresh_token_totals(&self,project:ProjectId) -> Result<()> {
         let _timing=crate::read_diagnostics::span(crate::read_diagnostics::Phase::Tokens);
-        // Share reserved background capacity with the other projections, never
-        // occupy a foreground read slot while decoding historical measurements.
-        let mut db=self.0.projection()?;
+        let mut db=self.0.background("tokens")?;
         let tx=db.read_transaction()?;
-        let cursor=tx.query_row("SELECT COALESCE((SELECT MAX(sequence) FROM events),0),
-            COALESCE((SELECT MAX(sequence) FROM archive_messages),0)",[],|r|Ok((r.get(0)?,r.get(1)?)))?;
-        let dirty=tx.prepare("SELECT command_id,revision FROM token_projection_work ORDER BY revision LIMIT 64")?
-            .query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?)))?
+        let dirty=tx.prepare("SELECT w.command_id,w.revision,w.assignment_dirty FROM token_projection_work w
+            JOIN commands c ON c.id=w.command_id JOIN streams s ON s.id=c.stream_id
+            WHERE s.project_id=$1 ORDER BY w.revision LIMIT 64")?
+            .query_map([project.to_string()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?,r.get::<_,bool>(2)?)))?
             .collect::<pg::Result<Vec<_>>>()?;
-        let (previous_cursor,previous_assignments,projection)={
-            let cache=self.5.read().map_err(|_|StoreError::Internal)?;
-            if cache.cursor==Some(cursor) && dirty.is_empty() {return Ok(());}
-            (cache.cursor,cache.assignments.clone(),cache.projection.clone())
-        };
-        let assignment_events=if let Some((after,_))=previous_cursor {
-            tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE sequence>$1 AND sequence<=$2
-                AND kind<>ALL($3::text[]))", params![after,cursor.0,
-                    STATUS_ONLY_EVENTS.iter().map(|kind|(*kind).to_owned()).collect::<Vec<_>>()],
-                |row|row.get::<_,bool>(0))?
-        } else {true};
-        let reload=assignment_refresh_required(previous_assignments.is_some(),assignment_events);
-        if !reload && dirty.is_empty() {
-            // Progress-only events neither clone the complete sample cache nor
-            // re-read every historical ownership relationship.
-            self.5.write().map_err(|_|StoreError::Internal)?.cursor=Some(cursor);
-            return Ok(());
-        }
+        let (previous_assignments,projection)=self.5.read().map_err(|_|StoreError::Internal)?
+            .projects.get(&project).map(|(a,p)|(Some(a.clone()),p.clone())).unwrap_or_default();
+        let initial=previous_assignments.is_none();
+        if !initial && dirty.is_empty() {return Ok(());}
+        let changed=dirty.iter().map(|(id,_,_)|id.clone()).collect::<Vec<_>>();
+        let changed_ids=changed.iter().map(|id|id.parse::<CommandId>().map_err(|_|StoreError::Internal))
+            .collect::<Result<Vec<_>>>()?;
+        let reload=assignment_refresh_required(!initial,dirty.iter().any(|(_,_,changed)|*changed)
+            || previous_assignments.as_ref().is_some_and(|known|changed_ids.iter().any(|id|!known.identities.contains_key(id))));
         let assignments=if reload {
         let mut owners=BTreeMap::<CommandId,BTreeSet<TicketId>>::new();
         let mut stmt=tx.prepare(ASSIGNMENTS)?;
-        for row in stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))? {
+        for row in stmt.query_map([project.to_string()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))? {
             let (ticket,command)=row?;
             owners.entry(command.parse().map_err(|_|StoreError::Internal)?).or_default()
                 .insert(ticket.parse().map_err(|_|StoreError::Internal)?);
@@ -184,8 +165,8 @@ impl Store {
         let mut stmt=tx.prepare("SELECT c.id,a.continuation_previous,s.project_id,
                 COALESCE(a.continuation_root,c.id),c.rowid FROM commands c
             JOIN streams s ON s.id=c.stream_id
-            LEFT JOIN command_agents a ON a.command_id=c.id WHERE c.kind='run_agent'")?;
-        for row in stmt.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,
+            LEFT JOIN command_agents a ON a.command_id=c.id WHERE c.kind='run_agent' AND s.project_id=$1")?;
+        for row in stmt.query_map([project.to_string()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,
             r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,u64>(4)?)))? {
             let (id,parent,project,root,order)=row?;
             let id:CommandId=id.parse().map_err(|_|StoreError::Internal)?;
@@ -197,14 +178,11 @@ impl Store {
         inherit_owners(&mut owners,&previous);
         Arc::new(Assignments {owners,prompts,identities})
         } else {previous_assignments.as_ref().unwrap().clone()};
-        let changed=dirty.iter().map(|(id,_)|id.clone()).collect::<Vec<_>>();
-        let changed_ids=changed.iter().map(|id|id.parse::<CommandId>().map_err(|_|StoreError::Internal))
-            .collect::<Result<Vec<_>>>()?;
         let mut fresh=vec![];
-        let filter=if previous_cursor.is_none() {""} else {" AND m.command_id=ANY($1::text[])"};
+        let filter=if initial {""} else {" AND m.command_id=ANY($2::text[])"};
         // Only startup reads the full archive. Later passes reload dirty command
         // headers, including in-place corrections and deletions at old sequences.
-        if previous_cursor.is_none() || !changed.is_empty() {
+        if initial || !changed.is_empty() {
         let sql=super::structured_storage::archive_header_query(
             &format!("SELECT DISTINCT ON (m.command_id,m.message_id)
                 s.project_id,COALESCE(a.continuation_root,c.id),c.id,c.rowid,
@@ -213,12 +191,12 @@ impl Store {
                     THEN (m.tokens_input+m.tokens_output)::text END
              FROM archive_messages m JOIN commands c ON c.id=m.command_id
              JOIN streams s ON s.id=c.stream_id LEFT JOIN command_agents a ON a.command_id=c.id
-              WHERE m.message_type IN ('user','assistant'){filter}
+              WHERE s.project_id=$1 AND m.message_type IN ('user','assistant'){filter}
              ORDER BY m.command_id,m.message_id,
                 (m.tokens_present AND m.tokens_input+m.tokens_output<=18446744073709551615::numeric) DESC,
                  m.sequence DESC"));
         let mut stmt=tx.prepare(&sql)?;
-        let values=if previous_cursor.is_none() {vec![]} else {params![changed]};
+        let values=if initial {params![project.to_string()]} else {params![project.to_string(),changed]};
         for sample in stmt.query_map(values,|r|Ok(Sample {
             project:r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
             root:r.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?,
@@ -242,13 +220,12 @@ impl Store {
         {
             let mut cache=self.5.write().map_err(|_|StoreError::Internal)?;
             changes.publish(&mut cache.totals);
-            cache.cursor=Some(cursor);
-            cache.assignments=Some(assignments);
+            cache.projects.insert(project,(assignments,projection));
         }
         if !dirty.is_empty() {
-            let mut db=self.0.projection()?;
+            let mut db=self.0.background("tokens")?;
             let ack=db.projection_ack_transaction()?;
-            for (id,revision) in dirty {
+            for (id,revision,_) in dirty {
                 ack.execute("DELETE FROM token_projection_work WHERE command_id=$1 AND revision=$2",
                     params![id,revision])?;
             }
@@ -260,29 +237,29 @@ impl Store {
 
 // All generations, including retired validations and replaced scheduler runs.
 // Journal references survive retries/restarts that replace mutable pointers.
-const ASSIGNMENTS: &str = "WITH assigned(ticket,id) AS (
-    SELECT ticket_id,agent_id FROM scheduler_runs
-    UNION SELECT id,execution_command FROM tickets
-    UNION SELECT ticket_id,source_id FROM validations
-    UNION SELECT ticket_id,reviewer_id FROM validations
-    UNION SELECT ticket_id,command_id FROM task_routing
-    UNION SELECT ticket_id,command_id FROM task_title_runs
-    UNION SELECT ticket_id,command_id FROM workspace_recoveries
-    UNION SELECT ticket_id,controller_id FROM workspace_recoveries
-    UNION SELECT ticket_id,root_id FROM manual_sessions
-    UNION SELECT aggregate_id,command_id FROM events WHERE kind IN
+const ASSIGNMENTS: &str = "WITH scoped AS MATERIALIZED (SELECT id FROM tickets WHERE project_id=$1), assigned(ticket,id) AS (
+    SELECT ticket_id,agent_id FROM scheduler_runs WHERE ticket_id IN (SELECT id FROM scoped)
+    UNION SELECT id,execution_command FROM tickets WHERE project_id=$1
+    UNION SELECT ticket_id,source_id FROM validations WHERE ticket_id IN (SELECT id FROM scoped)
+    UNION SELECT ticket_id,reviewer_id FROM validations WHERE ticket_id IN (SELECT id FROM scoped)
+    UNION SELECT ticket_id,command_id FROM task_routing WHERE ticket_id IN (SELECT id FROM scoped)
+    UNION SELECT ticket_id,command_id FROM task_title_runs WHERE ticket_id IN (SELECT id FROM scoped)
+    UNION SELECT ticket_id,command_id FROM workspace_recoveries WHERE ticket_id IN (SELECT id FROM scoped)
+    UNION SELECT ticket_id,controller_id FROM workspace_recoveries WHERE ticket_id IN (SELECT id FROM scoped)
+    UNION SELECT ticket_id,root_id FROM manual_sessions WHERE ticket_id IN (SELECT id FROM scoped)
+    UNION SELECT aggregate_id,command_id FROM events WHERE aggregate_id IN (SELECT id FROM scoped) AND kind IN
         ('ticket.updated','task.routing_run','task.title_run','intent.draft_reset_requested')
-    UNION SELECT aggregate_id,previous_command_id FROM events WHERE kind IN
+    UNION SELECT aggregate_id,previous_command_id FROM events WHERE aggregate_id IN (SELECT id FROM scoped) AND kind IN
         ('task.retried','task.session_recovered','task.merger_recovered','task.workspace_requeued',
          'intent.action','implementation.restart','discussion.restart','discussion.implement')
-    UNION SELECT aggregate_id,previous_root_id FROM events WHERE kind IN ('discussion.restart','discussion.implement')
+    UNION SELECT aggregate_id,previous_root_id FROM events WHERE aggregate_id IN (SELECT id FROM scoped) AND kind IN ('discussion.restart','discussion.implement')
 ), all_phases(ticket,id) AS (
     SELECT ticket,id FROM assigned
     UNION SELECT a.ticket,i.merger_command FROM assigned a JOIN project_integrations i ON i.command_id=a.id
     UNION SELECT a.ticket,m.command_id FROM assigned a JOIN project_integrations i ON i.command_id=a.id
         JOIN integration_merger_commands m ON m.integration=i.sequence
 ) SELECT DISTINCT a.ticket,a.id FROM all_phases a JOIN tickets t ON t.id=a.ticket
-    JOIN commands c ON c.id=a.id WHERE c.kind='run_agent'";
+    JOIN commands c ON c.id=a.id WHERE t.project_id=$1 AND c.kind='run_agent'";
 
 #[cfg(test)]
 #[path = "../../tests/unit/store/usage_totals/tests.rs"]

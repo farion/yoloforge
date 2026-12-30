@@ -1,0 +1,129 @@
+"""Database-free contracts for workflow and projection isolation."""
+import re
+import unittest
+from read_boundary_support import source, function
+
+
+class BackgroundBoundaries(unittest.TestCase):
+    def test_background_events_preserve_history_and_shared_metadata_invalidation(self):
+        events = function("crates/factoryd/src/store/event_replay/variants.rs", "event_schema")
+        assignments = source("crates/factoryd/src/store/usage_totals.rs").split("const ASSIGNMENTS:", 1)[1]
+        stable = source("crates/factoryd/src/store/desktop_reads.rs").split(
+            "const SHARED_STABLE_EVENTS:", 1)[1].split("];", 1)[0]
+        for kind in ("desktop.aggregates", "direct.attention"):
+            self.assertRegex(events, rf'"{re.escape(kind)}"[^\n]*=> &\["Revision"\]')
+            self.assertNotIn(f"'{kind}'", assignments)
+        self.assertNotIn('"desktop.aggregates"', stable,
+                         "Changed picker observations must invalidate reused shared metadata")
+        self.assertIn('"direct.attention"', stable,
+                      "Chat attention is read from fresh navigation, not shared picker metadata")
+
+    def test_presence_and_navigation_only_consume_independent_background_observations(self):
+        presence = function("crates/factoryd/src/desktop.rs", "presence")
+        for forbidden in ("spawn_blocking", "project_sync_overview(", "runner_activity(", "active_release_runners("):
+            self.assertNotIn(forbidden, presence)
+        self.assertIn("observed_desktop()", presence)
+        path = "crates/factoryd/src/store/desktop_reads.rs"
+        view = function(path, "desktop_view")
+        self.assertNotIn("navigation_counts(", view)
+        self.assertNotIn("intent_counts(&db", view)
+        self.assertNotIn("project_picker_sql()", view)
+        self.assertNotIn("ReadProjectionPending", view,
+                         "Cold aggregate caches must not block chat/Intent content")
+        self.assertIn("value.aggregates.navigation(", view)
+        worker = function(path, "aggregate_observations")
+        self.assertIn("navigation_counts(db,", worker)
+        self.assertIn("intent_counts(db,", worker)
+        publication = function("crates/factoryd/src/store/desktop_observations.rs", "publish_desktop_observations")
+        self.assertIn('"desktop.aggregates"', publication)
+        self.assertIn('background("desktop")', publication)
+        pool = source("crates/factoryd/src/database/pool.rs")
+        observation = function("crates/factoryd/src/database/pool.rs", "try_desktop_observation")
+        self.assertIn("desktop_observations.timeout_get(", observation)
+        self.assertIn("wait: Some(Duration::ZERO)", observation)
+        self.assertNotIn(".general", observation)
+
+    def test_scheduler_uses_live_candidates_and_releases_writer_between_projects(self):
+        path = "crates/factoryd/src/store/scheduler.rs"
+        capacity = source(path).split('const CAPACITY_SQL: &str = "', 1)[1].split('";', 1)[0]
+        self.assertIn("live_commands AS MATERIALIZED", capacity)
+        self.assertIn("c.state IN ('pending','accepted')", capacity)
+        self.assertIn("FROM candidates candidate JOIN streams", capacity)
+        self.assertIn("UNION SELECT stream_id FROM reservations", capacity)
+        self.assertIn("scheduler_tick_in(None)", function(path, "scheduler_tick"))
+        worker = function(path, "scheduler_tick_in")
+        before, projects = worker.split("for policy in policies", 1)
+        self.assertIn("tx.commit()", before)
+        self.assertIn('background("scheduler")', projects)
+        self.assertIn("scheduler_policy::load(&tx,policy.project_id)", projects)
+        self.assertNotIn("cache.capacity", projects)
+        capacity = function("crates/factoryd/src/store/scheduler/capacity.rs", "refresh_capacity_projects")
+        self.assertIn("read_transaction()", capacity)
+        self.assertIn("WHERE p.id=ANY($1::text[])", capacity)
+        self.assertIn("db.read_transaction()", capacity)
+
+    def test_purge_plan_invalidation_is_scoped_and_digest_matching_is_bounded(self):
+        boundary = source("crates/factoryd/postgres/196_purge_inputs.sql")
+        self.assertIn("p.ticket_id IN (SELECT ticket_id FROM affected)", boundary)
+        self.assertIn("input_version=input_version+1", boundary)
+        for edge in ("continuation_root", "target_command_id", "requested_session_id",
+                     "intent_input_commands", "event_input_hashes", "command_attachments"):
+            self.assertIn(edge, boundary)
+        self.assertNotIn("FROM background_work", boundary)
+        prepare = function("crates/factoryd/src/store/input_purges.rs", "prepare")
+        self.assertIn("hashes AS MATERIALIZED", prepare)
+        self.assertIn("WHERE encoded_sha256=h.digest", prepare)
+        self.assertIn("NOT(c.id=ANY($3::text[]))", prepare)
+        self.assertIn("LIMIT 1", prepare)
+        indexes = source("crates/factoryd/postgres/173_scoped_scheduler_purge_lookup.sql")
+        for key in ("events(aggregate_id,sequence DESC)", "events(command_id,sequence DESC)",
+                    "events(requested_session_id,sequence DESC)", "scheduler_runs(stream_id)"):
+            self.assertIn(key, indexes)
+
+    def test_historical_archive_access_keeps_execution_ownership_and_the_purge_fence(self):
+        body = function("crates/factoryd/src/store/work.rs", "require_archive_access")
+        self.assertIn("command_access(&db,id,runner,epoch,false)", body)
+        access = source("crates/factoryd/src/store/work/access.rs")
+        self.assertIn("command_runner==runner && command_epoch==epoch", access)
+        self.assertIn("!current || owner_runner==Some(runner) && owner_epoch==Some(epoch)", access)
+        self.assertIn("input_purges::requested(db,access.root)", access)
+        self.assertIn("StoreError::SessionPurging", access)
+        self.assertNotIn("command_storage::load", access)
+        self.assertNotIn("stream(", body)
+        route = function("crates/factoryd/src/archive_routes.rs", "runner_read")
+        self.assertIn("require_archive_access", route)
+        retirement = function("crates/factory-runner/src/archive.rs", "deferred_backfill")
+        self.assertIn("ClientError::session_purging", retirement)
+        self.assertIn("statistics_retire_command(id)", retirement)
+        self.assertNotIn("inputs_purged =", retirement)
+
+    def test_deletion_discovery_and_payload_work_never_own_the_workflow_writer(self):
+        path = "crates/factoryd/src/store/input_purges.rs"
+        self.assertIn("advance_input_purges_in(None)", function(path, "advance_input_purges_step"))
+        worker = function(path, "advance_input_purges_in")
+        planned, apply = worker.rsplit('self.0.background("purges")', 1)
+        self.assertIn('self.0.background("purges")?', planned)
+        self.assertIn("db.read_transaction()", planned)
+        self.assertIn("prepare(&tx,ticket)", planned)
+        self.assertIn("finish(&tx,ticket)", planned)
+        self.assertIn("tx.commit()", planned)
+        self.assertIn("WHERE ticket_id=$1 FOR UPDATE", apply)
+        self.assertIn("current!=Some((prepared,false,revision))", apply)
+        self.assertNotIn("background_work", worker)
+        for forbidden in ("finish(&tx", "prepare(&tx", "archive_messages_by_sequences",
+                          "redact_input_attachments", "Sha256", "self.0.read()"):
+            self.assertNotIn(forbidden, apply)
+        for name in ("prepare", "finish"):
+            discovery = function(path, name)
+            for forbidden in (".execute(", "update_archive_message(", "update_event_payload(",
+                              "update_request_receipt(", "write_closure("):
+                self.assertNotIn(forbidden, discovery)
+        self.assertNotIn("archive_header_query", function(path, "prepare"),
+                         "Preparation must not scan complete native conversations")
+        preparation_write = function(path, "apply_preparation")
+        self.assertIn("FROM unnest($2::text[])", preparation_write)
+        self.assertIn("WITH ORDINALITY", preparation_write)
+        self.assertNotIn("link(tx,", preparation_write)
+        acknowledgement = function(path, "report_input_purge")
+        self.assertNotIn("finish(", acknowledgement)
+        self.assertNotIn("advance_input_purges", acknowledgement)

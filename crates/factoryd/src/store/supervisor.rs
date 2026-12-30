@@ -87,7 +87,7 @@ impl Store {
     }
 
     fn supervisor_tick_in(&self,now:u64,project:Option<ProjectId>)->Result<()> {
-        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.background("supervisor")?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         super::agent_policy::retire_untriggered(&tx,project)?;
         let query=super::supervisor_policy::ACTIONABLE.replacen("WHERE",

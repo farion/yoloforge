@@ -16,7 +16,7 @@ pub(super) fn admission_needed(tx:&Transaction<'_>,project:ProjectId)->Result<bo
 
 impl Store {
     pub(crate) fn refresh_capacity_projects(&self,changed:&[ProjectId])->Result<()> {
-        let mut db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db=self.0.background("capacity")?;
         let tx=db.read_transaction()?;
         let projects=tx.prepare("SELECT p.id,p.max_sessions,
             (SELECT count(*) FROM tickets t WHERE t.project_id=p.id
@@ -99,11 +99,18 @@ pub(super) const CAPACITY_SQL: &str = "WITH live_commands AS MATERIALIZED (
     SELECT s.id,s.runner_id FROM eligible s
     ) SELECT runner_id,count(*) AS active,string_agg(id,',') AS streams FROM active GROUP BY runner_id";
 
-/// All callers hold the Immediate transaction's schema-wide writer lock.
+/// Serialize only contenders for a NEW slot on the max_sessions setting.
+/// NO KEY UPDATE remains compatible with foreign key checks on project_id.
 /// Pending commands reserve a slot before delivery; a continuation of that
 /// same stream reuses the reservation, rather than admitting a second session.
 pub(in crate::store) fn capacity_available(tx: &Transaction<'_>, project: ProjectId, stream: Option<StreamId>) -> Result<bool> {
-    let limit: usize = tx.query_row("SELECT max_sessions FROM active_projects WHERE id=$1",
+    if let Some(stream)=stream {
+        let reserved=tx.query_row(&format!("SELECT EXISTS(SELECT 1 FROM ({CAPACITY_SQL}) slots
+            WHERE $3=ANY(string_to_array(streams,',')))"),
+            params![project.to_string(),MERGER_ROLE,stream.to_string()],|r|r.get::<_,bool>(0))?;
+        if reserved {return Ok(true);}
+    }
+    let limit: usize = tx.query_row("SELECT max_sessions FROM projects WHERE id=$1 AND NOT deleted FOR NO KEY UPDATE",
         [project.to_string()], |r|r.get(0))?;
     let mut active = 0;
     let mut reserved = false;

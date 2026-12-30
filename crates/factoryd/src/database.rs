@@ -54,6 +54,7 @@ enum Driver<'a> {
     Closed,
 }
 pub struct Connection<'a> {
+    pub(crate) workflow: bool,
     driver: RefCell<Driver<'a>>,
     sync_projects: Arc<Mutex<BTreeSet<factory_core::ProjectId>>>,
     url: String,
@@ -110,6 +111,7 @@ impl<'db> Connection<'db> {
     }
     fn from_client(client: deadpool_postgres::Object, url: String) -> Self {
         Self {
+            workflow: false,
             driver: RefCell::new(Driver::Client(client)),
             sync_projects: Default::default(), url, broken: Default::default(),
             embedded: None, work_wakeups: None,
@@ -153,8 +155,6 @@ impl<'db> Connection<'db> {
     pub(crate) fn connected_sync_desktops(&self) -> Vec<String> {
         self.work_wakeups.as_ref().map(|w| w.sync.connected_desktops()).unwrap_or_default()
     }
-    // Standalone writes still acquire the workflow transaction lock, including
-    // migration/startup connections which do not own a writer-pool session lock.
     fn write<T>(&self, action: impl FnOnce(&tokio_postgres::Client) -> Result<T>) -> Result<T> {
         self.ensure_healthy()?;
         let mut driver = self.driver.borrow_mut();
@@ -162,7 +162,6 @@ impl<'db> Connection<'db> {
             Driver::Client(client) => {
                 let tx = wait(client.build_transaction()
                     .isolation_level(tokio_postgres::IsolationLevel::ReadCommitted).start())?;
-                wait(tx.batch_execute(transaction::WORKFLOW_LOCK))?;
                 let value = action(tx.client())?;
                 if let Err(error) = wait(tx.commit()) {
                     self.broken.store(true, Ordering::Release);

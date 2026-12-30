@@ -153,7 +153,9 @@ async fn main() -> Result<()> {
         let stopping = stopping.clone();
         tokio::spawn(factoryd::background::run(store,"statistics",stopping))
     };
-    let supervisor=tokio::spawn(factoryd::background::run(store.clone(),"orchestration",stopping.clone()));
+    let orchestration=tokio::spawn(factoryd::background::run(store.clone(),"orchestration",stopping.clone()));
+    let supervisor=tokio::spawn(factoryd::background::run(store.clone(),"supervisor",stopping.clone()));
+    let scheduler=tokio::spawn(factoryd::background::run(store.clone(),"scheduler",stopping.clone()));
     let capacity_worker=tokio::spawn(factoryd::background::run(store.clone(),"capacity",stopping.clone()));
     let background_shutdown=store.clone();
     let stopping_on_signal = stopping.clone();
@@ -189,6 +191,8 @@ async fn main() -> Result<()> {
     // Let an in-flight blocking store operation finish before dropping its pool.
     // Aborting only the async wrapper would leave a database-owning worker alive.
     let _ = supervisor.await;
+    let _ = scheduler.await;
+    let _ = orchestration.await;
     let _ = capacity_worker.await;
     let _ = decision_worker.await;
     if !merger.is_finished() {let _ = merger.await;}

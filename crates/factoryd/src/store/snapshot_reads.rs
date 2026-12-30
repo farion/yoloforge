@@ -7,7 +7,7 @@ impl Store {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         timing.acquired();
         let tx = db.read_transaction()?;
-        let cursor = tx.query_row("SELECT COALESCE(MAX(sequence),0) FROM events", [], |r| {
+        let cursor = tx.query_row("SELECT value FROM factory_event_cursor WHERE singleton", [], |r| {
             r.get(0)
         })?;
         let projects=relational::query_projects(&tx,"WHERE NOT p.deleted ORDER BY p.rowid",[])?;

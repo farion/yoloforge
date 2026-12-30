@@ -38,7 +38,13 @@ impl Store {
         if sequences.is_empty() {return Ok(page);}
         let mut db=self.0.read().map_err(|_|StoreError::Internal)?;
         let tx=db.read_transaction()?;
-        let revisions=super::structured_storage::event_payloads_by_sequences(&tx,&sequences)?;
+        let mapping=tx.prepare("SELECT sequence,history_id FROM factory_event_feed WHERE sequence=ANY($1::bigint[])")?
+            .query_map([sequences.iter().map(ToString::to_string).collect::<Vec<_>>()],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,u64>(1)?)))?
+            .collect::<pg::Result<Vec<_>>>()?;
+        let mut payloads=super::structured_storage::event_payloads_by_sequences(&tx,
+            &mapping.iter().map(|(_,id)|*id).collect::<Vec<_>>())?;
+        let revisions=mapping.into_iter().filter_map(|(cursor,id)|payloads.remove(&id).map(|p|(cursor,p)))
+            .collect::<BTreeMap<_,_>>();
         for event in page.events.iter_mut().filter(|e|e.kind.starts_with("release.")) {
             attach_release(event, revisions.get(&event.sequence).ok_or(StoreError::Internal)?)?;
         }

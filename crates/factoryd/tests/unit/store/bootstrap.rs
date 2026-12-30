@@ -3,13 +3,13 @@ use super::*;
 #[test]
 fn stateless_postgres_bridge_accepts_only_inclusive_supported_versions() {
     for version in 0..=200 {
-        assert_eq!(validate_existing(version).is_ok(), (166..=195).contains(&version), "{version}");
+        assert_eq!(validate_existing(version).is_ok(), (166..=196).contains(&version), "{version}");
     }
     assert!(validate_existing(-1).is_err());
-    for version in [i64::MIN,0,60,165,196,i64::MAX] {
+    for version in [i64::MIN,0,60,165,197,i64::MAX] {
         let error=validate_existing(version).unwrap_err().to_string();
         assert!(error.contains(&version.to_string()));
-        assert!(error.contains("166..=195"));
+        assert!(error.contains("166..=196"));
     }
     assert_eq!(CURRENT_SCHEMA, super::super::SCHEMA_VERSION);
 }
@@ -24,7 +24,7 @@ fn stateless_postgres_fresh_schema_is_direct_and_relational() {
             sql.contains(&format!("CREATE TABLE {relation} (")) ||
             sql.contains(&format!("CREATE TABLE IF NOT EXISTS {relation} (")), "{relation}");
     }
-    assert!(sql.contains("INSERT INTO factory_schema VALUES(195)"));
+    assert!(sql.contains("INSERT INTO factory_schema VALUES(196)"));
     for retired in [" IS JSON", "::jsonb", "CREATE TABLE event_nodes", "CREATE TABLE request_nodes",
         "CREATE TABLE archive_message_nodes", "CREATE TABLE archive_order_repairs",
         "UPDATE tickets SET", "UPDATE commands SET", "version=60"] {

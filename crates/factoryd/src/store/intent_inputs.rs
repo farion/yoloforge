@@ -56,7 +56,6 @@ impl Store {
             Ok(true)
         });
         result?;
-        self.wake_scheduler();
         // The immutable request journal owns idempotency, while the normalized
         // inbox owns receipt data. Do not duplicate the requirement or timestamps
         // into another request document.
@@ -153,12 +152,12 @@ pub(super) fn observe(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<(
     let (delivered,processed)=receipt_progress(command);
     if delivered {
         tx.execute("UPDATE intent_inputs i SET delivered_ms=COALESCE(delivered_ms,$2)
-            FROM intent_input_runs r WHERE r.sequence=i.sequence AND r.command_id=$1 AND r.initial_input",
+            FROM intent_input_runs r WHERE r.sequence=i.sequence AND r.command_id=$1 AND r.initial_input AND i.delivered_ms IS NULL",
             params![command.id.to_string(),super::super::unix_ms()])?;
     }
     if processed {
         tx.execute("UPDATE intent_inputs i SET processed_ms=COALESCE(processed_ms,$2)
-            FROM intent_input_runs r WHERE r.sequence=i.sequence AND r.command_id=$1 AND i.delivered_ms IS NOT NULL",
+            FROM intent_input_runs r WHERE r.sequence=i.sequence AND r.command_id=$1 AND i.delivered_ms IS NOT NULL AND i.processed_ms IS NULL",
             params![command.id.to_string(),super::super::unix_ms()])?;
     }
     Ok(())

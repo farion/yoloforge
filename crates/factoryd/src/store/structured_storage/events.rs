@@ -115,19 +115,20 @@ pub(in super::super) fn query_events(db: &Connection, sql: &str, values: impl pg
             r.get::<_, String>(1)?,
             r.get::<_, String>(2)?,
             r.get::<_, u64>(3)?,
+            r.get::<_, u64>(4)?,
         ))
     })?.collect::<pg::Result<Vec<_>>>()?;
-    let seqs: Vec<u64> = headers.iter().map(|(s, _, _, _)| *s).collect();
+    let seqs: Vec<u64> = headers.iter().map(|(_, _, _, _, s)| *s).collect();
     let mut payloads = event_payloads_by_sequences(db, &seqs)?;
     headers
         .into_iter()
-        .map(|(sequence, kind, aggregate_id, created_unix_ms)| {
+        .map(|(sequence, kind, aggregate_id, created_unix_ms, history)| {
             Ok(FactoryEvent {
                 sequence,
                 kind,
                 aggregate_id,
                 created_unix_ms,
-                payload: payloads.remove(&sequence).ok_or(StoreError::Internal)?,
+                payload: payloads.remove(&history).ok_or(StoreError::Internal)?,
             })
         })
         .collect()

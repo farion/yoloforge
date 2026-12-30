@@ -7,10 +7,11 @@ use std::collections::BTreeSet;
 // membership, runner names or observed validation scripts. Unknown kinds force
 // a full shared refresh; navigation/context facts are always read afresh.
 const SHARED_STABLE_EVENTS: &[&str]=&[
+    "archive.updated","archive.subagents","stream.updated","direct.state",
     "command.updated","question.created","question.updated","statistics.updated","direct.attention",
 ];
 const SHARED_VALIDATION_SQL:&str="WITH recent AS MATERIALIZED (
-    SELECT kind FROM events WHERE sequence>$1 AND sequence<=$2 ORDER BY sequence LIMIT 257)
+    SELECT kind FROM factory_event_feed WHERE sequence>$1 AND sequence<=$2 ORDER BY sequence LIMIT 257)
     SELECT count(*)>256 OR COALESCE(bool_or(kind<>ALL($3::text[])),false) FROM recent";
 
 /// Legacy Intents may only retain their delivery command as the execution pin.
@@ -232,7 +233,7 @@ impl Store {
             let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
             let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
             timing.acquired();
-            snapshot.cursor = db.query_row("SELECT COALESCE(MAX(sequence),0) FROM events",[],|row| row.get(0))?;
+            snapshot.cursor = db.query_row("SELECT value FROM factory_event_cursor WHERE singleton",[],|row| row.get(0))?;
             if let Some(after)=query.shared_since.filter(|after|*after<=snapshot.cursor
                 && (query.project.is_some() || matches!(query.view.as_str(),"overview"|"infrastructure"))) {
                 let changed:bool=db.query_row(SHARED_VALIDATION_SQL,

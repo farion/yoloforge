@@ -5,7 +5,7 @@ impl Store {
     pub(super) fn scheduler_tick_in(&self, project:Option<ProjectId>) -> Result<()> {
         // Inspect immutable Git objects outside the scheduler's write transaction.
         let memory_inputs = super::memory::inputs_in(self,project)?;
-        let mut db = self.0.background_write()?;
+        let mut db = self.0.background("scheduler")?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         super::controls::release_manual_intent_pauses(&tx,project)?;
         super::controller_lifecycle::retire_superseded(&tx,project)?;
@@ -20,10 +20,9 @@ impl Store {
             [project.map(|id|id.to_string())])?;
         tx.commit()?;
         drop(db);
-        // A project is one admission boundary, not the entire Factory. Release
-        // the writer between projects and reload configuration under that lock.
+        // Each policy is reloaded in its own transaction before admission.
         for policy in policies {
-            let mut db = self.0.background_write()?;
+            let mut db = self.0.background("scheduler")?;
             let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let Some(mut p) = super::scheduler_policy::load(&tx,policy.project_id)? else { continue; };
             let since = crate::unix_ms().saturating_sub(RUNNER_LEASE_MS);

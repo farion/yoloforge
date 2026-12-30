@@ -3,44 +3,45 @@ use super::*;
 pub(in super::super) fn aggregate_observations(db: &Connection, online: &[String],
     changed:&BTreeSet<ProjectId>,previous:Option<&super::super::desktop_observations::Aggregates>)
     -> Result<super::super::desktop_observations::Aggregates> {
-    let mut result=super::super::desktop_observations::Aggregates::default();
+    let mut result=previous.cloned().unwrap_or_default();
+    let scope=changed.iter().map(ToString::to_string).collect::<Vec<_>>();
+    for id in changed {
+        result.navigation.remove(id);
+        result.counts.remove(id);
+        result.picker.remove(id);
+        result.ranks.remove(id);
+        result.overview_counts.remove(&Some(*id));
+    }
     let mut statement=db.prepare(&project_picker_sql())?;
-    let projects=statement.query_map([],|r|Ok((
+    let projects=statement.query_map(params![previous.is_none(),scope.clone()],|r|Ok((
         r.get::<_,String>(0)?,r.get::<_,bool>(7)?,r.get::<_,Option<i32>>(8)?,r.get::<_,Option<u64>>(9)?
     )))?.collect::<pg::Result<Vec<_>>>()?;
-    let mut all_rank=None;
-    let mut all_deadline=None;
     result.overview_counts.insert(None,OverviewCounts::default());
     for (id,has_logo,rank,deadline) in projects {
         let project=id.parse().map_err(|_|StoreError::Internal)?;
-        all_rank=all_rank.into_iter().chain(rank).max();
-        all_deadline=all_deadline.into_iter().chain(deadline).min();
+        if let Some(rank)=rank {result.ranks.insert(project,rank);}
         let (overview_attention,overview_waiting_acceptance)=overview_attention_from_rank(rank);
         let entry=ProjectPickerEntry {has_logo,overview_attention,overview_waiting_acceptance,
             overview_wait_yellow_at_ms:deadline,..Default::default()};
-        let cached=previous.filter(|_|!changed.contains(&project))
-            .and_then(|previous|Some((previous.counts.get(&project)?,previous.navigation.get(&project)?)));
-        let (counts,mut navigation)=if let Some((counts,navigation))=cached {
-            (counts.clone(),navigation.clone())
-        } else {
-            let counts=intent_counts(db,project)?;
-            let navigation=navigation_counts(db,&counts,Some(project),Some(&entry),online)?;
-            (counts,navigation)
-        };
-        navigation.overview_attention=entry.overview_attention;
-        navigation.overview_waiting_acceptance=entry.overview_waiting_acceptance;
-        navigation.overview_wait_yellow_at_ms=entry.overview_wait_yellow_at_ms;
+        let counts=intent_counts(db,project)?;
+        let navigation=navigation_counts(db,&counts,Some(project),Some(&entry),online)?;
         result.navigation.insert(project,navigation);
         result.counts.insert(project,counts);
         result.picker.insert(project,entry);
         result.overview_counts.insert(Some(project),OverviewCounts::default());
     }
+    let all_rank=result.ranks.values().copied().max();
+    let all_deadline=result.picker.values().filter_map(|entry|entry.overview_wait_yellow_at_ms).min();
     let (overview_attention,overview_waiting_acceptance)=overview_attention_from_rank(all_rank);
     result.all_attention=ProjectPickerEntry {overview_attention,overview_waiting_acceptance,
         overview_wait_yellow_at_ms:all_deadline,..Default::default()};
     // Exactly the same canonical membership as an unfiltered Overview page.
     let query=IntentQuery {bucket:Bucket::Active,q:String::new(),before_time:None,before_id:None};
-    let (filter,values)=intent_list_membership(None,&query,true);
+    let (mut filter,mut values)=intent_list_membership(None,&query,true);
+    if previous.is_some() {
+        filter.push_str(&format!(" AND t.project_id=ANY(${}::text[])",values.len()+1));
+        values.extend(params![scope]);
+    }
     let mut statement=db.prepare(&format!("SELECT t.project_id,t.status,count(*) {filter}
         GROUP BY t.project_id,t.status"))?;
     for row in statement.query_map(values,|r|Ok((
@@ -48,8 +49,8 @@ pub(in super::super) fn aggregate_observations(db: &Connection, online: &[String
     )))? {
         let (project,status,count)=row?;
         let project=project.parse().map_err(|_|StoreError::Internal)?;
-        for key in [None,Some(project)] {
-            let counts=result.overview_counts.entry(key).or_default();
+        {
+            let counts=result.overview_counts.entry(Some(project)).or_default();
             use factory_core::IntentOverviewColumn::*;
             match super::super::relational::read_status(&status)?.visible_overview_column() {
                 Some(Orchestrator)=>counts.orchestrator+=count,
@@ -60,6 +61,14 @@ pub(in super::super) fn aggregate_observations(db: &Connection, online: &[String
             }
         }
     }
+    let mut total=OverviewCounts::default();
+    for counts in result.overview_counts.values() {
+        total.orchestrator+=counts.orchestrator;
+        total.implementer+=counts.implementer;
+        total.validation+=counts.validation;
+        total.acceptance+=counts.acceptance;
+    }
+    result.overview_counts.insert(None,total);
     Ok(result)
 }
 
@@ -201,7 +210,7 @@ pub(super) fn project_picker_sql() -> String {
     // Requests select their bounded metadata page without touching tickets.
     format!("WITH selected_projects AS MATERIALIZED (
         SELECT id,rowid,revision,name,key,created_ms,paused,max_sessions,logo_digest
-        FROM projects WHERE NOT deleted
+        FROM projects WHERE NOT deleted AND ($1 OR id=ANY($2::text[]))
         ), attention AS MATERIALIZED (
         SELECT t.project_id,max(CASE t.status {ranks} END) AS rank,
             min(CASE t.status {deadlines} END) AS deadline

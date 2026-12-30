@@ -55,11 +55,16 @@ pub(super) fn query(sql:&str)->String {
 /// a text-only conversation in search of a match which does not exist.
 pub(super) fn purge_page_query() -> String {
     let projected=query_relation(
-        "SELECT sequence,estimated_bytes,has_inline_attachment FROM purge_page", "purge_page");
+        "SELECT sequence,estimated_bytes,has_inline_attachment FROM bounded_page AS page", "bounded_page");
     format!("WITH purge_page AS MATERIALIZED (
         SELECT sequence,command_id,message_id,fingerprint,sample_revision,captured_unix_ms,estimated_bytes
-        FROM archive_messages WHERE command_id=$1 AND sequence>$2 ORDER BY sequence LIMIT 1)
-        {projected}")
+        FROM archive_messages WHERE command_id=$1 AND sequence>$2 ORDER BY sequence LIMIT 32),
+        bounded_page AS MATERIALIZED (
+            SELECT * FROM (SELECT p.*,sum(estimated_bytes) OVER (ORDER BY sequence) AS bytes
+                FROM purge_page p) sized WHERE bytes<=524288 OR sequence=(SELECT min(sequence) FROM purge_page)),
+        inspected AS MATERIALIZED ({projected})
+        SELECT sequence,estimated_bytes,has_inline_attachment FROM inspected
+        ORDER BY has_inline_attachment DESC,CASE WHEN has_inline_attachment THEN sequence ELSE -sequence END LIMIT 1")
 }
 
 fn query_relation(sql: &str, relation: &str) -> String {

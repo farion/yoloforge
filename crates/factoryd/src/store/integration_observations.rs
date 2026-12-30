@@ -79,7 +79,7 @@ impl Store {
         if projects.is_empty() {return Ok(());}
         // Reuse the native outbox revision fence: the current worker cannot
         // acknowledge these newer revisions when finishing its previous batch.
-        let mut db=self.0.background_write()?;
+        let mut db=self.0.background("desktop")?;
         let tx=db.transaction()?;
         for project in projects {
             tx.query_row("SELECT factory_background_enqueue('desktop',$1)",[project.to_string()],|_|Ok(()))?;

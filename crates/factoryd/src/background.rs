@@ -3,7 +3,7 @@ use crate::{store::{Store,StoreError},database::params,ProjectId};
 use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
 use std::time::Duration;
 
-pub const KINDS:[&str;7]=["orchestration","statistics","decisions","tokens","purges","desktop","capacity"];
+pub const KINDS:[&str;9]=["orchestration","scheduler","supervisor","statistics","decisions","tokens","purges","desktop","capacity"];
 
 /// Only typed project identities and internal column names enter this predicate.
 /// Cross-project capacity checks remain global; project jobs do not.
@@ -14,7 +14,7 @@ pub(crate) fn project_scope(project:Option<ProjectId>,column:&str)->String {
 #[derive(Clone,Debug)]
 pub struct Work {
     pub project:ProjectId,
-    revision:u64,
+    snapshot:String,
 }
 
 pub async fn wait_for_change(changed:impl std::future::Future<Output=()>,deadline:Option<u64>) {
@@ -35,14 +35,14 @@ impl Store {
     }
 
     fn ready_background(&self,kind:&str)->Result<(Vec<Work>,Option<u64>),StoreError> {
-        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut db_lease=self.0.background(kind)?;
         let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
         let now=crate::unix_ms();
-        let work=db.prepare("SELECT project_id,revision FROM background_work
-            WHERE kind=$1 AND ready_ms<=$2 ORDER BY ready_ms,project_id LIMIT 32")?
+        let work=db.prepare("SELECT project_id,pg_current_snapshot()::text FROM background_work
+            WHERE kind=$1 AND ready_ms<=$2 GROUP BY project_id ORDER BY min(ready_ms),project_id LIMIT 32")?
             .query_map(params![kind,now],|row|Ok(Work {
                 project:row.get::<_,String>(0)?.parse().map_err(|_|crate::database::Error::Conversion)?,
-                revision:row.get(1)?,
+                snapshot:row.get(1)?,
             }))?.collect::<crate::database::Result<Vec<_>>>()?;
         let deadline=if work.is_empty() {
             db.query_row("SELECT min(ready_ms) FROM background_work WHERE kind=$1",[kind],|r|r.get(0))?
@@ -71,27 +71,36 @@ impl Store {
     }
 
     pub fn finish_background(&self,kind:&str,work:&[Work],retry:bool)->Result<(),StoreError> {
-        let mut db=self.0.get().map_err(|_|StoreError::Internal)?;
+        let mut db=self.0.background(kind)?;
         let tx=db.transaction()?;
         let now=crate::unix_ms();
         for item in work {
-            // A trigger arriving during processing changes the revision, so its
-            // work cannot be acknowledged by this older observation.
-            if tx.execute("DELETE FROM background_work WHERE kind=$1 AND project_id=$2 AND revision=$3",
-                params![kind,item.project.to_string(),item.revision])?==0 {continue;}
+            // A sequence high-water mark could swallow an older transaction
+            // that committed late. The top-level xid is safe across savepoints.
+            if tx.execute("DELETE FROM background_work WHERE kind=$1 AND project_id=$2
+                AND pg_visible_in_snapshot(producer,$3::text::pg_snapshot)",
+                params![kind,item.project.to_string(),item.snapshot])?==0 {continue;}
             let deadline=if retry {Some(now+1000)} else {
                 match kind {
                     "orchestration"=>tx.query_row("SELECT min(due) FROM (
                         SELECT lease_until::bigint AS due FROM project_releases WHERE project_id=$1 AND active<>0
+                        UNION ALL SELECT d.next_ms FROM delivery_retries d JOIN tickets t ON t.id=d.ticket_id
+                            WHERE t.project_id=$1 AND d.step='main-confirmation' AND d.next_ms>$2
                         UNION ALL SELECT greatest(retry_after_ms,processing_until_ms)::bigint FROM project_integrations
                             WHERE project_id=$1 AND status IN ('queued','proposed') AND greatest(retry_after_ms,processing_until_ms)>$2
-                        UNION ALL SELECT next_ms::bigint FROM supervisor_policies
-                            WHERE project_id=$1 AND enabled AND remaining_evaluations>0 AND next_ms>$2
                         UNION ALL SELECT v.lease_until FROM project_validation_runs v
                             JOIN project_integrations i ON i.sequence=v.integration
                             WHERE i.project_id=$1 AND v.state='running'
                          UNION ALL SELECT q.requested_ms FROM project_engineer_requests q
                              WHERE q.project_id=$1 AND q.command_id IS NULL AND q.requested_ms>$2
+                         ) deadlines",params![item.project.to_string(),now],|r|r.get::<_,Option<u64>>(0))?,
+                    "supervisor"=>tx.query_row("SELECT min(next_ms::bigint) FROM supervisor_policies
+                        WHERE project_id=$1 AND enabled AND remaining_evaluations>0 AND next_ms>$2",
+                        params![item.project.to_string(),now],|r|r.get::<_,Option<u64>>(0))?,
+                    "scheduler"=>tx.query_row("SELECT min(due) FROM (
+                         SELECT q.retry_after_ms AS due FROM direct_queue_retries q
+                            JOIN directs d ON d.current_command_id=q.command_id
+                            WHERE d.project_id=$1 AND q.retry_after_ms>$2
                          UNION ALL SELECT t.repair_retry_ms FROM project_runner_checkouts t
                              WHERE t.project_id=$1 AND t.repair_required
                                AND NOT EXISTS(SELECT 1 FROM runner_checkout_repair_commands repair
@@ -104,7 +113,7 @@ impl Store {
                             WHERE s.project_id=$1 AND q.state='pending'
                               AND q.orchestration_note=$3 AND e.created_unix_ms+120000>$2
                         UNION ALL SELECT d.next_ms FROM delivery_retries d JOIN tickets t ON t.id=d.ticket_id
-                            WHERE t.project_id=$1 AND d.next_ms>$2
+                            WHERE t.project_id=$1 AND d.step<>'main-confirmation' AND d.next_ms>$2
                         UNION ALL SELECT t.updated_ms+60000 FROM tickets t JOIN commands c ON c.id=t.execution_command
                             JOIN live_automatic_runners r ON r.runner_id=c.runner_id
                             WHERE t.project_id=$1 AND t.status='recovery_queued' AND c.kind='prepare_workspace'
@@ -127,7 +136,7 @@ impl Store {
                         UNION ALL SELECT $2::bigint FROM input_purges p JOIN tickets t ON t.id=p.ticket_id
                             WHERE t.project_id=$1 AND p.complete=0 AND p.prepared=1
                             AND NOT EXISTS(SELECT 1 FROM input_purge_jobs j WHERE j.ticket_id=p.ticket_id AND j.complete=0)
-                        ) deadlines",params![item.project.to_string(),now+1000],|r|r.get::<_,Option<u64>>(0))?,
+                        ) deadlines",params![item.project.to_string(),now],|r|r.get::<_,Option<u64>>(0))?,
                     "statistics"=> {
                         let pending:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM statistics_work)
                             OR EXISTS(SELECT 1 FROM statistics_projection WHERE NOT backfill_complete)
@@ -135,13 +144,15 @@ impl Store {
                             OR EXISTS(SELECT 1 FROM statistics_native_replay)
                             OR EXISTS(SELECT 1 FROM statistics_notifications)
                             OR EXISTS(SELECT 1 FROM statistics_file_work)
-                            OR EXISTS(SELECT 1 FROM events e,statistics_event_cursor c WHERE e.sequence>c.sequence
+                            OR EXISTS(SELECT 1 FROM factory_event_feed e,statistics_event_cursor c WHERE e.sequence>c.sequence
                                 AND e.kind IN ('command.created','command.updated','validation.pending','validation.approved',
                                     'validation.rework_queued','validation.retry_queued'))",[],|r|r.get(0))?;
                         pending.then_some(0)
                     },
                     "decisions"=>tx.query_row("SELECT EXISTS(SELECT 1 FROM direct_decision_work)",[],|r|r.get::<_,bool>(0))?.then_some(0),
-                    "tokens"=>tx.query_row("SELECT EXISTS(SELECT 1 FROM token_projection_work)",[],|r|r.get::<_,bool>(0))?.then_some(0),
+                    "tokens"=>tx.query_row("SELECT EXISTS(SELECT 1 FROM token_projection_work w
+                        JOIN commands c ON c.id=w.command_id JOIN streams s ON s.id=c.stream_id WHERE s.project_id=$1)",
+                        [item.project.to_string()],|r|r.get::<_,bool>(0))?.then_some(0),
                     "desktop"=>tx.query_row("SELECT min(r.seen_ms+$3+1) FROM live_automatic_runners r
                         WHERE r.seen_ms+$3+1>$2 AND EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
                             LEFT JOIN command_progress progress ON progress.command_id=c.id
@@ -172,19 +183,22 @@ impl Store {
                         crate::orchestration::Stage::Integrations=>self.integration_project_tick(item.project),
                         crate::orchestration::Stage::MainDelivery=>Ok(()),
                         crate::orchestration::Stage::Merger=>self.merger_project_tick(item.project),
-                        crate::orchestration::Stage::Supervisor=>self.supervisor_project_tick(crate::unix_ms(),item.project),
-                        crate::orchestration::Stage::Scheduler=>{
-                            self.reconcile_project_runner(item.project)?;
-                            self.scheduler_project_tick(item.project)
-                        },
+                        crate::orchestration::Stage::Supervisor|crate::orchestration::Stage::Scheduler=>Ok(()),
                     });
                     errors.extend(failures);
                 }
                 if !errors.is_empty() {return Err(StoreError::ValueInput(errors.join("; ")));}
             },
+            "scheduler"=>for item in work {
+                self.reconcile_project_runner(item.project)?;
+                self.scheduler_project_tick(item.project)?;
+            },
+            "supervisor"=>for item in work {
+                self.supervisor_project_tick(crate::unix_ms(),item.project)?;
+            },
             "statistics"=>{self.refresh_statistics_step()?;self.publish_statistics_updates()?;},
             "decisions"=>{self.refresh_direct_decisions()?;},
-            "tokens"=>{self.refresh_token_totals()?;},
+            "tokens"=>for item in work {self.refresh_token_totals(item.project)?;},
             "purges"=>{for item in work {self.advance_project_input_purges(item.project)?;}},
             _=>return Err(StoreError::Invalid("Unsupported background consumer")),
         }
@@ -196,9 +210,27 @@ impl Store {
 #[path = "../tests/unit/background/tests.rs"]
 mod tests;
 
+// Keep global projection cursors single-consumer. Project workflows can make
+// progress independently and one failure only retains that project's input.
+pub(crate) fn parallelism(kind:&str)->usize {
+    match kind {"scheduler"|"orchestration"|"supervisor"=>2,_=>1}
+}
+
 pub async fn run(store:Store,kind:&'static str,stopping:Arc<AtomicBool>) {
+    use futures_util::{stream,StreamExt};
     while let Some(work)=store.next_background(kind,&stopping).await {
-        let store=store.clone();
+        let groups=match kind {
+            "scheduler"|"orchestration"|"supervisor"|"purges"|"tokens"=>work.into_iter().map(|item|vec![item]).collect(),
+            _=>vec![work],
+        };
+        stream::iter(groups).for_each_concurrent(parallelism(kind),|work| {
+            let store=store.clone();
+            async move { process_group(store,kind,work).await }
+        }).await;
+    }
+}
+
+async fn process_group(store:Store,kind:&'static str,work:Vec<Work>) {
         let result=tokio::task::spawn_blocking(move || {
             let result=store.process_background(kind,&work);
             if let Err(error)=&result {eprintln!("Background work {kind} failed: {error:?}; retained for automatic retry");}
@@ -212,4 +244,3 @@ pub async fn run(store:Store,kind:&'static str,stopping:Arc<AtomicBool>) {
             },
         }
     }
-}

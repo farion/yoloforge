@@ -32,18 +32,19 @@ pub(in super::super) fn read_stream_status(value: &str) -> Result<StreamState> {
 }
 
 pub(in super::super) fn save_stream(tx: &Transaction<'_>, stream: &Workstream) -> Result<()> {
-    tx.execute("INSERT INTO streams(id,project_id,revision,goal,runner_id,ownership_epoch,branch,status,created_ms,
+    if tx.execute("INSERT INTO streams(id,project_id,revision,goal,runner_id,ownership_epoch,branch,status,created_ms,
         checkpoint_command,checkpoint_commit,checkpoint_sha256,checkpoint_bytes)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
         ON CONFLICT(id) DO UPDATE SET project_id=EXCLUDED.project_id,revision=EXCLUDED.revision,
             goal=EXCLUDED.goal,runner_id=EXCLUDED.runner_id,ownership_epoch=EXCLUDED.ownership_epoch,
             branch=EXCLUDED.branch,status=EXCLUDED.status,created_ms=EXCLUDED.created_ms,
             checkpoint_command=EXCLUDED.checkpoint_command,checkpoint_commit=EXCLUDED.checkpoint_commit,
-            checkpoint_sha256=EXCLUDED.checkpoint_sha256,checkpoint_bytes=EXCLUDED.checkpoint_bytes",
+            checkpoint_sha256=EXCLUDED.checkpoint_sha256,checkpoint_bytes=EXCLUDED.checkpoint_bytes
+        WHERE streams.revision=EXCLUDED.revision-1",
         params![stream.id.to_string(),stream.project_id.to_string(),stream.revision.0,stream.goal,
             stream.runner_id.to_string(),stream.ownership_epoch,stream.branch,stream_status(stream.status),stream.created_unix_ms,
             stream.checkpoint.as_ref().map(|c|c.command_id.to_string()),stream.checkpoint.as_ref().map(|c|&c.commit),
-            stream.checkpoint.as_ref().map(|c|&c.bundle_sha256),stream.checkpoint.as_ref().map(|c|c.bundle_bytes)])?;
+            stream.checkpoint.as_ref().map(|c|&c.bundle_sha256),stream.checkpoint.as_ref().map(|c|c.bundle_bytes)])?!=1 {return Err(StoreError::WorkConflict);}
     tx.execute(
         "DELETE FROM stream_memberships WHERE stream_id=$1",
         [stream.id.to_string()],
@@ -58,6 +59,10 @@ pub(in super::super) fn save_stream(tx: &Transaction<'_>, stream: &Workstream) -
 }
 
 pub(in super::super) fn load_stream(db: &Connection, stream: StreamId) -> Result<Workstream> {
+    if db.workflow {
+        db.query_row("SELECT id FROM streams WHERE id=$1 FOR NO KEY UPDATE",
+            [stream.to_string()],|_|Ok(())).optional()?.ok_or(StoreError::NotFound)?;
+    }
     query_streams(db, "WHERE s.id=$1", [stream.to_string()])?
         .pop()
         .ok_or(StoreError::NotFound)

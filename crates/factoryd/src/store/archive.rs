@@ -101,9 +101,19 @@ impl Store {
         id: CommandId,
         body: ReportArchive,
     ) -> Result<ArchiveStatus> {
+        let encoded = serde_json::to_vec(&body.batch)?;
+        if encoded.len() > 8 * 1024 * 1024
+            || body.batch.messages.len() > 16
+            || body.batch.revision == 0
+            || body.batch.revision > i64::MAX as u64
+            || body.batch.captured_unix_ms > i64::MAX as u64
+        {
+            return Err(StoreError::Invalid("Invalid archive batch"));
+        }
+        let fingerprint = format!("{:x}", Sha256::digest(&encoded));
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let command = super::work::command(&tx, id, runner, body.ownership_epoch)?;
+        let command = super::work::command_access(&tx,id,runner,body.ownership_epoch,true)?;
         if super::termination::load(&tx, id)?.is_some_and(|t| t.state == TerminationState::Stopped)
         {
             return Err(StoreError::WorkConflict);
@@ -116,16 +126,6 @@ impl Store {
         {
             return Err(StoreError::WorkConflict);
         }
-        let encoded = serde_json::to_vec(&batch)?;
-        if encoded.len() > 8 * 1024 * 1024
-            || batch.messages.len() > 16
-            || batch.revision == 0
-            || batch.revision > i64::MAX as u64
-            || batch.captured_unix_ms > i64::MAX as u64
-        {
-            return Err(StoreError::Invalid("Invalid archive batch"));
-        }
-        let fingerprint = format!("{:x}", Sha256::digest(&encoded));
         let previous = if let Some((hash, status)) = super::archive_state_storage::status_with_fingerprint(&tx, id)? {
             if status.revision == batch.revision && hash == fingerprint {
                 return Ok(status);
@@ -178,7 +178,9 @@ impl Store {
         if content_changed {
             super::conversation_order::publications(&tx,&command.session_root().to_string())?;
         }
-        let titled = super::routing::save_streamed_title(&tx, &command, &messages)?;
+        if command.state==CommandState::Accepted && command.session_root()==id {
+            super::routing::save_streamed_title(&tx,id,&messages)?;
+        }
         let status = ArchiveStatus {
             session_id: batch.session_id,
             revision: batch.revision,
@@ -190,7 +192,6 @@ impl Store {
             event(&tx, "archive.updated", id.to_string(), &Revision(status.revision))?;
         }
         tx.commit()?;
-        if titled || status.final_scan_complete { self.wake_scheduler(); }
         Ok(status)
     }
     pub fn archive(&self, id: CommandId, after: u64, through: Option<u64>) -> Result<ArchivePage> {

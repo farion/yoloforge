@@ -1,11 +1,11 @@
 use super::*;
 
 #[test]
-fn stateless_deletion_plans_reject_changed_source_boundaries() {
-    let planned=Boundary(42,81);
-    assert_eq!(planned,Boundary(42,81));
-    assert_ne!(planned,Boundary(43,81));
-    assert_ne!(planned,Boundary(42,82));
+fn stateless_cleanup_fences_only_its_saved_cursor() {
+    let planned=CleanupCursor {phase:2,item:4,after:81};
+    assert_ne!(planned,CleanupCursor {after:82,..planned});
+    assert_ne!(planned,CleanupCursor {phase:3,..planned});
+    assert_ne!(planned,CleanupCursor {item:5,..planned});
 }
 
 #[test]

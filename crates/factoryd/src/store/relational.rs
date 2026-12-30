@@ -111,8 +111,9 @@ pub(super) fn tickets_for_ids(db: &Connection, ids: &[TicketId]) -> Result<Vec<T
     if ids.is_empty() {return Ok(Vec::new());}
     let values=params![ids.iter().map(ToString::to_string).collect::<Vec<_>>()];
     let columns=TICKET_COLUMNS.split(',').map(|c|format!("t.{}",c.trim())).collect::<Vec<_>>().join(",");
+    let fence=if db.workflow {" FOR NO KEY UPDATE OF t"} else {""};
     let mut statement=db.prepare(&format!("SELECT {columns} FROM tickets t
-        WHERE t.id=ANY($1::text[]) ORDER BY t.rowid,t.id"))?;
+        WHERE t.id=ANY($1::text[]) ORDER BY t.id{fence}"))?;
     let mut tickets=statement.query_map(values.clone(),ticket_row)?.collect::<pg::Result<Vec<_>>>()?;
     let positions=tickets.iter().enumerate().map(|(i,t)|(t.id.to_string(),i))
         .collect::<std::collections::BTreeMap<_,_>>();
@@ -241,8 +242,9 @@ fn upsert_ticket_header(tx:&Transaction<'_>,ticket:&mut Ticket)->Result<()> {
             session_prompt_request=EXCLUDED.session_prompt_request,routing_note=EXCLUDED.routing_note,
              created_ms=EXCLUDED.created_ms,updated_ms=EXCLUDED.updated_ms,requested_runner=EXCLUDED.requested_runner,
             state_changed_ms=CASE WHEN tickets.status IS DISTINCT FROM EXCLUDED.status
-                THEN EXCLUDED.updated_ms ELSE tickets.state_changed_ms END RETURNING state_changed_ms",
-        ticket_header_values(ticket),|r|r.get(0))?;
+                THEN EXCLUDED.updated_ms ELSE tickets.state_changed_ms END
+        WHERE tickets.revision=EXCLUDED.revision-1 RETURNING state_changed_ms",
+        ticket_header_values(ticket),|r|r.get(0)).optional()?.ok_or(StoreError::WorkConflict)?;
     Ok(())
 }
 

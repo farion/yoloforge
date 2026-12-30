@@ -112,6 +112,10 @@ pub(in super::super) fn directs_for_ids(db: &Connection, ids: Vec<String>) -> Re
 }
 
 pub(in super::super) fn load_direct(db: &Connection, id: CommandId) -> Result<Direct> {
+    if db.workflow {
+        db.query_row("SELECT id FROM directs WHERE id=$1 FOR NO KEY UPDATE",
+            [id.to_string()],|_|Ok(())).optional()?.ok_or(StoreError::NotFound)?;
+    }
     query_directs(
         db,
         &format!("SELECT {DIRECT_COLS} FROM directs d JOIN active_projects p ON p.id=d.project_id WHERE d.id=$1 AND NOT d.deleted"),
@@ -135,9 +139,11 @@ pub(super) fn lifecycle_direct_by_stream_sql() -> String {
 }
 
 pub(in super::super) fn direct_by_stream(db: &Connection, stream: StreamId) -> Result<Option<Direct>> {
+    let mut sql=lifecycle_direct_by_stream_sql();
+    if db.workflow {sql.push_str(" FOR NO KEY UPDATE OF d");}
     Ok(query_directs(
         db,
-        &lifecycle_direct_by_stream_sql(),
+        &sql,
         [stream.to_string()],
     )?.pop())
 }

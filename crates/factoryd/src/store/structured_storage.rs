@@ -80,6 +80,7 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/structured_stora
 mod native_archive_storage;
 #[path = "native_archive_reads.rs"]
 mod native_archive_reads;
+mod archive_facts;
 
 pub(super) fn archive_header_query(sql: &str) -> String {
     native_archive_reads::query(sql)
@@ -121,6 +122,7 @@ pub(super) fn insert_archive_message(
         |r| r.get(0),
     )?;
     native_archive_storage::save(tx, seq, message)?;
+    archive_facts::dispatch(tx,&command_id.to_string(),seq,message)?;
     Ok(seq)
 }
 
@@ -143,7 +145,8 @@ pub(super) fn update_archive_message(
             sequence, fingerprint, i32::try_from(encoded_len).map_err(|_|StoreError::Invalid("Archive message too large"))?,
         ],
     )?;
-    native_archive_storage::save(tx, sequence, message)
+    native_archive_storage::save(tx, sequence, message)?;
+    archive_facts::dispatch(tx,&command,sequence,message)
 }
 
 pub(super) fn archive_messages_by_sequences(

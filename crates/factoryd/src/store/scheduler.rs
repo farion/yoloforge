@@ -74,7 +74,7 @@ fn ready_page_sql() -> String {
                 OR (t.execution_command IS NULL AND t.requested_session IS NOT NULL AND t.session_prompt_request IS NOT NULL))
             AND ($3::boolean IS NULL OR (NOT (t.id=ANY($2::text[])),-t.priority,t.created_ms,t.id)
                 >($3::boolean,$4::smallint,$5::bigint,$6::text))
-        ORDER BY ordinary,inverse_priority,t.created_ms,t.id LIMIT $7")
+        ORDER BY ordinary,inverse_priority,t.created_ms,t.id LIMIT $7 FOR NO KEY UPDATE OF t SKIP LOCKED")
 }
 
 fn ready_intent_row(row: &pg::Row) -> pg::Result<ReadyIntent> {
@@ -567,13 +567,7 @@ impl Store {
             db.execute("DELETE FROM live_automatic_runners WHERE runner_id=$1", [id.to_string()])?;
         }
         if previously_ready != ready.then_some((local_source, checkpoint, server_runner, cpus, memory)) {
-            db.wake_all_on_commit();
-            // Availability/configuration is a software event. Routine telemetry
-            // and repeated heartbeats do not wake workflow or aggregate scans.
-            db.execute("INSERT INTO background_work(kind,project_id)
-                SELECT kind,p.id FROM active_projects p CROSS JOIN
-                (VALUES('orchestration'),('desktop')) work(kind)
-                ON CONFLICT(kind,project_id) DO UPDATE SET revision=excluded.revision,ready_ms=0",[])?;
+            runner_inputs_changed(&db,id)?;
         }
         db.commit()?;
         if previously_ready != ready.then_some((local_source, checkpoint, server_runner, cpus, memory)) {
@@ -585,6 +579,30 @@ impl Store {
 }
 
 include!("scheduler/runner_recovery.rs");
+
+pub(super) fn runner_inputs_changed(tx:&Transaction<'_>, runner:RunnerId)->Result<()> {
+    tx.wake_runner_on_commit(runner);
+    tx.execute("WITH affected AS (
+        SELECT s.project_id FROM commands c JOIN streams s ON s.id=c.stream_id
+            WHERE c.runner_id=$1 AND c.state IN ('pending','accepted')
+        UNION SELECT project_id FROM project_runner_checkouts WHERE runner_id=$1
+        UNION SELECT project_id FROM project_sync_ready WHERE runner_id=$1
+        UNION SELECT project_id FROM scheduler_policy_runners WHERE runner_id=$1
+        UNION SELECT project_id FROM tickets WHERE NOT draft AND factory_intent_lifecycle(status)
+            IN ('backlog','ready','recovery_queued','rework_queued','validating')
+        UNION SELECT s.project_id FROM local_project_recovery l JOIN commands c ON c.id=l.command_id
+            JOIN streams s ON s.id=c.stream_id WHERE c.runner_id=$1 AND l.replacement_id IS NULL
+        UNION SELECT id FROM active_projects p WHERE NOT EXISTS(
+            SELECT 1 FROM scheduler_policy_runners r WHERE r.project_id=p.id))
+        INSERT INTO background_work(kind,project_id)
+        SELECT 'scheduler',a.project_id FROM affected a JOIN active_projects p ON p.id=a.project_id
+        UNION SELECT 'desktop',project_id FROM affected
+        UNION SELECT 'orchestration',project_id FROM project_integrations WHERE status<>'integrated'
+        UNION SELECT 'orchestration',project_id FROM project_engineer_requests WHERE command_id IS NULL
+        UNION SELECT 'supervisor',project_id FROM supervisor_policies WHERE enabled AND remaining_evaluations>0
+        ON CONFLICT(kind,project_id,producer) DO NOTHING",[runner.to_string()])?;
+    Ok(())
+}
 
 impl Store {
     pub fn scheduler_policy(&self, id: ProjectId) -> Result<Option<SchedulerPolicy>> {

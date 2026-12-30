@@ -170,6 +170,10 @@ pub(super) fn save(tx: &Transaction<'_>, question: &mut Question) -> Result<()> 
     event(tx, "question.updated", question.id.to_string(), question)
 }
 pub(super) fn load(tx: &Transaction<'_>, id: QuestionId) -> Result<Question> {
+    if tx.workflow {
+        tx.query_row("SELECT id FROM questions WHERE id=$1 FOR NO KEY UPDATE",
+            [id.to_string()],|_|Ok(())).optional()?.ok_or(StoreError::NotFound)?;
+    }
     super::structured_storage::load_question(tx, id)
 }
 fn list(tx: &Transaction<'_>, id: CommandId) -> Result<Vec<Question>> {

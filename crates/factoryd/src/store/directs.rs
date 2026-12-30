@@ -155,6 +155,10 @@ impl Store {
                     ticket_ids: vec![],
                 })?;
                 direct.stream_id = Some(owner.id);
+                // Establish chat ownership before inserting the first command.
+                // Command triggers must see the same owner as later turns.
+                tx.execute("UPDATE directs SET stream_id=$2 WHERE id=$1",
+                    params![direct.id.to_string(),owner.id.to_string()])?;
                 let reasoning = super::models::reasoning_for_role(tx,project.id,"implementer",&model,&selection.reasoning)?;
                 direct.selection = Some(DirectSelection {
                     runner_id: selection.runner_id,
@@ -172,7 +176,6 @@ impl Store {
             event(tx, "direct.prompted", id.to_string(), &direct)?;
             Ok(direct)
         });
-        if result.is_ok() { self.wake_scheduler(); }
         result
     }
 

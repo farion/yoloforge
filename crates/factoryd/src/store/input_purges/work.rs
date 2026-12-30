@@ -3,6 +3,24 @@
 //! workflow writer is acquired. Existing cursors survive restart unchanged.
 use super::*;
 
+pub(super) fn next_attachment(db:&Connection,table:&str,ids:&[String],start:usize)
+    ->Result<Option<(usize,String)>> {
+    let Some(rest)=ids.get(start..).filter(|slice|!slice.is_empty()) else {return Ok(None);};
+    let owner=match table {
+        "commands"=>"SELECT 1 FROM command_attachments WHERE command_id=scope.id",
+        "session_prompt_queue"=>"SELECT 1 FROM session_prompt_queue q
+            JOIN session_prompt_queue_attachments a ON a.sequence=q.sequence
+            WHERE q.command_id=scope.id AND q.deferred_direct_id IS NULL",
+        "deferred_manual_turns"=>"SELECT 1 FROM deferred_turn_attachments WHERE root_id=scope.id
+            UNION ALL SELECT 1 FROM deferred_manual_turns t JOIN deferred_turn_attachments a USING(root_id)
+                WHERE t.command_id=scope.id",
+        _=>return Err(StoreError::Internal),
+    };
+    Ok(db.query_row(&format!("SELECT position,id FROM unnest($1::text[]) WITH ORDINALITY AS scope(id,position)
+        WHERE EXISTS({owner}) ORDER BY position LIMIT 1"),[rest.to_vec()],
+        |r|Ok((start+r.get::<_,usize>(0)?-1,r.get(1)?))).optional()?)
+}
+
 pub(super) enum Action {
     None,
     TicketInputs,
@@ -92,7 +110,7 @@ pub(super) struct Cleanup {
 impl Cleanup {
     pub(super) fn apply(self, tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
         let current = cursor(tx, ticket)?;
-        if current != self.before { return Err(StoreError::WorkConflict); }
+        if current != self.before { return Ok(()); }
         let complete = matches!(self.action, Action::Complete);
         self.action.apply(tx, ticket)?;
         if !complete {
@@ -106,35 +124,6 @@ impl Cleanup {
 pub(super) fn cursor(db: &Connection, ticket: TicketId) -> Result<CleanupCursor> {
     Ok(db.query_row("SELECT cleanup_phase,cleanup_item,cleanup_after FROM input_purges WHERE ticket_id=$1",
         [ticket.to_string()], |row| Ok(CleanupCursor {phase:row.get(0)?,item:row.get(1)?,after:row.get(2)?}))?)
-}
-
-/// Only sources that can change this deletion's provenance invalidate its plan.
-/// An unrelated heartbeat, project event or archive upload must not restart a
-/// history walk. Prepared scopes also fence their own new uploads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Boundary(pub(super) u64, pub(super) u64);
-
-pub(super) fn boundary(db: &Connection, scope: &[String]) -> Result<Boundary> {
-    Ok(db.query_row("WITH ids AS MATERIALIZED (SELECT unnest($1::text[]) AS id),
-        relevant AS (
-            SELECT e.sequence FROM ids JOIN LATERAL (
-                SELECT sequence FROM events WHERE aggregate_id=ids.id ORDER BY sequence DESC LIMIT 1) e ON true
-            UNION ALL SELECT e.sequence FROM ids JOIN LATERAL (
-                SELECT sequence FROM events e WHERE e.command_id=ids.id AND e.ticket_id=e.aggregate_id
-                ORDER BY sequence DESC LIMIT 1) e ON true
-            UNION ALL SELECT e.sequence FROM ids JOIN LATERAL (
-                SELECT sequence FROM events e WHERE e.requested_session_id=ids.id AND e.ticket_id=e.aggregate_id
-                ORDER BY sequence DESC LIMIT 1) e ON true
-            UNION ALL SELECT e.sequence FROM ids JOIN LATERAL (
-                SELECT sequence FROM events e WHERE e.source_command_id=ids.id
-                    AND e.kind='supervisor.evaluation' AND e.source_command_id IS NOT NULL
-                ORDER BY sequence DESC LIMIT 1) e ON true),
-        archives AS (
-            SELECT a.sequence FROM ids JOIN LATERAL (
-                SELECT sequence FROM archive_messages WHERE command_id=ids.id ORDER BY sequence DESC LIMIT 1) a ON true)
-        SELECT COALESCE((SELECT MAX(sequence) FROM relevant),0),
-            COALESCE((SELECT MAX(sequence) FROM archives),0)", [scope.to_vec()],
-        |row| Ok(Boundary(row.get(0)?, row.get(1)?)))?)
 }
 
 #[cfg(test)]

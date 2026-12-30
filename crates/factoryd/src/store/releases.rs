@@ -373,7 +373,7 @@ impl Store {
     }
 
     fn expire_releases_in(&self,project:Option<ProjectId>)->Result<()> {
-        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.background("orchestration")?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let changed = fail_active_in(&tx, Some(crate::unix_ms()),project)?;
         tx.commit()?;

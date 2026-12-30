@@ -117,7 +117,7 @@ pub(super) async fn start(
         },
     );
     drop(entries);
-    app.store.events_changed().notify_waiters();
+    app.store.0.work_wakeups.background("mcp-probe").notify_waiters();
     Json(LocalMcpProbeView {
         id: job,
         status: ProbeStatus::Pending,
@@ -168,7 +168,7 @@ pub(super) async fn take(
 ) -> Response {
     if crate::runner_queue::streaming(&headers,wait.wait_seconds) {
         return crate::runner_queue::stream(async move {
-            crate::work_wakeup::receive_scheduled(app.store.events_changed(),
+            crate::work_wakeup::receive_scheduled(&app.store.0.work_wakeups.background("mcp-probe"),
                 tokio::time::Instant::now()+Duration::from_secs(3600),
                 ||async {
                     take_value(&app,runner,&headers,&principal).await.map(|probe|(probe,None))

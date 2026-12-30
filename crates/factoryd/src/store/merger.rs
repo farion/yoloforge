@@ -415,7 +415,7 @@ impl Store {
     }
 
     fn merger_tick_in(&self,project:Option<ProjectId>)->Result<()> {
-        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.background("orchestration")?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         retire_removed_pending_commands(&tx,project)?;
         reviewed_delivery(&tx,project)?;

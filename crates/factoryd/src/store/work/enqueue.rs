@@ -33,6 +33,9 @@ impl Store {
         let mut selected=std::collections::BTreeMap::new();
         if !body.ticket_ids.is_empty() {
             super::runner_identities::require_intents(tx,body.runner_id)?;
+            tx.prepare("SELECT id FROM tickets WHERE id=ANY($1::text[]) ORDER BY id FOR NO KEY UPDATE")?
+                .query_map([body.ticket_ids.iter().map(ToString::to_string).collect::<Vec<_>>()],|_|Ok(()))?
+                .collect::<pg::Result<Vec<_>>>()?;
             let placeholders=(1..=body.ticket_ids.len()).map(|i|format!("${i}")).collect::<Vec<_>>().join(",");
             let values=body.ticket_ids.iter().map(|id|pg::ToValue::to_value(&id.to_string())).collect::<Vec<_>>();
             let mut statement=tx.prepare(&format!("SELECT t.id,t.project_id,t.draft,

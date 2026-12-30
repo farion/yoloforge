@@ -28,11 +28,7 @@ impl Store {
         }
         db.execute("DELETE FROM live_automatic_runners WHERE runner_id=$1",[runner.to_string()])?;
         db.execute("DELETE FROM factory_merger_workers WHERE runner_id=$1",[runner.to_string()])?;
-        db.wake_all_on_commit();
-        db.execute("INSERT INTO background_work(kind,project_id)
-            SELECT kind,p.id FROM active_projects p CROSS JOIN
-            (VALUES('orchestration'),('desktop')) work(kind)
-            ON CONFLICT(kind,project_id) DO UPDATE SET revision=excluded.revision,ready_ms=0",[])?;
+        runner_inputs_changed(&db,runner)?;
         event(&db,"runner.connection",runner.to_string(),&false)?;
         db.commit()?;
         self.wake_scheduler();
@@ -41,7 +37,7 @@ impl Store {
 
     pub(crate) fn reconcile_project_runner(&self,project:ProjectId)->Result<()> {
         let runners={
-            let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
+            let mut db_lease=self.0.background("scheduler")?;
             let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
             db.prepare("SELECT r.runner_id,r.server_runner,i.no_intents FROM live_automatic_runners r
                 JOIN runner_identities i ON i.id=r.runner_id
@@ -71,7 +67,7 @@ impl Store {
     }
 
     fn recover_local_project_in(&self,runner:RunnerId,project:Option<ProjectId>)->Result<()> {
-        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.background("scheduler")?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let commands = super::command_storage::select(&tx,
             "SELECT c.id FROM local_project_recovery r JOIN commands c ON c.id=r.command_id
@@ -160,7 +156,7 @@ impl Store {
     }
 
     fn autostart_runner_project_at(&self,runner:RunnerId,server_runner:bool,project:Option<ProjectId>)->Result<()> {
-        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.background("scheduler")?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if super::runner_identities::is_removed(&tx, runner)? { return Ok(()); }
         let projects=super::relational::query_projects(&tx,"WHERE NOT p.deleted AND ($1::text IS NULL OR p.id=$1) AND (

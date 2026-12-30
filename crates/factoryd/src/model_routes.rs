@@ -37,7 +37,8 @@ async fn receive_catalog(app:App,runner:RunnerId,headers:HeaderMap,principal:Pri
     let mut changes=app.store.0.work_wakeups.models.subscribe();
     let deadline=tokio::time::Instant::now()+std::time::Duration::from_secs(if streaming {3600} else {55});
     loop {
-        let committed=app.store.events_changed().notified();
+        let access=app.store.0.work_wakeups.background("auth");
+        let committed=access.notified();
         tokio::pin!(committed);
         committed.as_mut().enable();
         let guard=runner_access(&app,runner,&headers).await.map_err(|error|*error)?;

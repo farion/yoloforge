@@ -10,7 +10,7 @@ fn stateless_token_assignment_history_has_a_covering_event_index() {
     let schema=include_str!("../../../../postgres/169_token_assignment_event_lookup.sql");
     assert!(schema.contains("ON events(kind,aggregate_id)"));
     assert!(schema.contains("INCLUDE(command_id,previous_command_id,previous_root_id)"));
-    for branch in ASSIGNMENTS.split("FROM events WHERE kind IN").skip(1) {
+    for branch in ASSIGNMENTS.split("FROM events WHERE aggregate_id IN (SELECT id FROM scoped) AND kind IN").skip(1) {
         let kinds=branch.split('(').nth(1).unwrap().split(')').next().unwrap();
         for kind in kinds.split(',').map(str::trim) {
             assert!(schema.contains(kind), "Missing assignment kind {kind}");
@@ -43,15 +43,15 @@ fn stateless_totals_incremental_replacement_handles_corrections_deletion_and_rep
 #[test]
 fn stateless_totals_refresh_uses_dirty_commands_and_reserved_background_capacity() {
     let source=include_str!("../../../../src/store/usage_totals.rs").split("#[cfg(test)]").next().unwrap();
-    assert!(source.contains("self.0.projection()?"));
+    assert!(source.contains("self.0.background(\"tokens\")?"));
     assert!(!source.contains("self.0.read()"));
-    assert!(source.contains("m.command_id=ANY($1::text[])"));
-    assert!(source.contains("previous_cursor.is_none() || !changed.is_empty()"));
+    assert!(source.contains("m.command_id=ANY($2::text[])"));
+    assert!(source.contains("initial || !changed.is_empty()"));
     assert!(source.contains("command_id=$1 AND revision=$2"));
     assert!(source.find("changes.publish(&mut cache.totals)").unwrap()
         <source.find("let ack=db.projection_ack_transaction()").unwrap());
     let schema=include_str!("../../../../postgres/current/token_projection.sql");
-    assert!(schema.contains("AFTER INSERT OR UPDATE OR DELETE ON archive_messages"));
+    assert!(include_str!("../../../../postgres/196_targeted_work.sql").contains("DROP TRIGGER IF EXISTS token_projection_dirty"));
     assert!(schema.contains("revision bigserial"));
     assert!(schema.contains("revision=excluded.revision"));
 }
@@ -62,19 +62,11 @@ fn stateless_token_assignment_refresh_does_not_follow_status_only_events() {
     assert!(assignment_refresh_required(false,true));
     assert!(!assignment_refresh_required(true,false));
     assert!(assignment_refresh_required(true,true));
-    assert!(STATUS_ONLY_EVENTS.contains(&"command.updated"));
-    assert!(STATUS_ONLY_EVENTS.contains(&"statistics.updated"),
-        "Publishing statistics must not trigger a global token ownership rebuild");
-    for relevant in ["command.created","ticket.updated","discussion.implement",
-        "task.retried","integration.started","a.future.assignment.event"] {
-        assert!(!STATUS_ONLY_EVENTS.contains(&relevant),"Do not lose assignment changes: {relevant}");
-    }
-    let source=include_str!("../../../../src/store/usage_totals.rs").split("#[cfg(test)]").next().unwrap();
-    let skip=source.split("if !reload && dirty.is_empty() {").nth(1).unwrap()
-        .split("let assignments=if reload").next().unwrap();
-    assert!(!skip.contains("samples.clone()"));
-    assert!(skip.contains("return Ok(())"));
-    assert!(source.find("let assignments=if reload").unwrap()<source.find("tx.prepare(ASSIGNMENTS)").unwrap());
+    let source=include_str!("../../../../src/store/usage_totals.rs");
+    assert!(source.contains("w.assignment_dirty"));
+    assert!(source.contains("WHERE s.project_id=$1 ORDER BY w.revision"));
+    assert!(ASSIGNMENTS.contains("SELECT id FROM tickets WHERE project_id=$1"));
+    assert!(!source.contains("MAX(sequence) FROM events"));
 }
 
 #[test]

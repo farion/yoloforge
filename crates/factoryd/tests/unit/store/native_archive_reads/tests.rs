@@ -3,12 +3,14 @@ use super::*;
 #[test]
 fn stateless_purge_bounds_the_native_page_before_attachment_inspection() {
     let sql=purge_page_query();
-    let (page,projection)=sql.split_once("LIMIT 1)").unwrap();
+    let (page,projection)=sql.split_once("LIMIT 32)").unwrap();
     assert!(page.contains("purge_page AS MATERIALIZED"));
     assert!(page.contains("command_id=$1 AND sequence>$2 ORDER BY sequence"));
     assert!(!page.contains("has_inline_attachment"));
     assert!(!page.contains("base64"));
-    assert!(projection.contains("FROM purge_page h JOIN archive_native"));
+    assert!(projection.contains("FROM bounded_page h JOIN archive_native"));
+    assert!(projection.contains("bytes<=524288 OR sequence=(SELECT min(sequence)"));
+    assert!(projection.contains("WHEN has_inline_attachment THEN sequence ELSE -sequence"));
     assert!(projection.contains("AS has_inline_attachment"));
 }
 

@@ -43,7 +43,9 @@ fn stateless_interrupt_stream_keeps_the_runner_wakeup_and_revalidates_access() {
     let receive=source.split("async fn receive_session_interrupts(").nth(1).unwrap()
         .split("pub(super) async fn poll_session_interrupt(").next().unwrap();
     assert!(receive.contains("app.store.session_interrupt_wakeup(runner)"));
-    assert!(receive.contains("receive_with_events(&channel,streaming.then(||app.store.events_changed())"));
+    assert!(receive.contains("background(\"auth\")"));
+    assert!(receive.contains("receive_with_events(&channel,streaming.then_some(access.as_ref())"));
+    assert!(!receive.contains("events_changed()"));
     assert!(receive.contains("if streaming {3600} else {20}"));
     assert!(receive.contains("runner_access(&app,runner,&headers)"));
     assert!(receive.contains("!identity.active(&store)"));

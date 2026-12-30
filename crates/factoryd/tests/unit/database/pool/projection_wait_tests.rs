@@ -22,6 +22,28 @@ fn fake(capacity: usize, unavailable: bool) -> deadpool::managed::Pool<FakeManag
 }
 
 #[test]
+fn stateless_measure_history_contention_on_scheduler_admission() {
+    driver::wait(async {
+        let history=fake(1,false);
+        let scheduler=fake(crate::background::parallelism("scheduler"),false);
+        let held=history.get().await.unwrap();
+        let started=std::time::Instant::now();
+        let mut shared=Box::pin(history.get());
+        assert!(futures_util::poll!(&mut shared).is_pending());
+        let mut independent=Box::pin(scheduler.get());
+        let lease=futures_util::poll!(&mut independent);
+        let separate_wait=started.elapsed();
+        assert!(lease.is_ready());
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert!(futures_util::poll!(&mut shared).is_pending());
+        drop(held);
+        drop(shared.await.unwrap());
+        eprintln!("Deadpool, history held 40ms: shared {:?}, separate {:?}",
+            started.elapsed(),separate_wait);
+    });
+}
+
+#[test]
 fn stateless_native_projection_capacity_waits_independently_and_reuses_the_reserved_object() {
     driver::wait(async {
         let projections = fake(1, false);
@@ -72,18 +94,18 @@ fn stateless_native_pool_failure_and_discard_do_not_recycle_unclean_sessions() {
 }
 
 #[test]
-fn stateless_projection_consumers_share_reserved_capacity_without_contention_reschedules() {
-    for source in [
-        include_str!("../../../../src/store/statistics.rs"),
-        include_str!("../../../../src/store/direct_decisions.rs"),
-        include_str!("../../../../src/store/usage_totals.rs"),
-        include_str!("../../../../src/store/input_purges.rs"),
+fn stateless_projection_consumers_have_independent_reserved_capacity() {
+    for (kind,source) in [
+        ("statistics",include_str!("../../../../src/store/statistics.rs")),
+        ("decisions",include_str!("../../../../src/store/direct_decisions.rs")),
+        ("tokens",include_str!("../../../../src/store/usage_totals.rs")),
+        ("purges",include_str!("../../../../src/store/input_purges.rs")),
+        ("scheduler",include_str!("../../../../src/store/scheduler/tick.rs")),
     ] {
-        assert!(source.contains("self.0.projection()?"));
-        assert!(!source.contains("try_projection()"));
+        assert!(source.contains(&format!("self.0.background(\"{kind}\")?")));
     }
     let decisions = include_str!("../../../../src/store/direct_decisions.rs");
-    assert!(decisions.find("drop(db)").unwrap() < decisions.find("self.0.background_write()").unwrap());
+    assert!(decisions.find("drop(db)").unwrap() < decisions.rfind("self.0.background(\"decisions\")").unwrap());
     let tokens = include_str!("../../../../src/store/usage_totals.rs");
     assert!(tokens.find("drop(db)").unwrap() < tokens.find(".replace(changed_ids,fresh").unwrap());
     assert!(tokens.contains("command_id=$1 AND revision=$2"));

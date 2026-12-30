@@ -91,7 +91,7 @@ impl Drop for Lease {
 pub struct Pool {
     general: deadpool_postgres::Pool,
     readers: deadpool_postgres::Pool,
-    projections: deadpool_postgres::Pool,
+    background: std::collections::BTreeMap<&'static str, deadpool_postgres::Pool>,
     observations: deadpool_postgres::Pool,
     desktop_observations: deadpool_postgres::Pool,
     pub(crate) work_wakeups: Arc<crate::work_wakeup::Wakeups>,
@@ -136,12 +136,16 @@ impl Pool {
             general: make(size - size / 2, false, Duration::from_secs(30))?,
             readers: make(size / 2, true, Duration::from_secs(30))?,
             observations: make(2, false, Duration::from_secs(30))?,
-            projections: make(1, false, Duration::from_secs(3))?,
+            // Each consumer owns a lazy pool sized for its dispatch parallelism.
+            // No historical snapshot can consume another consumer's lease.
+            background: crate::background::KINDS.into_iter().map(|kind|
+                Ok((kind,make(crate::background::parallelism(kind),false,Duration::from_secs(3))?)))
+                .collect::<Result<_>>()?,
             desktop_observations: make(1, true, Duration::from_secs(3))?,
             work_wakeups: runtime.work_wakeups.clone(), runtime,
         };
         // Optional background pools are established without blocking startup.
-        for optional in [&pool.projections, &pool.desktop_observations] {
+        for optional in [&pool.background["orchestration"], &pool.desktop_observations] {
             let optional = optional.clone();
             driver::runtime().spawn(async move { let _ = optional.get().await; });
         }
@@ -158,22 +162,12 @@ impl Pool {
         Lease { connection, writer, _runtime: self.runtime.clone() }
     }
     pub fn get(&self) -> Result<Lease> {
-        self.writer(driver::wait(self.general.get()).map_err(acquisition_error)?)
+        Ok(self.lease(driver::wait(self.general.get()).map_err(acquisition_error)?,true))
     }
-    fn writer(&self, client: deadpool_postgres::Object) -> Result<Lease> {
-        // Construct the cleanup owner before issuing a possibly failing lock
-        // request. Errors and unwinding must not return a locked pool object.
-        let lease = self.lease(client, true);
-        if let Err(error) = lease.execute_batch(
-            "SET lock_timeout='30s'; SELECT pg_advisory_lock(hashtextextended((current_schemas(false))[array_length(current_schemas(false),1)],74320001)); RESET lock_timeout") {
-            lease.broken.store(true, std::sync::atomic::Ordering::Release);
-            return Err(error);
-        }
-        Ok(lease)
-    }
-    /// Background mutations wait for the same lock using reserved capacity.
-    pub(crate) fn background_write(&self) -> Result<Lease> {
-        self.writer(acquire_projection(&self.projections)?)
+    pub(crate) fn background(&self, kind: &str) -> Result<Lease> {
+        let pool=self.background.get(kind).ok_or_else(|| Error::Configuration(
+            format!("Unknown background consumer {kind}")))?;
+        Ok(self.lease(acquire_projection(pool)?,true))
     }
     /// Background maintenance does not wait behind foreground writers.
     pub fn try_write(&self) -> Result<Option<Lease>> {
@@ -184,11 +178,7 @@ impl Pool {
             Err(deadpool_postgres::PoolError::Timeout(deadpool_postgres::TimeoutType::Wait)) => return Ok(None),
             Err(error) => return Err(acquisition_error(error)),
         };
-        let lease = self.lease(client, true);
-        let acquired: bool = lease.query_row(
-            "SELECT pg_try_advisory_lock(hashtextextended((current_schemas(false))[array_length(current_schemas(false),1)],74320001))",
-            [], |r| r.get(0))?;
-        if acquired { Ok(Some(lease)) } else { Ok(None) }
+        Ok(Some(self.lease(client,true)))
     }
     pub(crate) fn reader_capacity(&self) -> usize {
         self.readers.status().max_size
@@ -197,9 +187,6 @@ impl Pool {
     pub fn read(&self) -> Result<Lease> {
         let _timing = crate::read_diagnostics::span(crate::read_diagnostics::Phase::Pool);
         driver::wait(self.readers.get()).map(|client| self.lease(client, false)).map_err(acquisition_error)
-    }
-    pub(crate) fn projection(&self) -> Result<Lease> {
-        acquire_projection(&self.projections).map(|client| self.lease(client, false))
     }
     pub(crate) fn observation(&self) -> Result<Lease> {
         driver::wait(self.observations.get()).map(|client| self.lease(client, false)).map_err(acquisition_error)

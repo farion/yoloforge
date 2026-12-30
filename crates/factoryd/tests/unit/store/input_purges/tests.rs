@@ -27,26 +27,20 @@ fn stateless_preparation_waits_for_changed_inputs_not_the_age_of_a_blocker() {
 
 #[test]
 fn stateless_archive_notifications_do_not_invalidate_project_purge_plans() {
-    let sql=include_str!("../../../../postgres/current/purge_events.sql");
-    let guard=sql.split("IF (attachment_input").nth(1).unwrap().split("THEN RETURN NEW; END IF;").next().unwrap();
-    assert!(guard.contains("IS NOT TRUE"),"NULL provenance fields are not new deletion inputs");
-    assert!(sql.contains("attachment_input:=NEW.has_attachment OR OLD.has_attachment"),
-        "Removing historical attachment evidence must also fence preparation");
-    assert!(sql.contains("EXISTS(SELECT 1 FROM event_input_hashes WHERE sequence=NEW.sequence)"),
-        "Hash-only historical input evidence must remain protected even without an inline attachment");
-    assert!(guard.contains("NEW.ticket_id=NEW.aggregate_id AND NEW.project_id IS NOT NULL"),
-        "Retained and deleted historical Intent owners must remain preparation inputs");
-    assert!(guard.contains("EXISTS(SELECT 1 FROM tickets WHERE id=NEW.ticket_id)"),
-        "Command IDs also populate ticket_id; only actual Intent owners invalidate preparation");
-    assert!(guard.contains("COALESCE(NEW.source_command_id,OLD.source_command_id) IS NOT NULL"),
-        "Supervisor provenance must remain protected");
-    assert!(guard.contains("e.entity_state='accepted' AND e.sequence<NEW.sequence"),
-        "Repeated accepted progress must not restart preparation, but the first session acceptance must");
-    assert!(!guard.contains("NEW.command_id IS NOT NULL"),"A command notification alone is not new provenance");
-    assert!(sql.contains("PERFORM factory_purge_dirty(project)"));
+    let sql=include_str!("../../../../postgres/196_purge_inputs.sql");
+    let guard=sql.split("CREATE TRIGGER purge_input_events").nth(1).unwrap().split("EXECUTE FUNCTION").next().unwrap();
+    assert!(guard.contains("NEW.has_attachment OR OLD.has_attachment"));
+    assert!(sql.contains("AFTER INSERT OR DELETE ON event_input_hashes"));
+    assert!(guard.contains("NEW.ticket_id=NEW.aggregate_id"));
+    assert!(sql.contains("EXISTS(SELECT 1 FROM tickets WHERE id=NEW.ticket_id)"));
+    assert!(guard.contains("NEW.source_command_id IS NOT NULL"));
+    // The state transition itself, not every subsequent journal header,
+    // fences the first accepted command and final runtime ownership changes.
+    assert!(sql.contains("(OLD.state,OLD.stream_id,OLD.runner_id,OLD.ownership_epoch,OLD.intent_key)"));
+    assert!(!guard.contains("entity_state"));
+    assert!(!guard.contains("NEW.command_id IS NOT NULL"));
+    assert!(!sql.contains("PERFORM factory_purge_dirty(project)"));
     assert!(sql.contains("CREATE TRIGGER purge_input_events AFTER UPDATE OF"));
-    assert!(!sql.contains("AFTER INSERT"),"A header INSERT has not written its historical ownership yet");
-    assert!(sql.contains("IS NOT DISTINCT FROM"),"Unchanged archive metadata must not enqueue work");
     let storage=include_str!("../../../../src/store/structured_storage/events.rs");
     assert!(storage.find("INSERT INTO event_input_hashes").unwrap()<storage.find("event_replay::save_event(").unwrap(),
         "The metadata trigger must see hashes before it evaluates the completed event");
@@ -59,12 +53,16 @@ fn stateless_preparation_rejects_an_input_change_during_its_snapshot() {
     let source=include_str!("../../../../src/store/input_purges.rs");
     let worker=source.split("fn advance_input_purges_in(").nth(1).unwrap()
         .split("pub fn input_purge_status(").next().unwrap();
-    assert!(worker.find("let revision=input_revision(").unwrap()<worker.find("prepare(&tx,ticket)").unwrap());
-    assert!(worker.find("input_revision(&tx,ticket)?!=revision").unwrap()<worker.find("apply_preparation(").unwrap());
-    let migration=include_str!("../../../../postgres/current/purge_sources.sql");
-    let dirty=migration.split("CREATE OR REPLACE FUNCTION").next().unwrap();
-    assert!(dirty.contains("PERFORM factory_background_enqueue('purges',project)"),
-        "Even changes to an already-dirty input must fence an in-flight plan");
+    assert!(NEXT_PURGE_SQL.contains("input_version"));
+    assert!(!worker.contains("background_work"));
+    assert!(worker.find("WHERE ticket_id=$1 FOR UPDATE").unwrap()<worker.find("apply_preparation(").unwrap());
+    assert!(worker.contains("current!=Some((prepared,false,revision))"));
+    let migration=include_str!("../../../../postgres/196_purge_inputs.sql");
+    assert!(migration.contains("input_version=input_version+1"));
+    assert!(migration.contains("p.ticket_id IN (SELECT ticket_id FROM affected)"));
+    for input in ["continuation_root","target_command_id","requested_session_id","event_input_hashes","intent_input_commands"] {
+        assert!(migration.contains(input));
+    }
 }
 
 #[test]

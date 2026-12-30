@@ -125,7 +125,8 @@ pub(super) fn for_ids(db: &Connection,requested: &[CommandId]) -> Result<Vec<Run
     if requested.is_empty() {return Ok(Vec::new());}
     let keys=requested.iter().map(ToString::to_string).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>();
     let ids=params![keys];
-    let mut statement=db.prepare(&format!("SELECT {HEADER} FROM commands WHERE id=ANY($1::text[])"))?;
+    let fence=if db.workflow {" ORDER BY id FOR NO KEY UPDATE"} else {""};
+    let mut statement=db.prepare(&format!("SELECT {HEADER} FROM commands WHERE id=ANY($1::text[]){fence}"))?;
     let mut commands=statement.query_map(ids.clone(),header)?
         .map(|row|row.map(|command|(command.id,command))).collect::<pg::Result<BTreeMap<_,_>>>()?;
     if commands.len()!=keys.len() {return Err(StoreError::NotFound);}
@@ -230,8 +231,7 @@ fn update_observation_row(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<
 }
 
 pub(super) fn save_result(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
-    // Completion may release admission slots for other runners.
-    tx.wake_all_on_commit();
+    tx.wake_runner_on_commit(value.runner_id);
     update_observation_row(tx,value)?;
     outputs::write(tx,value.id,value.result.as_ref())?;
     progress(tx,value)?;

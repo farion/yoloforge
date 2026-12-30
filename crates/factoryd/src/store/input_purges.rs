@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[path = "input_purges/work.rs"]
 mod work;
 
-const NEXT_PURGE_SQL: &str = "SELECT ticket_id,prepared FROM input_purges p WHERE complete=0
+const NEXT_PURGE_SQL: &str = "SELECT ticket_id,prepared,input_version FROM input_purges p WHERE complete=0
     AND ((prepared=0 AND checked_ms=0) OR (prepared=1
         AND NOT EXISTS(SELECT 1 FROM input_purge_jobs j WHERE j.ticket_id=p.ticket_id AND j.complete=0)))
     ORDER BY checked_ms,rowid LIMIT 1";
@@ -294,9 +294,6 @@ fn apply_preparation(tx: &Transaction<'_>, ticket: TicketId, plan: Preparation) 
         return Ok(());
     };
     let roots = commands.iter().map(PurgeCommand::session_root).collect::<BTreeSet<_>>();
-    tx.execute("INSERT INTO input_purge_commands(ticket_id,command_id)
-        SELECT $1,id FROM unnest($2::text[]) AS ids(id) ON CONFLICT DO NOTHING",
-        params![ticket.to_string(),commands.iter().map(|command|command.id.to_string()).collect::<Vec<_>>()])?;
     let mut runners = BTreeMap::<RunnerId, Vec<InputPurgeCommand>>::new();
     for command in &commands {
         if command.kind == CommandKind::RunAgent && roots_with_inputs.contains(&command.session_root()) {
@@ -323,6 +320,9 @@ fn apply_preparation(tx: &Transaction<'_>, ticket: TicketId, plan: Preparation) 
     }
     tx.execute("UPDATE input_purges SET prepared=1,checked_ms=$2,blocker=NULL,solution=NULL WHERE ticket_id=$1",
         params![ticket.to_string(), super::super::unix_ms()])?;
+    tx.execute("INSERT INTO input_purge_commands(ticket_id,command_id)
+        SELECT $1,id FROM unnest($2::text[]) AS ids(id) ON CONFLICT DO NOTHING",
+        params![ticket.to_string(),commands.iter().map(|command|command.id.to_string()).collect::<Vec<_>>()])?;
     for root in roots {
         let Some(last) = commands.iter().rev().find(|command| command.kind == CommandKind::RunAgent && command.session_root() == root)
             else { continue; };
@@ -434,30 +434,20 @@ fn finish(tx: &Connection, ticket: TicketId) -> Result<Option<work::Cleanup>> {
                 action=Action::TicketInputs;
                 cursor.advance_phase(); continue;
             }
-            if table=="commands" {
-                if let Some(id)=ordered_ids.get(cursor.item) {
-                    action=Action::CommandInputs(id.parse().map_err(|_|StoreError::Internal)?);
-                    cursor.item+=1;
-                    cursor.after=0;
-                } else {cursor.advance_phase();}
-                continue;
-            }
-            if table=="session_prompt_queue" {
-                if let Some(id)=ordered_ids.get(cursor.item) {
-                    if let Ok(cid) = id.parse::<CommandId>() {
-                        action=Action::QueuedInputs(cid);
-                    }
-                    cursor.item+=1;
-                    cursor.after=0;
-                } else {cursor.advance_phase();}
-                continue;
-            }
-            if table=="deferred_manual_turns" {
-                if let Some(id)=ordered_ids.get(cursor.item) {
-                    action=Action::DeferredInputs(id.clone());
-                    cursor.item+=1;
-                    cursor.after=0;
-                } else {cursor.advance_phase();}
+            if matches!(table,"commands"|"session_prompt_queue"|"deferred_manual_turns") {
+                // Preserve offsets in old cursors, but never schedule a write
+                // per unrelated question, ticket or attachment-free command.
+                let Some((item,id))=work::next_attachment(tx,table,&ordered_ids,cursor.item)? else {
+                    cursor.advance_phase();
+                    continue;
+                };
+                action=match table {
+                    "commands"=>Action::CommandInputs(id.parse().map_err(|_|StoreError::Internal)?),
+                    "session_prompt_queue"=>Action::QueuedInputs(id.parse().map_err(|_|StoreError::Internal)?),
+                    _=>Action::DeferredInputs(id),
+                };
+                cursor.item=item+1;
+                cursor.after=0;
                 continue;
             }
             if column.is_empty() {
@@ -546,11 +536,6 @@ fn cleanup_step_allowed(step: usize, bytes: usize, elapsed: std::time::Duration)
     step == 0 || (step < CLEANUP_MAX_STEPS && bytes < CLEANUP_MAX_BYTES && elapsed < CLEANUP_TIME_BUDGET)
 }
 
-fn input_revision(tx:&Connection,ticket:TicketId)->Result<Option<u64>> {
-    Ok(tx.query_row("SELECT w.revision FROM background_work w JOIN tickets t ON t.project_id=w.project_id
-        WHERE w.kind='purges' AND t.id=$1",[ticket.to_string()],|r|r.get(0)).optional()?)
-}
-
 #[cfg(test)]
 #[path = "../../tests/unit/store/input_purges/tests.rs"]
 mod tests;
@@ -584,7 +569,6 @@ impl Store {
                 &serde_json::json!({"ticket_id":ticket,"commands":body.commands}))?;
             Ok(true)
         });
-        if result.is_ok() { self.wake_scheduler(); }
         result
     }
 
@@ -604,68 +588,47 @@ impl Store {
 
     fn advance_input_purges_in(&self,project:Option<ProjectId>)->Result<bool> {
         // Historical discovery and payload transformations are read-only and
-        // share the single reserved background slot, never a foreground pool.
+        // use the purge consumer’s dedicated snapshot connection.
         let planned = {
-            let mut db=self.0.projection()?;
+            let mut db=self.0.background("purges")?;
             let tx=db.read_transaction()?;
             let query=NEXT_PURGE_SQL.replacen("WHERE complete=0",&format!("WHERE {} AND complete=0",
                 project.map_or_else(||"TRUE".into(),|id|format!("EXISTS(SELECT 1 FROM tickets t WHERE t.id=p.ticket_id AND t.project_id='{id}')"))),1);
-            let next:Option<(String,bool)>=tx.query_row(&query,[],
-                |row|Ok((row.get(0)?,row.get(1)?))).optional()?;
-            let Some((id,prepared))=next else {return Ok(false);};
+            let next:Option<(String,bool,u64)>=tx.query_row(&query,[],
+                |row|Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional()?;
+            let Some((id,prepared,revision))=next else {return Ok(false);};
             let mut timing=DbTiming::new("input_purge_plan");
             timing.acquired();
             let ticket=id.parse().map_err(|_|StoreError::Internal)?;
-            let revision=input_revision(&tx,ticket)?;
             let plan=if prepared {
                 let Some(plan)=finish(&tx,ticket)? else {return Ok(false);};
                 PurgePlan::Cleanup(plan)
             } else {PurgePlan::Prepare(prepare(&tx,ticket)?)};
-            let mut scope=BTreeSet::from([ticket.to_string()]);
-            match &plan {
-                PurgePlan::Prepare(Preparation::Ready {commands,..}) => {
-                    for command in commands {
-                        scope.insert(command.id.to_string());
-                        scope.insert(command.root.to_string());
-                    }
-                },
-                PurgePlan::Cleanup(_) => {
-                    let mut statement=tx.prepare("SELECT c.id,COALESCE(a.continuation_root,c.id)
-                        FROM input_purge_commands p JOIN commands c ON c.id=p.command_id
-                        LEFT JOIN command_agents a ON a.command_id=c.id WHERE p.ticket_id=$1")?;
-                    for row in statement.query_map([ticket.to_string()],|r|
-                        Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))? {
-                        let (id,root)=row?;
-                        scope.insert(id);
-                        scope.insert(root);
-                    }
-                },
-                _ => {},
-            }
-            let scope=scope.into_iter().collect::<Vec<_>>();
-            let boundary=work::boundary(&tx,&scope)?;
             tx.commit()?;
-            (ticket,prepared,revision,boundary,scope,plan)
+            (ticket,prepared,revision,plan)
         };
-        let (ticket,prepared,revision,boundary,scope,plan)=planned;
+        let (ticket,prepared,revision,plan)=planned;
         // Wait using reserved background capacity, not a foreground pool slot.
         let mut timing = DbTiming::new("input_purge_apply");
-        let mut db = self.0.background_write()?;
+        let mut db = self.0.background("purges")?;
         timing.acquired();
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         // Defense in depth for the bounded mutation, not a budget for history
         // scans: those have already finished without any workflow lock.
         tx.execute_batch("SET LOCAL statement_timeout='250ms'; SET LOCAL lock_timeout='25ms'")?;
-        let current:Option<(bool,bool)>=tx.query_row(
-            "SELECT prepared,complete FROM input_purges WHERE ticket_id=$1",
-            [ticket.to_string()],|row|Ok((row.get(0)?,row.get(1)?))).optional()?;
-        // A dependency can change while preparation is reading its MVCC
-        // snapshot, including another Intent's reference outside this scope.
-        // Do not consume its dirty marker or apply a stale deletion plan.
-        if input_revision(&tx,ticket)?!=revision {return Err(StoreError::WorkConflict);}
-        if current!=Some((prepared,false)) || work::boundary(&tx,&scope)?!=boundary {
-            return Ok(false);
+        if let PurgePlan::Prepare(Preparation::Ready {commands,..})=&plan {
+            // Compete only with mutation of these exact sessions. Check the
+            // ticket version AFTER waiting for any concurrent ownership write.
+            let ids=commands.iter().map(|c|c.id.to_string()).collect::<Vec<_>>();
+            tx.prepare("SELECT id FROM commands WHERE id=ANY($1::text[]) ORDER BY id FOR NO KEY UPDATE")?
+                .query_map([ids],|_|Ok(()))?.collect::<pg::Result<Vec<_>>>()?;
         }
+        let current=tx.query_row("SELECT prepared,complete,input_version FROM input_purges
+            WHERE ticket_id=$1 FOR UPDATE",[ticket.to_string()],|row|Ok((row.get::<_,bool>(0)?,
+            row.get::<_,bool>(1)?,row.get::<_,u64>(2)?))).optional()?;
+        // A dirty preparation stays runnable. The normal outbox acknowledgement
+        // observes it; a superseded cursor never restarts completed work.
+        if current!=Some((prepared,false,revision)) {return Ok(false);}
         if prepared && tx.query_row("SELECT EXISTS(SELECT 1 FROM input_purge_jobs
             WHERE ticket_id=$1 AND complete=0)", [ticket.to_string()],|row|row.get::<_,bool>(0))? {
             return Ok(false);
@@ -740,7 +703,7 @@ impl Store {
         }
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let row: Option<(String, bool)> = tx.query_row("SELECT ticket_id,complete FROM input_purge_jobs WHERE request_id=$1 AND runner_id=$2",
+        let row: Option<(String, bool)> = tx.query_row("SELECT ticket_id,complete FROM input_purge_jobs WHERE request_id=$1 AND runner_id=$2 FOR UPDATE",
             params![request.to_string(), runner.to_string()], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
         let (id, complete) = row.ok_or(StoreError::WorkConflict)?;
         let ticket = id.parse().map_err(|_| StoreError::Internal)?;

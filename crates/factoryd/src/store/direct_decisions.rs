@@ -40,7 +40,7 @@ impl Store {
     }
 
     pub fn refresh_direct_decisions(&self) -> Result<usize> {
-        let mut db=self.0.projection()?;
+        let mut db=self.0.background("decisions")?;
         {
             let tx=db.projection_transaction()?;
             let ready:bool=tx.query_row("SELECT ready FROM direct_decision_bootstrap",[],|row|row.get(0))?;
@@ -67,7 +67,7 @@ impl Store {
         drop(db);
         // The source snapshot and its connection are released before the bounded
         // write waits. A changed source revision still rejects the old plan.
-        let mut writer=self.0.background_write()?;
+        let mut writer=self.0.background("decisions")?;
         let tx=writer.transaction()?;
         let mut applied=0;
         for (id,revision) in work {

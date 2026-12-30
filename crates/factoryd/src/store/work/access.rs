@@ -21,6 +21,11 @@ fn ownership_matches(command_runner:RunnerId,command_epoch:u64,owner_runner:Opti
 
 pub(in crate::store) fn command_access(db:&Connection,id:CommandId,runner:RunnerId,epoch:u64,current:bool)
     ->Result<CommandAccess> {
+    if db.workflow {
+        db.query_row("SELECT c.id FROM commands c JOIN streams s ON s.id=c.stream_id
+            WHERE c.id=$1 FOR NO KEY UPDATE OF s,c",[id.to_string()],|_|Ok(()))
+            .optional()?.ok_or(StoreError::NotFound)?;
+    }
     let (access,command_runner,command_epoch,owner_runner,owner_epoch)=db.query_row(
         "SELECT c.stream_id,COALESCE(a.continuation_root,c.id),c.kind,c.state,
             c.runner_id,c.ownership_epoch::text,s.runner_id,s.ownership_epoch::text

@@ -88,7 +88,6 @@ impl Store {
     pub fn interrupt_session(&self, root: CommandId, body: InterruptSession) -> Result<InterruptSession> {
         let result = self.mutate(body.request_id, &format!("session.interrupt/{root}"), &body,
             |tx| Self::interrupt_session_in(tx,root,&body));
-        if result.is_ok() { self.wake_scheduler(); }
         result
     }
     pub(super) fn interrupt_session_in(tx: &Transaction<'_>, root: CommandId, body: &InterruptSession) -> Result<InterruptSession> {
@@ -312,7 +311,6 @@ impl Store {
         }else{
             self.mutate(body.request_id,&operation,&(&body,delivery),change)
         };
-        if result.as_ref().is_ok_and(|receipt| receipt.continuation) { self.wake_scheduler(); }
         result
     }
 

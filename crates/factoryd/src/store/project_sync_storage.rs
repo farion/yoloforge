@@ -187,9 +187,12 @@ fn selected<'a>(states: &'a mut BTreeMap<ProjectId,wire::State>,project: &str) -
 
 /// Header and relationships must change in the caller's existing transaction.
 pub(super) fn save(tx: &Transaction<'_>,id: ProjectId,state: &wire::State) -> Result<()> {
-    tx.execute("INSERT INTO project_sync(project_id,head,revision,bootstrap_ms) VALUES($1,$2,$3,$4)
-        ON CONFLICT(project_id) DO UPDATE SET head=EXCLUDED.head,revision=EXCLUDED.revision,bootstrap_ms=EXCLUDED.bootstrap_ms",
-        params![id.to_string(),state.head,state.revision,state.bootstrap_ms])?;
+    if tx.execute("INSERT INTO project_sync(project_id,head,revision,bootstrap_ms) VALUES($1,$2,$3,$4)
+        ON CONFLICT(project_id) DO UPDATE SET head=EXCLUDED.head,revision=EXCLUDED.revision,bootstrap_ms=EXCLUDED.bootstrap_ms
+        WHERE project_sync.revision=EXCLUDED.revision-1",
+        params![id.to_string(),state.head,state.revision,state.bootstrap_ms])?!=1 {
+        return Err(StoreError::WorkConflict);
+    }
     tx.execute("DELETE FROM project_sync_sources WHERE project_id=$1",[id.to_string()])?;
     let sources=state.observed.keys().chain(state.replace.keys()).collect::<BTreeSet<_>>();
     for source in sources {

@@ -2,7 +2,7 @@
 fn stateless_background_project_picker_aggregates_visible_states_once() {
     let sql=project_picker_sql();
     assert!(sql.contains("selected_projects AS MATERIALIZED"));
-    assert!(!sql.contains("$1"),"The background catalogue is independent of request selections");
+    assert!(sql.contains("AND ($1 OR id=ANY($2::text[]))"),"Only bootstrap loads every project");
     assert!(sql.contains("FROM selected_projects selected JOIN tickets t ON t.project_id=selected.id"));
     assert_eq!(sql.matches("JOIN tickets").count(),1);
     assert!(sql.contains("LEFT JOIN attention"));

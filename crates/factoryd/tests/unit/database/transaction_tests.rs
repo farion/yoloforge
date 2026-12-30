@@ -26,7 +26,7 @@ fn stateless_commit_callbacks_run_after_success_and_never_after_failure_or_cance
 }
 
 fn disconnected() -> Connection<'static> {
-    Connection { driver: RefCell::new(Driver::Closed),
+    Connection { workflow:false, driver: RefCell::new(Driver::Closed),
         sync_projects: Default::default(), url: String::new(), broken: Default::default(),
         embedded: None, work_wakeups: Some(Default::default()), statement_counts: Default::default() }
 }

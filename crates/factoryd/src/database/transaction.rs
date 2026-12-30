@@ -1,14 +1,12 @@
 use super::*;
 use tokio_postgres::IsolationLevel;
 
-pub(super) const WORKFLOW_LOCK: &str =
-    "SELECT pg_advisory_xact_lock(hashtextextended((current_schemas(false))[array_length(current_schemas(false),1)],74320001))";
-
 pub enum TransactionBehavior { Immediate }
 
 impl<'db> Connection<'db> {
     fn transaction_view<'a>(&self, tx: deadpool_postgres::Transaction<'a>) -> Connection<'a> {
         Connection {
+            workflow: self.workflow,
             driver: RefCell::new(Driver::Transaction(tx)),
             sync_projects: self.sync_projects.clone(), url: self.url.clone(),
             broken: self.broken.clone(), embedded: self.embedded.clone(),
@@ -37,10 +35,9 @@ impl<'db> Connection<'db> {
             Driver::Transaction(tx) => wait(tx.transaction())?,
             Driver::Closed => return Err(Error::Closed),
         };
-        if workflow { wait(tx.batch_execute(WORKFLOW_LOCK))?; }
         let connection = Connection {
             driver: RefCell::new(Driver::Transaction(tx)),
-            sync_projects, url, broken, embedded, work_wakeups,
+            workflow, sync_projects, url, broken, embedded, work_wakeups,
             #[cfg(test)]
             statement_counts,
         };
@@ -75,7 +72,6 @@ impl<'db> Connection<'db> {
             Driver::Transaction(tx) => wait(tx.transaction()).map_err(Error::from)?,
             Driver::Closed => return Err(Error::Closed.into()),
         };
-        if !nested { wait(tx.batch_execute(WORKFLOW_LOCK)).map_err(Error::from)?; }
         let tx = Transaction::new(self.transaction_view(tx));
         let value = write(&tx)?;
         tx.commit_inner(!nested)?;

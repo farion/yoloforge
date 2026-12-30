@@ -303,12 +303,14 @@ impl Store {
             .as_str().expect("action string").to_owned());
         let old:Option<String>=tx.query_row("SELECT action FROM command_recovery_actions WHERE command_id=$1",
             [id.to_string()],|r|r.get(0)).optional()?;
-        if let Some(action)=&recovery {
-            tx.execute("INSERT INTO command_recovery_actions(command_id,action) VALUES($1,$2)
-                ON CONFLICT(command_id) DO UPDATE SET action=excluded.action",
-                params![id.to_string(),action])?;
-        } else {
-            tx.execute("DELETE FROM command_recovery_actions WHERE command_id=$1",[id.to_string()])?;
+        if old!=recovery {
+            if let Some(action)=&recovery {
+                tx.execute("INSERT INTO command_recovery_actions(command_id,action) VALUES($1,$2)
+                    ON CONFLICT(command_id) DO UPDATE SET action=excluded.action",
+                    params![id.to_string(),action])?;
+            } else {
+                tx.execute("DELETE FROM command_recovery_actions WHERE command_id=$1",[id.to_string()])?;
+            }
         }
         if body.progress.phase == AgentPhase::Starting && body.progress.summary == AGENT_START_GRANT
         {
@@ -333,12 +335,18 @@ impl Store {
                 AgentPhase::Unknown => StreamState::Blocked,
                 _ => StreamState::Running,
             };
+            let phase_changed=value.agent_progress.as_ref().map(|p|p.phase)!=Some(body.progress.phase);
             value.agent_progress = Some(body.progress);
-            super::command_storage::save_observation(&tx,&value)?;
+            super::command_storage::progress(&tx,&value)?;
+            if phase_changed || recovery.is_some() || old.is_some() {
+                super::intent_state::observe(&tx,id)?;
+            }
             super::intent_inputs::observe(&tx,&value)?;
             event(&tx,"command.updated",value.id.to_string(),&value)?;
             let mut owner = stream(&tx, value.stream_id)?;
-            save_stream(&tx, &mut owner, status)?;
+            if owner.status != status {
+                save_stream(&tx, &mut owner, status)?;
+            }
         }
         tx.commit()?;
         Ok(value)
@@ -716,9 +724,6 @@ impl Store {
                 Ok(value)
             },
         );
-        if result.as_ref().is_ok_and(|command| matches!(command.kind, CommandKind::PrepareWorkspace | CommandKind::Checkpoint | CommandKind::RunAgent | CommandKind::TargetGit)) {
-            self.wake_scheduler();
-        }
         result
     }
 }

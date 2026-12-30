@@ -39,14 +39,15 @@ async fn stateless_background_deadlines_and_changes_both_resume_work() {
 }
 
 #[test]
-fn stateless_background_acknowledgement_is_revision_fenced_and_restart_safe() {
+fn stateless_background_acknowledgement_is_snapshot_fenced_and_restart_safe() {
     let source=include_str!("../../../src/background.rs").split("#[cfg(test)]").next().unwrap();
-    assert!(source.contains("project_id=$2 AND revision=$3"));
-    let migration=include_str!("../../../postgres/175_background_work.sql");
-    assert!(migration.contains("revision=excluded.revision"));
-    assert!(migration.contains("LEAST(background_work.ready_ms,excluded.ready_ms)"));
+    assert!(source.contains("pg_current_snapshot()::text"));
+    assert!(source.contains("pg_visible_in_snapshot(producer,$3::text::pg_snapshot)"));
+    let migration=include_str!("../../../postgres/196_targeted_work.sql");
+    assert!(migration.contains("PRIMARY KEY(kind,project_id,producer)"));
+    assert!(migration.contains("WHERE background_work.ready_ms>excluded.ready_ms"));
     assert!(!migration.contains("AFTER DELETE ON background_work"));
-    assert!(migration.contains("pg_notify('factory_background'"));
+    assert!(include_str!("../../../postgres/current/background.sql").contains("pg_notify('factory_background'"));
     let listener=include_str!("../../../src/database/background_notifications.rs");
     assert!(listener.find("LISTEN factory_background").unwrap()<listener.find("if *bootstrap").unwrap());
     assert!(listener.contains("wakeups.background_all()"));
@@ -54,16 +55,41 @@ fn stateless_background_acknowledgement_is_revision_fenced_and_restart_safe() {
 
 #[test]
 fn stateless_background_projection_outputs_do_not_feed_workflow_inputs() {
-    let migration=include_str!("../../../postgres/175_background_work.sql");
-    let event=migration.split("CREATE FUNCTION factory_background_event").nth(1).unwrap();
-    assert!(event.find("'statistics.updated','desktop.aggregates'").unwrap()
-        <event.find("factory_background_project(project)").unwrap());
+    let migration=include_str!("../../../postgres/196_targeted_work.sql");
+    let event=migration.split("FUNCTION factory_background_event()").nth(1).unwrap()
+        .split("END $$;").next().unwrap();
+    let (allowed,dispatch)=event.split_once("THEN RETURN NEW; END IF;").unwrap();
+    assert!(allowed.contains("NEW.kind NOT IN"));
+    for kind in ["statistics.updated","desktop.aggregates","archive.updated","command.updated",
+        "stream.updated","direct.prompted","archive.subagents"] {
+        assert!(!allowed.contains(&format!("'{kind}'")));
+    }
+    assert!(allowed.contains("'direct.attention'"));
+    assert!(dispatch.contains("factory_background_enqueue('desktop',project)"));
     assert!(migration.contains("OLD IS NOT DISTINCT FROM NEW"));
-    for table in ["statistics_work","direct_decision_work","token_projection_work","statistics_native_sessions"] {
-        assert!(migration.contains(&format!("ON {table}\n")));
+    for trigger in ["background_command_progress","direct_decision_progress_dirty","token_projection_dirty",
+        "statistics_archive_dirty","direct_decision_archive_dirty","background_archive_completion"] {
+        assert!(migration.contains(&format!("DROP TRIGGER IF EXISTS {trigger} ON")));
     }
     let archive=include_str!("../../../src/store/archive.rs");
     assert!(archive.contains("if content_changed {\n            super::conversation_order::publications"));
+}
+
+#[test]
+fn stateless_late_commits_publish_history_under_their_own_delivery_position() {
+    let migration=include_str!("../../../postgres/196_targeted_work.sql");
+    assert!(migration.contains("AFTER INSERT ON events DEFERRABLE INITIALLY DEFERRED"));
+    assert!(migration.contains("UPDATE events SET delivery=position WHERE sequence=NEW.sequence"));
+    assert!(migration.contains("COALESCE(delivery,sequence) AS sequence,sequence AS history_id"));
+    let archive=include_str!("../../../src/store/archive_stream.rs");
+    assert!(archive.contains("SELECT sequence,history_id FROM factory_event_feed"));
+    let history=include_str!("../../../src/store/structured_storage/events.rs");
+    assert!(history.contains("payloads.remove(&history)"));
+    for installer in [include_str!("../../../src/store/bootstrap/bridge.rs"),
+        include_str!("../../../src/store/bootstrap/current.rs")] {
+        assert!(installer.contains("196_targeted_work.sql"));
+        assert!(installer.contains("196_purge_inputs.sql"));
+    }
 }
 
 #[test]
@@ -91,7 +117,7 @@ fn stateless_summary_only_statistics_have_a_changed_source_event_and_publication
     assert!(native.contains("if updated>0 {"));
     let statistics=include_str!("../../../src/store/statistics.rs").split("pub fn publish_statistics_updates").nth(1).unwrap()
         .split("pub fn statistics(").next().unwrap();
-    assert!(statistics.contains("let mut db=self.0.background_write()?;"),
+    assert!(statistics.contains("let mut db=self.0.background(\"statistics\")?;"),
         "Publication waits in reserved background capacity rather than retrying an empty projection");
     assert!(!statistics.contains("else {return Err(StoreError::WorkConflict);}"));
     let background=include_str!("../../../src/background.rs");

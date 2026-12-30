@@ -133,13 +133,8 @@ fn streamed_title(text: &str) -> Option<String> {
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/routing/support/streamed_intent_title_requires_a_complete_nonempty_value.rs"));
 
 pub(super) fn save_streamed_title(
-    tx: &Transaction<'_>, command: &RunnerCommand, messages: &[serde_json::Value],
+    tx: &Transaction<'_>, command: CommandId, messages: &[serde_json::Value],
 ) -> Result<bool> {
-    if command.state != CommandState::Accepted || !command.agent_spec.as_ref()
-        .is_some_and(|spec| spec.read_only && spec.role == "orchestrator" && spec.continuation.is_none())
-    {
-        return Ok(false);
-    }
     let Some(title) = messages.iter().filter(|message| message["type"] == "assistant")
         .filter_map(|message| message["content"].as_array())
         .filter_map(|parts| parts.iter().find(|part| part["type"] == "text"))
@@ -151,13 +146,15 @@ pub(super) fn save_streamed_title(
     let ticket=super::relational::select_tickets(tx,
         "SELECT t.id FROM intent_input_commands i
          JOIN tickets t ON t.id=i.ticket_id JOIN active_projects p ON p.id=t.project_id
-          WHERE i.command_id=$1 AND (
+          JOIN command_agents a ON a.command_id=i.command_id
+          WHERE i.command_id=$1 AND a.read_only AND a.role='orchestrator'
+            AND a.continuation_root IS NULL AND (
               EXISTS(SELECT 1 FROM task_routing r WHERE r.ticket_id=t.id AND r.command_id=$1)
                OR EXISTS(SELECT 1 FROM task_title_runs r WHERE r.ticket_id=t.id AND r.command_id=$1
                    AND NOT starts_with(r.input,$2)))
             AND t.intent_title IS NULL AND (NOT t.draft OR t.title_input_event IS NOT NULL)
            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
-         params![command.id.to_string(), MCP_TITLE_PREFIX])?.pop();
+         params![command.to_string(), MCP_TITLE_PREFIX])?.pop();
     if let Some(mut ticket) = ticket {
         save_title(tx, &mut ticket, title)?;
         return Ok(true);
