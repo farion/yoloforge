@@ -78,7 +78,8 @@ internal fun ActivityConversation.update(
     with(this@update.owner) {
         with(this@update) {
             if (!compatibleIntentSnapshot(true)) return
-            if (IntentFlow.field(run, "id") != IntentFlow.field(latest, "id")) {
+            // A new turn in the same chat extends the existing transcript.
+            if (directId == null && IntentFlow.field(run, "id") != IntentFlow.field(latest, "id")) {
                 confirmedEmpty = false
                 historyReady = false
                 hasOlder = false

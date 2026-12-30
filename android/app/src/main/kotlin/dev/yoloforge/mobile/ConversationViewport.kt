@@ -12,6 +12,12 @@ import androidx.core.view.isVisible
 import androidx.core.view.doOnPreDraw
 import androidx.compose.foundation.layout.fillMaxWidth
 
+internal object TranscriptInsets {
+    const val Horizontal = 10
+    const val Top = 8
+    const val Bottom = 16
+}
+
 /** Native transcript host retained while rich transcript blocks migrate independently. */
 internal class ConversationViewport(context: Context) : FrameLayout(context) {
     private val latest = androidx.compose.ui.platform.ComposeView(context)
@@ -52,6 +58,11 @@ internal class ConversationViewport(context: Context) : FrameLayout(context) {
 
     fun showPromptHint(show: Boolean) {
         startPanel.visibility = if (show && loading.visibility != View.VISIBLE) View.VISIBLE else View.GONE
+    }
+
+    fun showInitialHistory(awaitingArchive: Boolean, direct: org.json.JSONObject?, hasLocalPrompt: Boolean) {
+        val needsHistory = direct == null || (!direct.isNull("root_command_id") && !hasLocalPrompt)
+        showLoading(awaitingArchive && needsHistory)
     }
 
     fun showLoading(show: Boolean) {

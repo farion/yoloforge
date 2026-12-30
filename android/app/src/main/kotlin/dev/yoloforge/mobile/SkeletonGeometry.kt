@@ -8,7 +8,8 @@ internal data class SkeletonShape(
 internal object SkeletonGeometry {
     fun layout(kind: ContentSkeleton.Kind, width: Float, height: Float): List<SkeletonShape> = buildList {
         if (kind == ContentSkeleton.Kind.HISTORY) {
-            addAll(history(maxOf(0f, width - 32), maxOf(0f, height - 20)))
+            addAll(history(maxOf(0f, width - 2 * TranscriptInsets.Horizontal),
+                maxOf(0f, height - TranscriptInsets.Top - TranscriptInsets.Bottom)))
             return@buildList
         }
         fun bar(x: Float, y: Float, w: Float, h: Float, radius: Float = 4f, panel: Boolean = false) {
@@ -100,7 +101,8 @@ internal object SkeletonGeometry {
         val inset = minOf(22f, width * .25f)
         val inner = maxOf(0f, width - 2 * inset)
         fun bar(x: Float, y: Float, w: Float, h: Float, panel: Boolean = false) {
-            if (y < height && w > 0) add(SkeletonShape(16 + x, 20 + y, w, minOf(h, height - y), 3f, panel))
+            if (y < height && w > 0) add(SkeletonShape(TranscriptInsets.Horizontal + x,
+                TranscriptInsets.Top + y, w, minOf(h, height - y), 3f, panel))
         }
         // Same neutral transcript rhythm as desktop; no invented messages or statuses.
         var top = 0f

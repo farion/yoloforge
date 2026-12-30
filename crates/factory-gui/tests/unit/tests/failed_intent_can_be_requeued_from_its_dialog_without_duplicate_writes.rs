@@ -462,7 +462,8 @@ fn opencode_radio_question_previews_choices_and_keeps_a_separate_custom_draft() 
         assert!(rect(editor_rect).bottom() <= rect(submit_rect).top());
         assert!((panel.left() + f32::from(crate::conversation::SURFACE_INSET.left) - dots.left()).abs() <= 1.0);
         assert!(dots.y_range().intersects(rect(submit_rect).y_range()));
-        assert!(text.iter().any(|line| line == "test-model / test-provider · Test-Runner"));
+        let details = format!("test-model / {} / test-provider · Test-Runner", crate::tr!("Modellstandard"));
+        assert!(text.contains(&details), "At {size:?}: {text:?}");
         assert!(rect(egui::Id::new(("test-question-option", "Second answer"))).bottom() < panel.top());
         assert!(app.clipboard_image_target().is_none());
         render(&mut app, click_events(rect(submit_rect).center()));

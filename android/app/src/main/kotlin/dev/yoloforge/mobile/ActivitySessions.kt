@@ -143,7 +143,8 @@ internal fun MainActivity.conversationTranscript(): LinearLayout {
 internal fun MainActivity.transcript(): LinearLayout {
     val transcript = column()
     transcript.setBackgroundColor(Color.BLACK)
-    transcript.setPadding(dp(10), dp(8), dp(10), dp(16))
+    val horizontal = dp(TranscriptInsets.Horizontal)
+    transcript.setPadding(horizontal, dp(TranscriptInsets.Top), horizontal, dp(TranscriptInsets.Bottom))
     return transcript
 }
 

@@ -244,6 +244,7 @@ impl App {
             starting || self.session_working(index, &active_questions)
                 || self.tabs[index].merger && self.tabs[index].merger_prompt_request.is_some()
         };
+        let mut submitted = if integrator.is_none() { self.submitted_session_prompts(index) } else { Default::default() };
         let tab = &self.tabs[index];
         if implementation_wait {
             if let Some((status, note)) = followup_status {
@@ -256,19 +257,23 @@ impl App {
         let follow = tab.follow && !awaiting_session;
         let show_versions = tab.show_versions;
         let archive_loading = tab.loading.values().any(|(_, mode)| *mode == crate::backend::ArchiveRead::Latest);
-        // Only a completed initial read establishes readiness. Cached previews
-        // and optimistic prompt rows are not an archive response.
+        // A chat can display local delivery receipts before its first archive
+        // response. Keep archive readiness independent of those rows.
         let archive_ready = tab.initialized.iter().any(|id| tab.archive_in_phase(self.snapshot.as_deref(), *id));
         let archive_failed = !tab.archive_errors.is_empty();
-        let history_loading = self.online && !archive_ready && !archive_failed
-            && (archive_loading || !awaiting_session
-                && !direct.as_ref().is_some_and(|d| d.selection.is_none()));
-        let direct_loading = direct_id.is_some() && direct.is_none();
+        let initial_read = if direct_id.is_some() {
+            submitted.is_empty() && direct.as_ref().is_none_or(|d| d.root_command_id.is_some())
+        } else {
+            archive_loading || !awaiting_session
+        };
+        let history_loading = self.online && !archive_ready && !archive_failed && initial_read;
         // Initial loading replaces the document. Painting a skeleton after the
         // transcript leaves cached rows visible and interactive between its bars.
         // Keep scroll requests intact until the document can actually be shown.
-        if history_loading || direct_loading {
-            crate::skeleton::show(ui, crate::skeleton::Kind::History);
+        if history_loading {
+            egui::Frame::new().inner_margin(conversation::SURFACE_INSET).show(ui, |ui| {
+                crate::skeleton::show(ui, crate::skeleton::Kind::History);
+            });
             if !merger_tab {footer.paint(working);}
             return;
         }
@@ -348,7 +353,6 @@ impl App {
                 &tab.question_details, (root, selected, tab.intent, tab.show_versions), prepare_rows)
         };
         ui.data_mut(|data| data.insert_temp(transcript_cache_id, transcript_cache));
-        let mut submitted = if integrator.is_none() { self.submitted_session_prompts(index) } else { Default::default() };
         // A newly assigned Intent phase can initially contain just the queued
         // follow-up. Start at its text, not at the bottom of its attachments.
         // Resume normal end-following as soon as the phase has transcript rows.
