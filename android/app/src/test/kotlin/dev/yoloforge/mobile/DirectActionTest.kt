@@ -117,7 +117,7 @@ class DirectActionTest {
         )
         assertNull(DirectAction.parse("```md\n" + brief + "\n\n" + DirectActionTest.Companion.INTENT))
         assertNull(DirectAction.parse(brief + "\n" + DirectActionTest.Companion.INTENT))
-        assertNull(DirectAction.parse(brief + "\n\n" + DirectActionTest.Companion.INTENT + "\nWeiterer Text"))
+        assertEquals("Weiterer Text", DirectAction.blocks("$brief\n\n$INTENT\nWeiterer Text").tail)
         assertNull(
             DirectAction.parse(
                 brief + "\n\n" + DirectActionTest.Companion.INTENT.replace(
@@ -126,6 +126,31 @@ class DirectActionTest {
                 )
             )
         )
+    }
+
+    @Test
+    fun sixOffersKeepTheirBriefDraftAndReceiptAcrossReloadsInAnyOrder() {
+        val links = JSONObject()
+        val chat = JSONObject().put("follow_ups", links)
+        val drafts = mutableSetOf<String>()
+        val answers = listOf("a", "b").associateWith { id ->
+            JSONObject().put("id", id).put("type", "assistant").put("finish", "stop")
+                .put("text", (0..2).joinToString("\r\n\r\n") { "$id-$it\r\n\r\n$INTENT" })
+        }
+        for (i in listOf(4, 2, 0, 3, 1, 5)) {
+            val id = if (i < 3) "a" else "b"
+            val offer = DirectAction.offers(JSONObject(answers.getValue(id).toString()), id)[i % 3]
+            assertEquals("$id-${i % 3}", offer.brief)
+            assertNull(DirectAction.created(JSONObject(chat.toString()), offer.key))
+            assertTrue(drafts.add(IntentDraftState.key("server", "project", "chat", null, offer.key)))
+            links.put(offer.key, JSONObject().put("ticket_id", "ticket-${offer.brief}"))
+        }
+        for ((id, message) in answers) {
+            val offers = DirectAction.offers(message, id)
+            assertEquals(listOf("$id#follow-up:0", "$id#follow-up:1", id), offers.map { it.key })
+            for (offer in offers) assertEquals("ticket-${offer.brief}",
+                DirectAction.created(JSONObject(chat.toString()), offer.key)?.ticket)
+        }
     }
 
     @Test
@@ -164,7 +189,7 @@ class DirectActionTest {
             assertNull(DirectAction.parse(text.replace("/follow-up", "/follow-up?project=other")))
             assertNull(DirectAction.parse("```md\n" + text))
             assertNull(DirectAction.parse("> " + text.replace("\n", "\n> ")))
-            assertNull(DirectAction.parse(text + "\nWeiterer Text"))
+            assertEquals(brief, DirectAction.parse(text + "\nWeiterer Text")?.brief())
         }
         assertEquals(
             DirectAction.Kind.RELEASE,

@@ -489,11 +489,12 @@ eine neue native Session im Runner-Main statt die persönliche Session umzuziehe
 Der Agent darf Git nur auf ausdrücklichen Nutzerauftrag verwenden.
 Berechtigungen werden direkt im Tab entschieden. Konkrete Bereitstellungsfehler
 werden als Startfehler gemeldet, nicht als Aufforderung zur persönlichen Pfadzuordnung.
-Bei größerem Umsetzungsbedarf bietet der Agent **Folge-Intent erstellen …** unter
-seiner Antwort an. Der Link öffnet das normale Intent-Formular mit dem Briefing
-aus dieser Antwort. Erst nach erfolgreichem Speichern oder Einreihen ersetzt
+Der Agent kann in jeder Antwort beliebig viele Aufträge mit jeweils eigenem
+Link **Folge-Intent erstellen …** anbieten. Jeder Link öffnet das normale
+Intent-Formular mit dem zugehörigen Briefing. Erst nach erfolgreichem Speichern oder Einreihen ersetzt
 **✓ Folge-Intent erstellt** mit einem Link zum Intent den Vorschlag. Die Factory
-ordnet ihn der ursprünglichen Antwort zu. Der Link bleibt auch nach weiteren
+ordnet ihn dem einzelnen Vorschlag zu. Offene Vorschläge bleiben unabhängig
+voneinander in beliebiger Reihenfolge nutzbar. Der Intent-Link bleibt auch nach weiteren
 Nachrichten und im archivierten Chat auf allen Geräten verfügbar.
 Abbrechen und Fehler lassen den Vorschlag verfügbar.
 Interne Aktionslinks öffnen niemals den Browser.

@@ -423,7 +423,9 @@ pub(crate) use outcomes::execution_outcome;
 use outcomes::empty_user;
 use outcomes::error_message;
 pub use native_messages::parts;
+#[cfg(test)]
 pub(crate) use native_messages::direct_action;
+pub(crate) use native_messages::reply_actions;
 use native_messages::latest_action_message;
 pub use native_messages::tool_name;
 pub use native_messages::tool_status;

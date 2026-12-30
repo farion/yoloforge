@@ -29,16 +29,24 @@ pub(super) fn message_content(
         .or(value["role"].as_str())
         .unwrap_or("unknown");
     let user = role == "user";
-    let direct_suggestion = (!preview && !versions).then(|| {
-        let action = direct_action(value)?;
+    let content = parts(value);
+    let chat = (!preview && !versions && !user).then(|| {
         let index = app.active_tab.checked_sub(1)?;
         let tab = app.tabs.get(index)?;
         if !tab.archives.contains_key(&command) { return None; }
-        let direct = app.snapshot.as_ref()?.directs.iter().find(|d| Some(d.id) == tab.direct_id)?;
+        Some((index, app.snapshot.clone()?, tab.direct_id?))
+    }).flatten();
+    let direct = chat.as_ref().and_then(|(_, snapshot, id)| snapshot.directs.iter().find(|d| d.id == *id));
+    let reply = if user { Default::default() } else { reply_actions(command, entry, &content) };
+    let direct_suggestion = direct.and_then(|direct| {
+        let action = reply.footer?;
         let message = crate::directs::answer_id(command, entry);
-        if action.1 == crate::directs::Action::FollowUp && direct.follow_ups.contains_key(&message) {
-            return Some((direct.clone(), action, message));
+        if action.0 == crate::directs::Action::FollowUp {
+            return (crate::directs::accepts_actions(direct) || direct.follow_ups.contains_key(&message))
+                .then_some((direct, action, message));
         }
+        let index = chat.as_ref()?.0;
+        let tab = &app.tabs[index];
         if app.tab_prompt_pending(index) { return None; }
         let messages = ordered_messages(tab.archives.iter().flat_map(|(id, entries)|
             entries.iter().map(move |entry| (*id, entry.clone()))), false, Some(&tab.message_positions));
@@ -49,8 +57,8 @@ pub(super) fn message_content(
         // processing can still report "working" after this answer is available.
         if !crate::directs::accepts_actions(direct) || direct.queue_wait.is_some()
         { return None; }
-        Some((direct.clone(), action, message))
-    }).flatten();
+        Some((direct, action, message))
+    });
     let can_show_decision = !versions && role == "assistant" && value["error"].is_null()
         && value["finish"].as_str().is_none_or(|finish| finish == "stop");
     let mut snapshot = if user || can_show_decision { app.snapshot.clone() } else { None };
@@ -108,7 +116,6 @@ pub(super) fn message_content(
     let background = user.then(|| ui.painter().add(egui::epaint::Shape::Noop));
     let inset = if user { LOG_INSET } else { 0 };
     let frame = egui::Frame::new().inner_margin(egui::Margin::symmetric(inset, 0));
-    let content = parts(value);
     let mut target = None;
     let mut local = |link: &str, action| target = Some((link.to_owned(), action));
     let mut resized = false;
@@ -171,8 +178,23 @@ pub(super) fn message_content(
                                 } else {
                                     // Strip the action independently of availability. Otherwise
                                     // archived/obsolete actions become external Markdown links.
-                                    let body = crate::directs::suggestion(text).map_or(*text, |(_, brief)| brief);
-                                    render_markdown_links(ui, &mut app.markdown_cache, body, true, &mut local);
+                                    let Some((blocks, rest)) = reply.blocks.get(&index) else {
+                                        render_markdown_links(ui, &mut app.markdown_cache, text, true, &mut local);
+                                        return;
+                                    };
+                                    for &(offer, body) in blocks {
+                                        render_markdown_links(ui, &mut app.markdown_cache, body, true, &mut local);
+                                        if matches!(reply.footer, Some((crate::directs::Action::FollowUp, _))) { continue; }
+                                        let (Some(chat), Some((key, brief))) = (direct, offer.and_then(|i| reply.offers.get(i)))
+                                            else { continue };
+                                        if crate::directs::accepts_actions(chat) || chat.follow_ups.contains_key(key) {
+                                            ui.push_id(key, |ui| crate::directs::action_link(ui, app, chat,
+                                                key, crate::directs::Action::FollowUp, brief));
+                                        }
+                                    }
+                                    if !rest.trim().is_empty() {
+                                        render_markdown_links(ui, &mut app.markdown_cache, rest, true, &mut local);
+                                    }
                                 }
                             });
                         }
@@ -231,7 +253,7 @@ pub(super) fn message_content(
                             });
                         });
                     }
-                    if let Some((direct, (_, action, brief), message)) = &direct_suggestion {
+                    if let Some((direct, (action, brief), message)) = &direct_suggestion {
                         let height = line_height(ui);
                         ui.add_space(height);
                         log_line(ui, LOG_INSET, |ui| crate::directs::action_link(ui, app, direct, message, *action, brief));

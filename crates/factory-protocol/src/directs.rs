@@ -236,7 +236,7 @@ pub struct FollowUpIntent {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Direct {
-    /// Snapshot projection keyed by native assistant message, not by turn position.
+    /// Snapshot projection keyed by follow_up_key, scoped to this chat.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub follow_ups: std::collections::BTreeMap<String, FollowUpIntent>,
     /// Explicit user decision, scoped to one completed turn.
@@ -340,26 +340,40 @@ pub const DEFER_RELEASE_CAPABILITY: &str = "direct-defer-release-v1";
 
 /// The same actionable Markdown contract as the conversation renderer.
 pub fn suggestion(text: &str) -> Option<(SuggestedAction, &str)> {
-    explicit_suggestion(text).or_else(|| crate::releases::pending_rollout(text)
+    suggestions(text).0.pop().or_else(|| crate::releases::pending_rollout(text)
         .then_some((SuggestedAction::Release, text)))
 }
 
-fn explicit_suggestion(text: &str) -> Option<(SuggestedAction, &str)> {
-    let text = text.trim_end();
-    let (body, line) = text.rsplit_once('\n')?;
-    let (label, destination) = line.strip_prefix('[')?.strip_suffix(')')?.split_once("](")?;
-    let action = match (label.trim(), destination) {
-        ("Folge-Intent erstellen", "yoloforge://direct/follow-up") => SuggestedAction::FollowUp,
-        ("Release anlegen" | "Release vorbereiten", "yoloforge://direct/release") => SuggestedAction::Release,
-        _ => return None,
-    };
-    let (brief, blank) = body.rsplit_once('\n')?;
-    if !blank.trim().is_empty() || brief.trim().is_empty() { return None; }
+/// Each standalone action terminates its own brief. Keep unrelated trailing text.
+pub fn suggestions(text: &str) -> (Vec<(SuggestedAction, &str)>, &str) {
     use pulldown_cmark::{Event, Parser, Tag};
-    Parser::new(text).into_offset_iter().any(|(event, range)| {
-        range.start == body.len() + 1 && matches!(event,
-            Event::Start(Tag::Link { dest_url, .. }) if dest_url.as_ref() == destination)
-    }).then_some((action, brief.trim_end()))
+    let mut offers = Vec::new();
+    if !text.contains("](yoloforge://direct/") { return (offers, text); }
+    let mut start = 0;
+    for (event, range) in Parser::new(text).into_offset_iter() {
+        let Event::Start(Tag::Link { dest_url, .. }) = event else { continue };
+        let Some(body) = text[start..range.start].strip_suffix('\n') else { continue };
+        let Some((brief, blank)) = body.rsplit_once('\n') else { continue };
+        if !blank.trim().is_empty() || brief.trim().is_empty() { continue; }
+        let line = text[range.start..].split('\n').next().unwrap().trim_end();
+        let Some((label, destination)) = line.strip_prefix('[').and_then(|s| s.strip_suffix(')'))
+            .and_then(|s| s.split_once("](")) else { continue };
+        if destination != dest_url.as_ref() { continue; }
+        let action = match (label.trim(), destination) {
+            ("Folge-Intent erstellen", "yoloforge://direct/follow-up") => SuggestedAction::FollowUp,
+            ("Release anlegen" | "Release vorbereiten", "yoloforge://direct/release")
+                if text[range.end..].trim().is_empty() => SuggestedAction::Release,
+            _ => continue,
+        };
+        offers.push((action, brief.trim_end()));
+        start = text.len() - text[range.end..].trim_start_matches(['\r', '\n']).len();
+    }
+    (offers, &text[start..])
+}
+
+/// Existing clients could only submit the terminal link under the bare message ID.
+pub fn follow_up_key(answer: &str, index: usize, count: usize) -> String {
+    if index + 1 == count { answer.to_owned() } else { format!("{answer}#follow-up:{index}") }
 }
 
 /// Execution completion and chat completion are independent. Only an explicit

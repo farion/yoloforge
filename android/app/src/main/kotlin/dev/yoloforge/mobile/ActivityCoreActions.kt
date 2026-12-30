@@ -27,7 +27,7 @@ internal fun MainActivity.answerDraftKey(q: JSONObject): String {
 
 @Throws(Exception::class)
 internal fun MainActivity.draftKey(): String {
-    return IntentDraftState.Companion.key(api().base, projectId, convertingDirect, editTicket)
+    return IntentDraftState.key(api().base, projectId, convertingDirect, editTicket, composeDirectAction)
 }
 
 @Throws(Exception::class)

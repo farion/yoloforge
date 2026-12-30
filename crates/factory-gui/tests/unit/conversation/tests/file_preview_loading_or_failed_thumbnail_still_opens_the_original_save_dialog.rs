@@ -422,7 +422,7 @@ fn file_preview_initial_read_uses_history_skeleton_and_completion_removes_it() {
 }
 
 #[test]
-fn action_lifecycle_hides_old_and_archived_links_but_keeps_answer_text() {
+fn action_lifecycle_keeps_previous_offers_and_archived_receipts() {
     use super::*;
     use factory_protocol::directs::{Direct, DirectState};
     let mut app = crate::tests::fixture();
@@ -476,7 +476,7 @@ fn action_lifecycle_hides_old_and_archived_links_but_keeps_answer_text() {
     }));
     let output = draw(&mut app);
     assert!(texts(&output).contains("Briefing bleibt sichtbar."));
-    assert!(!texts(&output).contains("Folge-Intent"));
+    assert!(texts(&output).contains(crate::tr!("Folge-Intent erstellen …")));
     let ticket = factory_core::TicketId::new();
     let key = (app.server.clone(), direct.id, "answer".to_owned());
     crate::directs::confirmed_follow_up(&mut app, &key, &serde_json::json!({"id":ticket,"title":"Fix A"}));

@@ -47,8 +47,7 @@ internal fun MainActivity.directRelease(direct: JSONObject, context: String = ""
 
 internal fun MainActivity.openDirectFollowUp(direct: JSONObject, message: String, brief: String) {
     selectProject(direct.optString("project_id"))
-    compose(null, null, direct, "none/without-changes", brief)
-    composeDirectAction = message
+    compose(null, null, direct, "none/without-changes", brief, message)
 }
 
 internal fun MainActivity.setManual(root: String?, manual: Boolean) {

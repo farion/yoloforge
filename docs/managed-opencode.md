@@ -377,7 +377,9 @@ Die Wiederaufnahme greift erst mit der integrierten Korrektur im laufenden
 Factory-/Runner-Workflow; sie verändert keine Live-Daten durch einen Testlauf.
 Explizite Chat-Aufträge für Intents und Intent-Drafts sowie Folge-Intent-Vorschläge
 stehen direkt als Briefing in der Antwort mit dem Link
-`[Folge-Intent erstellen](yoloforge://direct/follow-up)`. Desktop und Android
+`[Folge-Intent erstellen](yoloforge://direct/follow-up)`. Jeder Link beendet
+genau einen Auftrag. Beliebig viele dieser Blöcke können in derselben Antwort
+und über mehrere Antworten hinweg angeboten werden. Desktop und Android
 öffnen damit das bearbeitbare Intent-Formular ohne Proposal-Tool oder zusätzlichen
 Vorschlagslauf. Das Inline-Erstellungstool wird nicht mehr registriert.
 Erst das Absenden des Formulars speichert den Intent.

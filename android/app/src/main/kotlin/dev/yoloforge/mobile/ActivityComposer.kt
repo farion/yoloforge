@@ -21,7 +21,8 @@ internal fun MainActivity.compose(
     token: String? = null,
     direct: JSONObject? = null,
     source: String? = null,
-    summary: String? = null
+    summary: String? = null,
+    proposal: String? = null
 ) {
     val queued = ticket != null && IntentFlow.state(ticket) != IntentState.Draft
     val back =
@@ -36,7 +37,7 @@ internal fun MainActivity.compose(
     images.clear()
     promptFiles.clear()
     convertingDirect = if (direct == null) null else direct.optString("id")
-    composeDirectAction = null
+    composeDirectAction = proposal
     convertingSource = source
     if (ticket != null) bindIntentTitle(screenHeading!!, ticket, true)
     editTicket = ticket

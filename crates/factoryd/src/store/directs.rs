@@ -270,35 +270,40 @@ pub(super) fn stage_follow_up_proposal(tx: &Transaction<'_>, command: &RunnerCom
 
 pub(super) fn validate_conversion<'a>(tx: &Transaction<'_>, direct_id: CommandId, project_id: ProjectId, message: Option<&'a str>, with_changes: bool) -> Result<(Direct, Option<&'a str>)> {
     let direct = load(tx, direct_id)?;
+    validate_proposal(&direct, project_id, message, with_changes)?;
+    Ok((direct, message))
+}
+
+// A text-only proposal from a completed answer is independent of later turns.
+fn validate_proposal(direct: &Direct, project_id: ProjectId, message: Option<&str>, with_changes: bool) -> Result<()> {
     if direct.project_id != project_id || direct.release_agent || direct.state == DirectState::Archived {
         return Err(StoreError::WorkConflict);
     }
     logic::validate_follow_up(with_changes).map_err(StoreError::Invalid)?;
-    if busy(tx, &direct)? {
-        return Err(StoreError::Invalid("Warte, bis der laufende OpenCode-Turn beendet ist."));
+    if message.is_some_and(|id| !valid_proposal_key(id)) {
+        return Err(StoreError::Invalid("Ungültige Vorschlags-ID"));
     }
-    if message.is_some_and(|id| id.trim().is_empty() || id.len() > 512 || id.contains('\0')) {
-        return Err(StoreError::Invalid("Ungültige Chatantwort-ID"));
-    }
-    Ok((direct, message))
-}
-
-pub(super) fn finish_conversion(tx: &Transaction<'_>, mut direct: Direct, ticket: &Ticket, message: Option<&str>) -> Result<()> {
-    // A competing confirmation must roll back its entire ticket submission.
-    if tx.execute("INSERT INTO direct_result_intents(direct_id,ticket_id,message_id) VALUES($1,$2,$3)
-        ON CONFLICT(direct_id,message_id) DO NOTHING",
-        params![direct.id.to_string(),ticket.id.to_string(),message])? == 0 {
-        return Err(StoreError::Invalid("Für diese Chatantwort wurde bereits ein Folge-Intent erstellt."));
-    }
-    complete_follow_up(&mut direct);
-    save(tx, &direct)?;
-    event(tx, "direct.state", direct.id.to_string(), &direct)?;
     Ok(())
 }
 
-fn complete_follow_up(direct: &mut Direct) {
-    // Saving a follow-up is not consent to archive the conversation.
-    direct.decision_pending = false;
+fn valid_proposal_key(key: &str) -> bool {
+    let answer = key.rsplit_once("#follow-up:").and_then(|(answer, index)| {
+        index.parse::<u64>().ok().filter(|n| n.to_string() == index).map(|_| answer)
+    }).unwrap_or(key);
+    !answer.trim().is_empty() && answer.len() <= 512 && !key.contains('\0')
+}
+
+pub(super) fn finish_conversion(tx: &Transaction<'_>, direct: Direct, ticket: &Ticket, message: Option<&str>) -> Result<()> {
+    // message_id holds the full proposal key. Only competing confirmations
+    // of that exact proposal must roll back their entire ticket submission.
+    if tx.execute("INSERT INTO direct_result_intents(direct_id,ticket_id,message_id) VALUES($1,$2,$3)
+        ON CONFLICT(direct_id,message_id) DO NOTHING",
+        params![direct.id.to_string(),ticket.id.to_string(),message])? == 0 {
+        return Err(StoreError::Invalid("Für diesen Vorschlag wurde bereits ein Folge-Intent erstellt."));
+    }
+    // The association alone changed. Do not clear pending decisions on the chat.
+    event(tx, "direct.state", direct.id.to_string(), &direct)?;
+    Ok(())
 }
 
 #[cfg(test)]

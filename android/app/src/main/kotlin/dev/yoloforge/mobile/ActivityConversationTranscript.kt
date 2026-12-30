@@ -425,38 +425,16 @@ internal fun ActivityConversation.renderMessages() {
                     if (direct != null && messageId == messageId(row.source())) row.source() else null
                 renderer.onBluePromptRendered(bluePromptLog(promptCommand))
                 val answer = DirectAction.answerId(row)
-                val created = DirectAction.created(direct, answer)
-                val action =
-                    if (created != null || i == latestAction && manualDirectActions(direct)) DirectAction.Companion.fromMessage(
-                        row.value()
-                    ) else null
-                val actionKey =
-                    ("direct-action/" + activeApiBase + "/" + IntentFlow.field(direct, "id") + "/"
-                            + answer)
+                val action = if (i == latestAction && manualDirectActions(direct))
+                    DirectAction.fromMessage(row.value())?.takeIf { it.kind() == DirectAction.Kind.RELEASE } else null
                 renderer.append(
                     row.value(),
-                    row.value().optString("id", source + "/" + row.sequence()),
+                    answer,
                     anchored,
                     displayedPrompts.get(messageId),
                     action,
-                    if (created != null) Runnable {
-                        val ticket = find("tickets", created.ticket)
-                        if (ticket != null) openIntentCard(ticket)
-                        else selectedContext(created.ticket, null, Runnable {
-                            find("tickets", created.ticket)?.let { openIntentCard(it) }
-                        })
-                    } else if (localPreferences == null || action?.kind() != DirectAction.Kind.RELEASE && localPreferences.getBoolean(
-                            actionKey,
-                            false
-                        )
-                    ) null else Runnable {
-                        if (!manualDirectActions(direct) || action == null) return@Runnable
-                        if (action.kind() == DirectAction.Kind.RELEASE) {
-                            directRelease(direct!!, action.brief())
-                        } else if (online) {
-                            openDirectFollowUp(direct!!, answer, action.brief())
-                        }
-                        else toast("Keine Verbindung zur Factory.")
+                    Runnable {
+                        if (manualDirectActions(direct) && action != null) directRelease(direct!!, action.brief())
                     },
                     DirectAction.releaseDeferred(direct),
                     Runnable {
@@ -473,7 +451,27 @@ internal fun ActivityConversation.renderMessages() {
                         val blocked = directActionBlocker(intentFlow(), "direct-archive-v1")
                         if (blocked != null) toast(blocked)
                         else direct?.let { confirmChatArchive(it.optString("id")) }
-                    }, created)
+                    }, followUp = if (direct == null) null else link@{ offer ->
+                        val created = DirectAction.created(direct, offer.key)
+                        if (created != null) {
+                            return@link TranscriptActionView(owner, owner.getString(R.string.follow_up_open, created.title),
+                                Runnable {
+                                    val ticket = find("tickets", created.ticket)
+                                    if (ticket != null) openIntentCard(ticket)
+                                    else selectedContext(created.ticket, null, Runnable {
+                                        find("tickets", created.ticket)?.let { openIntentCard(it) }
+                                    })
+                                }, false, true)
+                        }
+                        if (!manualDirectActions(direct)) return@link null
+                        val actionKey = "direct-action/$activeApiBase/${IntentFlow.field(direct, "id")}/${offer.key}"
+                        val open = if (localPreferences?.getBoolean(actionKey, false) != false) null else Runnable {
+                            if (!manualDirectActions(direct)) return@Runnable
+                            if (online) openDirectFollowUp(direct!!, offer.key, offer.brief)
+                            else toast("Keine Verbindung zur Factory.")
+                        }
+                        TranscriptActionView(owner, "Folge-Intent erstellen …", open, false)
+                    })
                 renderQuestions(renderer, anchored)
             }
             if (renderer != null) renderer.finish(

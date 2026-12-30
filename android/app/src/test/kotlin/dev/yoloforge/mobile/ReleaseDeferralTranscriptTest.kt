@@ -21,6 +21,23 @@ class ReleaseDeferralTranscriptTest {
         return (0 until view.childCount).flatMap { actions(view.getChildAt(it)) }
     }
 
+    @Test fun everyFollowUpIsRenderedAtItsOwnPositionAcrossAnswers() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val rows = LinearLayout(context)
+        val renderer = OpenCodeTranscript(rows)
+        val link = "[Folge-Intent erstellen](yoloforge://direct/follow-up)"
+        for (id in listOf("a", "b")) {
+            val text = (0..2).joinToString("\n\n") { "$id-$it\n\n$link" }
+            val message = JSONObject().put("type", "assistant").put("finish", "stop").put("text", text)
+            renderer.append(message, id, followUp = { offer ->
+                TranscriptActionView(context, "${offer.key} ${offer.brief}", Runnable {}, false)
+            })
+        }
+        renderer.finish()
+        assertEquals(listOf("a#follow-up:0 a-0", "a#follow-up:1 a-1", "a a-2",
+            "b#follow-up:0 b-0", "b#follow-up:1 b-1", "b b-2"), actions(rows).map { it.text() })
+    }
+
     @Test fun releaseOfferHasTwoLinksAndDeferralOffersOnlyOptionalArchiving() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val text = "Bereit.\n\n[Release vorbereiten](yoloforge://direct/release)"

@@ -321,6 +321,8 @@ test("follow-up briefs contain the conversation requirements, not draft form ins
   assert.match(directSystem, /ersetze Gesprächsverweise durch konkrete Beschreibungen/u)
   assert.match(directSystem, /überprüfbare Akzeptanzkriterien/u)
   assert.match(directSystem, /ohne\s+notwendigen Kontext oder relevante Beispiele wegzulassen/u)
+  assert.match(directSystem, /beliebig viele Folge-Intents pro Antwort und in weiteren Antworten/u)
+  assert.match(directSystem, /für jeden einen eigenen Block mit Titel, vollständigem\s+Auftrag und eigenem Aktionslink/u)
   assert.match(directSystem, /Alles vor dem Aktionslink wird zum Intenttext: ausschließlich fachlicher\s+und technischer Auftragsinhalt/u)
   assert.match(directSystem, /keine Gesprächseinleitung oder Hinweise\s+zur Formularbedienung/u)
   assert.match(directSystem, /Entwurf oder Einreihen wird ausschließlich im\s+Formular entschieden/u)

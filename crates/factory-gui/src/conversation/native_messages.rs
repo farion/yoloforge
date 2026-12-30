@@ -49,11 +49,62 @@ pub fn parts(message: &Value) -> Vec<Part<'_>> {
     out
 }
 
+fn completed_reply(message: &Value) -> bool {
+    message["type"].as_str().or(message["role"].as_str()) == Some("assistant")
+        && message["error"].is_null()
+        && (message["finish"] == "stop" || message["finish"].is_null() && message["time"]["completed"].is_number())
+}
+
+#[derive(Default)]
+pub(crate) struct ReplyActions<'a> {
+    pub blocks: std::collections::BTreeMap<usize, (Vec<(Option<usize>, &'a str)>, &'a str)>,
+    pub offers: Vec<(String, &'a str)>,
+    pub footer: Option<(crate::directs::Action, &'a str)>,
+}
+
+pub(crate) fn reply_actions<'a>(command: CommandId, entry: &'a ArchivedMessage, content: &[Part<'a>]) -> ReplyActions<'a> {
+    use crate::directs::Action;
+    use factory_protocol::directs::{follow_up_key, suggestions, SuggestedAction};
+    let mut reply = ReplyActions::default();
+    let mut briefs = Vec::new();
+    let mut last = None;
+    for (part, item) in content.iter().enumerate() {
+        let Part::Text(text) = item else { continue };
+        if text.trim().is_empty() { continue; }
+        last = Some((part, *text));
+        let (blocks, tail) = suggestions(text);
+        if !blocks.is_empty() {
+            let blocks = blocks.into_iter().map(|(kind, brief)| match kind {
+                SuggestedAction::FollowUp => {
+                    briefs.push(brief);
+                    (Some(briefs.len() - 1), brief)
+                }
+                SuggestedAction::Release => (None, brief),
+            }).collect();
+            reply.blocks.insert(part, (blocks, tail));
+        }
+    }
+    if !completed_reply(&entry.message) { return reply; }
+    let count = briefs.len();
+    let answer = crate::directs::answer_id(command, entry);
+    reply.offers = briefs.into_iter().enumerate().map(|(index, brief)|
+        (follow_up_key(&answer, index, count), brief)).collect();
+    if let Some((part, text)) = last {
+        reply.footer = match reply.blocks.get(&part) {
+            Some((blocks, tail)) if tail.trim().is_empty() => match blocks.last().copied() {
+                Some((None, brief)) => Some((Action::Release, brief)),
+                Some((Some(_), brief)) if count == 1 => Some((Action::FollowUp, brief)),
+                _ => None,
+            },
+            None if factory_protocol::releases::pending_rollout(text) => Some((Action::Release, text)),
+            _ => None,
+        };
+    }
+    reply
+}
+
 pub(crate) fn direct_action(message: &Value) -> Option<(usize, crate::directs::Action, &str)> {
-    if message["type"].as_str().or(message["role"].as_str()) != Some("assistant")
-        || !message["error"].is_null()
-        || !(message["finish"] == "stop" || message["finish"].is_null() && message["time"]["completed"].is_number())
-    { return None; }
+    if !completed_reply(message) { return None; }
     let (index, text) = parts(message).into_iter().enumerate().rev().find_map(|(i, part)| match part {
         Part::Text(text) if !text.trim().is_empty() => Some((i, text)),
         _ => None,

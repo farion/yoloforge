@@ -48,7 +48,9 @@ let mut task_notice = None;
                                 };
                                 if request.path.starts_with("/v1/directs/") {
                                     let direct=request.path.split('/').nth(3).and_then(|id|id.parse::<CommandId>().ok());
-                                    self.settings.direct_intent_drafts.retain(|d| Some(d.direct)!=direct || !matches_draft(&d.draft));
+                                    let proposal = request.body["message_id"].as_str();
+                                    self.settings.direct_intent_drafts.retain(|d| Some(d.direct)!=direct
+                                        || d.proposal.as_deref() != proposal || !matches_draft(&d.draft));
                                 } else {
                                     self.settings.task_drafts.retain(|d| !matches_draft(d));
                                 }

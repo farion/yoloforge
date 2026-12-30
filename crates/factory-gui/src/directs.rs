@@ -434,13 +434,13 @@ pub(crate) fn follow_up_menu(ui: &mut egui::Ui, app: &mut App, index: usize, dir
     if !accepts_actions(direct) { return; }
     let brief = app.tabs[index].archives.iter().flat_map(|(&command, entries)|
         entries.iter().map(move |entry| (command, entry)))
-        .filter_map(|(command, entry)| crate::conversation::direct_action(&entry.message)
-            .filter(|(_, action, _)| *action == Action::FollowUp)
-            .map(|(_, _, brief)| (entry, answer_id(command, entry), brief)))
+        .flat_map(|(command, entry)| crate::conversation::reply_actions(command, entry,
+            &crate::conversation::parts(&entry.message)).offers.into_iter().map(move |(key, brief)| (entry, key, brief)))
+        .filter(|(_, key, _)| !direct.follow_ups.contains_key(key)
+            && !app.settings.executed_direct_actions.contains(&(app.server.clone(), direct.id, key.clone())))
         .max_by_key(|(entry, _, _)| (entry.captured_unix_ms, entry.sequence))
         .map(|(_, message, brief)| ((app.server.clone(), direct.id, message), brief.to_owned()));
-    if let Some((key, brief)) = brief.filter(|(key, _)| !direct.follow_ups.contains_key(&key.2)
-        && !app.settings.executed_direct_actions.contains(key)) {
+    if let Some((key, brief)) = brief {
         if design::button(ui, egui::Button::new(Action::FollowUp.label()), design::offline(app.online)).clicked() {
             open_follow_up(app, direct.id, direct.project_id, None, brief);
             if let Some(Dialog::Task(task)) = &mut app.dialog { task.direct_action = Some(key); }

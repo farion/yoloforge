@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
@@ -69,38 +70,25 @@ class TranscriptPanelComposeTest {
     }
 
     @Test
-    fun directActionIsClaimedBeforeItsCallbackAndQueuedClicksCannotStartItTwice() {
-        var calls = 0
-        lateinit var rows: LinearLayout
+    fun followUpLinksCanBeOpenedInAnyOrderUntilConfirmed() {
+        val opened = mutableListOf<String>()
         val title = "Folge-Intent erstellen …"
-        val source = "Original brief\n\n[Folge-Intent erstellen](yoloforge://direct/follow-up)"
-        val action = requireNotNull(DirectAction.parse(source))
-        val executed = context.getString(R.string.direct_action_executed, title)
+        val source = (1..3).joinToString("\n\n") { "Brief $it\n\n[Folge-Intent erstellen](yoloforge://direct/follow-up)" }
         compose.setContent {
             AndroidView(factory = { owner ->
                 LinearLayout(owner).apply {
                     orientation = LinearLayout.VERTICAL
-                    rows = this
                     OpenCodeTranscript(this).append(
                         JSONObject().put("type", "assistant").put("finish", "stop").put("text", source),
-                        "native-reply", emptyList(), null, action, Runnable {
-                            assertEquals(executed, (rows.getChildAt(rows.childCount - 1) as TranscriptActionView).text())
-                            calls++
+                        "native-reply", followUp = { offer ->
+                            TranscriptActionView(owner, title, Runnable { opened.add(offer.brief) }, false)
                         },
                     )
                 }
             })
         }
-        compose.onNodeWithText("Original brief").assertIsDisplayed()
-        val click = requireNotNull(compose.onNodeWithText(title).fetchSemanticsNode().config[SemanticsActions.OnClick].action)
-        compose.runOnIdle {
-            assertEquals(0, calls)
-            click()
-            click()
-            assertEquals(1, calls)
-        }
-        compose.onNodeWithText(executed).assertIsDisplayed()
-            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
+        for (index in listOf(1, 0, 2, 1)) compose.onAllNodesWithText(title)[index].performClick()
+        compose.runOnIdle { assertEquals(listOf("Brief 2", "Brief 1", "Brief 3", "Brief 2"), opened) }
     }
 
     @Test

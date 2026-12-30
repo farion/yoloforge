@@ -53,9 +53,11 @@ impl TaskDialog {
             return;
         }
         if let Some((direct,_,_)) = self.direct_conversion {
-            app.settings.direct_intent_drafts.retain(|d| d.direct != direct || d.draft.server != self.draft.server);
+            let proposal = self.direct_action.as_ref().map(|key| key.2.clone());
+            app.settings.direct_intent_drafts.retain(|d| d.direct != direct || d.draft.server != self.draft.server
+                || d.proposal != proposal);
             if !self.request.is_some_and(|id|app.responses.get(&id).is_some_and(Result::is_ok)) {
-                app.settings.direct_intent_drafts.push(crate::persistence::DirectIntentDraft { direct, draft: self.draft.clone() });
+                app.settings.direct_intent_drafts.push(crate::persistence::DirectIntentDraft { direct, proposal, draft: self.draft.clone() });
             }
             app.settings_dirty = true;
             return;

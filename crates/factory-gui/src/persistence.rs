@@ -58,6 +58,8 @@ pub struct Settings {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct DirectIntentDraft {
     pub direct: CommandId,
+    #[serde(default)]
+    pub proposal: Option<String>,
     pub draft: TaskDraft,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

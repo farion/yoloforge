@@ -281,7 +281,7 @@ pub struct SetProjectModels {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SubmitTaskWithModel {
-    /// Native assistant answer, scoped to the Chat conversion endpoint.
+    /// Opaque proposal key (directs::follow_up_key), scoped to the Chat conversion endpoint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_id: Option<String>,
     pub submission: SubmitTask,

@@ -157,7 +157,7 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
         releaseDeferred: Boolean = false,
         deferRelease: Runnable? = null,
         archiveChat: Runnable? = null,
-        created: DirectAction.Created? = null,
+        followUp: ((DirectAction.Offer) -> TranscriptActionView?)? = null,
     ) {
         val role = message.optString("type", message.optString("role"))
         if (TranscriptNoticeProjection.recovered(message)) {
@@ -172,25 +172,19 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
         }
         val completed = activityTurnComplete(message)
         if (completed) activityTurn.complete()
-        appendMessage(message, key, forms, prompt, action)
+        appendMessage(message, key, forms, prompt, followUp)
         if (completed) {
             flushTools()
             activityTurn = nextActivityTurn()
         }
         bluePromptRendered = null
-        if (action != null) {
+        if (action?.kind() == DirectAction.Kind.RELEASE) {
             flushTools()
-            if (created != null) {
-                addLogBlock(TranscriptActionView(context, context.getString(R.string.follow_up_open, created.title),
-                    openAction, false, true))
-            } else if (action.kind() == DirectAction.Kind.RELEASE && releaseDeferred) {
+            if (releaseDeferred) {
                 addLogBlock(TranscriptActionView(context, "Chat archivieren", archiveChat, false))
             } else {
-                val title = if (action.kind() == DirectAction.Kind.FOLLOW_UP) "Folge-Intent erstellen …" else "Release vorbereiten"
-                addLogBlock(TranscriptActionView(context, title, openAction, action.consumeOnOpen()))
-                if (action.kind() == DirectAction.Kind.RELEASE) {
-                    addLogBlock(TranscriptActionView(context, "Ich release später", deferRelease, false))
-                }
+                addLogBlock(TranscriptActionView(context, "Release vorbereiten", openAction, action.consumeOnOpen()))
+                addLogBlock(TranscriptActionView(context, "Ich release später", deferRelease, false))
             }
         }
         val openPreview = preview ?: return
@@ -215,7 +209,7 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
         key: String,
         forms: List<OpenCodeQuestion>,
         prompt: TranscriptPrompt.Metadata?,
-        action: DirectAction?,
+        followUp: ((DirectAction.Offer) -> TranscriptActionView?)?,
     ) {
         thinking = false
         messageKey = key
@@ -295,10 +289,24 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
         val review = if (decisionReply && string(spec, "role") == "reviewer" && !message.optBoolean("truncated")) {
             TranscriptReviewDecision.parse(text, content, parts)
         } else null
+        val offers = if (followUp == null) emptyList() else DirectAction.offers(message, key)
+        var offerIndex = 0
+        fun reply(source: String, previous: Boolean) {
+            val blocks = DirectAction.blocks(source)
+            var prior = previous
+            for (block in blocks.actions) {
+                renderReply(block.brief(), orchestratorReply, review, prior)
+                prior = true
+                if (block.kind() == DirectAction.Kind.FOLLOW_UP) {
+                    offers.getOrNull(offerIndex++)?.let { followUp?.invoke(it) }?.let { flushTools(); addLogBlock(it) }
+                }
+            }
+            if (blocks.tail.isNotBlank()) renderReply(blocks.tail, orchestratorReply, review, prior)
+        }
         var answered = TextPolicy.trim(text).isNotEmpty()
-        if (answered) renderReply(DirectAction.visible(text, action), orchestratorReply, review, false)
+        if (answered) reply(text, false)
         if (TextPolicy.trim(content).isNotEmpty() && content != text) {
-            renderReply(DirectAction.visible(content, action), orchestratorReply, review, answered)
+            reply(content, answered)
             answered = true
         }
         var onlyEmptyText = true
@@ -336,7 +344,7 @@ internal class OpenCodeTranscript @JvmOverloads constructor(
                 "text" -> {
                     val body = string(part, "text")
                     if (TextPolicy.trim(body).isNotEmpty() && body != text) {
-                        renderReply(DirectAction.visible(body, action), orchestratorReply, review, answered)
+                        reply(body, answered)
                         answered = true
                     } else if (body.isEmpty()) {
                         flushTools()

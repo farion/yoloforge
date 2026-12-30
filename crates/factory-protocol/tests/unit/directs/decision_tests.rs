@@ -38,7 +38,6 @@ fn padded_action_labels_keep_exact_destinations_and_markdown_context() {
             offer.replace("/follow-up", "/follow-up?project=other"),
             format!("```md\n{offer}"),
             format!("> {}", offer.replace('\n', "\n> ")),
-            format!("{offer}\nWeiterer Text"),
         ] {
             assert!(suggestion(&invalid).is_none(), "{invalid}");
         }
@@ -46,6 +45,17 @@ fn padded_action_labels_keep_exact_destinations_and_markdown_context() {
     assert_eq!(suggestion("Bereit.\n\n[ Release anlegen ](yoloforge://direct/release)"),
         Some((SuggestedAction::Release, "Bereit.")));
     assert!(suggestion("Bereit.\n\n[ Release anlegen ](yoloforge://direct/follow-up)").is_none());
+}
+
+#[test]
+fn each_markdown_offer_owns_only_its_brief() {
+    let link = "[Folge-Intent erstellen](yoloforge://direct/follow-up)";
+    let second = format!("B\n\n```md\nBeispiel\n\n{link}\n```");
+    let text = format!("A\r\n\r\n{link}\r\n\r\n{second}\n\n{link}\n\nC\n\n{link}\nHinweis");
+    let (offers, tail) = suggestions(&text);
+    assert_eq!(offers, ["A", &second, "C"].map(|s| (SuggestedAction::FollowUp, s)));
+    assert_eq!(tail, "Hinweis");
+    assert!(pending_turn_decision(&[signal("completed"), answer(&text)], ""));
 }
 
 #[test]

@@ -3,10 +3,12 @@ package dev.yoloforge.mobile
 import java.util.regex.Pattern
 import org.json.JSONObject
 
-/** Terminal Markdown actions offered by the manual Direct prompt, never automatic execution. */
+/** Each Markdown action ends one independent brief. */
 internal data class DirectAction(private val kind: Kind, private val source: String, private val brief: String) {
     enum class Kind { FOLLOW_UP, RELEASE }
     data class Created(val ticket: String, val title: String)
+    data class Offer(val key: String, val brief: String)
+    data class Blocks(val actions: List<DirectAction>, val tail: String)
     fun kind(): Kind = kind
     fun source(): String = source
     fun brief(): String = brief
@@ -41,66 +43,94 @@ internal data class DirectAction(private val kind: Kind, private val source: Str
         }
         @JvmField val FENCE: Pattern = Pattern.compile("^ {0,3}(`{3,}|~{3,})([^\\r\\n]*)$")
 
-        @JvmStatic
-        fun fromMessage(message: JSONObject): DirectAction? {
+        private fun texts(message: JSONObject): List<String> {
             val time = message.optJSONObject("time")
             if (message.optString("type", message.optString("role")) != "assistant" || !message.isNull("error") ||
                 !(message.optString("finish") == "stop" || message.isNull("finish") && time?.opt("completed") is Number)
-            ) return null
-            var last = IntentFlow.field(message, "text")
-            val content = IntentFlow.field(message, "content")
-            if (message.opt("content") is String && !TextPolicy.blank(content)) last = content
+            ) return emptyList()
+            val texts = mutableListOf<String>()
+            val first = message.opt("text") as? String
+            first?.takeUnless(TextPolicy::blank)?.let(texts::add)
+            (message.opt("content") as? String)?.takeUnless { it == first || TextPolicy.blank(it) }?.let(texts::add)
             val parts = OpenCodeTranscript.nativeParts(message)
             if (parts != null) {
                 for (i in 0 until parts.length()) {
                     val part = parts.optJSONObject(i)
                     val text = IntentFlow.field(part, "text")
                     if (IntentFlow.field(part, "type") == "text" && !TextPolicy.blank(text) && text != IntentFlow.field(message, "text")) {
-                        last = text
+                        texts.add(text)
                     }
                 }
             }
-            return parse(last)
+            return texts
+        }
+
+        fun offers(message: JSONObject, answer: String): List<Offer> {
+            val actions = texts(message).flatMap { blocks(it).actions }.filter { it.kind == Kind.FOLLOW_UP }
+            return actions.mapIndexed { index, action ->
+                // The terminal link already has receipts under the original answer ID.
+                Offer(if (index == actions.lastIndex) answer else "$answer#follow-up:$index", action.brief)
+            }
         }
 
         @JvmStatic
+        fun fromMessage(message: JSONObject): DirectAction? = texts(message).lastOrNull()?.let(::parse)
+
+        @JvmStatic
         fun parse(source: String): DirectAction? {
-            return explicit(source) ?: if (ReleaseContext.pendingRollout(source))
+            return blocks(source).actions.lastOrNull() ?: if (ReleaseContext.pendingRollout(source))
                 DirectAction(Kind.RELEASE, source, source) else null
         }
 
-        private fun explicit(source: String): DirectAction? {
-            val text = TextPolicy.stripTrailing(source)
-            val end = text.lastIndexOf('\n')
-            if (end < 0) return null
-            val actionLine = text.substring(end + 1)
+        private fun kind(actionLine: String): Kind? {
             val labelEnd = actionLine.indexOf("](")
             if (!actionLine.startsWith("[") || labelEnd < 1 || !actionLine.endsWith(")")) return null
             val label = TextPolicy.strip(actionLine.substring(1, labelEnd))
             val destination = actionLine.substring(labelEnd + 2, actionLine.length - 1)
-            val kind = when (label) {
+            return when (label) {
                 "Folge-Intent erstellen" -> if (destination == "yoloforge://direct/follow-up") Kind.FOLLOW_UP else null
                 "Release anlegen", "Release vorbereiten" -> if (destination == "yoloforge://direct/release") Kind.RELEASE else null
                 else -> null
-            } ?: return null
-            val blank = text.lastIndexOf('\n', end - 1)
-            if (blank < 0 || !TextPolicy.blank(text.substring(blank + 1, end))) return null
-            val brief = TextPolicy.stripTrailing(text.substring(0, blank))
-            if (TextPolicy.blank(brief)) return null
-            var fence: String? = null
-            for (line in brief.split(Regex("\\r\\n|\\n|\\r"))) {
-                val match = FENCE.matcher(line)
-                if (!match.matches()) continue
-                val marker = requireNotNull(match.group(1))
-                val suffix = requireNotNull(match.group(2))
-                if (fence == null) fence = marker
-                else if (marker.startsWith(fence) && TextPolicy.blank(suffix)) fence = null
             }
-            return if (fence == null) DirectAction(kind, source, brief) else null
+        }
+
+        fun blocks(source: String): Blocks {
+            if (!source.contains("](yoloforge://direct/")) return Blocks(emptyList(), source)
+            val text = TextPolicy.stripTrailing(source)
+            val actions = mutableListOf<DirectAction>()
+            var fence: String? = null
+            var start = 0
+            var offset = 0
+            var blank = false
+            for (raw in text.splitToSequence('\n')) {
+                val line = TextPolicy.stripTrailing(raw)
+                val match = FENCE.matcher(line)
+                if (match.matches()) {
+                    val marker = requireNotNull(match.group(1))
+                    if (fence == null) fence = marker
+                    else if (marker.startsWith(fence) && TextPolicy.blank(match.group(2).orEmpty())) fence = null
+                } else if (fence == null && blank && offset > start) {
+                    val kind = kind(line)
+                    if (kind == Kind.FOLLOW_UP || kind == Kind.RELEASE && offset + raw.length == text.length) {
+                        val brief = TextPolicy.stripTrailing(text.substring(start, offset))
+                        if (!TextPolicy.blank(brief)) {
+                            actions.add(DirectAction(kind, source, brief))
+                            start = (offset + raw.length + 1).coerceAtMost(text.length)
+                            while (start < text.length && text[start] in "\r\n") start++
+                        }
+                    }
+                }
+                blank = line.isEmpty()
+                offset += raw.length + 1
+            }
+            return Blocks(actions, text.substring(start))
         }
 
         @JvmStatic
-        fun visible(text: String, action: DirectAction?): String = parse(text)?.brief ?: text
+        fun visible(text: String, action: DirectAction?): String {
+            val blocks = blocks(text)
+            return (blocks.actions.map { it.brief } + blocks.tail).filter { it.isNotEmpty() }.joinToString("\n\n")
+        }
 
         @JvmStatic
         fun latestMessage(messages: List<JSONObject>): Int {

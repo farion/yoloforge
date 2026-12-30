@@ -31,8 +31,9 @@ internal data class IntentDraftState(
 
     companion object {
         @JvmStatic
-        fun key(endpoint: String, project: String?, convertingDirect: String?, ticket: JSONObject?): String = when {
-            convertingDirect != null -> "direct-intent-draft:$endpoint:$convertingDirect"
+        fun key(endpoint: String, project: String?, convertingDirect: String?, ticket: JSONObject?,
+                proposal: String? = null): String = when {
+            convertingDirect != null -> "direct-intent-draft:$endpoint:$convertingDirect" + (proposal?.let { ":$it" } ?: "")
             ticket != null -> editKey(endpoint, ticket.optString("id"))
             else -> "draft:$endpoint:$project"
         }

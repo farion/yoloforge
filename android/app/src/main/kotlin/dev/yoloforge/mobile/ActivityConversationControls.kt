@@ -182,11 +182,11 @@ internal fun ActivityConversation.extraAction(title: String?, blocked: String?, 
 }
 
 internal fun ActivityConversation.followUpBrief(): Pair<String, String>? {
-    val row = lastMessages.filter { DirectAction.fromMessage(it.value())?.kind() == DirectAction.Kind.FOLLOW_UP }
-        .maxWithOrNull(compareBy({ it.capturedMs() }, { it.sequence() })) ?: return null
-    val message = DirectAction.answerId(row)
-    if (DirectAction.created(direct, message) != null) return null
-    val key = "direct-action/${owner.activeApiBase}/${IntentFlow.field(direct, "id")}/$message"
-    if (DevicePreferences.read(owner)?.getBoolean(key, false) != false) return null
-    return message to DirectAction.fromMessage(row.value())!!.brief()
+    val preferences = DevicePreferences.read(owner) ?: return null
+    val prefix = "direct-action/${owner.activeApiBase}/${IntentFlow.field(direct, "id")}/"
+    return lastMessages.mapNotNull { row ->
+        DirectAction.offers(row.value(), DirectAction.answerId(row)).lastOrNull {
+            DirectAction.created(direct, it.key) == null && !preferences.getBoolean(prefix + it.key, false)
+        }?.let { row to it }
+    }.maxWithOrNull(compareBy({ it.first.capturedMs() }, { it.first.sequence() }))?.second?.let { it.key to it.brief }
 }

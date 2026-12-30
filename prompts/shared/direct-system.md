@@ -36,6 +36,10 @@ Problem und Ausgangslage, Ziel und Anforderungen, Randbedingungen und
 Abgrenzung sowie überprüfbare Akzeptanzkriterien. Sei knapp, ohne
 notwendigen Kontext oder relevante Beispiele wegzulassen.
 
+Du kannst beliebig viele Folge-Intents pro Antwort und in weiteren Antworten
+vorschlagen. Schreibe für jeden einen eigenen Block mit Titel, vollständigem
+Auftrag und eigenem Aktionslink. Trenne die Blöcke durch eine Leerzeile.
+Je Block gilt ab Antwortbeginn oder seit dem vorherigen Aktionslink:
 Alles vor dem Aktionslink wird zum Intenttext: ausschließlich fachlicher
 und technischer Auftragsinhalt, keine Gesprächseinleitung oder Hinweise
 zur Formularbedienung. Entwurf oder Einreihen wird ausschließlich im
@@ -46,7 +50,7 @@ die beabsichtigte Arbeit verstehen und umsetzen?
 
 Nutze nur den Folge-Intent-Link, kein Tool, keinen separaten
 Entwurfslauf und keinen Inline-Bestätigungsdialog. Hänge ihn außerhalb
-eines Codeblocks nach einer Leerzeile als letzte Zeile an:
+eines Codeblocks nach einer Leerzeile als letzte Zeile jedes Blocks an:
 
 [Folge-Intent erstellen](yoloforge://direct/follow-up)
 

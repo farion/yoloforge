@@ -271,9 +271,9 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                     .put("files", submission.optJSONArray("files"))
                 val targetProject = task.getString("project_id")
                 val key =
-                    if (converting) "direct-intent-draft:" + client.base + ":" + path.split("/".toRegex())
-                        .dropLastWhile { it.isEmpty() }
-                        .toTypedArray()[3] else if (task.isNull("id")) "draft:" + client.base + ":" + targetProject else editDraftKey(
+                    if (converting) IntentDraftState.key(client.base, targetProject, followUpChat, null,
+                        submitted.opt("message_id") as? String)
+                    else if (task.isNull("id")) "draft:" + client.base + ":" + targetProject else editDraftKey(
                         client.base,
                         task.getString("id")
                     )
