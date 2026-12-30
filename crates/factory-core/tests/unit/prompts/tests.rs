@@ -13,6 +13,21 @@ fn implementer_omits_empty_profile_and_preserves_user_request() {
 }
 
 #[test]
+fn implementer_combines_parallel_work_with_failure_analysis_and_final_checks() {
+    let prompt = super::implementer_prompt("Auftrag", &crate::ExecutionProfile::default(), "");
+    for rule in [
+        "unabhängige Abfragen parallel",
+        "ohne den gerade geprüften Stand zu verändern",
+        "nach zwei Korrekturversuchen",
+        "deine Annahmen und die Architektur",
+        "gezielte Regressionstests",
+        "erforderlichen Gesamtprüfungen",
+    ] {
+        assert!(prompt.contains(rule), "{rule}");
+    }
+}
+
+#[test]
 fn implementer_includes_only_configured_profile_fields() {
     let mut profile = crate::ExecutionProfile::default();
     profile.toolchain = "Rust 2021".into();
