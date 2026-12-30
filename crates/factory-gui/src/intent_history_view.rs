@@ -435,7 +435,8 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
         let mut footer=crate::dialogs::SessionPromptFooter::default();
         footer.navigation_root=app.navigation_command(index);
         footer.details=app.session_execution_details(current,None,ticket.project_id);
-        footer.status=Some(current.map(|c|(session_status(&snapshot,c).into(),crate::views::pill_status_color(session_status(&snapshot,c))))
+        footer.status=Some(current.filter(|c| !review_snapshot_retry_pending(c))
+            .map(|c|(session_status(&snapshot,c).into(),crate::views::pill_status_color(session_status(&snapshot,c))))
             .unwrap_or_else(||(task_display_status(&snapshot,&ticket).into(),crate::views::intent_wait_color(ticket.status,ticket.state_changed_unix_ms))));
         if let Some(command)=current.filter(|c|c.state==CommandState::Accepted
             && !app.session_prompt_pending(index) && app.session_turn_has_ended(index,c,true)

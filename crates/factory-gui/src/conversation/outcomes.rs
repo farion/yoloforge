@@ -192,6 +192,8 @@ pub(crate) fn execution_outcome(
     let (label, color) = match command.state {
         CommandState::Pending | CommandState::Accepted => return None,
         CommandState::Succeeded if published => (crate::tr!("Abgeschlossen"), GREEN),
+        CommandState::Succeeded if review_snapshot_retry_pending(command) =>
+            (crate::tr!("Arbeitsstand erhalten · Git-Schritt nicht abgeschlossen"), AMBER),
         _ if command_publication_blocked(command) => (crate::tr!("Übernahme blockiert"), RED),
         _ if progress.is_some_and(|p| p.phase == AgentPhase::Interrupted) => (crate::tr!("Unterbrochen"), AMBER),
         _ if progress.is_some_and(|p| p.phase == AgentPhase::Failed) => (crate::tr!("Fehlgeschlagen"), RED),

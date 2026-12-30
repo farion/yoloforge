@@ -101,7 +101,12 @@ fn reviewed_delivery(tx: &Transaction<'_>,project:Option<ProjectId>) -> Result<(
         {
             // The source command is the durable recovery job. Its eligibility
             // can change as the archive finishes or the runner reconnects.
-            if ticket.status != TicketState::SnapshotRetry {
+            if !super::manual_sessions::held(tx, latest.stream_id)?
+                && super::validation::can_review_report(tx, &latest)? {
+                ticket.status = TicketState::Validating;
+                ticket.routing_note.clear();
+                super::scheduler::save_ticket(tx, &mut ticket)?;
+            } else if ticket.status != TicketState::SnapshotRetry {
                 ticket.status = TicketState::SnapshotRetry;
                 ticket.routing_note = SNAPSHOT_RETRY_NOTE.into();
                 super::scheduler::save_ticket(tx, &mut ticket)?;

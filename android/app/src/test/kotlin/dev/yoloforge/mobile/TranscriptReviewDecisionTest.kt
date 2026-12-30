@@ -5,6 +5,18 @@ import org.junit.Test
 
 class TranscriptReviewDecisionTest {
     @Test
+    fun stopAndSnapshotRequestAreDistinctFromPublicationApproval() {
+        val stop = requireNotNull(TranscriptReviewDecision.fromFields(mapOf(
+            "action" to "approve_stop", "no_change_reason" to "hör hier auf")))
+        assertEquals(R.string.open_code_review_stop_approved, stop.status())
+        assertEquals("hör hier auf", stop.reason())
+        assertNull(TranscriptReviewDecision.fromFields(mapOf("action" to "approve_stop")))
+        val snapshot = requireNotNull(TranscriptReviewDecision.fromFields(mapOf("action" to "request_snapshot")))
+        assertEquals(R.string.open_code_review_snapshot_requested, snapshot.status())
+        assertEquals(FactoryStyle.BLUE, snapshot.color())
+    }
+
+    @Test
     fun approvalRetainsOptionalNullableReasonAndOriginalWhitespace() {
         for (fields in listOf(
             mapOf("action" to "approve"),

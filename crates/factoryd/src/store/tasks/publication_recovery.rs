@@ -81,7 +81,8 @@ impl Store {
         };
         if let Some(reason) = error.filter(|_| released == 1) {
             let command = super::super::command_storage::load(&tx, id)?;
-            if review_snapshot_retry_pending(&command) {
+            if review_snapshot_retry_pending(&command)
+                && recoverable_publication(&tx, runner, id, true)?.is_some() {
                 let owner = super::super::work::stream(&tx, command.stream_id)?;
                 set_publication_state(&tx, &owner, id, TicketState::SnapshotRetry,
                     &format!("{SNAPSHOT_RETRY_NOTE} Nächster Versuch frühestens in 30 Sekunden. {reason}"))?;

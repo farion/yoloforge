@@ -36,6 +36,10 @@ import dev.yoloforge.mobile.IntentFlow.Companion.runRole
 import dev.yoloforge.mobile.IntentFlow.Companion.spec
 import dev.yoloforge.mobile.IntentFlow.Companion.state
 
+internal fun snapshotSaveFailed(c: JSONObject?): Boolean =
+    field(c, "state") == "succeeded" && role(c) in listOf("", "implementer") &&
+        spec(c)?.optBoolean("defer_publication") == true && publicationBlocked(c)
+
 internal fun IntentFlow.projectDirectTitle(direct: JSONObject): String {
     if (direct.optBoolean("release_agent")) return "Projekt-Engineer"
     val root: String = field(direct, "root_command_id")
@@ -389,6 +393,7 @@ internal fun IntentFlow.projectSessionStatus(c: JSONObject?, discussion: Boolean
     if (needsAnswer(c)) return "Braucht Antwort"
     for (ticket in list("tickets")) if (field(c, "id") == field(ticket, "execution_command")) {
         val action: IntentState = state(ticket)
+        if (snapshotSaveFailed(c)) return status(ticket)
         if (action.code.startsWith("execution_") || action == IntentState.DiscussionWaitingRunner || action == IntentState.ImplementationWaitingRunner) return status(
             ticket
         )

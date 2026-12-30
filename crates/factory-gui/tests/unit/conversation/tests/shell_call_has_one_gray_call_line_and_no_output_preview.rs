@@ -606,6 +606,10 @@ fn reviewer_transcript_paints_status_and_details_before_the_model_footer() {
     for width in [340.0, 1000.0] {
         for (reply, status, icon, color, details) in [
             (vec![r#"{"action":"approve"}"#], crate::tr!("Freigegeben"), CHECK_CIRCLE, GREEN, vec![]),
+            (vec![r#"{"action":"approve_stop","no_change_reason":"Hier aufhören."}"#],
+                crate::tr!("Stopp bestätigt"), CHECK_CIRCLE, GREEN, vec!["Hier aufhören."]),
+            (vec![r#"{"action":"request_snapshot"}"#], crate::tr!("Review-Snapshot angefordert"),
+                egui_phosphor::regular::CLOCK, BLUE, vec![]),
             (vec![r#"{"action":"approve_decision","no_change_reason":"Discussion complete."}"#],
                 crate::tr!("Entscheidung freigegeben"), CHECK_CIRCLE, GREEN, vec!["Discussion complete."]),
             (vec![r#"{"action":"rework","problem":"The preview loses the draft.","#,

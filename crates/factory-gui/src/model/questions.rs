@@ -179,7 +179,7 @@ pub(super) fn session_status_with_answer_hint(s: &Snapshot, c: &RunnerCommand, u
         }
     }
     if let Some(ticket)=s.tickets.iter().find(|t|t.execution_command==Some(c.id)
-        && (t.status.is_execution_recovery() || matches!(t.status,
+        && (review_snapshot_retry_pending(c) || t.status.is_execution_recovery() || matches!(t.status,
             TicketState::DiscussionWaitingRunner|TicketState::ImplementationWaitingRunner))) {
         return task_display_status(s,ticket);
     }

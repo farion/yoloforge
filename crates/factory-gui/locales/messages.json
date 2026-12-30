@@ -1052,6 +1052,8 @@
   "Wartet auf Review-Entscheidung": ["Wartet auf Review-Entscheidung", "Waiting for review decision"],
   "Wartet auf Übernahme": ["Wartet auf Übernahme", "Waiting for integration"],
   "Entscheidung freigegeben": ["Entscheidung freigegeben", "Decision approved"],
+  "Stopp bestätigt": ["Stopp bestätigt", "Stop confirmed"],
+  "Review-Snapshot angefordert": ["Review-Snapshot angefordert", "Review snapshot requested"],
   "Nacharbeit erforderlich": ["Nacharbeit erforderlich", "Changes requested"],
   "Beleg: {}": ["Beleg: {}", "Evidence: {}"],
   "Gewünschte Änderung: {}": ["Gewünschte Änderung: {}", "Requested change: {}"],

@@ -238,6 +238,8 @@ pub(super) fn reviewer_decision(parts: &[Part<'_>]) -> Option<(usize, ReviewerDe
 pub(super) fn show_reviewer_decision(ui: &mut egui::Ui, decision: &ReviewerDecision) {
     use egui_phosphor::regular::{CHECK_CIRCLE, WARNING_CIRCLE};
     let (label, icon, color) = match decision {
+        ReviewerDecision::RequestSnapshot {} => (crate::tr!("Review-Snapshot angefordert"), egui_phosphor::regular::CLOCK, BLUE),
+        ReviewerDecision::ApproveStop { .. } => (crate::tr!("Stopp bestätigt"), CHECK_CIRCLE, GREEN),
         ReviewerDecision::Approve { .. } => (crate::tr!("Freigegeben"), CHECK_CIRCLE, GREEN),
         ReviewerDecision::ApproveDecision { .. } => (crate::tr!("Entscheidung freigegeben"), CHECK_CIRCLE, GREEN),
         ReviewerDecision::Rework { .. } => (crate::tr!("Nacharbeit erforderlich"), WARNING_CIRCLE, AMBER),
@@ -248,12 +250,13 @@ pub(super) fn show_reviewer_decision(ui: &mut egui::Ui, decision: &ReviewerDecis
     });
     let nonblank = |text: &&str| !text.trim().is_empty();
     match decision {
+        ReviewerDecision::RequestSnapshot {} => {}
         ReviewerDecision::Approve { no_change_reason } => {
             if let Some(reason) = no_change_reason.as_deref().filter(nonblank) {
                 read_text(ui, reason, true);
             }
         }
-        ReviewerDecision::ApproveDecision { no_change_reason } => {
+        ReviewerDecision::ApproveDecision { no_change_reason } | ReviewerDecision::ApproveStop { no_change_reason } => {
             if !no_change_reason.trim().is_empty() {
                 read_text(ui, no_change_reason, true);
             }

@@ -106,6 +106,27 @@ fn open_session_prompt_uses_the_task_editor_and_submits_a_manual_turn() {
 }
 
 #[test]
+fn snapshot_failure_uses_the_current_intent_status_during_decision_review() {
+    let mut snapshot = (*fixture().snapshot.unwrap()).clone();
+    snapshot.questions.clear();
+    let run = &mut snapshot.commands[0];
+    run.state = CommandState::Succeeded;
+    let spec = run.agent_spec.as_mut().unwrap();
+    spec.role.clear();
+    spec.read_only = false;
+    spec.defer_publication = true;
+    let progress = run.agent_progress.as_mut().unwrap();
+    progress.phase = AgentPhase::Succeeded;
+    progress.summary = format!("{PUBLICATION_BLOCKED_PREFIX}\nGit add timed out");
+    run.result = Some(CommandOutput::Agent { agent: progress.clone() });
+    snapshot.tickets[0].execution_command = Some(run.id);
+    for state in [TicketState::SnapshotRetry, TicketState::ValidationQueued, TicketState::WaitingAcceptance] {
+        snapshot.tickets[0].status = state;
+        assert_eq!(session_status(&snapshot, &snapshot.commands[0]), task_display_status(&snapshot, &snapshot.tickets[0]));
+    }
+}
+
+#[test]
 fn concrete_execution_action_is_also_used_in_the_session_header() {
     let app=fixture();
     let mut snapshot=(*app.snapshot.unwrap()).clone();

@@ -164,7 +164,7 @@ pub(super) fn advance_recovered_implementations(tx: &Transaction<'_>,project:Opt
             || super::controls::load(tx,owner.id)?.is_some_and(|c|c.state!=PauseState::Released) {
             continue;
         }
-        if review_handoff_ready(&command) {
+        if review_handoff_ready(&command) || super::validation::can_review_report(tx, &command)? {
             tx.execute("UPDATE manual_sessions SET held=0,review_source=$1 WHERE root_id=$2 AND held=1",
                 params![command.id.to_string(),root.to_string()])?;
             ticket.status=TicketState::Validating;

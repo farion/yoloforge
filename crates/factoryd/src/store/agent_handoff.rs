@@ -120,7 +120,7 @@ pub(super) fn advance(tx: &Transaction<'_>,project:Option<ProjectId>) -> Result<
         if !super::intent_inputs::review_ready(tx,command.id)? {continue;}
         let snapshot = snapshot_state(&command);
         if snapshot == SnapshotState::TurnRunning { continue; }
-        if snapshot == SnapshotState::Retry {
+        if snapshot == SnapshotState::Retry && !super::validation::can_review_report(tx, &command)? {
             // Keep the acknowledged source and manual ownership until recovery
             // has secured this exact result. Do not send it back to orchestration.
             if ticket.status != TicketState::SnapshotRetry {

@@ -325,6 +325,10 @@ pub fn command_publication_unconfirmed(command: &RunnerCommand) -> bool {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReviewerDecision {
+    RequestSnapshot {},
+    ApproveStop {
+        no_change_reason: String,
+    },
     Approve {
         #[serde(default)]
         no_change_reason: Option<String>,

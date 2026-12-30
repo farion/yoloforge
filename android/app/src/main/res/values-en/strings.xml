@@ -239,6 +239,8 @@
     <string name="phase_finished">Completed</string>
     <string name="phase_approved">Approved</string>
     <string name="open_code_review_decision_approved">Decision approved</string>
+    <string name="open_code_review_stop_approved">Stop confirmed</string>
+    <string name="open_code_review_snapshot_requested">Review snapshot requested</string>
     <string name="open_code_review_rework">Changes requested</string>
     <string name="open_code_review_evidence">Evidence: %1$s</string>
     <string name="open_code_review_followup">Requested change: %1$s</string>

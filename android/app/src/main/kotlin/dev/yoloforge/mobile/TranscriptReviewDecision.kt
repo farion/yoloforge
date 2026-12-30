@@ -65,6 +65,12 @@ internal data class TranscriptReviewDecision(
             val reason = fields["no_change_reason"]
             val followup = fields["followup"]
             return when (fields["action"]) {
+                "request_snapshot" -> if (fields.size == 1) {
+                    TranscriptReviewDecision(R.string.open_code_review_snapshot_requested, FactoryStyle.BLUE, null, null, null, null)
+                } else null
+                "approve_stop" -> if (reason != null && fields.size == 2) {
+                    TranscriptReviewDecision(R.string.open_code_review_stop_approved, FactoryStyle.GREEN, reason, null, null, null)
+                } else null
                 "approve" -> if (setOf("action", "no_change_reason").containsAll(fields.keys)) {
                     TranscriptReviewDecision(R.string.phase_approved, FactoryStyle.GREEN, reason, null, null, null)
                 } else null

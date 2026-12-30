@@ -271,7 +271,7 @@ internal fun IntentFlow.projectPhaseStatus(
             ) PhaseStatus.WAITING_REVIEW else PhaseStatus.IDLE
         }
     }
-    if (publicationBlocked(shown)) return PhaseStatus.BLOCKED
+    if (publicationBlocked(shown) && !snapshotSaveFailed(shown)) return PhaseStatus.BLOCKED
     if ("succeeded" == state) return PhaseStatus.FINISHED
     if ("failed" == state) return PhaseStatus.FAILED
     if (implementer) {

@@ -500,7 +500,7 @@ impl App {
                     _ => Idle,
                 };
             }
-            if command_publication_blocked(run) {
+            if command_publication_blocked(run) && !review_snapshot_retry_pending(run) {
                 return Glyph(WARNING, RED, crate::tr!("Übernahme blockiert"));
             }
             match run.state {

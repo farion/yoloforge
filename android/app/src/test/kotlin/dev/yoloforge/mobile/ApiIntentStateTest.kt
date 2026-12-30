@@ -93,6 +93,20 @@ class ApiIntentStateTest {
     }
 
     @Test
+    fun snapshotTimeoutFollowsReviewAndAcceptance() {
+        val run = JSONObject().put("id", "run").put("kind", "run_agent").put("state", "succeeded")
+            .put("agent_spec", JSONObject().put("defer_publication", true))
+            .put("result", JSONObject().put("agent", JSONObject().put("phase", "succeeded")
+                .put("summary", "[yoloforge:publication-blocked]\nGit add timed out")))
+        val ticket = JSONObject().put("execution_command", "run")
+        val flow = IntentFlow(JSONObject().put("tickets", JSONArray().put(ticket)))
+        for (action in listOf(IntentState.SnapshotRetry, IntentState.ValidationQueued, IntentState.WaitingAcceptance)) {
+            ticket.put("status", action.code)
+            assertEquals(action.label(true), flow.sessionStatus(run))
+        }
+    }
+
+    @Test
     fun concreteExecutionActionIsAlsoUsedInTheSessionHeader() {
         val run = JSONObject().put("id", "run").put("kind", "run_agent").put("state", "accepted")
             .put("agent_spec", JSONObject())
