@@ -1,56 +1,116 @@
-#[test]
-fn transcript_horizontal_overflow_is_reachable_and_survives_resize() {
-    let ctx = egui::Context::default();
-    let draw = |width: f32, delta: egui::Vec2| {
-        let mut geometry = None;
-        let _ = ctx.run(egui::RawInput {
+fn draw_transcript(
+    ctx: &egui::Context,
+    width: f32,
+    delta: egui::Vec2,
+    row_width: Option<f32>,
+) -> (egui::Vec2, egui::Rect, egui::Rect, egui::Vec2) {
+    let mut geometry = None;
+    let _ = ctx.run(
+        egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 420.0))),
             events: vec![
                 egui::Event::PointerMoved(egui::pos2(150.0, 150.0)),
                 egui::Event::MouseWheel {
-                    unit: egui::MouseWheelUnit::Point, delta, modifiers: egui::Modifiers::NONE,
+                    unit: egui::MouseWheelUnit::Point,
+                    delta,
+                    modifiers: egui::Modifiers::NONE,
                 },
             ],
             ..Default::default()
-        }, |ctx| {
+        },
+        |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                let scroll = transcript_scroll_area().id_salt("overflow-regression")
-                    .animated(false).scroll_source(egui::scroll_area::ScrollSource {
-                        drag: false, ..Default::default()
-                    }).show(ui, |ui| {
-                        let start = ui.next_widget_position();
-                        // Model an intrinsically wide native document row.
-                        ui.allocate_space(egui::vec2(1800.0, 900.0));
-                        start
+                let scroll = transcript_scroll_area()
+                    .id_salt("overflow-regression")
+                    .animated(false)
+                    .scroll_source(egui::scroll_area::ScrollSource {
+                        drag: false,
+                        ..Default::default()
+                    })
+                    .show_viewport(ui, |ui, viewport| {
+                        let visible = viewport
+                            .translate(ui.max_rect().min.to_vec2())
+                            .intersect(ui.clip_rect());
+                        let mut row = egui::Rect::NOTHING;
+                        transcript_surface(ui, visible, None, |ui| {
+                            let width = row_width.unwrap_or_else(|| ui.available_width());
+                            row = ui.allocate_space(egui::vec2(width, 900.0)).1;
+                        });
+                        row
                     });
-                geometry = Some((scroll.state.offset, scroll.inner, scroll.inner_rect, scroll.content_size));
+                geometry = Some((
+                    scroll.state.offset,
+                    scroll.inner,
+                    scroll.inner_rect,
+                    scroll.content_size,
+                ));
             });
-        });
-        geometry.unwrap()
-    };
+        },
+    );
+    geometry.unwrap()
+}
+
+#[test]
+fn transcript_full_width_rows_fit_inside_padded_viewport() {
+    let ctx = egui::Context::default();
+    for width in [820.75, 480.0, 632.625, 1050.25] {
+        let (offset, row, pane, content) = draw_transcript(&ctx, width, egui::Vec2::ZERO, None);
+        assert!(content.y > pane.height());
+        assert!(content.x <= pane.width(), "{content:?} exceeds {pane:?}");
+        assert_eq!(offset.x, 0.0);
+        assert_eq!(row.left(), pane.left() + SURFACE_INSET.leftf());
+        assert_eq!(row.right() + SURFACE_INSET.rightf(), pane.right());
+    }
+}
+
+#[test]
+fn transcript_horizontal_overflow_is_reachable_and_survives_resize() {
+    let ctx = egui::Context::default();
+    let draw = |width, delta| draw_transcript(&ctx, width, delta, Some(1800.0));
     for width in [820.0, 480.0] {
-        for _ in 0..3 { draw(width, egui::Vec2::ZERO); }
+        for _ in 0..3 {
+            draw(width, egui::Vec2::ZERO);
+        }
         let (before, _, pane, content) = draw(width, egui::Vec2::ZERO);
         assert!(content.x > pane.width());
         draw(width, egui::vec2(-240.0, 0.0));
-        for _ in 0..20 { draw(width, egui::Vec2::ZERO); }
+        for _ in 0..20 {
+            draw(width, egui::Vec2::ZERO);
+        }
         let (after, start, _, _) = draw(width, egui::Vec2::ZERO);
         assert!(after.x > before.x + 100.0, "Horizontal wheel must move the document");
-        assert!(start.x < pane.left() - 100.0);
+        assert!(start.left() < pane.left() - 100.0);
         assert_eq!(after.y, before.y, "Horizontal scrolling must not move vertically");
+        draw(width, egui::vec2(-10000.0, 0.0));
+        for _ in 0..20 {
+            draw(width, egui::Vec2::ZERO);
+        }
+        let (_, row, pane, _) = draw(width, egui::Vec2::ZERO);
+        assert_eq!(row.right() + SURFACE_INSET.rightf(), pane.right());
         draw(width, egui::vec2(10000.0, 0.0));
-        for _ in 0..20 { draw(width, egui::Vec2::ZERO); }
+        for _ in 0..20 {
+            draw(width, egui::Vec2::ZERO);
+        }
         let (left, start, pane, _) = draw(width, egui::Vec2::ZERO);
         assert_eq!(left.x, 0.0);
-        assert!((start.x - pane.left()).abs() < 1.0, "The original left edge stays reachable");
+        assert_eq!(start.left(), pane.left() + SURFACE_INSET.leftf());
     }
     draw(480.0, egui::vec2(-240.0, -180.0));
-    for _ in 0..20 { draw(480.0, egui::Vec2::ZERO); }
+    for _ in 0..20 {
+        draw(480.0, egui::Vec2::ZERO);
+    }
     let (offset, _, _, _) = draw(480.0, egui::Vec2::ZERO);
     assert!(offset.x > 100.0 && offset.y > 100.0, "Both axes must remain usable");
-    for _ in 0..3 { draw(2200.0, egui::Vec2::ZERO); }
-    let (offset, start, pane, content) = draw(2200.0, egui::Vec2::ZERO);
+    let exact_fit = 1800.0 + SURFACE_INSET.sum().x + egui::Frame::central_panel(&ctx.style()).inner_margin.sum().x;
+    let (offset, _, pane, content) = draw(exact_fit - 1.0, egui::Vec2::ZERO);
+    assert_eq!(content.x - pane.width(), 1.0);
+    assert_eq!(offset.x, 1.0);
+    draw(exact_fit, egui::Vec2::ZERO);
+    let (offset, start, pane, content) = draw(exact_fit, egui::Vec2::ZERO);
     assert!(content.x <= pane.width());
-    assert_eq!(offset.x, 0.0, "Widening the window clears an obsolete horizontal offset");
-    assert!((start.x - pane.left()).abs() < 1.0);
+    assert_eq!(
+        offset.x, 0.0,
+        "Widening the window clears an obsolete horizontal offset"
+    );
+    assert_eq!(start.left(), pane.left() + SURFACE_INSET.leftf());
 }
