@@ -544,6 +544,7 @@ impl Store {
             snapshot.token_totals=self.list_token_totals(
                 &list_rows.iter().map(|row|row.id).collect::<Vec<_>>(),&snapshot.commands)?;
             let ticket_ids=snapshot.tickets.iter().map(|t|t.id).collect::<Vec<_>>();
+            snapshot.intent_line_counts=super::snapshot_reads::acceptance_lines(&tx,&snapshot.tickets)?;
             snapshot.intent_session_activity=excerpts::intent_activity(&tx,Some(&ticket_ids))?;
             if let Some(project)=query.navigation_project.or(project) {
                 snapshot.scheduler_policies=super::scheduler_policy::load(&tx,project)?.into_iter().collect();

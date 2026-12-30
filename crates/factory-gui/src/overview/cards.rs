@@ -231,8 +231,14 @@ pub(super) fn draw_card(
         content_width,
     ).with_runner(offline).paint(ui, at(CARD_INSET, CARD_PILL_TOP));
     let title = task_intent_text(c.ticket);
-    ui.painter().galley(at(CARD_INSET,CARD_TITLE_TOP),card_title(ui,title.clone(),card_width),
-        ui.visuals().text_color());
+    let heading = card_title(ui, title.clone(), card_width);
+    let mut title_height = heading.size().y;
+    ui.painter().galley(at(CARD_INSET,CARD_TITLE_TOP), heading, ui.visuals().text_color());
+    if let Some(stats) = design::acceptance_stats(ui, s, c.ticket, content_width) {
+        let pos = at(CARD_INSET, CARD_TITLE_TOP + title_height + 4.0);
+        title_height += stats.size().y + 4.0;
+        ui.painter().galley(pos, stats, MUTED);
+    }
     let actor = offline.name().unwrap_or_else(|| c.merge_activity().map_or_else(|| card_actor(s, c), str::to_owned));
     let profile = c.command
         .or_else(|| c.ticket.requested_session.and_then(|id|
@@ -247,7 +253,6 @@ pub(super) fn draw_card(
     let milestones = intent_milestones(c.ticket, offline);
     let milestone_rect = design::IntentMilestones::rect(rect.right() - CARD_INSET, rect.bottom() - 16.0);
     if let Some(detail) = &c.runner_wait {
-        let title_height = card_title(ui, task_intent_text(c.ticket), card_width).size().y;
         ui.painter().galley(at(CARD_INSET, CARD_TITLE_TOP + title_height + 6.0),
             runner_wait_text(ui, detail, card_width), MUTED);
     } else { text(

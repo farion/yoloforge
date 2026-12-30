@@ -448,6 +448,13 @@ pub struct DraftReset {
 
 pub const INTENT_ATTENTION_EVENT: &str = "intent.attention_required";
 
+/// Net line counts from the undimensioned file statistics, as decimal strings.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct IntentLineCounts {
+    pub added: String,
+    pub removed: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
     /// Runner-observed directories for the commands in this view.
@@ -496,6 +503,8 @@ pub struct Snapshot {
     /// Observed input + output tokens; absent entries have no recorded usage.
     #[serde(default, skip_serializing_if = "ObservedTokenTotals::is_empty")]
     pub token_totals: ObservedTokenTotals,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub intent_line_counts: std::collections::BTreeMap<TicketId, IntentLineCounts>,
     /// Last durable activity per OpenCode session, excluding presence heartbeats.
     #[serde(default)]
     pub session_activity_unix_ms: std::collections::BTreeMap<String, u64>,

@@ -327,6 +327,25 @@ pub fn token_label(tokens: Option<u64>) -> Option<String> {
     Some(label)
 }
 
+pub(crate) fn acceptance_stats(ui: &egui::Ui, snapshot: &factory_protocol::Snapshot,
+    ticket: &factory_core::Ticket, width: f32) -> Option<std::sync::Arc<egui::Galley>> {
+    if !ticket.status.permits("accept") { return None; }
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = width.max(1.0);
+    let mut append = |text: &str, color| {
+        let text = if job.text.is_empty() { text.to_owned() } else { format!("  {text}") };
+        job.append(&text, 0.0, egui::TextFormat::simple(egui::FontId::proportional(12.0), color));
+    };
+    if let Some(lines) = snapshot.intent_line_counts.get(&ticket.id) {
+        append(&format!("+{}", lines.added), crate::app::GREEN);
+        append(&format!("-{}", lines.removed), crate::app::RED);
+    }
+    if let Some(tokens) = token_label(crate::model::task_tokens(snapshot, ticket)) {
+        append(&tokens, crate::app::MUTED);
+    }
+    (!job.text.is_empty()).then(|| ui.painter().layout_job(job))
+}
+
 pub fn token_pill(ui: &mut egui::Ui, label: Option<&str>) {
     let Some(label) = label else { return; };
     ui.scope(|ui| crate::app::badge(ui, label, crate::app::MUTED))

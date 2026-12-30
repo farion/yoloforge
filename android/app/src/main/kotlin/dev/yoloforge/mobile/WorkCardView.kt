@@ -42,6 +42,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -55,6 +58,7 @@ internal data class WorkCard(
     val milestones: List<WorkMilestone> = emptyList(), val activityRole: String = "",
     val canAccept: Boolean = false, val acceptBlocked: String? = null,
     val tokens: String = "",
+    val acceptanceStats: AcceptanceStats? = null,
     val intentState: IntentState? = null, val stateSince: Long = 0,
     val wrapFooter: Boolean = false,
     val runner: RunnerPresentation = RunnerPresentation(),
@@ -138,6 +142,17 @@ internal fun WorkCardScreen(
                         fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (card.preview.isNotEmpty()) Text(card.preview, color = Color(FactoryStyle.TEXT), fontSize = 14.sp,
                         maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    card.acceptanceStats?.let { stats ->
+                        Text(buildAnnotatedString {
+                            if (stats.added.isNotEmpty()) {
+                                withStyle(SpanStyle(color = Color(FactoryStyle.GREEN))) { append(stats.added) }
+                                append("  ")
+                                withStyle(SpanStyle(color = Color(FactoryStyle.RED))) { append(stats.removed) }
+                                if (stats.tokens.isNotEmpty()) append("  ")
+                            }
+                            append(stats.tokens)
+                        }, color = Color(FactoryStyle.MUTED), fontSize = 12.sp)
+                    }
                     if (lines.isNotEmpty()) {
                         Text(card.activityRole, color = Color(FactoryStyle.MUTED), fontSize = 12.sp)
                         Column(Modifier.fillMaxWidth().padding(top = 6.dp)

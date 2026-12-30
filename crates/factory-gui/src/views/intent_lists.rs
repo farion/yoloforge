@@ -121,7 +121,7 @@ impl App {
             hash_of(
                 tasks
                     .iter()
-                    .map(|t| (t.id, &t.key, t.revision.0, task_display_status(&s, t), task_tokens(&s, t)))
+                    .map(|t| (t.id, &t.key, t.revision.0, task_display_status(&s, t), task_tokens(&s, t), s.intent_line_counts.get(&t.id)))
                     .collect::<Vec<_>>(),
             ),
         );
@@ -149,7 +149,7 @@ impl App {
                             ui.set_width(width);
                             design::intent_list_card(ui, border, true, |ui| {
                                 let status = task_display_status(&s, t);
-                                let tokens = task_tokens(&s, t);
+                                let tokens = if has_accept { None } else { task_tokens(&s, t) };
                                 let (_title, _pills) = design::intent_list_header(ui, &task_intent_text(t), tokens, None,
                                     |ui, width| design::IntentCardPill::status(ui, &t.key, status, color, gear_angle, width).with_runner(offline),
                                     |_| {});
@@ -161,6 +161,9 @@ impl App {
                                     }
                                 });
                                 let _preview = design::intent_list_preview(ui, task_intent_source(t), 3);
+                                if let Some(stats) = design::acceptance_stats(ui, &s, t, ui.available_width()) {
+                                    ui.label(stats);
+                                }
                                 #[cfg(test)]
                                 if let Some(preview) = _preview {
                                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-prompt", t.id)), preview.rect));

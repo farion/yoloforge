@@ -107,6 +107,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                         design::INTENT_ACCEPT_WIDTH + design::INTENT_ACCEPT_GAP
                     } else { 0.0 };
                     (card.ticket.id, card_height(ui, card, width)
+                        + design::acceptance_stats(ui, &s, card.ticket, width - 2.0 * CARD_INSET)
+                            .map_or(0.0, |stats| stats.size().y + 4.0)
                         + if runs.get(&card.ticket.id).is_some_and(|run| inline_activity(&app.factory_flow, run))
                             || show_activity && git_activity.contains_key(&card.ticket.id)
                         { preview_height } else { 0.0 }

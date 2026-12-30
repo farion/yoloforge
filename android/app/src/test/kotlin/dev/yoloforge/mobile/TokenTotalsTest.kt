@@ -9,6 +9,19 @@ import org.junit.Test
 
 class TokenTotalsTest {
     @Test
+    fun acceptanceCardsKeepMeasuredZerosAndIndependentTokenTotals() {
+        val ticket = JSONObject().put("id", "a").put("status", "waiting_acceptance")
+        val snapshot = JSONObject("""{"token_totals":{"by_intent":{"a":1234}}}""")
+        assertEquals(AcceptanceStats("", "", "1.234 Tks"), TokenTotals.acceptanceStats(snapshot, ticket))
+        snapshot.put("intent_line_counts", JSONObject("""{"a":{"added":"0","removed":"37"}}"""))
+        for (status in listOf("waiting_acceptance", "target_main_confirmed")) {
+            ticket.put("status", status)
+            assertEquals(AcceptanceStats("+0", "-37", "1.234 Tks"), TokenTotals.acceptanceStats(snapshot, ticket))
+        }
+        assertNull(TokenTotals.acceptanceStats(snapshot, ticket.put("status", "accepted")))
+    }
+
+    @Test
     fun intentTotalsIgnoreCurrentExecutionAndLifecycle() {
         val snapshot =
             JSONObject("{\"token_totals\":{\"by_intent\":{\"intent\":123456},\"by_execution\":{\"latest\":1}}}")
