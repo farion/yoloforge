@@ -13,7 +13,7 @@ import tempfile
 import urllib.request
 import zipfile
 
-VERSION = "8.19.0"
+VERSION = Path(__file__).with_name("libvips-version.txt").read_text(encoding="ascii").strip()
 URL = f"https://github.com/libvips/build-win64-mxe/releases/download/v{VERSION}/vips-dev-x64-web-{VERSION}.zip"
 SHA256 = "daf0c7323d890263dddc20bbaa769bd42d01a7c499b146accb805ae2727f69f5"
 

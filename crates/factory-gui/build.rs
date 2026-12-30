@@ -75,7 +75,12 @@ fn embed_factory_runtime() {
     source.push_str("];\nconst EMBEDDED_VIPS: &[(&str, &[u8])] = &[\n");
     println!("cargo:rerun-if-env-changed=YOLOFORGE_VIPS_HOME");
     if env::var("CARGO_CFG_TARGET_OS").unwrap() == "windows" {
-        let bin = image_bin.or_else(|| env::var_os("YOLOFORGE_VIPS_HOME").map(|p| PathBuf::from(p).join("bin")));
+        println!("cargo:rerun-if-env-changed=LOCALAPPDATA");
+        let bin = image_runtime::windows_bin(
+            image_bin,
+            env::var_os("YOLOFORGE_VIPS_HOME").map(PathBuf::from),
+            env::var_os("LOCALAPPDATA").map(PathBuf::from),
+        );
         let files = image_runtime::windows_files(bin.as_deref()).unwrap_or_else(|error| panic!("{error}"));
         println!("cargo:rerun-if-changed={}", bin.unwrap().display());
         for path in files {
