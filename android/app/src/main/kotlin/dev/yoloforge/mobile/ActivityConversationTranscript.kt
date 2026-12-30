@@ -305,7 +305,9 @@ internal fun ActivityConversation.renderMessages() {
                 writable && !hasOlder && !finishedIntent(ticket) && (newDirect || confirmedEmpty && IntentFlow.agent(
                     run
                 ) && !IntentFlow.live(run) && (direct == null || IntentFlow.directOpen(direct)))
-            viewport.showLoading(online && !historyReady && !newDirect && !failed)
+            viewport.showInitialHistory(
+                online && !historyReady && !failed, direct, provisional.isNotEmpty()
+            )
             emptyArchive.setVisibility(
                 if (!integrator && finishedIntent(ticket) && confirmedEmpty && !hasOlder && lastMessages.isEmpty()
                     && toolQuestions.isEmpty() && provisional.isEmpty()

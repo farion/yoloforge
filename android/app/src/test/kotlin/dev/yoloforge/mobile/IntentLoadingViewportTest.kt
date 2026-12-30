@@ -28,11 +28,30 @@ class IntentLoadingViewportTest {
             assertEquals(480, loading.width)
             assertEquals(620, loading.height)
             val shapes = SkeletonGeometry.layout(ContentSkeleton.Kind.HISTORY, 480f, 620f)
-            assertTrue(shapes.all { it.x >= 16f && it.x + it.width <= 464f && it.y >= 20f })
+            assertTrue(shapes.all { it.x >= 10f && it.x + it.width <= 470f && it.y >= 8f && it.y + it.height <= 604f })
             assertTrue(shapes.any { it.y > 144f })
         } finally {
             host.pause().stop().destroy()
         }
+    }
+
+    @Test fun firstPromptAndFollowupsRemainVisibleWhileChatArchiveLoads() {
+        val viewport = ConversationViewport(ApplicationProvider.getApplicationContext())
+        val chat = JSONObject()
+        viewport.showInitialHistory(true, chat, false)
+        assertEquals(View.VISIBLE, viewport.scroll.visibility)
+        chat.put("selection", JSONObject())
+        viewport.showInitialHistory(true, chat, true)
+        assertEquals(View.VISIBLE, viewport.scroll.visibility)
+        chat.put("root_command_id", "root")
+        viewport.showInitialHistory(true, chat, true)
+        assertEquals(View.VISIBLE, viewport.scroll.visibility)
+        viewport.showInitialHistory(true, chat, false)
+        assertEquals(View.INVISIBLE, viewport.scroll.visibility)
+        viewport.showInitialHistory(false, chat, true)
+        assertEquals(View.VISIBLE, viewport.scroll.visibility)
+        viewport.showInitialHistory(true, null, true)
+        assertEquals(View.INVISIBLE, viewport.scroll.visibility)
     }
 
     @Test fun integrationReadinessBelongsToTheSelectedIntentAndRefreshPropagatesIt() {

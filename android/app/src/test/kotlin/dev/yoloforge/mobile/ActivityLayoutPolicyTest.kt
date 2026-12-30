@@ -65,12 +65,12 @@ class ActivityLayoutPolicyTest {
         for (width in listOf(96f, 360f, 1000f)) {
             val shapes = SkeletonGeometry.layout(ContentSkeleton.Kind.HISTORY, width, 900f)
             val panels = shapes.filter { it.panel }
-            assertEquals(listOf(20f, 220f, 508f, 656f, 856f), panels.map { it.y })
-            assertTrue(panels.all { it.x == 16f && it.width == width - 32 })
+            assertEquals(listOf(8f, 208f, 496f, 644f, 844f), panels.map { it.y })
+            assertTrue(panels.all { it.x == 10f && it.width == width - 20 })
             assertTrue(shapes.count { !it.panel && it.height == 10f } > 20)
             assertTrue(shapes.any { !it.panel && it.width == 6f && it.height == 100f })
-            assertTrue(shapes.all { it.x >= 0 && it.x + it.width <= width && it.y + it.height <= 900 })
-            val prose = shapes.filter { !it.panel && it.y in 376f..456f }
+            assertTrue(shapes.all { it.x >= 10 && it.x + it.width <= width - 10 && it.y + it.height <= 884 })
+            val prose = shapes.filter { !it.panel && it.y in 364f..444f }
             assertEquals(5, prose.size)
             assertTrue(prose.map { it.width }.distinct().size > 3)
         }

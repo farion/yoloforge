@@ -57,7 +57,11 @@ fn direct_composer_accepts_interjections_before_receipts_and_preserves_the_next_
         assert_eq!(app.session_prompts[&direct.id].draft.prompt, prompt);
         assert_eq!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", direct.id)))), Some(true));
         let button = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", direct.id)))).unwrap();
-        draw(&mut app, click_events(button.center()));
+        let output = draw(&mut app, click_events(button.center()));
+        let mut lines = vec![];
+        for shape in output.shapes { shape_text(&shape.shape, &mut lines); }
+        assert!(lines.iter().any(|line| line == "First follow-up"), "{lines:?}");
+        assert!(lines.iter().any(|line| line == prompt), "{lines:?}");
         let request = app.settings.pending.last().expect("Expected a queued prompt");
         assert_eq!(request.body["prompt"], prompt);
         assert!(app.session_prompts[&direct.id].request.is_none(),
@@ -359,6 +363,25 @@ fn new_direct_uses_its_indexed_view_and_sends_the_first_prompt() {
     assert_eq!(request.body["prompt"], prompt);
     assert_eq!(request.body["selection"]["runner_id"], json!(runner));
     assert!(output.shapes.iter().all(|shape| text_rect(&shape.shape, hint).is_none()));
+    let chat = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0];
+    chat.selection = Some(serde_json::from_value(request.body["selection"].clone()).unwrap());
+    let root = CommandId::new();
+    chat.root_command_id = Some(root);
+    app.tabs[0].root = root;
+    app.tabs[0].loading.insert(root, (88, crate::backend::ArchiveRead::Latest));
+    let marker = egui::Id::new("test-history-skeleton");
+    ctx.data_mut(|d| d.remove::<egui::Rect>(marker));
+    let pending = draw(&mut app, vec![]);
+    assert!(ctx.data(|d| d.get_temp::<egui::Rect>(marker)).is_none());
+    assert!(pending.shapes.iter().any(|s| text_rect(&s.shape, prompt).is_some()));
+    fn pending_marker(shape: &egui::Shape) -> bool {
+        match shape {
+            egui::Shape::Rect(r) => r.fill == crate::conversation::PENDING_PROMPT_MARKER && r.rect.width() == 6.0,
+            egui::Shape::Vec(shapes) => shapes.iter().any(pending_marker),
+            _ => false,
+        }
+    }
+    assert!(pending.shapes.iter().any(|s| pending_marker(&s.shape)));
 }
 
 #[test]

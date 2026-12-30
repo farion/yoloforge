@@ -155,15 +155,16 @@ fn replay_desktop_view_frame_profile() {
 
 #[test]
 fn image_preview_stays_above_the_opencode_tab_and_new_intent_dialog() {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(640, 480, image::Rgb([0, 0, 255]))
+        .write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let image = PromptImage::from_bytes("screenshot.png".into(), png.get_ref()).unwrap();
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 900.0)] {
         for opencode in [false, true] {
             let mut app = fixture();
             app.online = opencode;
             let ctx = app.backend.context().clone();
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
-            let image = PromptImage {
-                name: "screenshot.png".into(), mime: "image/png".into(), data: "AA==".into(),
-            };
             let root = app.snapshot.as_ref().unwrap().commands[0].id;
             let mut task_id = None;
             let thumbnail = if opencode {
@@ -204,12 +205,27 @@ fn image_preview_stays_above_the_opencode_tab_and_new_intent_dialog() {
             draw(&mut app, click_events(thumb.center()));
             assert!(app.image_preview.is_some(), "clicking the thumbnail opens the overlay");
             assert!(app.clipboard_image_target().is_none());
-            for _ in 0..2 { draw(&mut app, vec![]); }
-            for _ in 0..2 { draw(&mut app, vec![]); }
-            let output = draw(&mut app, vec![]);
+            // The original is decoded asynchronously, independently of the thumbnail.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let surface_id = egui::Id::new("test-original-image-surface");
+            let output = loop {
+                ctx.data_mut(|d| d.remove::<egui::Rect>(surface_id));
+                let output = draw(&mut app, vec![]);
+                let Some(surface) = ctx.data(|d| d.get_temp::<egui::Rect>(surface_id)) else {
+                    let mut text = vec![];
+                    for entry in &output.shapes { shape_text(&entry.shape, &mut text); }
+                    panic!("Missing image surface at {size:?}, OpenCode={opencode}: {text:?}");
+                };
+                if output.shapes.iter().any(|entry| entry.clip_rect == surface
+                    && matches!(&entry.shape, egui::Shape::Mesh(mesh) if mesh.texture_id != texture.id())) {
+                    break output;
+                }
+                assert!(std::time::Instant::now() < deadline, "Original image was not painted at {size:?}, OpenCode={opencode}");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            };
             let bounds = rect(egui::Id::new("test-image-preview-bounds"));
             let close = rect(egui::Id::new("test-image-preview-close"));
-            let enlarged = rect(egui::Id::new("test-original-image-surface"));
+            let enlarged = rect(surface_id);
             assert!(screen.shrink(30.0).contains_rect(bounds), "preview outside margins: {bounds:?}");
             assert!(bounds.contains_rect(close) && bounds.contains_rect(enlarged));
             assert!(enlarged.width() > thumb.width() && enlarged.height() > thumb.height());

@@ -404,7 +404,7 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     let _ = draw(&mut app, size, vec![]);
     let (text, pane, bottom) = draw(&mut app, size, vec![]);
     assert!(bottom > 0.0 && text.contains(&"Antwort 70".into()), "{text:?}");
-    assert_eq!(pane, initial_pane);
+    assert_eq!(pane.shrink2(egui::vec2(10., 8.)), initial_pane);
     assert_eq!(app.tabs[0].archives[&root].len(), 32);
     assert_eq!(app.next_request, after_initial_render,
         "Receiving the latest page must not start another history read");
