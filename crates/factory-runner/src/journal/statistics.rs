@@ -126,15 +126,18 @@ impl Journal {
             Ok(())
         })
     }
-    pub(crate) fn wake_statistics_sources(&self,sessions:&std::collections::BTreeSet<String>)->Result<()> {
+    pub(crate) fn wake_statistics_sources(&self,sessions:&std::collections::BTreeSet<String>,now:u64)->Result<()> {
         if sessions.is_empty() {return Ok(());}
+        // A burst of native activity becomes one durable cursor read. Only
+        // parked sources enter the batch; later events never extend its due time.
+        let due=unsigned(now.saturating_add(2000));
         self.write(|tx| {
             let sessions:Vec<_>=sessions.iter().collect();
             for page in sessions.chunks(256) {
                 let placeholders=std::iter::repeat_n("?",page.len()).collect::<Vec<_>>().join(",");
-                let sql=format!("UPDATE statistics_sessions SET next_read_ms='00000000000000000000'
+                let sql=format!("UPDATE statistics_sessions SET next_read_ms=?
                     WHERE next_read_ms=? AND session_id IN ({placeholders})");
-                let params=std::iter::once(unsigned(PARKED)).chain(page.iter().map(|session|(*session).clone()));
+                let params=[due.clone(),unsigned(PARKED)].into_iter().chain(page.iter().map(|session|(*session).clone()));
                 tx.execute(&sql,rusqlite::params_from_iter(params))?;
             }
             Ok(())

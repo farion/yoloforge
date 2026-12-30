@@ -31,7 +31,7 @@ fn stateless_title_metadata_cannot_block_implementation_dispatch() {
     assert!(!scheduler.contains("prepare_title("));
     let tick=scheduler.split("fn scheduler_tick_in(").nth(1).unwrap();
     assert!(tick.find("advance_queued_titles(").unwrap()
-        < tick.find("project_sync::state(").unwrap());
+        < tick.find("project_sync_storage::query_base(").unwrap());
     let routing=include_str!("../../../../src/store/routing.rs");
     let evaluation=routing.split("fn evaluate(").nth(1).unwrap().split("pub(super) fn assigned_git").next().unwrap();
     for forbidden in ["PrepareWorkspace", "seed_stream(", "claude_model_ready(", "runtime_profile(",

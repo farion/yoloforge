@@ -1,5 +1,16 @@
 use super::*;
 #[test]
+fn idle_native_question_waits_for_factory_input_without_periodic_reads() {
+    let id=CommandId::new();
+    let now=Instant::now();
+    let mut state=State::default();
+    state.families.insert(id,Family {attempted:Some(id),waiting_for_answer:true,..Default::default()});
+    assert_eq!(state.deadline(),None);
+    assert!(state.select(vec![(id,id)],&BTreeSet::new(),now+Duration::from_secs(3600)).is_empty());
+    state.factory_changed(now);
+    assert_eq!(state.select(vec![(id,id)],&BTreeSet::new(),now),vec![(id,id)]);
+}
+#[test]
 fn navigation_process_followup_survives_an_idle_agent_and_only_parks_after_native_exit() {
     let now=Instant::now();
     let mut shells=vec![NativeShell {id:"sh_work".into(),status:"running".into(),..Default::default()}];

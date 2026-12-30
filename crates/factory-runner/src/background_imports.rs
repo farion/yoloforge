@@ -40,6 +40,7 @@ async fn run(client:&FactoryClient,journal:&Journal,args:&Args,
     let mut version=None;
     let mut due=Some(Instant::now());
     let mut factory=client.command_changes(args.id,registration);
+    let mut factory_revision=*factory.borrow_and_update();
     let mut source_retry=None;
     let mut source_version=journal.statistics_source_version()?;
     let mut navigation=crate::navigation_import::State::default();
@@ -54,8 +55,9 @@ async fn run(client:&FactoryClient,journal:&Journal,args:&Args,
         native.as_mut().enable();
         let current=journal.import_version()?;
         let journal_changed=version!=Some(current);
-        let factory_changed=factory.has_changed().unwrap_or(false);
-        if factory_changed {factory.borrow_and_update();}
+        let revision=*factory.borrow_and_update();
+        let factory_changed=revision!=factory_revision;
+        factory_revision=revision;
         let mut native_changed=false;
         let mut native_sessions=BTreeSet::new();
         for source in sources_state.values_mut() {
@@ -64,8 +66,11 @@ async fn run(client:&FactoryClient,journal:&Journal,args:&Args,
             if revision!=source.revision {native_sessions.extend(source.output.take_activity_sessions());}
             source.revision=revision;
         }
-        journal.wake_statistics_sources(&native_sessions)?;
-        if factory_changed {journal.wake_statistics_finalizations()?;}
+        journal.wake_statistics_sources(&native_sessions,crate::startup::unix_ms())?;
+        if factory_changed {
+            navigation.factory_changed(std::time::Instant::now());
+            journal.wake_statistics_finalizations()?;
+        }
         if journal_changed || source_retry.is_some_and(|due|due<=Instant::now()) {
                 let result=sources(journal,args,&activity,&mut sources_state);
                 let sources_failed=result.is_err();

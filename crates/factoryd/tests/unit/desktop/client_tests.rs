@@ -101,3 +101,15 @@ fn observed_client_ip_comes_from_the_socket_not_untrusted_forwarded_headers() {
     assert_eq!(observed.observed_client, "10.0.0.6".parse().ok());
     assert_eq!(observed.peer, "10.0.0.6".parse().ok());
 }
+#[test]
+fn stateless_one_shared_instance_can_host_the_whole_runner_inventory() {
+    let runner=RunnerId::new();
+    let mut report=ReportInstances {instances:vec![factory_protocol::OpenCodeInstance {
+        runner_id:runner,id:"a".repeat(64),observed_unix_ms:0,
+        commands:(0..8192).map(|_|CommandId::new()).collect(),
+    }]};
+    assert!(valid_instances(runner,&report));
+    assert!(!valid_instances(RunnerId::new(),&report));
+    report.instances[0].commands.push(CommandId::new());
+    assert!(!valid_instances(runner,&report));
+}

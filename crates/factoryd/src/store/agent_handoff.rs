@@ -168,14 +168,19 @@ pub(super) fn advance(tx: &Transaction<'_>,project:Option<ProjectId>) -> Result<
     Ok(())
 }
 
-fn handoff_answered(tx: &Transaction<'_>, command: CommandId) -> Result<bool> {
-    let receipt: Option<String> = tx.query_row("SELECT q.state FROM questions q
+pub(super) fn latest_grant_sql(command:&str)->String {
+    format!("SELECT q.id FROM questions q
             JOIN question_native n ON n.question_id=q.id
             JOIN question_answer_values a ON a.question_id=q.id AND a.field_key_utf8=convert_to('decision','UTF8')
-            WHERE q.command_id=$1 AND q.kind='permission'
+            WHERE q.command_id={command} AND q.kind='permission'
               AND n.permission_action=convert_to($2,'UTF8')
               AND a.kind='text' AND a.text_utf8=convert_to('once','UTF8')
-            ORDER BY q.rowid DESC NULLS LAST LIMIT 1",
+            ORDER BY q.rowid DESC NULLS LAST LIMIT 1")
+}
+
+fn handoff_answered(tx: &Transaction<'_>, command: CommandId) -> Result<bool> {
+    let receipt: Option<String> = tx.query_row(&format!("SELECT state FROM questions WHERE id=({})",
+            latest_grant_sql("$1")),
             params![command.to_string(), FACTORY_HANDOFF_ACTION], |r| r.get(0)).optional()?;
     Ok(receipt.as_deref() == Some("answered"))
 }

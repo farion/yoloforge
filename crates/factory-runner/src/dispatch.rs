@@ -9,8 +9,30 @@ type Output = HashMap<CommandId, factory_opencode::LiveOutput>;
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(super) enum PassState { Waiting, Again, Retry }
 type Pass = (Result<PassState>, Output);
+
+pub(super) async fn deliver_output(client:&FactoryClient,journal:&Journal,args:&Args,
+    registration:RegistrationId,command:RunnerCommand,live:&factory_opencode::LiveOutput)->Result<PassState> {
+    let Some(_claim)=journal.claim_command(&command) else {return Ok(PassState::Retry)};
+    let mut record=journal.receive(command)?;
+    if record.recovery_required || record.result.is_some() || record.reported
+        || record.inputs_purged || record.command.state!=CommandState::Accepted
+        || record.agent.as_ref().is_none_or(|agent|!agent.prompt_attempted) {
+        return Ok(PassState::Again);
+    }
+    let effective=setup::effective(args,&record.command)?;
+    if archive::streams_live_output(&record.command) {
+        containment::ready(&record,&effective).await?;
+        archive::step_with_live_output(client,journal,&mut record,&effective,registration,Some(live)).await?;
+    } else {
+        agent::capture(&mut record,&effective).await?;
+        journal.save(&record)?;
+        sync_excerpt(client,journal,registration,&record).await?;
+    }
+    Ok(PassState::Waiting)
+}
+
 type Receive=std::pin::Pin<Box<dyn std::future::Future<Output=
-    std::result::Result<(Vec<RunnerCommand>,Option<u64>),ClientError>>+Send>>;
+    std::result::Result<(Vec<RunnerCommand>,Option<u64>,Option<Vec<CommandId>>),ClientError>>+Send>>;
 
 struct Lane {
     scope: Scope,
@@ -78,8 +100,10 @@ pub(super) struct Lanes {
     publication_retry_after: HashMap<CommandId, std::time::Instant>,
     rejected_state: HashMap<CommandId,(CommandState,u64,Option<AgentProgress>)>,
     output: Output,
+    last_output: HashMap<CommandId,std::time::Instant>,
+    output_due: HashMap<CommandId,std::time::Instant>,
     changed: Arc<tokio::sync::Notify>,
-    observed: HashMap<CommandId,(RunnerCommand,Option<u64>)>,
+    observed: HashMap<CommandId,(RunnerCommand,Option<(u64,u64)>)>,
     pending: Vec<RunnerCommand>,
     receive: Option<Receive>,
     factory_revision: Option<u64>,
@@ -96,14 +120,16 @@ impl Lanes {
         self.receive.get_or_insert_with(|| {
             let client=client.clone();
             let known=known.to_vec();
-            Box::pin(async move {client.pending_channel_after(runner,registration,20,&known,revision).await})
+            Box::pin(async move {client.pending_scoped(runner,registration,20,&known,revision).await})
         })
     }
 
-    pub fn received(&mut self,commands:Vec<RunnerCommand>,revision:Option<u64>) {
+    pub fn received(&mut self,commands:Vec<RunnerCommand>,revision:Option<u64>,changed:Option<Vec<CommandId>>) {
         self.receive=None;
         if revision.is_none() || self.factory_revision!=revision {
-            self.observed.clear();
+            if let Some(changed)=changed.filter(|_|self.factory_revision.is_some() && revision.is_some()) {
+                for id in changed {self.observed.remove(&id);}
+            } else {self.observed.clear();}
         }
         self.factory_revision=revision;
         self.pending=commands;
@@ -112,13 +138,36 @@ impl Lanes {
     pub fn receive_failed(&mut self) {self.receive=None;}
     pub fn pending(&self)->Vec<RunnerCommand> {self.pending.clone()}
     pub fn retry_deadline(&self)->Option<std::time::Instant> {
-        self.publication_retry_after.values().copied().min()
+        self.publication_retry_after.values().chain(self.output_due.values()).copied().min()
+    }
+
+    // Send the first visible change immediately. While streaming, use the
+    // newest cumulative native projection once per window. No idle timer,
+    // and no waiting in the lane when a control or terminal event arrives.
+    fn defer_output(&mut self,id:CommandId,output_only:bool,now:std::time::Instant)->bool {
+        self.output_due.remove(&id);
+        if !output_only {
+            self.last_output.remove(&id);
+            return false;
+        }
+        if let Some(due)=self.last_output.get(&id).map(|last|*last+Duration::from_secs(1)).filter(|due|*due>now) {
+            self.output_due.insert(id,due);
+            return true;
+        }
+        false
     }
 
     fn unchanged(&self,command:&RunnerCommand)->bool {
         command.kind==CommandKind::RunAgent && command.state==CommandState::Accepted
             && self.observed.get(&command.id).is_some_and(|(previous,revision)|
-                previous==command && *revision==self.output.get(&command.id).map(|live|live.revision()))
+                previous==command && *revision==self.output.get(&command.id).map(|live|live.revisions()))
+    }
+
+    fn output_only(&self,command:&RunnerCommand,current:Option<(u64,u64)>)->bool {
+        command.kind==CommandKind::RunAgent && command.state==CommandState::Accepted
+            && self.observed.get(&command.id).is_some_and(|(previous,seen)|
+                previous==command && matches!((*seen,current),
+                    (Some((a,b)),Some((c,d))) if a!=c && b==d))
     }
     fn awaits_reconciliation(&mut self,command:&RunnerCommand)->bool {
         let current=(command.state,command.ownership_epoch,command.agent_progress.clone());
@@ -145,6 +194,8 @@ impl Lanes {
 
     pub fn retain(&mut self, pending: &[RunnerCommand],health:&health::Health) {
         self.output.retain(|id, _| pending.iter().any(|c| c.id == *id));
+        self.last_output.retain(|id,_|pending.iter().any(|c|c.id==*id));
+        self.output_due.retain(|id,_|pending.iter().any(|c|c.id==*id));
         self.reported_wait.retain(|id,_|pending.iter().any(|c|c.id==*id));
         self.publication_retry_after.retain(|id,_|pending.iter().any(|c|c.id==*id));
         self.rejected_state.retain(|id,_| {
@@ -228,6 +279,9 @@ impl Lanes {
         }
         self.publication_retry_after.remove(&command.id);
         if self.unchanged(command) {return Ok(());}
+        let revisions=self.output.get(&command.id).map(|live|live.revisions());
+        let output_only=self.output_only(command,revisions);
+        if self.defer_output(command.id,output_only,std::time::Instant::now()) {return Ok(());}
         let scope = Scope { command: command.clone(),
             plan: if factory_protocol::directs::is_chat(command)
                 || factory_protocol::directs::uses_checkout(command) { None }
@@ -258,7 +312,8 @@ impl Lanes {
             return Ok(());
         }
         self.reported_wait.remove(&command.id);
-        self.observed.insert(command.id,(command.clone(),self.output.get(&command.id).map(|live|live.revision())));
+        if output_only {self.last_output.insert(command.id,std::time::Instant::now());}
+        self.observed.insert(command.id,(command.clone(),revisions));
         let (client, args, health, readiness) = (client.clone(), args.clone(), health.clone(), readiness.clone());
         let journal = journal.maintenance_lane()?;
         let mut output = Output::new();
@@ -268,8 +323,12 @@ impl Lanes {
             let result = tokio::select! {
                 biased;
                 _ = cancelled => Ok(PassState::Waiting),
-                result = Box::pin(process_command(&client, &journal, &args, registration,
-                    &health, &readiness, &mut output, command)) => result,
+                result = Box::pin(async {
+                    if let Some(live)=output.get(&command.id).filter(|_|output_only) {
+                        return deliver_output(&client,&journal,&args,registration,command,live).await;
+                    }
+                    process_command(&client,&journal,&args,registration,&health,&readiness,&mut output,command).await
+                }) => result,
             };
             (result, output)
         }));

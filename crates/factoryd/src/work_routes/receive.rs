@@ -38,7 +38,24 @@ pub(crate) async fn pending_commands(
         let revision=app.store.command_work_revision(id);
         let mut query=query;
         query.after_revision.get_or_insert(revision);
-        let mut response=crate::runner_queue::stream(receive_commands(app,id,principal,query,headers,true));
+        let scoped=headers.get("x-factory-command-scope").is_some_and(|value|value=="1");
+        let after=query.after_revision;
+        let store=app.store.clone();
+        let receive=receive_commands(app,id,principal,query,headers,true);
+        let mut response=if scoped {
+            let mut response=crate::runner_queue::stream(async move {
+                let (commands,revision)=receive.await?;
+                let changed=after.and_then(|after|store.0.work_wakeups.changed_commands(id,after,revision))
+                    .map(|ids|{
+                        let ids=ids.into_iter().collect::<std::collections::BTreeSet<_>>();
+                        commands.iter().filter(|c|ids.contains(&c.id) || ids.contains(&c.session_root()))
+                            .map(|c|c.id).collect::<Vec<_>>()
+                    });
+                Ok((commands,revision,changed))
+            });
+            response.headers_mut().insert("x-factory-command-scope",axum::http::HeaderValue::from_static("1"));
+            response
+        } else {crate::runner_queue::stream(receive)};
         response.headers_mut().insert("x-factory-command-wakeup",axum::http::HeaderValue::from_static("1"));
         response.headers_mut().insert("x-factory-command-revision",revision.to_string().parse().expect("numeric revision"));
         return response;

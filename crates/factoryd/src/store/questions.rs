@@ -66,10 +66,11 @@ include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/questions/suppor
 // Terminal maintenance only reconciles already persisted handoff decisions.
 // It must neither re-import an old snapshot nor create or grant new requests.
 fn terminal_handoff_replies(state: CommandState, questions: Vec<Question>) -> Option<Vec<RunnerQuestion>> {
-    matches!(state, CommandState::Succeeded | CommandState::Failed).then(|| questions.into_iter()
-        .filter(|q| super::agent_handoff::is_request(&q.external)
-            && matches!(q.state, QuestionState::AnswerQueued | QuestionState::Unknown)
-            && q.answer.is_some() && q.answer_request.is_some())
+    matches!(state, CommandState::Succeeded | CommandState::Failed).then(|| questions.into_iter().rev()
+        .find(|q| super::agent_handoff::is_request(&q.external)
+            && q.answer.as_ref().is_some_and(|a|a["decision"]=="once"))
+        .filter(|q| matches!(q.state, QuestionState::AnswerQueued | QuestionState::Unknown)
+            && q.answer_request.is_some()).into_iter()
         .map(|question| RunnerQuestion { question, answer_images: Vec::new() }).collect())
 }
 

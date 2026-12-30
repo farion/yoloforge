@@ -84,6 +84,7 @@ pub struct Transaction<'a> {
     finished: bool,
     sync_before: BTreeSet<factory_core::ProjectId>,
     wake_runners: RefCell<BTreeSet<factory_core::RunnerId>>,
+    wake_commands: RefCell<std::collections::BTreeMap<factory_core::RunnerId,BTreeSet<factory_core::CommandId>>>,
     wake_all: Cell<bool>,
     wake_events: Cell<bool>,
     wake_sync: Cell<bool>,
@@ -98,11 +99,14 @@ impl<'a> Transaction<'a> {
         let sync_before = connection.sync_projects.lock().unwrap().clone();
         Self { connection, finished: false, sync_before, wake_runners: Default::default(),
             wake_all: Default::default(), wake_events: Default::default(), wake_sync: Default::default(),
-            created_work: Default::default() }
+            wake_commands:Default::default(), created_work: Default::default() }
     }
     pub(crate) fn wake_sync_on_commit(&self) { self.wake_sync.set(true); }
     pub(crate) fn wake_runner_on_commit(&self, runner: factory_core::RunnerId) {
         self.wake_runners.borrow_mut().insert(runner);
+    }
+    pub(crate) fn wake_command_on_commit(&self,runner:factory_core::RunnerId,id:factory_core::CommandId) {
+        self.wake_commands.borrow_mut().entry(runner).or_default().insert(id);
     }
     pub(crate) fn wake_all_on_commit(&self) { self.wake_all.set(true); }
     pub(crate) fn wake_events_on_commit(&self) { self.wake_events.set(true); }
@@ -127,7 +131,13 @@ impl<'a> Transaction<'a> {
         self.connection.publish_sync_work();
         if let Some(wakeups) = &self.connection.work_wakeups {
             if self.wake_all.get() { wakeups.wake_all(); }
-            else { for runner in self.wake_runners.get_mut().iter() { wakeups.wake(*runner); } }
+            else {
+                let broad=self.wake_runners.get_mut();
+                for runner in broad.iter() {wakeups.wake(*runner);}
+                for (runner,ids) in self.wake_commands.get_mut().iter() {
+                    if !broad.contains(runner) {wakeups.wake_commands(*runner,ids.iter().copied().collect());}
+                }
+            }
             if self.wake_events.get() { wakeups.events.notify_waiters(); }
             if self.wake_sync.get() { wakeups.sync.signal(); }
         }

@@ -50,7 +50,7 @@ impl Store {
                     params![sequence,command.id.to_string()])?;
                 tx.execute("INSERT INTO session_prompt_deliveries(sequence,operation_id,requested) VALUES($1,$2,$3)",
                     params![sequence,body.request_id.to_string(),if body.delivery==PromptDelivery::Interrupt {"interrupt"} else {"steer"}])?;
-                tx.wake_runner_on_commit(command.runner_id);
+                tx.wake_command_on_commit(command.runner_id,command.id);
             }
             event(tx,"intent.input_accepted",id.to_string(),&sequence.to_string())?;
             Ok(true)

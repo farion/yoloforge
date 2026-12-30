@@ -87,6 +87,20 @@ async fn interrupts_negotiate_sse_and_preserve_json_and_http_failures() {
 }
 
 #[tokio::test]
+async fn command_stream_preserves_scoped_inputs_on_the_existing_receive() {
+    let (base,worker)=server(vec![
+        ("200 OK\r\nContent-Type: text/event-stream\r\nx-factory-command-scope: 1",
+            "event: queue\ndata: [[],19,[\"9e7bc9d9-4c64-4ea6-9df5-c68d80c50b1d\"]]\n\n",Duration::ZERO),
+    ]).await;
+    let (_,revision,ids)=client(base).pending_scoped(RunnerId::new(),RegistrationId::new(),20,&[],Some(18)).await.unwrap();
+    assert_eq!(revision,Some(19));
+    assert_eq!(ids.unwrap()[0].to_string(),"9e7bc9d9-4c64-4ea6-9df5-c68d80c50b1d");
+    let requests=worker.await.unwrap();
+    assert_eq!(requests.len(),1);
+    assert!(requests[0].to_ascii_lowercase().contains("x-factory-command-scope: 1"));
+}
+
+#[tokio::test]
 async fn command_stream_preserves_revision_fencing_without_legacy_reconciliation() {
     let (base,worker)=server(vec![
         ("200 OK\r\nContent-Type: text/event-stream\r\nx-factory-command-wakeup: 1\r\nx-factory-command-revision: 16",

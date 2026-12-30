@@ -610,8 +610,7 @@ impl Store {
     }
     pub fn validate_instance_commands(&self, runner: RunnerId, ids: &[CommandId]) -> Result<()> {
         validate_instance_command_owners(runner,ids,|runner,ids| {
-            let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
-            let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
+            let db=self.0.read().map_err(|_|StoreError::Internal)?;
             Ok(db.query_row(INSTANCE_COMMAND_OWNERS,params![runner.to_string(),ids],|r|r.get(0))?)
         })
     }

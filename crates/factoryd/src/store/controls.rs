@@ -106,6 +106,7 @@ pub(super) fn hold_deleted_intent(tx: &Transaction<'_>, owner: &mut Workstream, 
         request_id: RequestId::new(), command_id: Some(command), state: PauseState::Requested,
         summary: "Session closed; stop requested".into(), previous_status: owner.status,
     })?;
+    tx.wake_command_on_commit(owner.runner_id,command);
     super::work::save_stream(tx, owner, StreamState::Pausing)
 }
 pub(super) fn runner_removed(tx: &Transaction<'_>, id: StreamId) -> Result<()> {
@@ -307,6 +308,7 @@ impl Store {
                 },
             };
             save(tx,&control)?;
+            if let Some(command)=&active {tx.wake_command_on_commit(command.runner_id,command.id);}
             let status=active.as_ref().map_or(control.previous_status,|c|if c.state==CommandState::Pending {StreamState::Queued} else {StreamState::Running});
             super::work::save_stream(tx,&mut owner,status)?;
             Ok(control)

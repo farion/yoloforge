@@ -34,6 +34,14 @@ fn stateless_terminal_maintenance_reads_only_saved_handoff_replies() {
     handoff.external.payload = json!({"action":FACTORY_HANDOFF_ACTION});
     handoff.state = QuestionState::AnswerQueued;
     handoff.answer = Some(json!({"decision":"once"}));
+    let mut newer=handoff.clone();
+    newer.id=QuestionId::new();
+    newer.state=QuestionState::Answered;
+    assert!(terminal_handoff_replies(CommandState::Succeeded,vec![handoff.clone(),newer.clone()]).unwrap().is_empty());
+    newer.state=QuestionState::Unknown;
+    let pending=terminal_handoff_replies(CommandState::Succeeded,vec![handoff.clone(),newer.clone()]).unwrap();
+    assert_eq!(pending.len(),1);
+    assert_eq!(pending[0].question,newer);
     for state in [CommandState::Succeeded, CommandState::Failed] {
         for delivery in [QuestionState::AnswerQueued, QuestionState::Unknown] {
             handoff.state = delivery;
