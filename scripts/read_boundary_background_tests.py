@@ -87,8 +87,9 @@ class BackgroundBoundaries(unittest.TestCase):
             self.assertIn(key, indexes)
 
     def test_historical_archive_access_keeps_execution_ownership_and_the_purge_fence(self):
-        body = function("crates/factoryd/src/store/work.rs", "require_archive_access")
-        self.assertIn("command_access(&db,id,runner,epoch,false)", body)
+        body = function("crates/factoryd/src/store/archive.rs", "archive_page")
+        self.assertEqual(body.count("read_transaction()"), 1)
+        self.assertLess(body.index("command_access(&tx,id,runner,epoch,false)?"), body.index("cache.load(&tx,"))
         access = source("crates/factoryd/src/store/work/access.rs")
         self.assertIn("command_runner==runner && command_epoch==epoch", access)
         self.assertIn("!current || owner_runner==Some(runner) && owner_epoch==Some(epoch)", access)
@@ -100,7 +101,7 @@ class BackgroundBoundaries(unittest.TestCase):
         self.assertNotIn("command_storage::load", access)
         self.assertNotIn("stream(", body)
         route = function("crates/factoryd/src/archive_routes.rs", "runner_read")
-        self.assertIn("require_archive_access", route)
+        self.assertIn("store.archive_page(id, query.after, query.through_revision,Some((runner,query.ownership_epoch)))", route)
         retirement = function("crates/factory-runner/src/archive.rs", "deferred_backfill")
         self.assertIn("ClientError::session_purging", retirement)
         self.assertIn("statistics_retire_command(id)", retirement)

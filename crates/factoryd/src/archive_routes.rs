@@ -188,8 +188,7 @@ pub(super) async fn runner_read(
     let store = app.store.clone();
     drop(guard);
     let response = db_call(RequestId::new(), move || {
-        store.require_archive_access(runner, id, query.ownership_epoch)?;
-        store.archive(id, query.after, query.through_revision)
+        store.archive_page(id, query.after, query.through_revision,Some((runner,query.ownership_epoch)))
     })
     .await;
     response

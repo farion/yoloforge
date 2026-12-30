@@ -219,12 +219,6 @@ impl Store {
     }
     /// Historical archive reads follow the immutable execution assignment, not
     /// a stream's later scheduling owner. The purge fence remains authoritative.
-    pub(crate) fn require_archive_access(&self, runner: RunnerId, id: CommandId, epoch: u64) -> Result<()> {
-        let mut db_lease=self.0.read().map_err(|_|StoreError::Internal)?;
-        let db=db_lease.read_transaction().map_err(|_|StoreError::Internal)?;
-        command_access(&db,id,runner,epoch,false)?;
-        Ok(())
-    }
     pub fn update_profile(&self, id: ProjectId, body: UpdateProfile) -> Result<Project> {
         super::knowledge::validate_plan(&body.profile)?;
         self.mutate(

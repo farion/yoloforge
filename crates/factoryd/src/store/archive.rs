@@ -1,5 +1,17 @@
 use super::*;
 
+fn archive_prefix(sizes:impl Iterator<Item=u64>)->usize {
+    let mut total=0u64;
+    let mut count=0;
+    for size in sizes.take(128) {
+        total=total.saturating_add(size);
+        // The first message must always advance the cursor, even for large media.
+        if count>0 && total>1024*1024 {break;}
+        count+=1;
+    }
+    count
+}
+
 fn visible_subagent_change(was_complete:bool,complete:bool,messages_changed:bool)->bool {
     (!was_complete && complete) || messages_changed
 }
@@ -192,17 +204,23 @@ impl Store {
         Ok(status)
     }
     pub fn archive(&self, id: CommandId, after: u64, through: Option<u64>) -> Result<ArchivePage> {
+        self.archive_page(id,after,through,None)
+    }
+
+    pub(crate) fn archive_page(&self,id:CommandId,after:u64,through:Option<u64>,
+        owner:Option<(RunnerId,u64)>)->Result<ArchivePage> {
         if after > i64::MAX as u64 {
             return Err(StoreError::Invalid("Invalid archive cursor"));
         }
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
-        let exists: bool = tx.query_row(
+        if let Some((runner,epoch))=owner {
+            super::work::command_access(&tx,id,runner,epoch,false)?;
+        } else if !tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM commands WHERE id=$1)",
             [id.to_string()],
-            |r| r.get(0),
-        )?;
-        if !exists {
+            |r| r.get::<_,bool>(0),
+        )? {
             return Err(StoreError::NotFound);
         }
         let status = super::archive_state_storage::status(&tx, id)?;
@@ -210,24 +228,29 @@ impl Store {
         if ceiling > i64::MAX as u64 {
             return Err(StoreError::Invalid("Invalid archive revision"));
         }
-        // A page contains at most one message, keeping reads bounded.
-        let mut stmt=tx.prepare("SELECT sequence,sample_revision,captured_unix_ms FROM archive_messages WHERE command_id=$1 AND child_session_id IS NULL AND sequence>$2 AND sample_revision<=$3 ORDER BY sequence NULLS FIRST LIMIT 1")?;
-        let headers = stmt.query_map(params![id.to_string(), after, ceiling], |r| {
+        let mut stmt=tx.prepare("SELECT sequence,sample_revision,captured_unix_ms,fingerprint,estimated_bytes
+            FROM archive_messages WHERE command_id=$1 AND child_session_id IS NULL AND sequence>$2
+            AND sample_revision<=$3 ORDER BY sequence NULLS FIRST LIMIT $4")?;
+        let limit=if owner.is_some() {128i64} else {1};
+        let mut headers = stmt.query_map(params![id.to_string(), after, ceiling,limit], |r| {
             Ok((
                 r.get::<_, u64>(0)?,
                 r.get::<_, u64>(1)?,
                 r.get::<_, u64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, u64>(4)?,
             ))
         })?.collect::<pg::Result<Vec<_>>>()?;
-        let seqs: Vec<u64> = headers.iter().map(|(s, _, _)| *s).collect();
-        let mut bodies = super::structured_storage::archive_messages_by_sequences(&tx, &seqs)?;
+        headers.truncate(archive_prefix(headers.iter().map(|row|row.4)));
+        let cache=self.4.lock().map_err(|_|StoreError::Internal)?.archive_bodies.clone();
+        let mut bodies=cache.load(&tx,headers.iter().map(|row|(row.0,row.3.clone())))?;
         let mut page = ArchivePage {
             termination: super::termination::load(&tx, id)?,
             status,
             entries: Vec::new(),
             next_after: after,
         };
-        for (sequence, sample_revision, captured_unix_ms) in headers {
+        for (sequence, sample_revision, captured_unix_ms,_,_) in headers {
             page.next_after = sequence;
             page.entries.push(ArchivedMessage {
                 sequence,
