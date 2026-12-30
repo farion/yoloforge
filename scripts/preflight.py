@@ -200,14 +200,20 @@ def source_directory(command, source):
 
 
 def integration_source(source, env):
-    for command in source_checks():
+    def run(command):
         command = source_command(command, source)
         print(f"\nINTEGRATION VERIFY: {shlex.join(command)}", flush=True)
         result = subprocess.run(command, cwd=source_directory(command, source), env=env)
         if result.returncode:
-            print(f"INTEGRATION VERIFY FAILED: check exited with {result.returncode}.", flush=True)
+            print(f"INTEGRATION VERIFY FAILED: {shlex.join(command)} exited with "
+                  f"{result.returncode}.", flush=True)
             return 1
-    return 0
+        return 0
+
+    # As in run_quick, the read-only checks can overlap under the shared watchdog.
+    commands = source_checks()
+    with ThreadPoolExecutor(max_workers=len(commands)) as pool:
+        return max(pool.map(run, commands))
 
 
 def integration_contracts(source, env):
