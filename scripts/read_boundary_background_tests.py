@@ -5,6 +5,21 @@ from read_boundary_support import source, function
 
 
 class BackgroundBoundaries(unittest.TestCase):
+    def test_integrator_history_is_bounded_and_ownership_is_relational(self):
+        body = function("crates/factoryd/src/store/project_merger.rs", "view")
+        self.assertIn("timeline_tasks(db,project,paused,None", body)
+        body += function("crates/factoryd/src/store/project_merger.rs", "timeline_tasks")
+        self.assertIn("LIMIT 33", body)
+        self.assertIn("i.sequence>$2", body)
+        self.assertIn("integration_merger_commands", body)
+        self.assertIn("progress_for_integrations", body)
+        self.assertNotIn("prompt_utf8", body)
+        self.assertNotIn("integration_progress(db", body)
+        self.assertIn("runs_metadata", body)
+        migration = source("crates/factoryd/postgres/current/integration_ownership.sql")
+        self.assertIn("UNIQUE(command_id)", migration)
+        self.assertEqual(migration.count("REFERENCES "), 2)
+
     def test_command_transitions_reuse_the_saved_assignment_and_refine_once(self):
         state = "crates/factoryd/src/store/intent_state.rs"
         storage = "crates/factoryd/src/store/command_storage.rs"

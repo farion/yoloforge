@@ -119,23 +119,27 @@ pub(super) fn enqueue(db: &Transaction<'_>, project: ProjectId, prompt: String) 
     Ok(Some(command))
 }
 
-pub(super) fn integration_view(db:&Transaction<'_>,project:ProjectId,integration:u64,paused:bool) -> Result<wire::MergerView> {
-    view(db,project,paused,&wire::MergerQuery {timeline:true,..Default::default()},Some(integration))
-}
-
-fn view(db: &Transaction<'_>, project: ProjectId, paused: bool, query: &wire::MergerQuery, integration:Option<u64>) -> Result<wire::MergerView> {
-    let requests=&query.requests;
+pub(super) fn integration_views(db:&Transaction<'_>,project:ProjectId,ids:&[String],paused:bool)
+    ->Result<std::collections::BTreeMap<u64,wire::MergerView>> {
     // Historical timelines belong to their own repair, not to whichever
     // command currently occupies the project's shared working directory.
-    let (root,preparing,runner,state,execution_blocker)=if integration.is_some() {
-        (None::<String>,false,None,None,None)
-    } else {
+    let mut views=std::collections::BTreeMap::new();
+    timeline_tasks(db,project,paused,Some(ids),0,None,|task,root|{
+        views.insert(task.integration,wire::MergerView {root,tasks:vec![task],..Default::default()});
+    })?;
+    super::git_journal::integration_pages(db,project,ids,&mut views)?;
+    Ok(views)
+}
+
+fn view(db: &Transaction<'_>, project: ProjectId, paused: bool, query: &wire::MergerQuery) -> Result<wire::MergerView> {
+    let requests=&query.requests;
+    let (root,preparing,runner,state,execution_blocker)={
         db.query_row("SELECT COALESCE(a.continuation_root,c.id),p.state IN ('pending','accepted'),c.runner_id,c.state,e.blocker
             FROM project_mergers m JOIN commands p ON p.id=m.prepare_id
             LEFT JOIN commands c ON c.id=m.command_id LEFT JOIN command_agents a ON a.command_id=c.id
             LEFT JOIN factory_merger_executions e ON e.command_id=COALESCE(m.command_id,m.prepare_id)
             WHERE m.project_id=$1",[project.to_string()],
-            |r|Ok((r.get(0)?,r.get(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<String>>(3)?,r.get(4)?)))
+            |r|Ok((r.get::<_,Option<String>>(0)?,r.get::<_,bool>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<String>>(3)?,r.get(4)?)))
             .optional()?.unwrap_or_default()
     };
     let root=root.map(|id|id.parse().map_err(|_|StoreError::Internal)).transpose()?;
@@ -156,41 +160,33 @@ fn view(db: &Transaction<'_>, project: ProjectId, paused: bool, query: &wire::Me
                 finished:r.get::<_,Option<bool>>(3)?.unwrap_or(false),
             }))?.collect::<pg::Result<Vec<_>>>()?
     };
-    let integration_progress=if query.timeline && integration.is_none() {
+    let integration_progress=if query.timeline && query.git_integration.is_none() {
         super::project_integrations::merger_progress(db,project,paused,blocker.as_deref())?
     } else {None};
     let mut view=wire::MergerView {root,preparing:preparing && blocker.is_none(),blocker,prompts,
         integration_progress,tasks_before:query.tasks_before,git_before:query.git_before,git_integration:query.git_integration,..Default::default()};
-    let cleanup = if integration.is_some() {None} else {db.query_row(
+    let cleanup = db.query_row(
         "SELECT through_ms,through_integration FROM project_integrator_timeline_cleanup WHERE project_id=$1",
-        [project.to_string()], |r|Ok((r.get::<_,u64>(0)?,r.get::<_,u64>(1)?))).optional()?};
+        [project.to_string()], |r|Ok((r.get::<_,u64>(0)?,r.get::<_,u64>(1)?))).optional()?;
     view.cleared_through_ms = cleanup.map(|(ms,_)|ms);
-    if query.git_integration.is_some() {
-        view.integration_progress=None;
-        super::git_journal::page(db,project,query.git_before,query.timeline,&mut view)?;
-        return Ok(view);
-    }
-    if query.timeline {
-        if integration.is_some() {
-            // Historical validation and handoff rows are attached by the
-            // projection worker from the same snapshot, in project batches.
-            view.preparing=false;
-            view.blocker=None;
-        } else {
-            view.validations=super::project_checks::runs_metadata(db,project,cleanup.map(|(ms,_)|ms))?;
-            view.handoffs=super::project_checks::handoffs(db,project,false)?;
-        }
-    }
-    view.git_integration=integration;
     super::git_journal::page(db,project,query.git_before,query.timeline,&mut view)?;
-    view.git_integration=None;
-    if query.timeline {
-        // A nullable OR on the primary key makes a generic PostgreSQL plan
-        // scan the entire project history for each individual integration.
-        let (scope,bound)=match integration {
-            Some(id)=>("i.sequence=$2",id),
-            None=>("i.sequence>$2",cleanup.map(|(_,sequence)|sequence).unwrap_or(0)),
+    if query.timeline && query.git_integration.is_none() {
+        view.validations=super::project_checks::runs_metadata(db,project,cleanup.map(|(ms,_)|ms))?;
+        view.handoffs=super::project_checks::handoffs(db,project,false)?;
+        view.tasks_next_before=timeline_tasks(db,project,paused,None,cleanup.map(|(_,id)|id).unwrap_or(0),
+            query.tasks_before,|task,_|view.tasks.push(task))?;
+        if let Some((ms,integration)) = cleanup {trim_timeline(&mut view, ms, integration);}
+    }
+    Ok(view)
+}
+
+fn timeline_tasks(db:&Transaction<'_>,project:ProjectId,paused:bool,ids:Option<&[String]>,through:u64,
+    before:Option<u64>,mut add:impl FnMut(wire::MergerTask,Option<CommandId>))->Result<Option<u64>> {
+        let (scope,values)=match ids {
+            Some(ids)=>("i.sequence=ANY($2::text[]::bigint[])",params![project.to_string(),ids.to_vec()]),
+            None=>("i.sequence>$2 AND ($3::bigint IS NULL OR i.sequence<$3)",params![project.to_string(),through,before]),
         };
+        let limit=if ids.is_some() {""} else {"LIMIT 33"};
         let mut tasks=db.prepare(&format!("SELECT i.sequence,i.source,
                 ticket.title,i.status,i.result_oid,p.base_branch,COALESCE(NULLIF(ticket.key,''),origin.intent_key),
                 COALESCE(r.name,d.name),jobs.commands,jobs.last_root
@@ -216,20 +212,16 @@ fn view(db: &Transaction<'_>, project: ProjectId, paused: bool, query: &wire::Me
                 WHERE own.integration=i.sequence AND s.project_id=i.project_id
             ) jobs
             WHERE i.project_id=$1 AND {scope}
-                AND ($3::bigint IS NULL OR i.sequence<$3)
-            ORDER BY i.sequence DESC LIMIT 33"))?
-            .query_map(params![project.to_string(),bound,query.tasks_before],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,
+            ORDER BY i.sequence DESC {limit}"))?
+            .query_map(values,|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,
                 r.get::<_,String>(3)?,r.get::<_,Option<String>>(4)?,r.get::<_,Option<String>>(5)?,
                 r.get::<_,Option<String>>(6)?,r.get::<_,Option<String>>(7)?,
                 r.get::<_,Option<Vec<String>>>(8)?.unwrap_or_default(),r.get::<_,Option<String>>(9)?)))?
             .collect::<pg::Result<Vec<_>>>()?;
-        if tasks.len()>32 {tasks.pop();view.tasks_next_before=tasks.last().map(|task|task.0);}
+        let next=if ids.is_none() && tasks.len()>32 {tasks.pop();tasks.last().map(|task|task.0)} else {None};
         let mut progress_by_id=super::project_integrations::progress_for_integrations(db,project,paused,
             &tasks.iter().filter(|task|task.3!="integrated").map(|task|task.0).collect::<Vec<_>>())?;
         for (id,source,title,status,commit,branch,intent_key,source_name,ids,last_root) in tasks {
-            if integration==Some(id) {
-                view.root=last_root.map(|id|id.parse().map_err(|_|StoreError::Internal)).transpose()?;
-            }
             let integration=id;
             let progress=if status=="integrated" {
                 Some(wire::MergerIntegrationProgress {integration,status:wire::IntegrationStatus::Integrated,
@@ -237,16 +229,11 @@ fn view(db: &Transaction<'_>, project: ProjectId, paused: bool, query: &wire::Me
             } else {progress_by_id.remove(&integration)};
             if let Some(progress)=progress {
                 let commands=ids.into_iter().map(|id|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<_>>>()?;
-                view.tasks.push(wire::MergerTask {integration,source,title,intent_key,source_name,commands,progress});
+                let root=last_root.map(|id|id.parse().map_err(|_|StoreError::Internal)).transpose()?;
+                add(wire::MergerTask {integration,source,title,intent_key,source_name,commands,progress},root);
             }
         }
-    }
-    if query.timeline {
-        if let Some((ms,integration)) = cleanup {
-            trim_timeline(&mut view, ms, integration);
-        }
-    }
-    Ok(view)
+        Ok(next)
 }
 
 impl Store {
@@ -259,7 +246,7 @@ impl Store {
         let mut connection=self.0.read().map_err(|_|StoreError::Internal)?;
         let db=connection.read_transaction()?;
         let paused=db.query_row("SELECT paused FROM active_projects WHERE id=$1",[project.to_string()],|r|r.get(0))?;
-        let result=view(&db,project,paused,&query,None)?;
+        let result=view(&db,project,paused,&query)?;
         db.commit()?;
         Ok(result)
     }

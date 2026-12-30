@@ -209,11 +209,15 @@ class ReadBoundaries(unittest.TestCase):
 
     def test_intent_integrator_reuses_scoped_project_model_and_task_renderer(self):
         body = function("crates/factoryd/src/store/desktop_reads.rs", "integration_detail")
-        self.assertIn("project_merger::integration_view(", body)
+        self.assertIn("project_merger::integration_views(db,project,ids,paused)", body)
         context = function("crates/factoryd/src/store/desktop_reads.rs", "intent_context_read")
         self.assertIn("timeline.tasks.iter().flat_map(|task|&task.commands)", context)
-        model = function("crates/factoryd/src/store/project_merger.rs", "view")
-        self.assertIn('Some(id)=>("i.sequence=$2",id)', model)
+        model = function("crates/factoryd/src/store/project_merger.rs", "timeline_tasks")
+        self.assertIn("i.sequence=ANY($2::text[]::bigint[])", model)
+        pages = function("crates/factoryd/src/store/git_journal.rs", "pages")
+        self.assertIn("CROSS JOIN LATERAL ({sql}) page ORDER BY batch.id,page.sequence DESC", pages)
+        self.assertIn("integration_sequence=batch.id::bigint", pages)
+        self.assertIn("bytes<=160000 ORDER BY sequence DESC LIMIT 8", pages)
         self.assertIn("WHERE i.project_id=$1 AND {scope}", model)
         self.assertIn("own.integration=i.sequence AND s.project_id=i.project_id", model)
         self.assertIn("FROM integration_merger_commands own", model)
@@ -525,19 +529,6 @@ class ReadBoundaries(unittest.TestCase):
         for request_work in (".binding(", "tokio::spawn", ".access_status(", "factory_models("):
             self.assertNotIn(request_work, observation)
         self.assertIn("refresh_access_statuses", refresh)
-
-    def test_integrator_history_is_bounded_and_ownership_is_relational(self):
-        body = function("crates/factoryd/src/store/project_merger.rs", "view")
-        self.assertIn("LIMIT 33", body)
-        self.assertIn("i.sequence>$2", body)
-        self.assertIn("integration_merger_commands", body)
-        self.assertIn("progress_for_integrations", body)
-        self.assertNotIn("prompt_utf8", body)
-        self.assertNotIn("integration_progress(db", body)
-        self.assertIn("runs_metadata", body)
-        migration = source("crates/factoryd/postgres/current/integration_ownership.sql")
-        self.assertIn("UNIQUE(command_id)", migration)
-        self.assertEqual(migration.count("REFERENCES "), 2)
 
     def test_current_schema_has_current_background_projections_without_old_upgrade_steps(self):
         store = source("crates/factoryd/src/store.rs")

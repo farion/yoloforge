@@ -205,9 +205,10 @@ pub(in crate::store) fn integration_detail(db:&crate::database::Transaction<'_>,
     for handoff in super::super::project_checks::integration_handoffs(db,project,ids)? {
         handoffs.entry(handoff.integration.ok_or(StoreError::Internal)?).or_default().push(handoff);
     }
+    let mut timelines=super::super::project_merger::integration_views(db,project,ids,paused)?;
     ids.iter().map(|id| {
         let sequence=id.parse().map_err(|_|StoreError::Internal)?;
-        let mut timeline=super::super::project_merger::integration_view(db,project,sequence,paused)?;
+        let mut timeline=timelines.remove(&sequence).ok_or(StoreError::Internal)?;
         timeline.validations=runs.remove(&sequence).unwrap_or_default();
         timeline.handoffs=handoffs.remove(&sequence).unwrap_or_default();
         let progress=timeline.tasks.iter().find(|task|task.integration==sequence)

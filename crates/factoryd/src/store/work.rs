@@ -334,7 +334,7 @@ impl Store {
             value.agent_progress = Some(body.progress);
             super::command_storage::progress(&tx,&value)?;
             if phase_changed || recovery.is_some() || old.is_some() {
-                super::intent_state::observe(&tx,id)?;
+                super::intent_state::observe_saved(&tx,&value)?;
             }
             super::intent_inputs::observe(&tx,&value)?;
             event(&tx,"command.updated",value.id.to_string(),&value)?;
