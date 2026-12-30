@@ -37,10 +37,18 @@ internal class ProjectEditorState(project: JSONObject) {
     val identity = ProjectIdentityState(project.optString("name"), project.optString("key"))
     val repository = TextFieldState(project.optString("repository"))
     val branch = TextFieldState(project.optString("base_branch"))
+    var crossProjectLogs by mutableStateOf(project.optBoolean("cross_project_logs", false))
+    private var revision = project.optLong("revision")
+    fun refreshLogAccess(project: JSONObject) {
+        if (revision != project.optLong("revision")) {
+            revision = project.optLong("revision")
+            crossProjectLogs = project.optBoolean("cross_project_logs", false)
+        }
+    }
     val errors = mutableStateMapOf<String, String>()
     private var submitted: ProjectSubmission? = null
     private fun current() = listOf(identity.name.text.toString(), identity.key.text.toString(),
-        repository.text.toString(), branch.text.toString())
+        repository.text.toString(), branch.text.toString(), crossProjectLogs.toString())
     fun canComplete(requestId: String) = submitted == ProjectSubmission(requestId, current())
 
     fun body(requestId: String, revision: Long): JSONObject? {
@@ -52,6 +60,7 @@ internal class ProjectEditorState(project: JSONObject) {
         if (base.isEmpty()) { errors["branch"] = "Basisbranch fehlt."; return null }
         return JSONObject().put("request_id", requestId).put("name", values.name)
             .put("repository", repo).put("base_branch", base).put("expected_revision", revision)
+            .put("cross_project_logs", crossProjectLogs)
             .also {
                 if (values.key.isNotEmpty()) it.put("key", values.key)
                 submitted = ProjectSubmission(requestId, current())
@@ -94,7 +103,7 @@ internal class ProjectConfigurationViewModel : ViewModel() {
     private var logoJob: Job? = null
 
     fun editor(key: String, project: JSONObject): ProjectEditorState =
-        editors.getOrPut(key) { ProjectEditorState(project) }
+        editors.getOrPut(key) { ProjectEditorState(project) }.also { it.refreshLogAccess(project) }
 
     fun create(server: String): ProjectCreationState =
         creation?.takeIf { it.server == server } ?: ProjectCreationState(server).also {

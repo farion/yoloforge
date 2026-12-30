@@ -21,6 +21,17 @@ class ProjectConfigurationTest {
         field.edit { replace(0, length, value) }
     }
 
+    @Test fun logAccessDefaultsOffAndRevocationIsExplicit() {
+        val state = ProjectEditorState(project())
+        assertFalse(state.crossProjectLogs)
+        state.crossProjectLogs = true
+        assertTrue(requireNotNull(state.body("enable", 1)).getBoolean("cross_project_logs"))
+        val saved = ProjectEditorState(project().put("cross_project_logs", true))
+        assertTrue(saved.crossProjectLogs)
+        saved.crossProjectLogs = false
+        assertFalse(requireNotNull(saved.body("disable", 2)).getBoolean("cross_project_logs"))
+    }
+
     @Test fun editorReadsLastCanonicalInputsAndPreservesWireFieldsAndBlankKeyOmission() {
         val state = ProjectEditorState(project())
         text(state.identity.name, "  Neuer Name\t")

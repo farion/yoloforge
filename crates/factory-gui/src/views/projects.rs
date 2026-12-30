@@ -91,6 +91,7 @@ impl App {
             Dialog::form(
                 crate::tr!("Allgemein"), "", "PATCH", format!("/v1/projects/{}", p.id),
                 json!(UpdateProject {
+                    cross_project_logs: Some(p.cross_project_logs),
                     logo: Some(ProjectLogoUpdate { image: p.logo.clone() }),
                     request_id: RequestId::new(),
                     expected_revision: p.revision,

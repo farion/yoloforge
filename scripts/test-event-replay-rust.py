@@ -42,7 +42,12 @@ class HistoricalSchemaLayoutTests(unittest.TestCase):
         self.assertEqual(len(additions), 3)
         for field in ('name:"checkout_sync"', 'name:"checkout_sync_state"', 'name:"checkout_sync_error"'):
             self.assertTrue(any(field in line for line in additions), field)
-        prior = [line for line in lines if line not in additions]
+        log_columns = [line for line in lines if '"cross_project_logs"]' in line]
+        self.assertCountEqual(log_columns, [
+            f'Column {{ path:&[{path}"cross_project_logs"],name:"{prefix}cross_project_logs",kind:Kind::Boolean,source:None,scope:false }},'
+            for path, prefix in [("", ""), ('"project",', "project_"), ('"result",', "result_")]
+        ])
+        prior = [line for line in lines if line not in additions + log_columns]
         # Model details/reasoning add twelve relations and shift domain ranges.
         # Release deferral adds one optional command reference to Direct.
         # Pin the complete current contract, including all older columns, rather

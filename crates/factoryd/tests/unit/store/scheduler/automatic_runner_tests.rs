@@ -345,6 +345,7 @@ fn managed_results_never_bypass_factory_integration_via_legacy_checkpoint_return
         }},
     }).unwrap();
     let project = store.update_project(setup.project.id, UpdateProject {
+        cross_project_logs: None,
         logo: None,
         key: None,
         request_id: RequestId::new(),
@@ -530,6 +531,7 @@ fn assert_automatic_runner_replacement(repository: &str) {
     let p = store.snapshot().unwrap().projects.into_iter().find(|p| p.id == project.id).unwrap();
     assert_eq!(p.runner_mapping, Some(ProjectRunnerMapping::Automatic));
     store.update_project(p.id, UpdateProject {
+        cross_project_logs: None,
         request_id: RequestId::new(), expected_revision: p.revision,
         name: None, key: None, logo: None, repository: None, base_branch: None,
     }).unwrap();

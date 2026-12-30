@@ -87,6 +87,12 @@ pub(super) fn upgrade(tx: &Transaction<'_>, mut version: u32) -> anyhow::Result<
         version = 198;
         tx.execute("UPDATE factory_schema SET version=$1", [version])?;
     }
+    if version == 198 {
+        tx.execute_batch("ALTER TABLE projects ADD COLUMN cross_project_logs boolean NOT NULL DEFAULT false")?;
+        structured_storage::migrate_event_replay_contracts(tx)?;
+        version = 199;
+        tx.execute("UPDATE factory_schema SET version=$1", [version])?;
+    }
     anyhow::ensure!(version == CURRENT_SCHEMA, "Factory PostgreSQL bridge stopped at schema {version}");
     Ok(())
 }

@@ -38,7 +38,7 @@ pub enum StoreError {
     ReadProjectionPending,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 198;
+pub const SCHEMA_VERSION: u32 = 199;
 impl From<pg::Error> for StoreError {
     fn from(_error: pg::Error) -> Self {
         eprintln!("Store database operation failed: {_error:?}");
@@ -195,6 +195,7 @@ impl Store {
                 key: numbering::project_key(tx,&body.name,body.key.as_deref(),None)?,
                 deleted: false,
                 max_sessions: default_session_limit(),
+                cross_project_logs: false,
                 paused: false,
                 runner_bindings: Default::default(),
                 mirrors: Default::default(),
@@ -274,8 +275,11 @@ impl Store {
                 if project.revision != body.expected_revision {
                     return Err(StoreError::RevisionConflict(project.revision));
                 }
-                if body.name.is_none() && body.repository.is_none() && body.base_branch.is_none() && body.key.is_none() && body.logo.is_none() {
+                if body.name.is_none() && body.repository.is_none() && body.base_branch.is_none() && body.key.is_none() && body.logo.is_none() && body.cross_project_logs.is_none() {
                     return Err(StoreError::Invalid("Project update is empty"));
+                }
+                if let Some(enabled) = body.cross_project_logs {
+                    project.cross_project_logs = enabled;
                 }
                 if body
                     .repository

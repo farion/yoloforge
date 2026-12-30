@@ -40289,6 +40289,16 @@
               "action": {
                 "const": "project_log"
               },
+              "project": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/core.ProjectId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "before": {
                 "anyOf": [
                   {
@@ -44000,6 +44010,16 @@
       "protocol.UpdateProject": {
         "type": "object",
         "properties": {
+          "cross_project_logs": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "logo": {
             "anyOf": [
               {

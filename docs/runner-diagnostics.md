@@ -2,11 +2,13 @@
 
 ## Factory server logs
 
-The project Engineer can also call `factory_server_logs` to read masked
-operational messages from the running **Factory server**. This is separate from
-`factory_project_log` (stored project events) and `factory_runner_logs` (Runner
-process messages). The existing active Engineer grant is required, including
-the role, command and closure checks; ordinary agents and subagents cannot use it.
+Agents can read their own project's stored event headers with `factory_project_log`.
+The project setting **Logs anderer Projekte und der Factory lesen** defaults to
+off, including on upgrade. When enabled on the calling project, `factory_project_log`
+also accepts another project's UUID as `project`. It also permits `factory_server_logs`
+and `factory_runner_logs`, since process messages can span multiple projects.
+The Factory checks the active root grant and current setting on every request,
+including pagination. Session conversations and administrative access remain scoped separately.
 No device credentials, SSH access or filesystem paths are needed.
 
 Parameters are optional: `lines` (1–500, default 100), `since_ms`, `until_ms`
@@ -21,18 +23,16 @@ arbitrary log files, child-process output or logs from previous starts.
 Masking, bounded in-memory retention and pagination are shared with Runner
 diagnostics below. Capture happens when messages are emitted, not on requests.
 The authenticated endpoint is
-`POST /engineer-runtime/{runner}/{command}` with `action: "server_logs"`.
-Deploy the updated server and Factory agent plugin to make the tool available;
-no desktop/Android-specific implementation is needed.
+`POST /chat-runtime/{runner}/{command}` with `action: "server_logs"`.
 
 ## Runner logs
 
-The project Engineer can diagnose remote Runners without SSH or local log files:
+Agents with log access can diagnose remote Runners without SSH or local log files:
 
 1. Call `factory_list_runners` to discover Runners associated with the current
    project through checkouts, mirrors or execution streams. The result includes
    connection state and diagnostics availability.
-2. Call `factory_runner_logs` with the returned `runner` ID. The default is the
+2. Call `factory_runner_logs` with any known `runner` ID. The default is the
    last 100 lines; `lines` accepts 1–500. Responses never exceed 32 KiB.
 3. Optionally supply `since_ms` and `until_ms` (inclusive Unix milliseconds).
    Supply the returned `next_cursor` as `cursor` to continue, including to read
@@ -51,9 +51,9 @@ and transfer, and checked again by the Factory. UUID command references remain
 visible. Masking is intentionally conservative and can suppress benign messages.
 
 The existing active Factory session grant pins project, command, root session,
-role and Runner registration. The Factory derives the project; callers cannot
-choose another project or a file path. Ended sessions, replaced registrations
-and unrelated Runners cannot use the grant. Subagents do not inherit this tool
+role and Runner registration. The Factory derives the source project; callers cannot
+choose another source project or a file path. Ended sessions and replaced registrations
+cannot use the grant. Subagents do not inherit this tool
 grant. Only read requests are supported. Desktop and Android use the same
 Factory-managed agent plugin and HTTP endpoints; no local-machine lookup occurs.
 

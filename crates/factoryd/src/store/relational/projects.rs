@@ -29,8 +29,8 @@ pub(in super::super) fn save_project(tx: &Transaction<'_>, project: &Project) ->
     if tx.execute("INSERT INTO projects(id,revision,key,name,repository,base_branch,created_ms,deleted,
         paused,max_sessions,mapping_kind,mapping_runner,logo_digest,profile_toolchain,
         profile_start_command,profile_test_command,profile_provider_id,profile_model_id,
-        context_tokenizer,context_knowledge_tokens)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+        context_tokenizer,context_knowledge_tokens,cross_project_logs)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
         ON CONFLICT(id) DO UPDATE SET revision=EXCLUDED.revision,key=EXCLUDED.key,name=EXCLUDED.name,
             repository=EXCLUDED.repository,base_branch=EXCLUDED.base_branch,created_ms=EXCLUDED.created_ms,
             deleted=EXCLUDED.deleted,paused=EXCLUDED.paused,max_sessions=EXCLUDED.max_sessions,
@@ -38,14 +38,14 @@ pub(in super::super) fn save_project(tx: &Transaction<'_>, project: &Project) ->
             profile_toolchain=EXCLUDED.profile_toolchain,profile_start_command=EXCLUDED.profile_start_command,
             profile_test_command=EXCLUDED.profile_test_command,profile_provider_id=EXCLUDED.profile_provider_id,
             profile_model_id=EXCLUDED.profile_model_id,context_tokenizer=EXCLUDED.context_tokenizer,
-            context_knowledge_tokens=EXCLUDED.context_knowledge_tokens
+            context_knowledge_tokens=EXCLUDED.context_knowledge_tokens,cross_project_logs=EXCLUDED.cross_project_logs
         WHERE projects.revision=EXCLUDED.revision-1",
         params![project.id.to_string(),project.revision.0,project.key,project.name,project.repository,
             project.base_branch,project.created_unix_ms,project.deleted,project.paused,project.max_sessions,
             mapping_kind,mapping_runner,logo_digest,project.profile.toolchain,project.profile.start_command,
             project.profile.test_command,project.profile.provider_id,project.profile.model_id,
             project.profile.context_planning.as_ref().map(|c|tokenizer(c.tokenizer)),
-            project.profile.context_planning.as_ref().map(|c|c.knowledge_tokens)])?!=1 {return Err(StoreError::WorkConflict);}
+            project.profile.context_planning.as_ref().map(|c|c.knowledge_tokens),project.cross_project_logs])?!=1 {return Err(StoreError::WorkConflict);}
     tx.execute(
         "DELETE FROM project_runner_bindings WHERE project_id=$1",
         [project.id.to_string()],
@@ -106,7 +106,7 @@ pub(in super::super) fn query_projects(
     let columns="p.id,p.revision,p.key,p.name,p.repository,p.base_branch,p.created_ms,p.deleted,p.paused,
         p.max_sessions,p.mapping_kind,p.mapping_runner,p.profile_toolchain,p.profile_start_command,p.profile_test_command,
         p.profile_provider_id,p.profile_model_id,p.context_tokenizer,p.context_knowledge_tokens,
-        p.profile_reasoning_variant,b.content AS logo_bytes";
+        p.profile_reasoning_variant,p.cross_project_logs,b.content AS logo_bytes";
     let mut statement = db.prepare(&format!(
         "SELECT {columns}
         FROM projects p LEFT JOIN input_blobs b ON b.digest=p.logo_digest {suffix}"
@@ -144,6 +144,7 @@ pub(in super::super) fn query_projects(
                 deleted: r.get("deleted")?,
                 paused: r.get("paused")?,
                 max_sessions: r.get("max_sessions")?,
+                cross_project_logs: r.get("cross_project_logs")?,
                 runner_mapping: mapping,
                 logo: r
                     .get::<_, Option<Vec<u8>>>("logo_bytes")?

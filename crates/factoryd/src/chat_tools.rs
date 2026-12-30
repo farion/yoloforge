@@ -7,14 +7,14 @@ use serde::Deserialize;
 pub(crate) enum Tool {
     AdminContext { stream: Option<StreamId>, grant_root: Option<CommandId> },
     AdminManage { request: factory_protocol::chat_admin::Manage },
-    Project,
+    Project {},
     ListIntents { query: factory_protocol::desktop_reads::IntentQuery },
     ListSessions { before: Option<u64> },
     ReadIntent { intent: TicketId, before: Option<u64> },
     IntentHistory { intent: TicketId, before: Option<u64> },
     ReadSession { root: CommandId, before: Option<u64> },
     SessionLog { command: CommandId, after: Option<u64>, before: Option<u64> },
-    ProjectLog { before: Option<u64> },
+    ProjectLog { project: Option<ProjectId>, before: Option<u64> },
     ServerLogs {
         cursor: Option<String>,
         since_ms: Option<u64>,
@@ -38,12 +38,20 @@ pub(super) async fn agent(State(app): State<App>,
             "Invalid Chat tool input; read factory_admin_context for administration operation bodies, request IDs and revision fields");
     };
     let guard = app.registry.read().await;
-    let Some(registration) = analysis_registration(&guard, runner) else {
-        return db_error(StoreError::NotFound, RequestId::new());
-    };
+    let registration = analysis_registration(&guard, runner);
     drop(guard);
     let store=app.store.clone();
     let scope_token=token.clone();
+    if matches!(tool, Tool::ProjectLog {..} | Tool::ServerLogs {..}) {
+        if registration.is_none() && runner != store::factory_merger::actor() {
+            return db_error(StoreError::NotFound, RequestId::new());
+        }
+        return no_cache(db_call(RequestId::new(), move ||
+            store.agent_log(runner, registration, command, &scope_token, tool)).await);
+    }
+    let Some(registration) = registration else {
+        return db_error(StoreError::NotFound, RequestId::new());
+    };
     let scope=tokio::task::spawn_blocking(move ||store.chat_tool_project(runner,registration,command,&scope_token)).await;
     let project=match scope {
         Ok(Ok(project))=>project,
@@ -55,11 +63,6 @@ pub(super) async fn agent(State(app): State<App>,
             move ||app.store.chat_admin_context(runner,registration,command,&token,stream,grant_root)).await,
         Tool::AdminManage {request}=>db_call(request.operation.request_id(),
             move ||app.store.chat_admin_manage(runner,registration,command,&token,request)).await,
-        Tool::ServerLogs {cursor,since_ms,until_ms,lines}=>{
-            Json(factory_protocol::process_logs::page(&factory_protocol::runner_diagnostics::Query {
-                runner:None,cursor,since_ms,until_ms,lines,
-            })).into_response()
-        },
         Tool::Releases {before}=>super::releases::overview(State(app.clone()),Path(project),
             axum::extract::Query(super::releases::HistoryQuery {before})).await,
         tool=>{

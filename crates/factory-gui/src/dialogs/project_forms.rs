@@ -411,7 +411,14 @@ impl FormDialog {
             egui::Id::new("test-project-basic-field-rects"),
             [name_field.rect, key_field.rect],
         ));
-        if editing { ui.colored_label(MUTED, crate::tr!("Das Repository wird von der Factory verwaltet.")); }
+        if editing {
+            ui.colored_label(MUTED, crate::tr!("Das Repository wird von der Factory verwaltet."));
+            let mut enabled = self.body["cross_project_logs"].as_bool().unwrap_or(false);
+            if ui.checkbox(&mut enabled, crate::tr!("Logs anderer Projekte und der Factory lesen")).changed() {
+                self.body["cross_project_logs"] = json!(enabled);
+                changed = true;
+            }
+        }
         if let Some(error) = self.logo_picker.show(ui, &mut self.body, editing, design::pending(self.request.is_some())) {
             app.notice_error(error);
         }

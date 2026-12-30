@@ -178,7 +178,7 @@ test("Chat tools are root-only and explicitly listed; visibility does not grant 
     for (const hook of hooks) await hook({ sessionID, tools: result })
     return Object.keys(result)
   }
-  assert.deepEqual(await visible(root), ["unrelated"])
+  assert.deepEqual(await visible(root), ["factory_project_log", "factory_server_logs", "unrelated"])
   enabled = true
   assert.equal((await visible(root)).length, 15)
   const { readFile } = await import("node:fs/promises")
@@ -214,7 +214,7 @@ test("Chat tools are root-only and explicitly listed; visibility does not grant 
   assert.match(result.content, /HTTP 409/)
   assert.equal(calls.length, 3, "Errors do not cause hidden retries")
   enabled = false
-  assert.deepEqual(await visible(root), ["unrelated"])
+  assert.deepEqual(await visible(root), ["factory_project_log", "factory_server_logs", "unrelated"])
   enabled = true
   await tools.factory_validation_runs.execute({ run: command }, { sessionID: root })
   assert.deepEqual(JSON.parse(calls.at(-1).options.body), { action: "validation_runs", run: command })
@@ -329,9 +329,25 @@ test("server logs enforce the response byte budget and never echo denied log bod
   assert.equal(calls.length, 3)
 })
 
+test("non-Chat roots send only log selectors and check live authorization on every page", async () => {
+  let enabled = false
+  const f = await valuesFixture({ response: () => enabled ? Response.json({ events: [] }) : new Response(null, { status: 404 }) })
+  const readPage = () => f.run("factory_project_log", root, { project: command, before: 12, action: "project", enabled: true })
+  assert.match((await readPage()).content, /HTTP 404/)
+  enabled = true
+  assert.deepEqual(JSON.parse((await readPage()).content), { events: [] })
+  enabled = false
+  assert.match((await readPage()).content, /HTTP 404/)
+  assert.equal(f.calls.length, 3)
+  for (const { options } of f.calls) {
+    assert.deepEqual(JSON.parse(options.body), { action: "project_log", project: command, before: 12 })
+  }
+  assert.match((await f.run("factory_read_session", root)).content, /Not available/)
+})
+
 test("values tools require the managed root and only the release role can publish", async () => {
   const f = await valuesFixture()
-  assert.deepEqual(await f.visible(root), [list, read, runners, logs])
+  assert.deepEqual(await f.visible(root), ["factory_project_log", "factory_server_logs", list, read, runners, logs])
   for (const id of ["child", "foreign"]) {
     assert.deepEqual(await f.visible(id), [])
     assert.match((await f.run(list, id)).content, /Not available/)
@@ -339,7 +355,7 @@ test("values tools require the managed root and only the release role can publis
   assert.match((await f.run(publish, root)).content, /Not available/)
   assert.equal(f.calls.length, 0)
   const release = await valuesFixture({ publishAllowed: true, response: () => new Response("discard this") })
-  assert.deepEqual(await release.visible(root), [list, read, publish, runners, logs])
+  assert.deepEqual(await release.visible(root), ["factory_project_log", "factory_server_logs", list, read, publish, runners, logs])
   assert.equal((await release.run(publish, root, { key: "TOKEN", tag: "v1.2.3", repository: "other" })).content, "GitHub release published.")
   const [{ url, options }] = release.calls
   assert.equal(url, "https://factory.example/values-runtime/runner/command")

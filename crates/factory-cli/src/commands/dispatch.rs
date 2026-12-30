@@ -421,6 +421,7 @@ pub async fn execute(client: &FactoryClient, command: Command, before: Option<&s
                 .update_project(
                     id,
                     &UpdateProject {
+                        cross_project_logs: None,
                         logo: None,
                         key: None,
                         request_id: request(request_id),
