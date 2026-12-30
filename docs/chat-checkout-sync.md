@@ -8,7 +8,9 @@
 - Vor Zustellung eines Chat-Prompts registriert der Runner dessen
   Inhaltsbaseline im vorhandenen Journal. Die Registrierung verwendet dieselbe
   `CheckoutLock` wie der bestehende Hintergrund-Sync.
-- Der gewöhnliche Journal-Abschluss weckt den vorhandenen Sync-Worker.
+- Der gewöhnliche Journal-Abschluss weckt den vorhandenen Sync-Worker über
+  die Projekt-ID aus `workspace_spec`. Das funktioniert auch bei kompakten
+  Windows-Pfaden, deren Ordnername nur ein reserviertes Kürzel ist.
   **Der Abschluss- und Antwortpfad führt weder Git-Verarbeitung noch einen
   Sync-Aufruf aus und wartet nicht auf Synchronisierung.**
 - Der Worker vergleicht abgeschlossene Turns mit ihrer Baseline. Ein erfolgreicher

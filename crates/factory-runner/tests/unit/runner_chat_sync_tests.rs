@@ -5,12 +5,44 @@ use axum::{extract::Query,routing::{get,post,put},Json,Router};
 use std::collections::BTreeMap;
 use clap::Parser;
 
+#[tokio::test]
+async fn compact_checkout_completion_notifies_only_the_command_project() {
+    let temp=tempfile::tempdir().unwrap();
+    let runner=RunnerId::new();
+    let project=ProjectId::new();
+    let journal=crate::journal::Journal::open(&temp.path().join("journal"),"http://test",runner).unwrap();
+    let mut record=journal.receive(serde_json::from_value(serde_json::json!({
+        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
+        "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1,
+        "workspace_spec":{"project_id":project,"branch":"chat-existing-checkout","base_branch":"main"},
+        "agent_spec":{"role":"direct","prompt":"Implement","profile":ExecutionProfile::default()}
+    })).unwrap()).unwrap();
+    record.agent=Some(serde_json::from_value(serde_json::json!({
+        "workspace":{"path":"C:/yf/r/b8cdd67b/p/f61ddb19","branch":"chat-existing-checkout","base_commit":""},
+        "endpoint":"http://test","session_attempted":true,"prompt_attempted":true
+    })).unwrap());
+    let expected=journal.checkout_events.for_project(project);
+    let other=journal.checkout_events.for_project(ProjectId::new());
+    record.result=Some(CommandOutput::Agent {agent:AgentProgress {
+        session_id:record.command.session_id(),message_id:agent_message_id(record.command.id),
+        phase:AgentPhase::Succeeded,summary:"Implemented".into(),
+    }});
+    journal.save(&record).unwrap();
+    tokio::select! {
+        biased;
+        _=other.notified()=>panic!("Unrelated checkout was notified"),
+        _=expected.notified()=>(),
+        _=std::future::ready(())=>panic!("Missing completion notification"),
+    }
+}
+
 #[tokio::test(flavor="multi_thread")]
 async fn completed_chat_wakes_existing_worker_and_submits_glb_edit_without_a_manual_request() {
     let temp=tempfile::tempdir().unwrap();
-    let root=temp.path().canonicalize().unwrap();
+    let root=temp.path().canonicalize().unwrap().join("yf/r/runner");
+    std::fs::create_dir_all(&root).unwrap();
     let runner=RunnerId::new();let reg=RegistrationId::new();let project=ProjectId::new();
-    let main=root.join(".project-main").join(project.to_string());
+    let main=crate::paths::main(&root,project).unwrap();
     std::fs::create_dir_all(&main).unwrap();
     checkout::prepare(main.to_str().unwrap(),"main").unwrap();
     let model=main.join("model.glb");
@@ -24,6 +56,7 @@ async fn completed_chat_wakes_existing_worker_and_submits_glb_edit_without_a_man
     let mut record=journal.receive(serde_json::from_value(serde_json::json!({
         "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
         "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1,
+        "workspace_spec":{"project_id":project,"branch":"main","base_branch":"main"},
         "agent_spec":{"role":"direct","prompt":"Implement","profile":ExecutionProfile::default()}
     })).unwrap()).unwrap();
     record.agent=Some(serde_json::from_value(serde_json::json!({

@@ -11,10 +11,9 @@ impl CheckoutEvents {
     }
 
     pub(super) fn completed(&self,record:&Record) {
-        let Some(agent)=&record.agent else {return};
-        if let Some(id)=Path::new(&agent.workspace.path).file_name()
-            .and_then(|v|v.to_str()).and_then(|v|v.parse().ok()) {
-            self.for_project(id).notify_one();
+        // Compact Windows checkout names are reserved aliases, not project IDs.
+        if let Some(spec)=&record.command.workspace_spec {
+            self.for_project(spec.project_id).notify_one();
         }
     }
 }
