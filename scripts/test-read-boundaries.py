@@ -340,12 +340,14 @@ class ReadBoundaries(unittest.TestCase):
             self.assertNotIn(forbidden, body)
 
     def test_integrator_poll_only_reads(self):
-        body = function("crates/factoryd/src/store/project_merger.rs", "open_project_merger")
+        merger = "crates/factoryd/src/store/project_merger.rs"
+        body = function(merger, "open_project_merger")
         self.assertIn("read_transaction()", body)
-        for forbidden in ("self.0.get()", ".transaction(", "prepared(", "wake_scheduler(", ".execute"):
+        for forbidden in ("self.0.get()", ".transaction(", "prepared(", "schedule_prepare(", "wake_scheduler(", ".execute"):
             self.assertNotIn(forbidden, body)
-        maintenance = function("crates/factoryd/src/store/project_merger.rs", "prepare_project_merger_step")
-        self.assertIn("prepared(", maintenance)
+        maintenance = function(merger, "prepare_project_merger_step")
+        self.assertIn("factory_merger::schedule_prepare(", maintenance)
+        self.assertIn("prepared(", function(merger, "enqueue"))
         self.assertIn("Store::prepare_project_merger_step", source("crates/factoryd/src/sync_background.rs"))
 
     def test_release_gets_do_not_expire(self):
