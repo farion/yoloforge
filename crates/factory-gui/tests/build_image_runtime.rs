@@ -26,6 +26,19 @@ impl Drop for RuntimeFixture {
 }
 
 #[test]
+fn windows_build_prefers_bundle_then_explicit_home_then_local_install() {
+    let local = PathBuf::from("local");
+    let home = PathBuf::from("custom");
+    let bundle = PathBuf::from("bundle/vips/bin");
+    let resolve = |bin, root| image_runtime::windows_bin(bin, root, Some(local.clone()));
+    assert_eq!(resolve(Some(bundle.clone()), Some(home.clone())), Some(bundle));
+    assert_eq!(resolve(None, Some(home.clone())), Some(home.join("bin")));
+    let version = include_str!("../../../scripts/libvips-version.txt").trim();
+    assert_eq!(resolve(None, None), Some(local.join(format!("yoloforge-build/vips-{version}/bin"))));
+    assert_eq!(image_runtime::windows_bin(None, None, None), None);
+}
+
+#[test]
 fn windows_build_cannot_silently_omit_the_image_runtime() {
     let error = image_runtime::windows_files(None).unwrap_err();
     assert!(error.contains("Missing Windows libvips build input"), "{error}");

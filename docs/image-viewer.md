@@ -36,13 +36,15 @@ transport independently of preview budgets.
   Every Windows build, including local debug builds, requires this runtime as
   build input and embeds it. Missing tools or the main DLL fail the build rather
   than producing an application with a broken viewer. For a local build, stage
-  it outside the checkout and set `YOLOFORGE_VIPS_HOME` before running Cargo:
+  it outside the checkout. Cargo detects the pinned version under
+  `%LOCALAPPDATA%\yoloforge-build` automatically. An explicit `YOLOFORGE_VIPS_HOME`
+  overrides this location. Release bundles always use their own `vips` directory.
 
   ```powershell
-  $vips = Join-Path $env:LOCALAPPDATA 'yoloforge-build\vips-8.19.0'
+  $version = (Get-Content scripts/libvips-version.txt -Raw).Trim()
+  $vips = Join-Path $env:LOCALAPPDATA "yoloforge-build\vips-$version"
   # Install once; reuse this directory for subsequent builds.
   python scripts/install-image-runtime.py $vips
-  $env:YOLOFORGE_VIPS_HOME = $vips
   cargo build --locked -p factory-gui
   ```
 
@@ -76,8 +78,8 @@ or drafts. No Factory service or network request is needed to decode an image.
   `file_preview_`, `image_preview_stays_above` and
   `thumbnail_respects_the_renderer_texture_limit`.
 - Windows: the existing `scripts/test-gui-windows.ps1` accepts these filters
-  and `-CheckAllTargets`. Install the image runtime first and set
-  `YOLOFORGE_VIPS_HOME`; no SDL window is started by the unit tests.
+  and `-CheckAllTargets`. Install the image runtime as described above.
+  Only custom locations need `YOLOFORGE_VIPS_HOME`. Unit tests start no SDL window.
 - Android: `:app:testDebugUnitTest --tests '*ImageOriginalRepositoryTest'
   --tests '*ImageViewerComposeTest' --tests '*WorkspaceImagePolicyTest'`.
   Compile both test targets and run `:app:lintDebug` as well.

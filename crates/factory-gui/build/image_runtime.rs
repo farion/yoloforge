@@ -1,5 +1,12 @@
 use std::{fs, path::{Path, PathBuf}};
 
+pub fn windows_bin(bundle_bin: Option<PathBuf>, home: Option<PathBuf>, local: Option<PathBuf>) -> Option<PathBuf> {
+    bundle_bin.or_else(|| home.map(|path| path.join("bin"))).or_else(|| {
+        let version = include_str!("../../../scripts/libvips-version.txt").trim();
+        local.map(|path| path.join("yoloforge-build").join(format!("vips-{version}")).join("bin"))
+    })
+}
+
 /// Every Windows GUI, including a Cargo development build, needs the decoder.
 /// Do not silently emit an empty embedded runtime and defer failure to the UI.
 pub fn windows_files(bin: Option<&Path>) -> Result<Vec<PathBuf>, String> {
