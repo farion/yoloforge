@@ -5,6 +5,15 @@ from read_boundary_support import source, function
 
 
 class BackgroundBoundaries(unittest.TestCase):
+    def test_desktop_skips_empty_command_context_and_batches_root_metadata(self):
+        body = function("crates/factoryd/src/store/desktop_reads.rs", "desktop_view")
+        scoped = body.split("if !command_ids.is_empty() {")[-1]
+        self.assertIn("contexts::session_metadata(", scoped)
+        self.assertIn("if !failed.is_empty()", scoped)
+        query = function("crates/factoryd/src/store/desktop_reads/contexts.rs", "session_metadata")
+        for relation in ("session_closures", "session_model_overrides", "manual_sessions"):
+            self.assertIn(f"LEFT JOIN {relation}", query)
+
     def test_question_delivery_preserves_original_native_request(self):
         path = "crates/factoryd/src/store/structured_storage/questions.rs"
         self.assertIn("question_payloads::save(", function(path, "save_question"))

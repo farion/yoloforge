@@ -131,8 +131,8 @@ test("native aliases satisfy the installed pinned OpenCode schemas without servi
   } finally { await rm(directory,{recursive:true,force:true}) }
 })
 
-async function fixture({ available = true, valueFor, activateNative } = {}) {
-  let time = 100000, tick, reloads = 0, calls = 0, transform
+async function fixture({ available = true, valueFor, activateNative, shared, scope, start=100000 } = {}) {
+  let time = start, tick, reloads = 0, calls = 0, transform
   const hooks = new Map(), definitions = new Map()
   let enabled = available
   const ctx = {
@@ -156,7 +156,7 @@ async function fixture({ available = true, valueFor, activateNative } = {}) {
       : value(url.includes(accessA) ? "A" : "B", time + 100000)) :
       new Response("", { status: 503 })
   }
-  const cleanup = await registerNativeModels(ctx, { request, now: () => time,
+  const cleanup = await registerNativeModels(ctx, { request, now: () => time,definitions:shared,scope,
     every: callback => { tick = callback; return 1 }, cancel: () => {}, activateNative })
   const materialize = () => transform({
     add: definition => definitions.set(definition.info.id, definition),
@@ -423,6 +423,45 @@ test("accounts remain separate; native request headers go directly to ChatGPT wi
   assert.equal(other.baseURL, "original")
   assert.deepEqual(other.headers, {})
   f.cleanup()
+})
+
+test("location startup shares only model metadata; each dispatch needs its own grant", async () => {
+  const shared = new Map()
+  const options = {shared,scope:"runner-one"}
+  const locations = await Promise.all(Array.from({length:44},()=>fixture(options)))
+  assert.equal(locations.reduce((n,f)=>n+f.calls(),0),2)
+  for (const entry of shared.values()) assert.equal("credential" in await entry.catalog,false)
+  const other = await fixture({...options,available:false})
+  other.materialize()
+  assert.equal(other.definitions.size,2)
+  assert.equal(other.calls(),0)
+  const event = {model:{providerID:accessA},headers:{},sessionID:"new"}
+  await assert.rejects(other.hooks.get("model.request")(event),/authorization unavailable/)
+  assert.deepEqual(event.headers,{})
+  other.enable()
+  await other.hooks.get("model.request")(event)
+  assert.equal(event.headers.authorization,"Bearer access-A")
+  const revoked=await fixture({...options,valueFor:(account,expires)=>({...value(account,expires),models:[]})})
+  const stale={model:{providerID:accessA,id:nativeModel.id},headers:{},sessionID:"stale"}
+  await assert.rejects(revoked.hooks.get("model.request")(stale),/no longer available/)
+  assert.deepEqual(stale.headers,{})
+  const separate=await fixture({...options,scope:"runner-two"})
+  assert.equal(separate.calls(),2)
+  const expired=await fixture({...options,start:160001})
+  assert.equal(expired.calls(),2)
+  for (const location of [...locations,other,revoked,separate,expired]) location.cleanup()
+})
+
+test("a failed bootstrap does not poison later locations", async () => {
+  const options={shared:new Map(),scope:"runner"}
+  const failed=await fixture({...options,available:false})
+  assert.equal(options.shared.size,0)
+  const next=await fixture(options)
+  assert.equal(next.calls(),2)
+  next.materialize()
+  assert.equal(next.definitions.size,2)
+  failed.cleanup()
+  next.cleanup()
 })
 
 test("idle locations do not renew unused credentials; first use refreshes only the requested account", async () => {

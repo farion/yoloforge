@@ -26,6 +26,9 @@ const packages = {
   "github-copilot":"@opencode/ai/providers/openai-compatible",
 }
 
+// One isolated server loads the plugin in many project locations.
+const definitions = new Map()
+
 export function nativePlugin(mode) {
   return define({id:`yoloforge.native-${mode === "broker" ? "auth" : "models"}`,
     effect: ctx => Effect.gen(function* () {
@@ -180,7 +183,8 @@ export function nativePlugin(mode) {
 
       const cleanup = yield* Effect.tryPromise(() => mode === "broker"
         ? registerNativeAuth(pctx,Rpc,{nativeDefinition,authorizeNativeRequest,catalog,activateNative})
-        : registerNativeModels(pctx,{activateNative}))
+        : registerNativeModels(pctx,{activateNative,definitions,
+            scope:createHash("sha256").update(JSON.stringify([pctx.options.factory,pctx.options.key])).digest("hex")}))
       if (cleanup) yield* Effect.addFinalizer(() => Effect.sync(cleanup))
     }),
   })

@@ -1,5 +1,32 @@
 use super::*;
 use std::collections::BTreeMap;
+use factory_protocol::models::ModelSelection;
+
+pub(super) fn session_metadata(tx:&Transaction<'_>,roots:Vec<String>,snapshot:&mut DurableSnapshot)->Result<()> {
+    // One row per distinct requested root. All three joins use unique keys;
+    // a missing override never suppresses a hold or a closure.
+    let mut statement=tx.prepare(&format!("SELECT {},r.id,m.access_id,m.model_id,h.held=1
+        FROM unnest($1::text[]) r(id)
+        LEFT JOIN session_closures c ON c.root_command_id=r.id
+        LEFT JOIN session_model_overrides m ON m.root_id=r.id
+        LEFT JOIN manual_sessions h ON h.root_id=r.id
+        ORDER BY r.id",super::super::sessions::CLOSURE_COLUMNS))?;
+    for row in statement.query_map([roots],|row| {
+        let closure=row.get::<_,Option<String>>(0)?.map(|_|super::super::sessions::closure_row(row)).transpose()?;
+        let root=row.get::<_,String>(6)?.parse::<CommandId>().map_err(|_|pg::Error::Conversion)?;
+        let model=match row.get::<_,Option<String>>(7)? {
+            Some(access_id)=>Some(ModelSelection {access_id,model_id:row.get(8)?}),
+            None=>None,
+        };
+        Ok((root,closure,model,row.get::<_,Option<bool>>(9)?.unwrap_or(false)))
+    })? {
+        let (root,closure,model,held)=row?;
+        if let Some(closure)=closure {snapshot.session_closures.push(closure);}
+        if let Some(model)=model {snapshot.session_models.insert(root,model);}
+        if held {snapshot.manual_sessions.push(root);}
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 #[path = "../../../tests/unit/store/desktop_reads/snapshot_tests.rs"]

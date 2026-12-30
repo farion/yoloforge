@@ -429,9 +429,11 @@ impl Store {
                         SELECT v.reviewer_id FROM validations v JOIN tickets t ON t.id=v.ticket_id
                         WHERE t.id=ANY($2::text[]) AND v.retired=0 AND v.source_id=t.execution_command
                         AND factory_intent_lifecycle(t.status)='validating')
-                    SELECT c.id FROM commands c WHERE c.id IN (SELECT id FROM selected)
-                        OR c.id IN (SELECT a.continuation_previous FROM command_agents a
-                            JOIN selected s ON s.id=a.command_id) ORDER BY c.rowid",params![ids,ticket_ids])?;
+                    SELECT c.id FROM commands c JOIN (
+                        SELECT id FROM selected UNION
+                        SELECT a.continuation_previous FROM command_agents a
+                            JOIN selected s ON s.id=a.command_id
+                    ) members ON members.id=c.id ORDER BY c.rowid",params![ids,ticket_ids])?;
             } else if let Some(intent) = query.intent.filter(|_| query.view == "intent") {
                 // Reviews run on a separate controller even while the selected
                 // transcript is still the Implementer's. Poll only the latest
@@ -443,7 +445,7 @@ impl Store {
                      WHERE a.review_of=$2 AND a.role='reviewer' AND c.kind='run_agent'
                      ORDER BY c.rowid DESC LIMIT 1)
                     ) runs ORDER BY rowid",params![ids,intent.to_string()])?;
-            } else {
+            } else if !ids.is_empty() {
                 snapshot.commands=super::command_storage::list_select(&tx,"SELECT c.id FROM commands c
                     WHERE c.id=ANY($1::text[]) ORDER BY c.rowid",[ids])?;
             }
@@ -494,9 +496,9 @@ impl Store {
                 snapshot.intent_problems = super::desktop::intent_problems_for(&tx, Some(row.id))?;
                 runner_offline = super::scheduler::offline_restart_available(&tx, row)?;
             }
-            snapshot.compactions=super::compaction::latest_for_commands(&tx,
-                &snapshot.commands.iter().map(|command|command.id).collect::<Vec<_>>())?;
-            {
+            if !command_ids.is_empty() {
+                snapshot.compactions=super::compaction::latest_for_commands(&tx,
+                    &snapshot.commands.iter().map(|command|command.id).collect::<Vec<_>>())?;
                 snapshot.questions = super::structured_storage::list_questions_metadata(
                     &tx,
                     &format!(
@@ -513,37 +515,32 @@ impl Store {
                     snapshot.questions.push(question);
                 }
             }
-            let closure_roots=snapshot.commands.iter().map(|c|c.session_root().to_string())
-                .collect::<std::collections::BTreeSet<_>>();
-            let roots=closure_roots.iter().cloned().collect::<Vec<_>>();
-            snapshot.session_models=super::session_options::models(&tx,Some(roots.clone()))?;
-            if query.view=="intent" || query.session.is_some() || query.direct.is_some() {
-                snapshot.execution_workspaces=contexts::execution_workspaces(&tx,&snapshot.commands)?;
+            if !command_ids.is_empty() {
+                let roots=snapshot.commands.iter().map(|c|c.session_root().to_string())
+                    .collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>();
+                if query.view=="intent" || query.session.is_some() || query.direct.is_some() {
+                    snapshot.execution_workspaces=contexts::execution_workspaces(&tx,&snapshot.commands)?;
+                }
+                snapshot.session_reasoning=super::session_options::reasonings(&tx,Some(roots.clone()))?;
+                contexts::session_metadata(&tx,roots,&mut snapshot)?;
+                snapshot.runtime_terminations=super::termination_storage::metadata(&tx,command_ids.clone())?;
+                snapshot.prompt_deliveries=if query.view=="intent" {
+                    super::session_prompt_queue::delivery_states(&tx,Some(&command_ids))?
+                } else {
+                    super::session_prompt_queue::delivery_metadata(&tx,&command_ids)?
+                };
+                snapshot.controls=super::controls::query(&tx,"WHERE stream_id=ANY($1::text[])",
+                    [snapshot.streams.iter().map(|stream|stream.id.to_string()).collect::<Vec<_>>()])?;
+                let failed=snapshot.commands.iter().filter(|c|c.state==CommandState::Failed)
+                    .map(|c|c.id.to_string()).collect::<Vec<_>>();
+                if !failed.is_empty() {
+                    let mut statement=tx.prepare("SELECT aggregate_id,MIN(created_unix_ms) FROM events
+                        WHERE kind='command.updated' AND entity_state='failed'
+                        AND aggregate_id=ANY($1::text[]) GROUP BY aggregate_id")?;
+                    snapshot.command_failed_unix_ms=statement.query_map([failed],|row|Ok((row.get::<_,String>(0)?,row.get::<_,u64>(1)?)))?
+                        .map(|row|{let(id,time)=row?;Ok((id.parse().map_err(|_|StoreError::Internal)?,time))}).collect::<Result<_>>()?;
+                }
             }
-            snapshot.session_reasoning=super::session_options::reasonings(&tx,Some(roots.clone()))?;
-            if !closure_roots.is_empty() {
-                let mut statement=tx.prepare(&format!("SELECT {} FROM session_closures
-                    WHERE root_command_id=ANY($1::text[]) ORDER BY root_command_id",
-                    super::sessions::CLOSURE_COLUMNS))?;
-                snapshot.session_closures=statement.query_map([roots.clone()],super::sessions::closure_row)?
-                    .collect::<pg::Result<Vec<_>>>()?;
-            }
-            snapshot.runtime_terminations=super::termination_storage::metadata(&tx,command_ids.clone())?;
-            snapshot.prompt_deliveries=if query.view=="intent" {
-                super::session_prompt_queue::delivery_states(&tx,Some(&command_ids))?
-            } else {
-                super::session_prompt_queue::delivery_metadata(&tx,&command_ids)?
-            };
-            snapshot.controls=super::controls::query(&tx,"WHERE stream_id=ANY($1::text[])",
-                [snapshot.streams.iter().map(|stream|stream.id.to_string()).collect::<Vec<_>>()])?;
-            let mut statement=tx.prepare("SELECT root_id FROM manual_sessions WHERE held=1 AND root_id=ANY($1::text[])")?;
-            snapshot.manual_sessions=statement.query_map([roots],|row|row.get::<_,String>(0))?
-                .map(|raw|raw?.parse().map_err(|_|StoreError::Internal)).collect::<Result<_>>()?;
-            let mut statement=tx.prepare("SELECT c.id,MIN(e.created_unix_ms) FROM commands c JOIN events e
-                ON e.aggregate_id=c.id AND e.kind='command.updated' AND e.entity_state='failed'
-                WHERE c.id=ANY($1::text[]) AND c.state='failed' GROUP BY c.id")?;
-            snapshot.command_failed_unix_ms=statement.query_map([command_ids],|row|Ok((row.get::<_,String>(0)?,row.get::<_,u64>(1)?)))?
-                .map(|row|{let(id,time)=row?;Ok((id.parse().map_err(|_|StoreError::Internal)?,time))}).collect::<Result<_>>()?;
             snapshot.token_totals=self.list_token_totals(
                 &list_rows.iter().map(|row|row.id).collect::<Vec<_>>(),&snapshot.commands)?;
             let ticket_ids=snapshot.tickets.iter().map(|t|t.id).collect::<Vec<_>>();

@@ -59,6 +59,7 @@ export function authorizeNativeRequest(event, credential, value) {
 
 export async function registerNativeModels(ctx, { request = fetch, now = Date.now,
   every = setInterval, cancel = clearInterval, activateNative = async () => {},
+  definitions, scope,
 } = {}) {
   const { factory, key, accesses = [] } = ctx.options
   const base = new URL(factory)
@@ -70,7 +71,7 @@ export async function registerNativeModels(ctx, { request = fetch, now = Date.no
   let registered = false
   async function snapshot(id, fresh = false) {
     const old = snapshots.get(id)
-    if (!fresh && old?.credential.expires > now() + 60_000) return old
+    if (!fresh && old?.credential?.expires > now() + 60_000) return old
     if (pending.has(id)) return pending.get(id)
     const loading = (async () => {
       const response = await request(`${factory.replace(/\/$/u, "")}/v1/model-access/${id}/native`, {
@@ -105,9 +106,32 @@ export async function registerNativeModels(ctx, { request = fetch, now = Date.no
     pending.set(id, loading)
     try { return await loading } finally { pending.delete(id) }
   }
+  // Share only the sanitized catalog during location startup. Each location
+  // resolves its own authorization before dispatch. Copilot and Ollama need
+  // their credentials even during native discovery.
+  async function bootstrap(access) {
+    if (!definitions || !scope || !/^factory-(openai|google|anthropic|openrouter)-/u.test(access.id)) {
+      return snapshot(access.id)
+    }
+    const identity = JSON.stringify([scope,access.id,access.models])
+    const previous = definitions.get(identity)
+    if (previous && previous.until > now()) {
+      snapshots.set(access.id,structuredClone(await previous.catalog))
+      return
+    }
+    for (const [id,entry] of definitions) if (entry.until <= now()) definitions.delete(id)
+    if (definitions.size >= 128) return snapshot(access.id)
+    const entry = {until:now()+60_000, catalog:snapshot(access.id).then(({provider,models}) =>
+      structuredClone({provider,models}))}
+    definitions.set(identity,entry)
+    try { await entry.catalog } catch (error) {
+      if (definitions.get(identity) === entry) definitions.delete(identity)
+      throw error
+    }
+  }
   // Loading an unavailable account must not disable unrelated providers.
   await Promise.all(accesses.map(async access => {
-    try { await snapshot(access.id) } catch { /* Requests retry before dispatch. */ }
+    try { await bootstrap(access) } catch { /* Requests retry before dispatch. */ }
   }))
   await ctx.provider.transform(editor => {
     for (const access of accesses) {
@@ -122,12 +146,15 @@ export async function registerNativeModels(ctx, { request = fetch, now = Date.no
   registered = true
   for (const access of accesses) {
     const value = snapshots.get(access.id)
-    if (value) await activateNative(access,value,() => snapshot(access.id))
+    if (value?.credential) await activateNative(access,value,() => snapshot(access.id))
   }
   const ids = new Set(accesses.map(access => access.id))
   await ctx.session.hook("model.request", async event => {
     if (!ids.has(event.model.providerID)) return
     const value = await snapshot(event.model.providerID)
+    if (event.model.id && !value.models.some(model => model.id === event.model.id)) {
+      throw new Error("Requested model is no longer available for this Factory access")
+    }
     // Refuse to send delegated credentials to project-defined endpoints.
     // Use OpenCode's own session affinity, including forks and subagents.
     authorizeNativeRequest(event,value.credential,value)
