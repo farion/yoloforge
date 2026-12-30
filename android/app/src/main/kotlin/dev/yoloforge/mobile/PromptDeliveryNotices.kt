@@ -5,13 +5,14 @@ import org.json.JSONObject
 /** Snapshot transition projection; disconnect is a valid transition to no snapshot. */
 internal object PromptDeliveryNotices {
     @JvmStatic
-    fun changed(previous: JSONObject?, fresh: JSONObject?): List<String> {
+    fun changed(previous: JSONObject?, fresh: JSONObject?, feedback: DeliveryFeedback? = null): List<String> {
         val known = LinkedHashMap<String, JSONObject>()
         for (row in rows(previous)) {
             val id = row.optString("prompt_request_id")
             if (id.isNotEmpty()) known.putIfAbsent(id, row)
         }
         return rows(fresh).mapNotNull { state ->
+            if (feedback?.observe(state) == true) return@mapNotNull null
             val error = state.optString("error")
             if (state.isNull("error") || error.isEmpty()) return@mapNotNull null
             val old = known[state.optString("prompt_request_id")]

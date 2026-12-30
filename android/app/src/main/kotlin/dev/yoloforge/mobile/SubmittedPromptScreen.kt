@@ -2,8 +2,14 @@ package dev.yoloforge.mobile
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -38,10 +44,15 @@ internal fun SubmittedPromptScreen(content: SubmittedPromptContent, preview: (In
             }
         }
         content.delivery?.let { status ->
-            if (status.actions.isNotEmpty()) {
+            val attempt = status.feedback?.value
+            if (attempt != null) {
+                DeliveryStatus(attempt) { delivery(attempt.action) }
+            } else if (status.actions.isNotEmpty()) {
                 val blocked = if (status.pending) stringResource(R.string.prompt_delivery_pending) else status.blocked
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    SubmittedPromptText(stringResource(status.mode), FactoryStyle.MUTED, 11)
+                Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(status.mode), Modifier.weight(1f, fill = false), Color(FactoryStyle.MUTED),
+                        fontSize = 11.sp, lineHeight = 14.sp)
                     for (action in status.actions) {
                         val label = stringResource(action.label)
                         TooltipBox(
@@ -62,6 +73,32 @@ internal fun SubmittedPromptScreen(content: SubmittedPromptContent, preview: (In
             if (status.error.isNotEmpty()) {
                 SelectionContainer { SubmittedPromptText(status.error, FactoryStyle.RED, 13) }
             }
+        }
+    }
+}
+
+@Composable
+private fun DeliveryStatus(attempt: DeliveryAttempt, retry: () -> Unit) {
+    val accepted = attempt.phase == DeliveryPhase.Accepted
+    val failed = attempt.phase == DeliveryPhase.Failed
+    val color = Color(if (failed) FactoryStyle.RED else if (accepted) FactoryStyle.GREEN else FactoryStyle.BLUE)
+    val label = if (failed) R.string.delivery_failed else when (attempt.action) {
+        "interrupt" -> if (accepted) R.string.delivery_accepted else R.string.delivery_sending
+        "queue" -> if (accepted) R.string.delivery_queued else R.string.delivery_queuing
+        "steer" -> if (accepted) R.string.delivery_steered else R.string.delivery_steering
+        else -> if (accepted) R.string.delivery_cancelled else R.string.delivery_cancelling
+    }
+    Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (attempt.phase == DeliveryPhase.Sending) {
+            CircularProgressIndicator(Modifier.size(16.dp), color, strokeWidth = 2.dp)
+        } else {
+            Icon(painterResource(if (failed) R.drawable.ic_warning_circle else R.drawable.ic_check),
+                null, Modifier.size(16.dp), tint = color)
+        }
+        Text(stringResource(label), Modifier.weight(1f, fill = false), color, fontSize = 12.sp, lineHeight = 15.sp)
+        if (failed) TextButton(onClick = retry) {
+            Text(stringResource(R.string.delivery_retry), fontSize = 12.sp)
         }
     }
 }

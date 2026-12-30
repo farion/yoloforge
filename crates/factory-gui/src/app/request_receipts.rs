@@ -38,7 +38,7 @@ let toast_project = self.settings.pending.iter().find(|r| r.id == id && r.server
                     }
                     self.next_events_poll = Instant::now();
                     self.in_flight.remove(&id);
-                    let mut result = result;
+                    let mut result = self.validate_delivery_receipt(id, result);
                     if let Some(request)=self.settings.pending.iter().find(|r|r.id==id && r.server==self.server
                         && r.path.starts_with("/v1/tasks/") && r.path.ends_with("/inputs")) {
                         if let Ok(value)=&result {

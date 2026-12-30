@@ -256,6 +256,7 @@ impl App {
                         || !s.questions.iter().any(|q| q.id == draft.question && q.state == QuestionState::Answered));
                     self.settings_dirty |= self.settings.question_drafts.len() != before;
                     for state in &s.prompt_deliveries {
+                        if self.observe_delivery(state) { continue; }
                         if let Some(error)=state.error.as_ref().filter(|error|!self.snapshot.as_ref().is_some_and(|old|
                             old.prompt_deliveries.iter().any(|previous|previous.operation_id==state.operation_id && previous.error.as_ref()==Some(error)))) {
                             self.notice_error(error.clone());

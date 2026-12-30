@@ -49,7 +49,7 @@ internal fun MainActivity.showSentPrompt(
     val implementation = command?.optJSONObject("agent_spec")?.let {
         it.optString("role") in listOf("", "implementer") && !it.optBoolean("discussion")
     } == true
-    val content = SubmittedPromptContent.Companion.create(images, names, delivery, blocker, implementation)
+    val content = SubmittedPromptContent.create(images, names, delivery, blocker, implementation, deliveryFeedback)
     renderer.submittedPrompt(
         body.optString("prompt"),
         marker,
@@ -65,19 +65,38 @@ internal fun MainActivity.promptDelivery(request: String): JSONObject? {
     return null
 }
 
-internal fun MainActivity.changePromptDelivery(state: JSONObject?, action: String?) {
+internal fun MainActivity.changePromptDelivery(state: JSONObject?, action: String) {
     if (state == null) return
-    val command = find("commands", state.optString("command_id"))
-    if (command == null) return
+    val prompt = state.getString("prompt_request_id")
+    val previous = deliveryFeedback[prompt]
+    val body = newRequest().put("command_id", state.optString("command_id"))
+        .put("prompt_request_id", prompt).put("delivery", action)
+    if (previous != null && previous.phase != DeliveryPhase.Failed) return
+    val pending = if (previous == null) null else runCatching { vault.get("pending") }.getOrElse { return }
+    val retained = previous?.takeIf { pending?.optJSONObject("body")?.optString("request_id") == it.operation }
+    if (retained != null) body.put("request_id", retained.operation)
+    if (!deliveryFeedback.begin(prompt, DeliveryAttempt(state.optString("operation_id"), body.getString("request_id"), action))) return
     try {
-        write(
-            "POST", "/v1/commands/" + IntentFlow.root(command) + "/prompt-delivery",
-            newRequest().put("command_id", state.optString("command_id"))
-                .put("prompt_request_id", state.optString("prompt_request_id"))
-                .put("delivery", action)
-        )
+        val command = requireNotNull(find("commands", state.optString("command_id")))
+        check(compatibleIntentSnapshot(false))
+        if (retained != null) {
+            check(!deliveryInFlight && pending?.optString("base") == api().base)
+            retry(null)
+        } else {
+            val path = "/v1/commands/${IntentFlow.root(command)}/prompt-delivery"
+            val client = api()
+            // The vault commits synchronously. Keep that work off the click frame.
+            durableWork(Work {
+                try {
+                    Outbox(vault).prepare(client, path, body)
+                    ui(Runnable { retry(null) })
+                } catch (failure: Exception) {
+                    ui(Runnable { deliveryFeedback.update(body, DeliveryPhase.Failed) })
+                }
+            })
+        }
     } catch (failure: Exception) {
-        toast(failure.message)
+        deliveryFeedback.update(body, DeliveryPhase.Failed)
     }
 }
 

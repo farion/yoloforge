@@ -205,6 +205,7 @@ impl App {
             in_flight: BTreeSet::new(),
             discussion_implementation_requests: BTreeMap::new(),
             delivery_retry_after: BTreeMap::new(),
+            delivery_actions: BTreeMap::new(),
             notices: vec![],
             next_request,
             agents: Default::default(),
@@ -386,6 +387,7 @@ impl App {
         self.mcp_settings = Default::default();
         self.in_flight.clear();
         self.delivery_retry_after.clear();
+        self.delivery_actions.clear();
         self.notifications_initialized = false;
         self.latest_notification = 0;
         self.restore_workspace();

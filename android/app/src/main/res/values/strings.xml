@@ -56,6 +56,16 @@
     <string name="engineer_reset_saved">Engineer-Kontext zurückgesetzt. Workspace und bisherige Sessions bleiben erhalten.</string>
     <string name="engineer_reset_failed">Neue Engineer-Session konnte nicht angefordert werden: </string>
     <string name="prompt_delivery_action">Zustellaktion</string>
+    <string name="delivery_sending">Wird sofort gesendet …</string>
+    <string name="delivery_queuing">Wird für nächsten Turn vorgemerkt …</string>
+    <string name="delivery_accepted">Sofortige Zustellung angenommen</string>
+    <string name="delivery_queued">Für nächsten Turn vorgemerkt</string>
+    <string name="delivery_steering">Wird für nächsten Schritt vorgemerkt …</string>
+    <string name="delivery_steered">Für nächsten Schritt vorgemerkt</string>
+    <string name="delivery_cancelling">Wird zurückgezogen …</string>
+    <string name="delivery_cancelled">Rücknahme angenommen</string>
+    <string name="delivery_failed">Übertragung fehlgeschlagen</string>
+    <string name="delivery_retry">Erneut versuchen</string>
     <string name="prompt_delivery_pending">Die Zustellaktion wird verarbeitet.</string>
     <string name="prompt_delivery_queue">Nach Abschluss senden</string>
     <string name="prompt_delivery_steer">Beim nächsten Schritt senden</string>

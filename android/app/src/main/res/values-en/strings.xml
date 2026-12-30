@@ -56,6 +56,16 @@
     <string name="engineer_reset_saved">Engineer context reset. Workspace and previous sessions are preserved.</string>
     <string name="engineer_reset_failed">Could not request a new Engineer session: </string>
     <string name="prompt_delivery_action">Delivery action</string>
+    <string name="delivery_sending">Sending now …</string>
+    <string name="delivery_queuing">Scheduling for next turn …</string>
+    <string name="delivery_accepted">Immediate delivery accepted</string>
+    <string name="delivery_queued">Scheduled for next turn</string>
+    <string name="delivery_steering">Scheduling for next step …</string>
+    <string name="delivery_steered">Scheduled for next step</string>
+    <string name="delivery_cancelling">Withdrawing …</string>
+    <string name="delivery_cancelled">Withdrawal accepted</string>
+    <string name="delivery_failed">Transfer failed</string>
+    <string name="delivery_retry">Retry</string>
     <string name="prompt_delivery_pending">Processing delivery action.</string>
     <string name="prompt_delivery_queue">Send after completion</string>
     <string name="prompt_delivery_steer">Send at next step</string>

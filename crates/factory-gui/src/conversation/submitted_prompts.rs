@@ -102,6 +102,7 @@ impl SubmittedPrompt {
                     // in the entire remaining transcript viewport.
                     ui.allocate_ui_with_layout(egui::vec2(ui.available_width(),20.0),
                         egui::Layout::right_to_left(egui::Align::Center),|ui|{
+                        if app.show_delivery_feedback(ui, &state) { return; }
                         let label=match state.actual.as_str() {
                             "interrupting"=>crate::tr!("Unterbrechung angefordert"),
                             "steer"=>crate::tr!("Beim nächsten Schritt"),
@@ -126,6 +127,8 @@ impl SubmittedPrompt {
                                 || (mode==factory_protocol::PromptDelivery::Steer && matches!(state.actual.as_str(),"steer"|"interrupting")) {continue;}
                             let id=ui.make_persistent_id((state.prompt_request_id,mode as u8,"prompt-action"));
                             let (_,rect)=ui.allocate_space(egui::vec2(24.0,20.0));
+                            #[cfg(test)]
+                            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("delivery-button", state.prompt_request_id, mode as u8)), rect));
                             let response=ui.interact(rect,id,if !state.can_change() {egui::Sense::hover()}else{egui::Sense::click()});
                             response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,state.can_change(),label));
                             let focused=ui.memory(|m|m.focused()).is_some_and(|id|
@@ -135,14 +138,8 @@ impl SubmittedPrompt {
                                 ui.painter().text(rect.center(),egui::Align2::CENTER_CENTER,icon,FontId::proportional(15.0),MUTED);
                             }
                             if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label).clicked() && state.can_change() {
-                                let root=app.snapshot.as_ref().and_then(|s|s.commands.iter().find(|c|c.id==state.command_id))
-                                    .map(|c|c.session_root());
-                                if let Some(root)=root {
-                                    app.write(label,"POST",format!("/v1/commands/{root}/prompt-delivery"),
-                                        serde_json::json!(factory_protocol::ChangePromptDelivery {
-                                            request_id:RequestId::new(),command_id:state.command_id,
-                                            prompt_request_id:state.prompt_request_id,delivery:mode}));
-                                }
+                                app.change_delivery(&state, mode, label);
+                                ui.ctx().request_discard("show prompt delivery in the click frame");
                             }
                         }
                     });

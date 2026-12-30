@@ -55,14 +55,22 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                     path
                 )
             val result: JSONObject?
+            val deliveryChange = path.endsWith("/prompt-delivery")
+            if (deliveryChange) ui(Runnable {
+                deliveryFeedback.update(pending.getJSONObject("body"), DeliveryPhase.Sending)
+            })
             try {
-                result = Outbox(vault).send(client, reconcile)
+                result = Outbox(vault).send(client, reconcile, attempted)
             } catch (failure: Exception) {
                 Log.w("YoloForge", "Request delivery failed", failure)
                 val rejected =
                     failure is HttpFailure && Outbox.Companion.rejected(failure.status)
                 val requestId = pending.getJSONObject("body").getString("request_id")
                 ui(Runnable ui@{
+                    if (deliveryChange) {
+                        deliveryFeedback.update(pending.getJSONObject("body"), DeliveryPhase.Failed)
+                        return@ui
+                    }
                     try {
                         if (client.base != api().base) return@ui
                     } catch (ignored: Exception) {
@@ -136,6 +144,13 @@ internal fun MainActivity.deliver(reason: String?, reconcile: Boolean) {
                             path
                         )
                     }
+                })
+                return@background
+            }
+            if (deliveryChange) {
+                ui(Runnable {
+                    deliveryFeedback.update(pending.getJSONObject("body"), DeliveryPhase.Accepted)
+                    markSnapshotDirty()
                 })
                 return@background
             }

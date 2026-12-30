@@ -86,6 +86,40 @@ class TranscriptPromptComposeTest {
     }
 
     @Test
+    fun deliveryReplacesActionsInPlaceUntilFactoryAndRunnerRespond() {
+        val feedback = DeliveryFeedback()
+        val state = JSONObject().put("actual", "steer").put("prompt_request_id", "p").put("operation_id", "p")
+        val content = mutableStateOf(SubmittedPromptContent.create(emptyList(), emptyList(), state, null, feedback = feedback))
+        val body = JSONObject().put("prompt_request_id", "p").put("request_id", "op")
+        val action = context.getString(R.string.prompt_delivery_queue)
+        val sending = context.getString(R.string.delivery_queuing)
+        val accepted = context.getString(R.string.delivery_queued)
+        compose.setContent {
+            YoloTheme {
+                SubmittedPromptScreen(content.value, {}) {
+                    feedback.begin("p", DeliveryAttempt("p", "op", it))
+                }
+            }
+        }
+        compose.onNodeWithContentDescription(action).performClick()
+        compose.onNodeWithText(sending).assertIsDisplayed()
+        compose.onNodeWithContentDescription(action).assertDoesNotExist()
+        compose.onNodeWithText(accepted).assertDoesNotExist()
+        compose.runOnIdle { feedback.update(body, DeliveryPhase.Failed) }
+        compose.onNodeWithText(context.getString(R.string.delivery_retry)).performClick()
+        compose.onNodeWithText(sending).assertIsDisplayed()
+        compose.runOnIdle { feedback.update(body, DeliveryPhase.Accepted) }
+        compose.onNodeWithText(accepted).assertIsDisplayed()
+        compose.runOnIdle {
+            feedback.observe(state.put("actual", "queue").put("operation_id", "op"))
+            content.value = SubmittedPromptContent.create(emptyList(), emptyList(), state, null, feedback = feedback)
+        }
+        compose.onNodeWithText(accepted).assertDoesNotExist()
+        compose.onNodeWithContentDescription(action).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.prompt_mode_queue)).assertIsDisplayed()
+    }
+
+    @Test
     fun pendingAndOfflineActionsRemainDisabledAndExposeTheirReason() {
         val snapshot = mutableStateOf(SubmittedPromptContent.create(emptyList(), emptyList(),
             JSONObject().put("actual", "queue").put("pending", true), "offline"))

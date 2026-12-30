@@ -6,6 +6,9 @@ import org.json.JSONObject
 internal object OutboxReceipts {
     fun validate(method: String, path: String, body: JSONObject, result: Any) {
         if (method != "POST") return
+        if (path.startsWith("/v1/commands/") && path.endsWith("/prompt-delivery")) {
+            check(result == true) { "Unexpected prompt delivery receipt" }
+        }
         if (path.startsWith("/v1/commands/") && path.endsWith("/queued-prompt")) {
             check(
                 result is JSONObject &&

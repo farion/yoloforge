@@ -57,14 +57,14 @@ internal fun MainActivity.selectProject(project: String?) {
 }
 
 internal fun MainActivity.setSnapshot(fresh: JSONObject?) {
-    for (error in changed(snapshot, fresh)) toast(error)
+    for (error in changed(snapshot, fresh, deliveryFeedback)) toast(error)
     if (fresh == null) loadedView = null
     else requireNotNull(loadedView).response.put("snapshot", fresh)
     syncStatus.select(projectId, IntentFlow.field(snapshot, "boot_id"))
 }
 
 internal fun MainActivity.setView(fresh: ApiView) {
-    for (error in changed(snapshot, fresh.snapshot)) toast(error)
+    for (error in changed(snapshot, fresh.snapshot, deliveryFeedback)) toast(error)
     loadedView = fresh
     syncStatus.select(projectId, IntentFlow.field(snapshot, "boot_id"))
 }

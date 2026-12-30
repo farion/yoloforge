@@ -282,6 +282,7 @@ pub struct App {
     pub responses: BTreeMap<u64, Result<Value, Failure>>,
     pub(crate) subagents: crate::views::SubagentView,
     pub in_flight: BTreeSet<u64>,
+    delivery_actions: BTreeMap<RequestId, delivery_feedback::Action>,
     discussion_implementation_requests: BTreeMap<u64, CommandId>,
     delivery_retry_after: BTreeMap<u64, Instant>,
     pub(crate) notices: Vec<Toast>,
@@ -679,6 +680,7 @@ mod navigation;
 mod workspace;
 #[path = "app/writes.rs"]
 mod writes;
+mod delivery_feedback;
 #[path = "app/notices.rs"]
 mod notices;
 #[path = "app/intents.rs"]

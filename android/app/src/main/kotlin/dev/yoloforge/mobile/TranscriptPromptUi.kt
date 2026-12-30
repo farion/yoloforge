@@ -15,6 +15,7 @@ internal data class SubmittedDelivery(
     val blocked: String?,
     val pending: Boolean,
     val error: String,
+    val feedback: androidx.compose.runtime.State<DeliveryAttempt?>? = null,
 )
 
 /** Immutable display snapshot; references, IDs and writes remain with the existing caller. */
@@ -27,7 +28,7 @@ internal data class SubmittedPromptContent(
     companion object {
         @JvmStatic
         fun create(images: List<JSONObject>, files: List<String>, delivery: JSONObject?, blocker: String?,
-                   implementation: Boolean = false): SubmittedPromptContent {
+                   implementation: Boolean = false, feedback: DeliveryFeedback? = null): SubmittedPromptContent {
             val status = delivery?.let {
                 val actual = it.optString("actual")
                 val canChange = PromptDelivery.canChange(
@@ -46,6 +47,7 @@ internal data class SubmittedPromptContent(
                     },
                     blocker, !canChange,
                     if (it.isNull("error")) "" else it.optString("error"),
+                    feedback?.row(it.optString("prompt_request_id")),
                 )
             }
             return SubmittedPromptContent(

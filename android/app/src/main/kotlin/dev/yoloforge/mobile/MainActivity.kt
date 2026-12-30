@@ -393,6 +393,7 @@ class MainActivity : ComponentActivity() {
     })
 
     internal var deliveryInFlight = false
+    internal val deliveryFeedback = DeliveryFeedback()
 
     internal var deliveryAuthNotice: String? = null
 

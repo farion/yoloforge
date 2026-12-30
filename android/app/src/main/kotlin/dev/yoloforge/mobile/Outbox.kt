@@ -41,20 +41,23 @@ internal class Outbox(private val store: RecordStore) {
 
     @JvmOverloads
     @Throws(Exception::class)
-    fun send(api: Api, reconcile: Boolean = false): JSONObject? = send(
+    fun send(api: Api, reconcile: Boolean = false, expectedRequest: String? = null): JSONObject? = send(
         object : OutboxTransport {
             override val endpoint = api.base
             override fun exchange(method: String, path: String, body: Any?): Any =
                 api.requestJson(method, path, body)
         },
         reconcile,
+        expectedRequest,
     )
 
     @Throws(Exception::class)
-    fun send(transport: OutboxTransport, reconcile: Boolean): JSONObject? {
+    fun send(transport: OutboxTransport, reconcile: Boolean, expectedRequest: String? = null): JSONObject? {
         val pending = synchronized(Vault::class.java) {
             store.get("pending")?.let(PendingDelivery::fromJson)
-        } ?: return null
+        }
+        if (expectedRequest != null) check(pending?.requestId == expectedRequest) { "Outbox request changed" }
+        if (pending == null) return null
         if (transport.endpoint != pending.endpoint) throw Exception("Auftrag gehoert zu einer anderen Factory")
         val method = pending.method
         val path = pending.path
