@@ -41,8 +41,11 @@ impl View {
         self.pan = self.pan.clamp(-limit, limit);
     }
 
-    pub fn bounds(self, image: Vec2, viewport: Rect) -> Rect {
-        Rect::from_center_size(viewport.center() + self.pan, image * self.scale)
+    pub fn bounds(self, image: Vec2, viewport: Rect, ppp: f32) -> Rect {
+        let size = image * self.scale;
+        // One common physical origin, even for odd image sizes and fractional DPI.
+        let origin = viewport.center() + self.pan - size * 0.5;
+        Rect::from_min_size((origin * ppp).round() / ppp, size)
     }
 }
 
@@ -95,7 +98,7 @@ impl ImageInfo {
     pub fn visible(self, view: View, viewport: Rect, ppp: f32) -> Option<Vec<Tile>> {
         let reduction = (1.0 / (view.scale * ppp)).max(1.0).log2().floor() as u32;
         let level = self.levels.saturating_sub(reduction);
-            let bounds = view.bounds(self.size(), viewport);
+            let bounds = view.bounds(self.size(), viewport, ppp);
             let original = Rect::from_min_max(
                 ((viewport.min - bounds.min) / view.scale).to_pos2(),
                 ((viewport.max - bounds.min) / view.scale).to_pos2(),

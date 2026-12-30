@@ -4,6 +4,9 @@ Android uses Telephoto 0.19.0 (`sub-sampling-image` and `zoomable`, Apache-2.0,
 Copyright Saket Narayan). Its license is included in the application's assets
 under `licenses/telephoto.txt`. Android's region decoder reads the original
 temporary file until the viewer is disposed; no 2048-pixel substitute is used.
+The viewer waits for the current region tiles instead of stretching Telephoto's
+fit bitmap. At actual size it centers the source on the physical pixel grid and
+snaps the origin back to that grid after a drag or fling.
 GIF retains the previous first-frame behavior. Because Android cannot region-
 decode GIF, that frame is converted asynchronously to lossless original-size PNG.
 This conversion has a memory budget of the smaller of 64 MiB and one quarter of
@@ -13,6 +16,8 @@ Desktop uses libvips' existing `autorot` and `dzsave` command-line tools, not a
 custom image decoder or pyramid generator. They run in a cancellable background
 worker. The finest PNG pyramid level preserves decoded original pixels. Only
 visible tiles are uploaded, at most 128 MiB of tiles of at most 512 by 512 pixels.
+Blank-tile omission is disabled to retain near-black details. A pan reuses the
+overlapping tiles; zooming discards tiles from other levels before painting.
 100% means one image pixel per physical display pixel, including HiDPI screens.
 An exceptionally large viewport exceeding the budget reports an error instead
 of substituting reduced detail; Fit or a smaller window remains available.
@@ -77,14 +82,19 @@ or drafts. No Factory service or network request is needed to decode an image.
 - Desktop: `cargo test --locked -p factory-gui -- image_viewer`; also run
   `file_preview_`, `image_preview_stays_above` and
   `thumbnail_respects_the_renderer_texture_limit`.
+- Desktop framebuffer comparison (isolated SDL offscreen OpenGL, Linux):
+  `SDL_VIDEODRIVER=offscreen cargo test --locked -p factory-gui -- image_viewer_framebuffer --ignored`.
+  This compares the rendered RGB values at 100% and 200% to an odd-sized
+  9217 × 1025 source at 1.5 physical pixels per point.
 - Windows: the existing `scripts/test-gui-windows.ps1` accepts these filters
   and `-CheckAllTargets`. Install the image runtime as described above.
   Only custom locations need `YOLOFORGE_VIPS_HOME`. Unit tests start no SDL window.
 - Android: `:app:testDebugUnitTest --tests '*ImageOriginalRepositoryTest'
   --tests '*ImageViewerComposeTest' --tests '*WorkspaceImagePolicyTest'`.
   Compile both test targets and run `:app:lintDebug` as well.
-- Android's Compose/gesture tests use Robolectric legacy graphics; separate
-  native-graphics tests verify exact pixels beyond 8192 in PNG and GIF sources.
+- Android's native-graphics Compose test compares the rendered viewport with
+  the original PNG after Fit → 100%, then checks single-pixel line detail after
+  a fractional drag and pinch. Decoder tests also check PNG and GIF beyond 8192.
   No emulator or user GUI is needed.
 - Run the source gate under Linux with its temporary fixtures on a filesystem
   supporting Unix permissions, for example in WSL:

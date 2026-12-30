@@ -47,8 +47,7 @@ impl Worker {
                 let pyramid = Pyramid::prepare(&source, side, &stop)?;
                 if send.send(Reply::Ready(pyramid.info)).is_err() { return Ok(()); }
                 ctx.request_repaint();
-                while let Ok(mut tiles) = receive.recv() {
-                    while let Ok(latest) = receive.try_recv() { tiles = latest; }
+                while let Ok(tiles) = receive.recv() {
                     if stop.load(Ordering::Relaxed) { break; }
                     let mut pixels = Vec::with_capacity(tiles.len());
                     for tile in tiles {
@@ -100,9 +99,12 @@ impl Pyramid {
         let width = dimension(&oriented, "width", directory.path(), stop)?;
         let height = dimension(&oriented, "height", directory.path(), stop)?;
         let tiles = directory.path().join("tiles");
+        // Google layout otherwise omits tiles close to the background, losing
+        // low-contrast detail and leaving holes in the original-resolution grid.
         run(tool("vips")?.args(["dzsave"]).arg(&oriented).arg(tiles)
             .args(["--layout", "google", "--tile-size", &side.to_string(), "--overlap", "0",
-                "--suffix", ".png", "--depth", "onetile", "--background", "0"]), directory.path(), stop)?;
+                "--suffix", ".png", "--depth", "onetile", "--background", "0",
+                "--skip-blanks", "-1"]), directory.path(), stop)?;
         // Keep only the bounded tile pyramid. Source bytes remain in the attachment.
         std::fs::remove_file(input)?;
         std::fs::remove_file(oriented)?;

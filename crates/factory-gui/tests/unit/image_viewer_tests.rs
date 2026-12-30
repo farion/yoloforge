@@ -3,6 +3,104 @@ use egui::{vec2, Pos2, Rect};
 use std::sync::atomic::AtomicBool;
 
 #[test]
+fn image_viewer_dark_original_tiles_preserve_single_pixel_contrast() {
+    let mut original = image::RgbImage::new(2048, 512);
+    original.put_pixel(1888, 50, image::Rgb([1, 2, 3]));
+    let mut png = std::io::Cursor::new(Vec::new());
+    original.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let source = super::Source::Attachment(
+        factory_core::PromptImage::from_bytes("dark.png".into(), png.get_ref()).unwrap());
+    let pyramid = Pyramid::prepare(&source, 512, &AtomicBool::new(false)).unwrap();
+    let tile = pyramid.read(Tile { level: pyramid.info.levels, x: 3, y: 0 }).unwrap();
+    assert_eq!(tile[(1888 % 512, 50)], egui::Color32::from_rgb(1, 2, 3));
+    assert_eq!(tile[(1889 % 512, 50)], egui::Color32::BLACK);
+}
+
+#[test]
+fn image_viewer_drops_late_fit_tiles_before_painting_actual_size() {
+    let ctx = egui::Context::default();
+    let info = ImageInfo::new(10001, 1024, 512);
+    let mut viewer = super::ImageViewer {
+        info: Some(info),
+        worker: Some(super::worker::Worker::idle_fixture()),
+        ..Default::default()
+    };
+    let coarse = Tile { level: 0, x: 0, y: 0 };
+    let pixels = egui::ColorImage::filled([512, 512], egui::Color32::RED);
+    viewer.textures.insert(coarse, ctx.load_texture("fit", pixels.clone(), egui::TextureOptions::NEAREST));
+    viewer.decoded.push((coarse, pixels));
+    viewer.view.actual(1.0);
+    let _ = ctx.run(Default::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| viewer.show(ui, vec2(600., 400.)));
+    });
+    assert!(viewer.textures.is_empty());
+}
+
+#[test]
+#[ignore = "Requires an isolated SDL offscreen OpenGL context; run with SDL_VIDEODRIVER=offscreen"]
+fn image_viewer_framebuffer_matches_original_after_fit_at_fractional_dpi() {
+    let original = image::RgbImage::from_fn(9217, 1025, |x, y| {
+        if !(4096..5120).contains(&x) { return image::Rgb([32, 64, 96]); }
+        image::Rgb([((x & 1) * 255) as u8, ((y & 1) * 255) as u8, (x * 37 + y * 11) as u8])
+    });
+    let mut png = std::io::Cursor::new(Vec::new());
+    original.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let source = super::Source::Attachment(
+        factory_core::PromptImage::from_bytes("detail.png".into(), png.get_ref()).unwrap());
+    let sdl = sdl3::init().unwrap();
+    let video = sdl.video().unwrap();
+    video.gl_attr().set_context_profile(sdl3::video::GLProfile::Core);
+    video.gl_attr().set_context_version(3, 3);
+    let window = video.window("Image pixels", 900, 600).hidden().opengl().build().unwrap();
+    let _context = window.gl_create_context().unwrap();
+    let gl = std::sync::Arc::new(unsafe {
+        egui_glow::glow::Context::from_loader_function(|name| video.gl_get_proc_address(name)
+            .map_or(std::ptr::null(), |f| f as *const _))
+    });
+    let mut painter = egui_glow::Painter::new(gl, "", None, false).unwrap();
+    let ctx = egui::Context::default();
+    let mut viewer = super::ImageViewer::default();
+    let ppp = 1.5;
+    for zoom in [0, 1, 2] {
+        if zoom == 1 { viewer.view.actual(ppp); }
+        if zoom == 2 { viewer.view.scale *= 2.; }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            let mut input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600., 400.))),
+                ..Default::default()
+            };
+            input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().native_pixels_per_point = Some(ppp);
+            let output = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    assert_eq!(viewer.prepare(ui, &source), None);
+                    viewer.show(ui, vec2(557., 351.));
+                });
+            });
+            assert_eq!(output.pixels_per_point, ppp);
+            painter.paint_and_update_textures([900, 600], ppp,
+                &ctx.tessellate(output.shapes, ppp), &output.textures_delta);
+            if !viewer.loading && !viewer.textures.is_empty() { break; }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if zoom == 0 { continue; }
+        let screen = painter.read_screen_rgba([900, 600]);
+        let rect = ctx.data(|d| d.get_temp::<Rect>(egui::Id::new("test-original-image-surface"))).unwrap();
+        let origin = (rect.center() * ppp - vec2(9217., 1025.) * (zoom as f32 / 2.)).round();
+        for y in 120..400 {
+            for x in 120..720 {
+                let sx = (x as i32 - origin.x as i32) as u32 / zoom;
+                let sy = (y as i32 - origin.y as i32) as u32 / zoom;
+                assert_eq!(screen[(x, y)].to_array()[..3], original.get_pixel(sx, sy).0,
+                    "zoom {zoom}, screen {x},{y}, source {sx},{sy}");
+            }
+        }
+    }
+    painter.destroy();
+}
+
+#[test]
 fn image_viewer_failed_preview_keeps_original_download_and_replaces_loading() {
     let mut app = crate::tests::fixture();
     let ctx = app.backend.context().clone();

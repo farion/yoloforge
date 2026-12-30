@@ -3,6 +3,7 @@ package dev.yoloforge.mobile
 import android.content.Context
 import androidx.compose.material3.Text
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -31,7 +32,7 @@ class GlbPreviewComposeTest {
         val links = MediaLinks { target, action -> calls.add(target to action) }
         lateinit var label: String
         compose.setContent {
-            label = LocalContext.current.getString(R.string.preview_external)
+            label = stringResource(R.string.preview_external)
             YoloTheme { TranscriptRichText(TranscriptRichTextProjection.markdown("[Model](assets/model.glb)"), links) }
         }
         compose.onNodeWithText("Model").performTouchInput { longClick() }

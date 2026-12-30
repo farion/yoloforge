@@ -4,6 +4,8 @@ import android.content.Context
 import android.view.Window
 import androidx.activity.ComponentDialog
 import androidx.compose.animation.core.SnapSpec
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,15 +23,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.res.stringResource
@@ -40,6 +45,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.round
+import androidx.compose.ui.unit.toOffset
 import kotlinx.coroutines.launch
 import me.saket.telephoto.subsamplingimage.SubSamplingImage
 import me.saket.telephoto.subsamplingimage.SubSamplingImageSource
@@ -134,11 +141,22 @@ internal fun ImagePreviewScreen(
     }
 }
 
+@OptIn(me.saket.telephoto.ExperimentalTelephotoApi::class)
 @Composable
 private fun OriginalImageViewer(image: PreviewImage, name: String, modifier: Modifier) {
     val zoom = rememberZoomableState(
         zoomSpec = ZoomSpec(maxZoomFactor = 32f, overzoomEffect = OverzoomEffect.Disabled),
     ).apply { contentScale = ContentScale.Inside }
+    val interactions = remember { MutableInteractionSource() }
+    val pressed by interactions.collectIsPressedAsState()
+    // Let gestures and flings run uninterrupted, then restore pixel alignment.
+    LaunchedEffect(zoom, pressed, zoom.isAnimationRunning) {
+        val transform = zoom.contentTransformation
+        if (!pressed && !zoom.isAnimationRunning && transform.isSpecified && transform.scale.scaleX == 1f) {
+            val delta = transform.offset.round().toOffset() - transform.offset
+            if (delta != Offset.Zero) zoom.panBy(delta, SnapSpec())
+        }
+    }
     val scope = rememberCoroutineScope()
     var failed by remember(image) { mutableStateOf(false) }
     val source = remember(image) {
@@ -156,8 +174,17 @@ private fun OriginalImageViewer(image: PreviewImage, name: String, modifier: Mod
             }) { Text(stringResource(R.string.preview_fit)) }
             TextButton(enabled = state.imageSize != null, onClick = {
                 scope.launch {
+                    val size = state.imageSize ?: return@launch
                     zoom.resetZoom(SnapSpec())
                     zoom.zoomTo(1f, animationSpec = SnapSpec())
+                    // Center in original pixels, not around the rounded fit image.
+                    // Fractional offsets shrink tiles crossing zero on truncation.
+                    val viewport = zoom.coordinateSystem.viewportSize
+                    val origin = Offset(
+                        ((viewport.width.toInt() - size.width) / 2).toFloat(),
+                        ((viewport.height.toInt() - size.height) / 2).toFloat(),
+                    )
+                    zoom.panBy(origin - zoom.contentTransformation.offset, SnapSpec())
                 }
             }) { Text(stringResource(R.string.preview_actual)) }
         }
@@ -166,10 +193,14 @@ private fun OriginalImageViewer(image: PreviewImage, name: String, modifier: Mod
         val position = stringResource(R.string.preview_position,
             zoom.contentTransformation.offset.x.toInt(), zoom.contentTransformation.offset.y.toInt())
         Box(Modifier.fillMaxWidth().weight(1f).clipToBounds(), contentAlignment = Alignment.Center) {
+            // Telephoto keeps the fit bitmap behind pending region tiles. Keep the
+            // decoder and gestures mounted, but never magnify that fallback.
             SubSamplingImage(state, stringResource(R.string.preview_image, name),
-                Modifier.fillMaxSize().zoomable(zoom).semantics { stateDescription = "$description · $position" })
+                Modifier.fillMaxSize().zoomable(zoom, interactionSource = interactions).drawWithContent {
+                    if (state.isImageDisplayedInFullQuality) drawContent()
+                }.semantics { stateDescription = "$description · $position" })
             if (failed) Text(stringResource(R.string.preview_failed), color = Color(FactoryStyle.RED))
-            else if (!state.isImageDisplayed) CircularProgressIndicator(Modifier.size(32.dp))
+            else if (!state.isImageDisplayedInFullQuality) CircularProgressIndicator(Modifier.size(32.dp))
         }
     }
 }
