@@ -4,6 +4,29 @@ use factory_core::{CommandId, RunnerId, StreamId};
 use serde_json::json;
 use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst}};
 
+#[tokio::test]
+async fn remote_cleanup_follows_pending_registration_without_holding_other_commands() {
+    let (release, wait) = tokio::sync::oneshot::channel();
+    let writes = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let first = writes.clone();
+    let name = CommandId::new().to_string();
+    let put = remote_write(name.clone(), move |_| async move {
+        wait.await.unwrap();
+        first.lock().unwrap().push("put");
+    });
+    let last = writes.clone();
+    let delete = remote_write(name, move |_| async move {
+        last.lock().unwrap().push("delete");
+    });
+    let other = remote_write(CommandId::new().to_string(), |_| async {});
+    tokio::time::timeout(Duration::from_secs(2), other).await.unwrap().unwrap();
+    assert!(writes.lock().unwrap().is_empty());
+    release.send(()).unwrap();
+    delete.await.unwrap();
+    put.await.unwrap();
+    assert_eq!(*writes.lock().unwrap(), ["put", "delete"]);
+}
+
 #[test]
 fn optional_mcp_runtime_grants_skip_unsupported_denied_and_invalid_entries_individually() {
     let runner = RunnerId::new();

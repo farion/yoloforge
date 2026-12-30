@@ -4,6 +4,18 @@ fn relay_denied(reason: &'static str) -> Response {
     (StatusCode::FORBIDDEN, format!("YoloForge MCP-Relay: {reason}")).into_response()
 }
 
+pub(super) async fn authorized_remote(
+    store: store::Store, runner: RunnerId, command: CommandId, id: String,
+) -> std::result::Result<(RemoteMcp, Option<Vec<u8>>), Response> {
+    match tokio::task::spawn_blocking(move || store.remote_for_command(runner, command, &id)).await {
+        Ok(Ok(entry)) => Ok(entry),
+        Ok(Err(store::StoreError::NotFound | store::StoreError::Forbidden(_))) =>
+            Err(relay_denied("Kein aktiver Auftrag mit passender MCP-Freigabe und Revision.")),
+        _ => Err((StatusCode::SERVICE_UNAVAILABLE,
+            "YoloForge MCP-Relay: Freigabeprüfung fehlgeschlagen.").into_response()),
+    }
+}
+
 pub(super) async fn upstream(url: &url::Url) -> Option<reqwest::Client> {
     upstream_with_policy(url, false).await
 }
@@ -105,13 +117,9 @@ pub(in super::super) async fn relay(
     }) {
         return relay_denied("Runner nicht erreichbar oder Zugriffstoken für diese Registrierung ungültig.");
     }
-    let store = app.store.clone();
-    let check_id = id.clone();
-    let Ok(Ok((meta, sealed))) =
-        tokio::task::spawn_blocking(move || store.remote_for_command(runner, command, &check_id))
-            .await
-    else {
-        return relay_denied("Kein aktiver Auftrag mit passender MCP-Freigabe und Revision.");
+    let (meta, sealed) = match authorized_remote(app.store.clone(), runner, command, id.clone()).await {
+        Ok(entry) => entry,
+        Err(response) => return response,
     };
     let Some(url) = valid_url(&meta.url) else {
         return StatusCode::BAD_GATEWAY.into_response();
@@ -124,16 +132,10 @@ pub(in super::super) async fn relay(
         if token.is_none() {
             return StatusCode::UNAUTHORIZED.into_response();
         }
-        let current = meta.reference.clone();
-        if !tokio::task::spawn_blocking(move || {
-            app.store
-                .remote_for_command(runner, command, &id)
-                .is_ok_and(|(entry, _)| entry.reference == current)
-        })
-        .await
-        .unwrap_or(false)
-        {
-            return relay_denied("Auftrag oder Freigabe nach OAuth-Aktualisierung nicht mehr gültig.");
+        match authorized_remote(app.store, runner, command, id).await {
+            Ok((entry, _)) if entry.reference == meta.reference => {}
+            Ok(_) => return relay_denied("MCP-Revision nach OAuth-Aktualisierung nicht mehr gültig."),
+            Err(response) => return response,
         }
         token
     } else {

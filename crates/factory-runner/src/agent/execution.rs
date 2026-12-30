@@ -206,6 +206,15 @@ pub(super) async fn advance(
     if execution.prompt_attempted && !mcp_names.is_empty() && !spec.remote_mcps.is_empty()
         && factory.is_some_and(|(_, registration)| execution.remote_mcp_registration != Some(registration))
     {
+        let legacy = crate::local_mcp::runtime_names(spec, args.id, true, false, None);
+        if prompt_permissions::mcp_permission_change(&legacy, &mcp_names, session.get("permissions"), permissions.as_ref()) {
+            prepend_mcp_denials(&mut permissions, &managed_mcp_denials());
+            if let Some(rules) = &permissions {
+                if let Err(error) = client.set_session_permissions(&session_id, rules).await {
+                    eprintln!("MCP-Freigaben der laufenden Session konnten nicht aktualisiert werden: {error:#}");
+                }
+            }
+        }
         register_prompt_mcps(client, record, factory).await?;
         tokio::task::block_in_place(|| journal.save(record))?;
     }

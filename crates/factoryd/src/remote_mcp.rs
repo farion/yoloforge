@@ -326,11 +326,8 @@ pub(super) async fn lease(
     let registration = entry.registration;
     drop(guard);
     let path = path_for(runner, command, &id);
-    if !tokio::task::spawn_blocking(move || app.store.remote_for_command(runner, command, &id))
-        .await
-        .is_ok_and(|result| result.is_ok())
-    {
-        return denied();
+    if let Err(response) = proxy::authorized_remote(app.store, runner, command, id).await {
+        return response;
     }
     let token = gateway.token(&path, registration);
     (

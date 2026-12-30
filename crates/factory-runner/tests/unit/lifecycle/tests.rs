@@ -6,7 +6,7 @@ async fn mcp_registration_survives_dispatch_pass_and_stops_with_runner_cycle() {
     let task = scope(async {
         let (resume, wait) = oneshot::channel();
         let (started, ready) = oneshot::channel();
-        let task = spawn(async move {
+        let task = spawn_blocking(move || {
             spawn_in_scope(async move {
                 wait.await.unwrap();
                 started.send(()).unwrap();
