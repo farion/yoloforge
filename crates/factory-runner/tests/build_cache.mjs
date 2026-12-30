@@ -37,6 +37,7 @@ test("shell reuses compatible cache paths without exposing them to other project
   const c = await register("intent-c", "project-b", "runner-a")
   const d = await register("intent-d", "project-a", "runner-b")
   const first = await run(a)
+  assert.match(path.basename(first.CARGO_TARGET_DIR), /^[a-f0-9]{32}$/)
   assert.deepEqual(Object.keys(first).sort(), ["CARGO_TARGET_DIR", "npm_config_cache"])
   assert.deepEqual(await run(a), first)
   const second = await run(b)

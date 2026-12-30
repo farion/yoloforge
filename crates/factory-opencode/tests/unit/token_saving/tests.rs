@@ -23,6 +23,18 @@ fn configuration_preserves_options_and_registers_one_private_plugin() {
 }
 
 #[test]
+fn runner_budget_respects_explicit_compaction_policies() {
+    let directory = tempfile::tempdir().unwrap();
+    for mut config in [serde_json::json!({}), serde_json::json!({"compaction":{"auto":false}})] {
+        let explicit = config.get("compaction").cloned();
+        configure_runner(&mut config, directory.path(), Path::new("rtk")).unwrap();
+        assert_eq!(config.get("compaction"), explicit.as_ref());
+        let budget = config["plugins"][0]["options"]["inputBudget"].as_u64();
+        assert_eq!(budget, explicit.is_none().then_some(220_000));
+    }
+}
+
+#[test]
 fn invalid_plugin_settings_are_not_overwritten() {
     let directory = tempfile::tempdir().unwrap();
     let mut config = serde_json::json!({"plugins":"invalid"});

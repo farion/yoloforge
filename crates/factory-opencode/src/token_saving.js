@@ -5,8 +5,8 @@ import { readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 
 const exec = promisify(execFile)
-const limits = { read: 160, grep: 40, glob: 60 }
-export const guidance = "Be concise; preserve technical facts, code, paths, errors and user requirements. Search narrowly before reading; use small line ranges and explicit limits. Avoid minified/generated files and broad Git ref/worktree listings. Run focused tests; for large suites redirect full logs to a file and report counts, failures and the log path, preserving exit status. Use bundled RTK; use rtk bypass when exact output is needed. Never repeat successful tests just to produce more evidence."
+const limits = { read: 100, grep: 25, glob: 40 }
+export const guidance = "Be concise; preserve technical facts, code, paths, errors and user requirements. Search narrowly before reading; use small line ranges and explicit limits. Reuse unchanged excerpts already in context. Batch independent lookups. Avoid minified/generated files and broad Git ref/worktree listings. Run focused tests; for large suites redirect full logs outside the checkout and report counts, failures and the log path, preserving exit status. Inspect only relevant failure sections. Use bundled RTK; use rtk bypass when exact output is needed. Never repeat successful tests just to produce more evidence."
 
 async function rewrite(command, cwd, binary, agent) {
   const args = ["hook", "opencode"]
@@ -24,6 +24,15 @@ export async function registerTokenSaving(ctx, { rewriteCommand = rewrite,
   skillPath = () => fileURLToPath(new URL("./CAVEMAN.md", import.meta.url)),
 } = {}) {
   const binary = ctx.options?.rtk ?? process.env.FACTORY_RTK_BIN
+  const budget = ctx.options?.inputBudget
+  if (Number.isSafeInteger(budget) && budget > 0) {
+    await ctx.model.transform(editor => {
+      for (const model of editor.list()) {
+        const limits = [model.limit?.input, model.limit?.context].filter(n => Number.isSafeInteger(n) && n > 0)
+        if (limits.length && Math.min(...limits) > budget) model.limit.input = budget
+      }
+    })
+  }
   const content = await caveman()
   await ctx.skill.transform(editor => editor.add({
     id: "caveman", name: "caveman",

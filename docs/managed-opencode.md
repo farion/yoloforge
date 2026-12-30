@@ -206,6 +206,12 @@ Auch diese Runtime erhält feste eigene Bun-/TypeScript-Konfigurationsdateien;
 automatisches Laden von `.env` und automatisches Nachinstallieren beim
 Serverstart sind deaktiviert. Die Grenze betrifft die Konfigurationserkennung,
 nicht die normalen, durch Permissions geregelten Dateizugriffe der Agenten.
+Für die Werkzeugerkennung übernimmt der Runner `PATH`, konfigurierte Java-
+und Android-SDK-Pfade sowie Windows-Installations- und Compiler-Suchpfade.
+Das private Profil und die eigenen OpenCode-Konfigurationsverzeichnisse bleiben
+getrennt. Visual Studio muss für direkte MSVC-Aufrufe eine initialisierte
+Build-Umgebung bereitstellen; `scripts/test-gui-windows.ps1` richtet diese für
+gezielte Rust-Tests selbst ein.
 Beim ersten direkten Start werden die zusätzlich benötigten Servermodule über
 das eingebettete `bun.lock` integritätsgeprüft und ohne Installationsskripte im
 privaten Runtime-Verzeichnis installiert. Weitere Starts verwenden diesen Cache.

@@ -414,11 +414,7 @@ async fn run(mut args: Args, departure: Departure, control:Option<&control::Cont
         return Ok(());
     }
     if args.workspace_root.is_none() {
-        args.workspace_root = Some(
-            path.parent()
-                .unwrap_or_else(|| std::path::Path::new("."))
-                .join(format!("workspaces-{}", args.id)),
-        );
+        args.workspace_root = Some(managed_opencode::default_workspace(&path, args.id)?);
     }
     let root = args.workspace_root.as_deref().expect("workspace root was resolved");
     std::fs::create_dir_all(root).context("Cannot create runner worktree root")?;

@@ -122,6 +122,50 @@ fn operator_build_budgets_reach_native_tools_without_credentials() {
 }
 
 #[test]
+fn toolchain_directories_survive_without_inheriting_credentials() {
+    let env = workspace_policy::toolchain_env(|key| match key {
+        "FACTORY_TOKEN" | "CARGO_HOME" | "HOME" | "JAVA_HOME" | "ANDROID_HOME" | "LIB" | "ProgramData"
+        | "OPENCODE_CONFIG_DIR" | "OPENCODE_CONFIG" | "OPENCODE_CONFIG_CONTENT" | "USERPROFILE"
+        | "XDG_CONFIG_HOME" | "APPDATA" | "LOCALAPPDATA" => Some(key.into()),
+        _ => None,
+    });
+    assert_eq!(env, ["JAVA_HOME", "ANDROID_HOME", "LIB", "ProgramData"].map(|k| (k, std::ffi::OsString::from(k))));
+}
+
+#[test]
+#[cfg(windows)]
+fn tool_profiles_keep_private_drive_and_unc_directories() {
+    for (canonical, expected) in [
+        (r"\\?\C:\runner\home", r"C:\runner\home"),
+        (r"\\?\UNC\host\share\runner\home", r"\\host\share\runner\home"),
+    ] {
+        assert_eq!(workspace_policy::profile_path(Path::new(canonical)).unwrap(), Path::new(expected));
+    }
+}
+
+#[test]
+fn short_workspace_keeps_existing_checkouts_and_separates_shared_journals() {
+    let tmp = tempfile::tempdir().unwrap();
+    let runner = factory_core::RunnerId::new();
+    let other = factory_core::RunnerId::new();
+    let project = factory_core::ProjectId::new();
+    let parent = tmp.path().join(runner.to_string());
+    let journal = parent.join("runner.sqlite3");
+    let short = default_workspace(&journal, runner).unwrap();
+    assert_eq!(short, parent.join("w"));
+    let old = parent.join(format!("workspaces-{runner}"));
+    fs::create_dir_all(&old).unwrap();
+    assert_eq!(default_workspace(&journal, runner).unwrap(), old);
+    let shared = tmp.path().join("journal");
+    assert_ne!(default_workspace(&shared, runner).unwrap(), default_workspace(&shared, other).unwrap());
+    let cache = configuration::build_cache_path(&old, runner, project);
+    assert_eq!(cache, configuration::build_cache_path(&short, runner, project));
+    assert!(cache.strip_prefix(&parent).unwrap().as_os_str().len() < 48);
+    assert_ne!(cache, configuration::build_cache_path(&old, runner, factory_core::ProjectId::new()));
+    assert_ne!(cache, configuration::build_cache_path(&old, other, project));
+}
+
+#[test]
 fn runner_builds_disable_debug_symbols_and_incremental_state() {
     let mut command = std::process::Command::new("unused");
     command.env_clear().envs(cargo_build_env(None));
@@ -240,7 +284,21 @@ fn ignores_ancestor_configuration_but_rejects_repo_symlinks() {
     fs::write(&foreign, "{}").unwrap();
     validate_workspace(&workspace).unwrap();
     fs::remove_file(&foreign).unwrap();
-    crate::test_symlink_file(&foreign, workspace.join(".opencode")).unwrap();
+    let link = workspace.join(".opencode");
+    let result = crate::test_symlink_file(&foreign, &link);
+    #[cfg(windows)]
+    let result = result.or_else(|error| {
+        if error.raw_os_error() != Some(1314) { return Err(error); }
+        // Without SeCreateSymbolicLinkPrivilege use an NTFS directory junction.
+        // Keep the link dangling, as in the symlink case above.
+        fs::create_dir(&foreign)?;
+        let output = std::process::Command::new("cmd.exe").current_dir(dir.path())
+            .args(["/d", "/c", "mklink", "/J", r"repo\.opencode", "opencode.json"]).output()?;
+        assert!(output.status.success(), "{output:?}");
+        fs::remove_dir(&foreign)
+    });
+    result.unwrap();
+    assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
     assert!(validate_workspace(&workspace).is_err());
 }
 
