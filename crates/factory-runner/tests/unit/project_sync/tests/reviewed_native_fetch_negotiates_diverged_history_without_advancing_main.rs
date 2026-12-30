@@ -5,7 +5,7 @@ fn reviewed_native_fetch_negotiates_diverged_history_without_advancing_main() {
     let tmp = tempfile::tempdir().unwrap();
     let source = tmp.path().join("source");
     let base = checkout(&source);
-    let receiver = tmp.path().join("receiver");
+    let receiver = tmp.path().canonicalize().unwrap().join("receiver");
     init(&receiver, &base).unwrap();
     fetch(&receiver, &source, &format!("{base}:refs/heads/main")).unwrap();
     let reviewed = commit_file(&source, "reviewed", "approved change\n");
@@ -28,7 +28,7 @@ async fn legacy_factory_main_sync_needs_no_new_tag_or_release_endpoint() {
     let source=root.join("source");
     let head=checkout(&source);
     let project=ProjectId::new();let runner=RunnerId::new();let registration=RegistrationId::new();
-    let cache=repo(&root,project);
+    let cache=repo(&root,project).unwrap();
     init(&cache,&head).unwrap();
     fetch(&cache,&source,&format!("{head}:refs/heads/main")).unwrap();
     git(&cache,&["update-ref",APPLIED,&head]).unwrap();
@@ -300,13 +300,13 @@ async fn manual_and_chat_workspaces_download_missing_base_without_background_syn
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap(); });
     let registration = RegistrationId::new();
     assert!(fetch_workspace_base(&client, command.runner_id, registration, &command, &root).await.is_err());
-    assert!(tip(&repo(&root, project), &oid).is_none());
+    assert!(tip(&repo(&root, project).unwrap(), &oid).is_none());
     fetch_workspace_base(&client, command.runner_id, registration, &command, &root).await.unwrap();
     // The base can be used without syncing a main branch or publishing a
     // readiness receipt. Repeating preparation does not download it again.
     fetch_workspace_base(&client, command.runner_id, registration, &command, &root).await.unwrap();
     assert_eq!(requests.load(Ordering::SeqCst), 2);
-    let cache = repo(&root, project);
+    let cache = repo(&root, project).unwrap();
     assert_eq!(tip(&cache, &format!("refs/factory/commits/{oid}")), Some(oid.clone()));
     assert!(tip(&cache, APPLIED).is_none());
     assert!(tip(&cache, "refs/heads/main").is_none());
@@ -332,7 +332,7 @@ async fn manual_and_chat_workspaces_download_missing_base_without_background_syn
     server.abort();
     // An existing Runner main needs no server, personal paths or readiness receipt.
     fs::write(Path::new(&chat_workspace.path).join("untracked"), "chat changes").unwrap();
-    git(&repo(&chat_root, project), &["update-ref", "-d", "refs/heads/main"]).unwrap();
+    git(&repo(&chat_root, project).unwrap(), &["update-ref", "-d", "refs/heads/main"]).unwrap();
     ensure_chat_repository(&client, registration, &journal, &chat, &chat_root).await.unwrap();
     assert_eq!(crate::workspace::chat_workspace(&journal, &chat, &chat_root).unwrap(), chat_workspace);
     assert_eq!(fs::read(Path::new(&chat_workspace.path).join("untracked")).unwrap(), b"chat changes");
@@ -710,7 +710,7 @@ async fn two_runners_converge_on_confirmed_cache_without_mutating_local_checkout
         "Dirty local sources do not block readiness of the authoritative private cache");
     assert_eq!(tip(&b_path, "HEAD").unwrap(), base);
     assert_eq!(fs::read_to_string(b_path.join("base")).unwrap(), "draft\n");
-    let cache = repo(&b_root, p.id);
+    let cache = repo(&b_root, p.id).unwrap();
     let pinned = format!("refs/factory/commits/{published}");
     assert_eq!(tip(&cache,&pinned).as_deref(),Some(published.as_str()));
     // A missing private-cache pin is retried without altering local files.
@@ -755,7 +755,7 @@ async fn two_runners_converge_on_confirmed_cache_without_mutating_local_checkout
     assert_eq!(tip(&b_path, "HEAD").unwrap(), right);
     assert_eq!(fs::read_to_string(b_path.join("base")).unwrap(),"draft\n");
     for workspace in [&a_root,&b_root] {
-        assert_eq!(tip(&repo(workspace,p.id),APPLIED).as_deref(),Some(published.as_str()));
+        assert_eq!(tip(&repo(workspace,p.id).unwrap(),APPLIED).as_deref(),Some(published.as_str()));
     }
     let legacy = root.join("private-publication");
     git_bulk(&root, &["clone", "--", &git_path(&a_path).unwrap(), &git_path(&legacy).unwrap()]).unwrap();

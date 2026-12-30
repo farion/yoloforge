@@ -104,18 +104,17 @@ pub fn install_bundle(root: &Path, import: &CheckpointImport, bytes: &[u8]) -> R
         "Downloaded checkpoint digest differs"
     );
     fs::create_dir_all(root)?;
-    let inbox = fs::canonicalize(root)?.join(".checkpoint-inbox");
+    let inbox = crate::paths::group(&fs::canonicalize(root)?,".checkpoint-inbox");
     factory_platform::private_dir(&inbox)?;
     ensure!(
         !fs::symlink_metadata(&inbox)?.file_type().is_symlink(),
         "Checkpoint inbox is a symlink"
     );
-    persist_bytes(&inbox.join(format!("{}.bundle", import.command_id)), bytes)
+    persist_bytes(&inbox.join(format!("{}.bundle", crate::paths::name(root,import.command_id)?)), bytes)
 }
 pub fn import_objects(repository: &Path, root: &Path, import: &CheckpointImport) -> Result<String> {
-    let bundle = root
-        .join(".checkpoint-inbox")
-        .join(format!("{}.bundle", import.command_id));
+    let bundle = crate::paths::group(root,".checkpoint-inbox")
+        .join(format!("{}.bundle", crate::paths::name(root,import.command_id)?));
     let (sha, size) = digest(&bundle)?;
     ensure!(
         sha == import.bundle_sha256 && size == import.bundle_bytes,
@@ -164,7 +163,7 @@ fn direct_snapshot_ref(id: CommandId) -> String {
 /// still be included in the new Intent's first review and publication.
 pub(crate) fn publication_base(repository: &Path, root: &Path, import: Option<&CheckpointImport>, checkout_base: String) -> Result<String> {
     let Some(import) = import.filter(|i| i.commit == checkout_base) else { return Ok(checkout_base); };
-    let bundle = root.join(".checkpoint-inbox").join(format!("{}.bundle", import.command_id));
+    let bundle = crate::paths::group(root,".checkpoint-inbox").join(format!("{}.bundle", crate::paths::name(root,import.command_id)?));
     if !bundle.try_exists()? { return Ok(checkout_base); }
     let heads = git(repository, &["bundle", "list-heads", &git_path(&bundle)?])?;
     if heads == format!("{} {}", import.commit, direct_snapshot_ref(import.command_id)) {
@@ -294,9 +293,8 @@ fn capture_snapshot(
                 ("GIT_COMMITTER_DATE", &date),
             ],
         )? };
-        let directory = fs::canonicalize(root)?
-            .join(".checkpoints")
-            .join(record.command.id.to_string());
+        let directory = crate::paths::group(&fs::canonicalize(root)?, ".checkpoints")
+            .join(crate::paths::name(root,record.command.id)?);
         ensure!(
             fs::symlink_metadata(&directory).is_err(),
             "Unjournaled checkpoint directory exists"

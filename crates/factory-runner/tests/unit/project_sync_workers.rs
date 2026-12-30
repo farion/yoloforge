@@ -33,14 +33,15 @@ async fn broken_checkout_and_stalled_external_tls_do_not_block_internal_project_
     let head=git_checkout::current(source.to_str().unwrap()).unwrap().unwrap();
     let healthy=ProjectId::new();let bad=ProjectId::new();
     for id in [healthy,bad] {
-        let cache=repo(&root,id);
+        let cache=repo(&root,id).unwrap();
         init(&cache,&head).unwrap();
         fetch(&cache,&source,&format!("{head}:refs/heads/main")).unwrap();
         git_checkout::git(&cache,&["update-ref",APPLIED,&head]).unwrap();
     }
     let main=root.join(".project-main").join(healthy.to_string());
     fs::create_dir_all(main.parent().unwrap()).unwrap();
-    git_checkout::git(&source,&["clone","--",source.to_str().unwrap(),main.to_str().unwrap()]).unwrap();
+    git_checkout::git(&source,&["clone","--",&crate::workspace::git_path(&source).unwrap(),
+        &crate::workspace::git_path(&main).unwrap()]).unwrap();
     let broken=root.join(".project-main").join(bad.to_string());
     fs::create_dir_all(&broken).unwrap();
     fs::write(broken.join(".git"),"invalid gitdir").unwrap();

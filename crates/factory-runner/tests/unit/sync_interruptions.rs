@@ -32,7 +32,7 @@ async fn interruption_at_each_transport_boundary_resumes_without_losing_edits_or
         fs::write(root.join("local"),"user contents").unwrap();
         let remote_directory=tempfile::tempdir().unwrap();
         let remote=remote_directory.path().join("remote.git");
-        checkout::git(&root,&["init","--bare",remote.to_str().unwrap()]).unwrap();
+        checkout::git(&root,&["init","--bare",&crate::workspace::git_path(&remote).unwrap()]).unwrap();
         let project=ProjectId::new();let runner=RunnerId::new();let reg=RegistrationId::new();let request=RequestId::new();
         let gate=Arc::new(Gate {step,used:AtomicBool::new(false),reached:Default::default(),resume:Default::default()});
         let accepted=Arc::new(std::sync::Mutex::new(std::collections::BTreeSet::new()));

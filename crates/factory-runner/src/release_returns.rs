@@ -54,8 +54,8 @@ pub(super) fn record_completed(job: &Job) -> Result<()> {
 
 fn capture(root: &Path, job: &ReturnJob) -> Result<Captured> {
     ensure!(valid_git_oid(&job.base),"Release-Ausgangscommit ist ungültig");
-    let parent=root.join(".project-releases").join(job.project.to_string());
-    let path=parent.join(job.release.to_string());
+    let parent=crate::paths::group(root,".project-releases").join(crate::paths::name(root,job.project)?);
+    let path=parent.join(crate::paths::name(root,job.release)?);
     // A Factory restart may have expired the execution lease after the script
     // completed. Recover only the separately pinned success result in that
     // case; never infer script success from the HEAD of a failed deployment.
@@ -80,7 +80,8 @@ fn capture(root: &Path, job: &ReturnJob) -> Result<Captured> {
 async fn return_one(client: &FactoryClient, runner: RunnerId, registration: RegistrationId,
     root: &Path, job: &ReturnJob) -> Result<()> {
     let work=job.clone();
-    let path=root.join(".project-releases").join(job.project.to_string()).join(job.release.to_string());
+    let path=crate::paths::group(root,".project-releases").join(crate::paths::name(root,job.project)?)
+        .join(crate::paths::name(root,job.release)?);
     let root=root.to_path_buf();
     let captured=crate::lifecycle::spawn_blocking(move ||capture(&root,&work)).await??;
     if let Some(repository)=&captured.repository {

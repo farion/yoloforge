@@ -158,11 +158,11 @@ fn short_workspace_keeps_existing_checkouts_and_separates_shared_journals() {
     assert_eq!(default_workspace(&journal, runner).unwrap(), old);
     let shared = tmp.path().join("journal");
     assert_ne!(default_workspace(&shared, runner).unwrap(), default_workspace(&shared, other).unwrap());
-    let cache = configuration::build_cache_path(&old, runner, project);
-    assert_eq!(cache, configuration::build_cache_path(&short, runner, project));
+    let cache = configuration::build_cache_path(&old, runner, project).unwrap();
+    assert_eq!(cache, configuration::build_cache_path(&short, runner, project).unwrap());
     assert!(cache.strip_prefix(&parent).unwrap().as_os_str().len() < 48);
-    assert_ne!(cache, configuration::build_cache_path(&old, runner, factory_core::ProjectId::new()));
-    assert_ne!(cache, configuration::build_cache_path(&old, other, project));
+    assert_ne!(cache, configuration::build_cache_path(&old, runner, factory_core::ProjectId::new()).unwrap());
+    assert_ne!(cache, configuration::build_cache_path(&old, other, project).unwrap());
 }
 
 #[test]

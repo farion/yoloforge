@@ -565,7 +565,7 @@ async fn new_chat_resolves_runner_main_and_delivers_without_intent_preparation_o
     let root = dir.path().canonicalize().unwrap().join("runner root");
     let runner = RunnerId::new();
     let project = ProjectId::new();
-    let cache = crate::project_sync::repo(&root, project);
+    let cache = crate::project_sync::repo(&root, project).unwrap();
     crate::project_sync::init(&cache, "").unwrap();
     let tree = crate::workspace::git(&cache, &["mktree"]).unwrap();
     let commit = crate::workspace::git_env(&cache, &["commit-tree", &tree, "-m", "fixture"], &[

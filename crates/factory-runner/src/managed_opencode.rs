@@ -231,6 +231,7 @@ fn retain_process_consent(settings: &mut Settings, config: &Path) -> Result<()> 
     Ok(())
 }
 
+#[cfg(any(not(windows),test))]
 pub(crate) fn default_workspace(journal: &Path, runner: factory_core::RunnerId) -> Result<PathBuf> {
     let parent = journal.parent().unwrap_or_else(|| Path::new("."));
     let legacy = parent.join(format!("workspaces-{runner}"));
@@ -246,14 +247,6 @@ pub(crate) fn default_workspace(journal: &Path, runner: factory_core::RunnerId) 
     })
 }
 
-pub(crate) fn registration(journal: &Path, runner: factory_core::RunnerId) -> PathBuf {
-    journal
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join(format!("opencode-{runner}"))
-        .join("registration.json")
-}
-
 fn owned_dir(path: &Path) -> Result<PathBuf> {
     factory_platform::private_dir(path)?;
     let metadata = fs::symlink_metadata(path)?;
@@ -265,7 +258,7 @@ fn owned_dir(path: &Path) -> Result<PathBuf> {
     Ok(path.canonicalize()?)
 }
 
-fn replace_private(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn replace_private(path: &Path, bytes: &[u8]) -> Result<()> {
     // tempfile's Windows rename uses the supplied path directly. Canonicalize
     // the existing parent to retain the extended-length prefix even when the
     // destination is new (build-cache keys can push it past MAX_PATH).
@@ -459,6 +452,12 @@ pub(crate) async fn start(
         }
         if let OpenCodeStatus::Ready { version } = client.status().await {
             ensure!(version == VERSION, "Unerwartete Factory-OpenCode-Version");
+            #[cfg(windows)]
+            while let Err(error)=crate::path_migration::References::sessions(&root,&client).await {
+                ensure!(child.try_wait()?.is_none(),"OpenCode stopped during session migration");
+                eprintln!("OpenCode-Sessionpfade: {error:#}; erneuter Versuch in 5 Sekunden");
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
             replace_private(registration, &descriptor)?;
             if claude_agent {
                 crate::lifecycle::spawn(link_claude_agent(client, base.to_string_lossy().into_owned(), Duration::from_secs(1)));
@@ -553,6 +552,8 @@ pub(crate) use configuration::sync_values_grant;
 #[cfg(test)]
 use configuration::cached_values_grant_matches;
 use workspace_policy::parse_jsonc;
+#[cfg(windows)]
+pub(crate) use workspace_policy::scan_jsonc;
 pub(crate) use workspace_policy::validate_config;
 pub(crate) use workspace_policy::validate_workspace;
 pub(crate) use workspace_policy::validate_workspace_with_profile;

@@ -87,7 +87,7 @@ async fn cleanup_without_journal_recovers_scope_and_completes_missing_sessions_s
     let job = SessionDeletion {root:command.id, execution:command.id, ownership_epoch:1,
         may_have_native_session:true, session_command:Some(command.clone())};
     let session = json!({"id":agent_session_id(command.id),"metadata":{"factory_command":command.id.to_string()},
-        "location":{"directory":crate::workspace::expected_paths(&command, dir.path())[0]}});
+        "location":{"directory":crate::workspace::expected_paths(&command, dir.path()).unwrap()[0]}});
     for _ in 0..2 {
         delete_record(&args, &job, None).await.unwrap(); // already gone, no journal or checkout needed
     }

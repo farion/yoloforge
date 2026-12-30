@@ -124,7 +124,7 @@ fn checked_source(checkout: &Checkout, workspace_root: &Path) -> Result<(PathBuf
     if checkout.path != PROJECT_CHECKOUT {
         return checked_checkout(checkout);
     }
-    let path = crate::project_sync::repo(workspace_root, checkout.project);
+    let path = crate::project_sync::repo(workspace_root, checkout.project)?;
     ensure!(git(&path, &["rev-parse", "--is-bare-repository"])? == "true",
         "Release requires the Runner's project cache");
     let commit = crate::project_sync::tip(&path, &format!("refs/heads/{}", checkout.branch))
@@ -148,17 +148,17 @@ fn snapshot_job_with_bulk_git(
     ensure!(job.checkout.path == PROJECT_CHECKOUT, "Release requires a confirmed Factory project snapshot");
     // Admission pins the object, not the mutable branch or synchronization ref.
     // A concurrent integration may already have advanced both by dispatch time.
-    let source = crate::project_sync::repo(workspace_root, job.checkout.project);
+    let source = crate::project_sync::repo(workspace_root, job.checkout.project)?;
     let commit = job.run.checkout_commit.as_ref().context("Release has no pinned commit")?.clone();
     ensure!(git(&source, &["rev-parse", "--verify", &format!("{commit}^{{commit}}")])? == commit,
         "Pinned release commit is missing from the Runner project cache");
     ensure!(definition(&source, &commit)? == Configuration::Ready(job.definition.clone()),
         "Release configuration changed; confirm a new release");
-    let releases = workspace_root.join(".project-releases");
+    let releases = crate::paths::group(workspace_root, ".project-releases");
     factory_platform::private_dir(&releases)?;
-    let parent = releases.join(job.run.project.to_string());
+    let parent = releases.join(crate::paths::name(workspace_root,job.run.project)?);
     factory_platform::private_dir(&parent)?;
-    let path = parent.join(job.run.id.to_string());
+    let path = parent.join(crate::paths::name(workspace_root,job.run.id)?);
     ensure!(!path.exists(), "Release execution checkout already exists; inspect the previous execution before retrying");
     // Object copies, pack ingestion and full checkouts are bulk operations, not
     // five-second ref probes. Keep the existing bounded process-tree cleanup.
@@ -403,7 +403,7 @@ async fn execute(client: &FactoryClient, runner: RunnerId, registration: Registr
     let result = async {
         let Some((job, cache)) = prepare_with_reports(&report, async {
             client.sync_git_tags(job.run.project,Some((runner,registration)),
-                &crate::project_sync::repo(cache_root,job.run.project),git_bulk).await?;
+                &crate::project_sync::repo(cache_root,job.run.project)?,git_bulk).await?;
             // The pre-upgrade Factory already pins the source commit. Its Runner
             // cache is sufficient; installing the server must not call new APIs.
             let job = crate::lifecycle::spawn_blocking(move ||snapshot_job(&inspect,&workspace_root)).await??;

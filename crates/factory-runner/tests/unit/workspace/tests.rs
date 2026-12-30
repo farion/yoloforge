@@ -117,7 +117,7 @@ fn chat_reuses_journaled_main_after_sync_cache_appears_and_preserves_other_works
     command.workspace_spec.as_mut().unwrap().branch = factory_protocol::directs::CHECKOUT_WORKSPACE.into();
     command.workspace_spec.as_mut().unwrap().setup = None;
     // Even a partially downloaded sync cache must not hide a ready legacy repository.
-    let cache = crate::project_sync::repo(&root, f.project);
+    let cache = crate::project_sync::repo(&root, f.project).unwrap();
     crate::project_sync::init(&cache, "").unwrap();
     let main = chat_workspace(&f.journal, &command, &root).unwrap();
     assert_eq!(common_dir(Path::new(&main.path)).unwrap(), repository);
@@ -168,7 +168,7 @@ fn chat_reopens_existing_project_main_without_cache_or_repository_binding() {
         // existing main. A fresh journal has no legacy repository binding.
         for cache_exists in [false, true] {
             if cache_exists {
-                crate::project_sync::init(&crate::project_sync::repo(&root, f.project), "").unwrap();
+                crate::project_sync::init(&crate::project_sync::repo(&root, f.project).unwrap(), "").unwrap();
             }
             let main = chat_workspace(&f.journal, &command, &root).unwrap();
             assert_eq!(Path::new(&main.path).canonicalize().unwrap(), path);
@@ -187,7 +187,7 @@ fn chat_rejects_main_linked_to_another_projects_repository() {
     let f = Fixture::new();
     fs::create_dir_all(&f.root).unwrap();
     let root = f.root.canonicalize().unwrap();
-    let foreign = crate::project_sync::repo(&root, ProjectId::new());
+    let foreign = crate::project_sync::repo(&root, ProjectId::new()).unwrap();
     crate::project_sync::init(&foreign, "").unwrap();
     crate::project_sync::fetch(&foreign, &f.repository, "refs/heads/main:refs/heads/main").unwrap();
     let path = root.join(".project-main").join(f.project.to_string());
@@ -207,7 +207,7 @@ fn chat_never_adopts_or_overwrites_an_occupied_main_directory() {
     let f = Fixture::new();
     fs::create_dir_all(&f.root).unwrap();
     let root = f.root.canonicalize().unwrap();
-    let cache = crate::project_sync::repo(&root, f.project);
+    let cache = crate::project_sync::repo(&root, f.project).unwrap();
     crate::project_sync::init(&cache, "").unwrap();
     crate::project_sync::fetch(&cache, &f.repository, "refs/heads/main:refs/heads/main").unwrap();
     let path = root.join(".project-main").join(f.project.to_string());
@@ -272,7 +272,7 @@ fn two_streams_are_isolated_and_replay_preserves_dirty_source_and_worktrees() {
 fn occupied_path_and_unjournaled_branch_are_never_overwritten() {
     let fixture = Fixture::new();
     let command = fixture.command();
-    let path = fixture.root.join(path_key(&command));
+    let path = expected_paths(&command, &fixture.root).unwrap()[0].clone();
     fs::create_dir_all(&path).unwrap();
     fs::write(path.join("keep"), "user data").unwrap();
     assert!(fixture.prepare(&command).is_err());
@@ -284,7 +284,7 @@ fn occupied_path_and_unjournaled_branch_are_never_overwritten() {
     )
     .unwrap();
     assert!(fixture.prepare(&other).is_err());
-    assert!(!fixture.root.join(path_key(&other)).exists());
+    assert!(!expected_paths(&other, &fixture.root).unwrap()[0].clone().exists());
 }
 #[test]
 fn restart_reconciles_completed_git_operation_but_refuses_ambiguous_dirty_checkout() {

@@ -55,19 +55,50 @@ impl OpenCodeClient {
 
     pub async fn session_children(&self, id: &str, cursor: Option<&str>) -> Result<(Vec<serde_json::Value>, Option<String>)> {
         safe_id(id)?;
+        self.session_page(Some(id),cursor).await
+    }
+
+    async fn session_page(&self, parent:Option<&str>, cursor:Option<&str>) -> Result<(Vec<serde_json::Value>, Option<String>)> {
         let mut query = self.client.get(format!("{}/api/session",self.registration.url.trim_end_matches('/')))
-            .basic_auth("opencode", Some(&self.registration.password)).query(&[("parentID",id),("limit","16")]);
+            .basic_auth("opencode", Some(&self.registration.password)).query(&[("limit","16")]);
+        if let Some(id)=parent {query=query.query(&[("parentID",id)]);}
         if let Some(cursor) = cursor { query = query.query(&[("cursor",cursor)]); }
         let response = query.send().await?.error_for_status()?;
         let value: serde_json::Value = response.json().await?;
-        let children = value["data"].as_array().context("Child session page missing")?.clone();
-        ensure!(children.len() <= 16 && children.iter().all(|c|c["parentID"]==id), "Unexpected child session page");
+        let children = value["data"].as_array().context("Session page missing")?.clone();
+        ensure!(children.len() <= 16 && parent.is_none_or(|id|children.iter().all(|c|c["parentID"]==id)), "Unexpected session page");
         let next = match value["cursor"].get("next") {
             None | Some(serde_json::Value::Null) => None,
             Some(serde_json::Value::String(next)) if next.len() <= 4096 && Some(next.as_str()) != cursor => Some(next.clone()),
-            _ => anyhow::bail!("Invalid child session cursor"),
+            _ => anyhow::bail!("Invalid session cursor"),
         };
         Ok((children,next))
+    }
+
+    /// Resolve all pages before moving sessions: a move can change the sort
+    /// order. Include archived sessions and children of this private service.
+    pub async fn relocate_sessions(&self, destination:impl Fn(&str)->Option<String>) -> Result<()> {
+        let mut moves=Vec::new();
+        let mut cursor=None;
+        loop {
+            let (page,next)=self.session_page(None,cursor.as_deref()).await?;
+            for session in page {
+                let Some(old)=session["location"]["directory"].as_str() else {continue};
+                if let Some(path)=destination(old) {
+                    let id=session["id"].as_str().context("Missing OpenCode session ID")?;
+                    safe_id(id)?;
+                    moves.push((id.to_owned(),path));
+                }
+            }
+            cursor=next;
+            if cursor.is_none() {break;}
+        }
+        for (id,path) in moves {
+            self.request(Method::POST,&format!("/api/session/{id}/move"),
+                Some(serde_json::json!({"directory":path}))).await?
+                .context("OpenCode session move unavailable")?;
+        }
+        Ok(())
     }
 
     /// Open the original terminal client on an existing, location-checked session.

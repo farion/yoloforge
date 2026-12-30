@@ -159,7 +159,7 @@ async fn project_worker(client: FactoryClient, args: Args, reg: RegistrationId, 
                 watcher=Some(FileChanges::new(move ||wake.notify_one())?);
             }
             let paths=match &lane {
-                Lane::Checkout=>vec![root.join(".project-main").join(id.to_string())],
+                Lane::Checkout=>vec![crate::paths::main(&root,id)?],
                 Lane::Personal(path)=>vec![PathBuf::from(path)],
                 Lane::Cache=>{
                     let mut paths=snapshot.project.local.iter().map(PathBuf::from).collect::<Vec<_>>();
@@ -184,7 +184,7 @@ async fn project_worker(client: FactoryClient, args: Args, reg: RegistrationId, 
                 Lane::Checkout=>checkout(&client,&args,reg,&root,&snapshot,&mut quiet,&journal).await,
                 Lane::Personal(path)=>{
                     if let Some(head)=snapshot.project.state.head.as_ref().filter(|_|snapshot.project.authoritative) {
-                        tokio::task::block_in_place(||update_personal_tracking(path,&repo(&root,id),&snapshot.project.branch,head))?;
+                        tokio::task::block_in_place(||update_personal_tracking(path,&repo(&root,id)?,&snapshot.project.branch,head))?;
                     }
                     Ok(true)
                 },
@@ -202,11 +202,13 @@ async fn project_worker(client: FactoryClient, args: Args, reg: RegistrationId, 
                 eprintln!("Projekt-Sync {id}: {error:#}; automatischer Neuversuch folgt");
                 if watcher.is_none() {
                     if lane==Lane::Checkout {
-                        let report=wire::TargetReport {name:args.name.clone(),
-                            path:root.join(".project-main").join(id.to_string()).to_string_lossy().into(),
-                            commit:None,phase:wire::TargetPhase::Unavailable,auto_submit_at_ms:None};
-                        if let Err(report_error)=client.runner_checkout_failure(args.id,reg,id,report,format!("{error:#}")).await {
-                            eprintln!("Checkout-Status {id}: {report_error}; automatischer Neuversuch folgt");
+                        if let Ok(path)=crate::paths::main(&root,id) {
+                            let report=wire::TargetReport {name:args.name.clone(),
+                                path:path.to_string_lossy().into(),
+                                commit:None,phase:wire::TargetPhase::Unavailable,auto_submit_at_ms:None};
+                            if let Err(report_error)=client.runner_checkout_failure(args.id,reg,id,report,format!("{error:#}")).await {
+                                eprintln!("Checkout-Status {id}: {report_error}; automatischer Neuversuch folgt");
+                            }
                         }
                     } else if lane==Lane::Cache {
                         if let Err(report_error)=report_failure(&client,args.id,reg,id,snapshot.project.state.head.clone(),&error).await {
@@ -233,7 +235,7 @@ async fn checkout(client: &FactoryClient, args: &Args, reg: RegistrationId, root
     let id=input.project.id;
     let previous=input.checkout.as_ref();
     if previous.is_some_and(|c|c.repair_command.is_some()) { return Ok(true); }
-    let path=root.join(".project-main").join(id.to_string());
+    let path=crate::paths::main(root,id)?;
     if !path.try_exists()? {
         if let Some(previous)=previous {
             let mut report=previous.report.clone();
@@ -254,7 +256,7 @@ async fn checkout(client: &FactoryClient, args: &Args, reg: RegistrationId, root
         phase:wire::TargetPhase::Waiting,auto_submit_at_ms:None};
     let turns=std::sync::Mutex::new(crate::journal::chat_sync::CheckoutTurns::default());
     let mut local_sources=input.project.local.iter().chain(&input.project.personal).cloned().collect::<Vec<_>>();
-    local_sources.push(repo(root,id).to_string_lossy().into_owned());
+    local_sources.push(repo(root,id)?.to_string_lossy().into_owned());
     let result=async {
         let parent=Path::new(path).parent().context("Runner main parent missing")?;
         ensure!(Path::new(path).canonicalize()?==Path::new(path) && parent.canonicalize()?==parent,

@@ -113,7 +113,7 @@ fn recovery_location_matches(command: &RunnerCommand, args: &Args, session: &ser
             });
     }
     args.workspace_root.as_ref().is_some_and(|root| root.is_absolute()
-        && crate::workspace::expected_paths(command, root).iter().any(|expected| actual == expected))
+        && crate::workspace::expected_paths(command, root).is_ok_and(|paths| paths.iter().any(|expected| actual == expected)))
 }
 
 fn engineer_session_never_created(command: &RunnerCommand, session_attempted: Option<bool>) -> bool {
