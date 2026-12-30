@@ -1220,6 +1220,7 @@ dependencies = [
  "webbrowser",
  "winresource",
  "wl-clipboard-rs",
+ "yoke",
 ]
 
 [[package]]

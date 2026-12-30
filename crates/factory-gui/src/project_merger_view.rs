@@ -290,9 +290,10 @@ pub(crate) fn tick(app: &mut App) {
         }
     }
     let interval=if app.tabs[index].merger_read_error.is_some() {10} else {3};
-    if !app.tabs[index].merger_reading && app.tabs[index].merger_poll.elapsed()>=Duration::from_secs(interval) {
-        let project=app.tabs[index].project;
-        refresh(app,project);
+    if !app.tabs[index].merger_reading {
+        let at = app.tabs[index].merger_poll + Duration::from_secs(interval);
+        if at <= Instant::now() { refresh(app, app.tabs[index].project); }
+        else { app.schedule_tick(at); }
     }
 }
 

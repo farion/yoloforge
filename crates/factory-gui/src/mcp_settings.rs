@@ -70,6 +70,12 @@ impl<T> Default for Editor<T> {
 }
 
 impl<T: Clone + DeserializeOwned + PartialEq> Editor<T> {
+    fn schedule_sync(&self, app: &mut App) {
+        if let Some(at) = self.checked_at.filter(|_| app.online && self.pending.is_none()) {
+            app.schedule_tick(at + Duration::from_secs(3));
+        }
+    }
+
     fn accept(&mut self, value: T, writing: bool) {
         // Keep the entire dirty draft, including its original revision. Rebasing
         // only its revision would let a stale GUI overwrite another device's save.
@@ -99,6 +105,7 @@ impl<T: Clone + DeserializeOwned + PartialEq> Editor<T> {
         {
             self.pending = Some((ephemeral(app, "GET", path.into(), Value::Null), false));
         }
+        self.schedule_sync(app);
     }
 
     /// Returns true only for a confirmed save.
@@ -143,6 +150,7 @@ impl<T: Clone + DeserializeOwned + PartialEq> Editor<T> {
         if self.saved.is_none() && self.pending.is_some() {
             crate::skeleton::show(ui, crate::skeleton::Kind::Form);
         }
+        self.schedule_sync(app);
         saved
     }
 

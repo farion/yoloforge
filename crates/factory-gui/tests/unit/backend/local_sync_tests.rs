@@ -65,7 +65,7 @@ async fn uploaded_clean_tip_waits_without_network_or_busy_events() {
     let copy=crate::persistence::LocalCopy {import_existing:false,server:"http://127.0.0.1:1".into(),project,path:path.into()};
     let client=FactoryClient::new_desktop(&copy.server,"desktop-sync-test-token-at-least-32-bytes",desktop).unwrap();
     let (tx,rx)=mpsc::channel();
-    let sender=Sender {id:RequestId::new(),tx,ctx:egui::Context::default(),generation:0,local_readers:None};
+    let sender=Sender {wake:Default::default(),id:RequestId::new(),tx,ctx:egui::Context::default(),generation:0,local_readers:None};
     let mut quiet=crate::personal_checkout::QuietPeriod::default();
     for (factory_head,force) in [
         (&head,false),(&head,true),(&divergent,false),(&divergent,true),(&divergent,false),
@@ -123,7 +123,7 @@ async fn chat_delivery_skips_quiet_wait_preserves_local_work_and_fetches_locally
     let copy=crate::persistence::LocalCopy {import_existing:false,project,server:url.clone(),path:path.into()};
     let client=FactoryClient::new_desktop(&url,"desktop-sync-test-token-at-least-32-bytes",desktop).unwrap();
     let (tx,_rx)=mpsc::channel();
-    let sender=Sender {id:RequestId::new(),tx,ctx:egui::Context::default(),generation:0,local_readers:None};
+    let sender=Sender {wake:Default::default(),id:RequestId::new(),tx,ctx:egui::Context::default(),generation:0,local_readers:None};
     let mut report=project_sync::TargetReport {name:"Desktop".into(),path:path.into(),commit:None,
         phase:project_sync::TargetPhase::Waiting,auto_submit_at_ms:None};
     let view=|head:String,deliver_chat| project_sync::CheckoutView {
@@ -170,7 +170,7 @@ async fn dirty_checkout_waits_without_network_or_commits_and_cancels_when_revert
         server: "http://127.0.0.1:1".into(), path: path.into() };
     let client = FactoryClient::new(&copy.server, "desktop-sync-test-token-at-least-32-bytes").unwrap();
     let (tx, rx) = mpsc::channel();
-    let sender = Sender { id: RequestId::new(), tx, ctx: egui::Context::default(), generation: 0, local_readers: None };
+    let sender = Sender { wake: Default::default(), id: RequestId::new(), tx, ctx: egui::Context::default(), generation: 0, local_readers: None };
     let mut report = project_sync::TargetReport { auto_submit_at_ms: None,
         name: "Desktop".into(), path: path.into(), commit: None, phase: project_sync::TargetPhase::Waiting };
     let state = || project_sync::CheckoutState { head: Some(head.clone()), branch: "main".into(), conflicted: false };
@@ -215,7 +215,7 @@ async fn manual_takeover_preserves_edits_during_upload_and_restarts_the_quiet_pe
         server: server.clone(), path: path.into() };
     let client = FactoryClient::new_desktop(&server, "desktop-sync-test-token-at-least-32-bytes", desktop).unwrap();
     let (tx, _rx) = mpsc::channel();
-    let sender = Sender { id: RequestId::new(), tx, ctx: egui::Context::default(), generation: 0, local_readers: None };
+    let sender = Sender { wake: Default::default(), id: RequestId::new(), tx, ctx: egui::Context::default(), generation: 0, local_readers: None };
     let mut report = project_sync::TargetReport { auto_submit_at_ms: None,
         name: "Desktop".into(), path: path.into(), commit: None, phase: project_sync::TargetPhase::Waiting };
     let state = || project_sync::CheckoutState { head: Some(head.clone()), branch: "main".into(), conflicted: false };
@@ -289,9 +289,12 @@ fn local_sync_retries_a_failed_delivery_receipt_without_another_gui_event() {
     use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
     let attempts=Arc::new(AtomicUsize::new(0));
     let observed=attempts.clone();
+    let reads=Arc::new(AtomicUsize::new(0));
+    let sync_reads=reads.clone();
     let app=Router::new()
-        .route("/v1/projects/{project}/local-sync",get(||async {
-            Json(serde_json::json!({"head":null,"branch":"main","conflicted":false}))
+        .route("/v1/projects/{project}/local-sync",get(move || {
+            sync_reads.fetch_add(1,Ordering::SeqCst);
+            async {Json(serde_json::json!({"head":null,"branch":"main","conflicted":false}))}
         }))
         .route("/v1/projects/{project}/local-targets",put(move || {
             let first=observed.fetch_add(1,Ordering::SeqCst)==0;
@@ -320,6 +323,7 @@ fn local_sync_retries_a_failed_delivery_receipt_without_another_gui_event() {
     }
     assert!(failed);
     assert_eq!(attempts.load(Ordering::SeqCst),2);
+    assert_eq!(reads.load(Ordering::SeqCst),1,"a receipt retry must not replay the checkout");
     server.abort();
 }
 
@@ -354,7 +358,7 @@ async fn new_project_copy_waits_for_the_first_factory_commit_without_an_error() 
     };
     let client = FactoryClient::new(&copy.server, "desktop-sync-test-token-at-least-32-bytes").unwrap();
     let (tx, rx) = mpsc::channel();
-    let sender = Sender { id: RequestId::new(), tx, ctx: egui::Context::default(), generation: 0, local_readers: None };
+    let sender = Sender { wake: Default::default(), id: RequestId::new(), tx, ctx: egui::Context::default(), generation: 0, local_readers: None };
     let mut report = project_sync::TargetReport {auto_submit_at_ms:None,
         name: "Desktop".into(), path: copy.path.clone(), commit: None, phase: TargetPhase::Waiting,
     };
@@ -416,7 +420,7 @@ async fn automatic_sync_submits_local_work_once_then_applies_factory_merger_resu
     let copy=crate::persistence::LocalCopy {import_existing: false,server:server.clone(),project,path:path.into()};
     let client=FactoryClient::new_desktop(&server,"desktop-sync-test-token-at-least-32-bytes",desktop).unwrap();
     let (tx,_rx)=mpsc::channel();
-    let sender=Sender {id:RequestId::new(),tx,ctx:egui::Context::default(),generation:0,local_readers:None};
+    let sender=Sender {wake:Default::default(),id:RequestId::new(),tx,ctx:egui::Context::default(),generation:0,local_readers:None};
     let mut report=project_sync::TargetReport {auto_submit_at_ms:None,name:"Desktop".into(),path:path.into(),commit:None,phase:project_sync::TargetPhase::Waiting};
     let state=|head: String|project_sync::CheckoutState {head:Some(head),branch:"main".into(),conflicted:false};
     let mut quiet = checkout::QuietPeriod::default();
@@ -482,7 +486,7 @@ async fn local_sync_defers_while_submission_holds_the_checkout_lock() {
     };
     let client = FactoryClient::new(&copy.server, "desktop-sync-test-token-at-least-32-bytes").unwrap();
     let (tx, rx) = mpsc::channel();
-    let sender = Sender { id: RequestId::new(), tx, ctx: egui::Context::default(), generation: 0, local_readers: None };
+    let sender = Sender { wake: Default::default(), id: RequestId::new(), tx, ctx: egui::Context::default(), generation: 0, local_readers: None };
     let mut report = project_sync::TargetReport {auto_submit_at_ms:None,
         name: "Desktop".into(), path: copy.path.clone(), commit: None, phase: TargetPhase::Waiting,
     };

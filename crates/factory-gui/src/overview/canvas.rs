@@ -78,6 +78,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     let visible_runs: BTreeSet<_> = runs.values().map(|run| run.id).collect();
     app.factory_flow.activity.retain(|id, _| visible_runs.contains(id));
     let orchestrating = orchestration_active(&s, project);
+    let mut visible_animation = false;
     let gaps = (lanes.len() - 1) as f32;
     let columns = lanes.len() as f32;
     let mut task = None;
@@ -153,12 +154,15 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             // stay quiet; only observed activity produces moving light packets.
             for pair in placements.windows(2) {
                 let [(_, from, _), (next, to, _)] = pair else { unreachable!() };
+                let active = animate && next.cards.iter().any(Card::starting_execution);
+                visible_animation |= active && ui.is_rect_visible(Rect::from_two_pos(
+                    *from + egui::vec2(card_width, 26.0), *to + egui::vec2(0.0, 26.0)).expand(6.0));
                 edge(
                     ui,
                     *from + egui::vec2(card_width, 26.0),
                     *to + egui::vec2(0.0, 26.0),
                     if next.stage == Stage::Result { GREEN } else { BLUE },
-                    animate && next.cards.iter().any(Card::starting_execution),
+                    active,
                     clock,
                 );
             }
@@ -167,6 +171,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 let header = Rect::from_min_size(origin, egui::vec2(card_width, HEADER_HEIGHT));
                 let active = (lane.stage == Stage::Routing && orchestrating)
                     || lane.cards.iter().any(|c| c.active);
+                visible_animation |= active && ui.is_rect_visible(header);
                 ui.painter().rect_filled(
                     header,
                     10,
@@ -241,6 +246,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     if !ui.is_rect_visible(rect) {
                         continue;
                     }
+                    visible_animation |= c.has_continuous_animation();
                     cards.push((position.x != target.x, c, rect));
                 }
                 if lane.cards.len() > design::FLOW_VISIBLE_CARDS {
@@ -406,9 +412,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     // Animate observed work and transitions, not the mere existence of cards.
     // Static/acceptance views wake through backend events and App housekeeping.
     if app.online && app.factory_flow.animations_enabled() && design::animations_enabled(ui.ctx())
-        && (orchestrating || lanes.iter().any(|lane|
-            lane.cards.iter().take(lane.shown_count(&app.factory_flow)).any(Card::has_continuous_animation))
-            || app.factory_flow.moving())
+        && (visible_animation || app.factory_flow.moving())
     {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(33));

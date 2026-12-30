@@ -1,6 +1,38 @@
 use super::*;
 
 impl TranscriptCache {
+    pub(crate) fn project(&mut self, rows: &Arc<Vec<TranscriptRow>>, versions: bool,
+        snapshot: Option<&factory_protocol::Snapshot>) -> Arc<Projection> {
+        self.projection.get_or_insert_with(|| {
+            let _span = crate::render_profile::Span::new("history.project");
+            let revision = crate::model::hash_of(rows.iter().map(TranscriptRow::key).collect::<Vec<_>>());
+            let display = yoke::Yoke::<Projected<'static>, _>::attach_to_cart(rows.clone(),
+                |rows| Projected(display_rows_with_execution(rows, versions, snapshot)));
+            Arc::new(Projection { display, revision })
+        }).clone()
+    }
+
+    // A replacement of the final, unfinished prose message cannot change
+    // activity groups, folded outcomes or question placement. Its starting
+    // position stays valid; VirtualList measures its live height when visible.
+    fn update_tail(&mut self, sources: &[(CommandId, Arc<ArchivedMessage>)]) -> bool {
+        let Some((last, prefix)) = sources.split_last() else { return false; };
+        let Some((old, previous)) = self.sources.split_last() else { return false; };
+        let Some(TranscriptRow::Message(command, entry)) = self.rows.last() else { return false; };
+        if prefix.len() != previous.len() || *command != last.0 || old.0 != last.0
+            || !Arc::ptr_eq(entry, &old.1) || last.1.sequence < old.1.sequence
+            || message_identity(entry) != message_identity(&last.1)
+            || !prefix.iter().zip(previous).all(|((id, a), (other, b))| id == other && Arc::ptr_eq(a,b))
+        { return false; }
+        for value in [&entry.message, &last.1.message] {
+            if !native_blocks::recovered(value) || activity_turn_complete(value)
+                || !parts(value).iter().all(|p| matches!(p, Part::Text(_) | Part::Reasoning(_)))
+            { return false; }
+        }
+        *Arc::make_mut(&mut self.rows).last_mut().unwrap() = TranscriptRow::Message(last.0, last.1.clone());
+        true
+    }
+
     pub(crate) fn prepare(
         &mut self,
         snapshot: Option<&Arc<factory_protocol::Snapshot>>,
@@ -18,9 +50,13 @@ impl TranscriptCache {
         let same_sources = self.sources.len() == sources.len()
             && self.sources.iter().zip(&sources).all(|((id, old), (next_id, next))|
                 id == next_id && Arc::ptr_eq(old, next));
-        if self.context != Some(context) || !same_snapshot || !same_sources
-            || self.positions != *positions || self.questions != *questions
-        {
+        let stable = self.context == Some(context) && same_snapshot
+            && self.positions == *positions && self.questions == *questions;
+        if stable && !same_sources && !context.3 && self.update_tail(&sources) {
+            self.sources = sources;
+        } else if !stable || !same_sources {
+            let _span = crate::render_profile::Span::new("history.prepare");
+            self.projection = None;
             self.rows = Arc::new(build());
             self.snapshot = snapshot.map(Arc::downgrade);
             self.sources = sources;

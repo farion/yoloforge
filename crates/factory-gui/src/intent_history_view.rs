@@ -3,7 +3,7 @@ use crate::{app::{App, MUTED, RED}, backend::ArchiveRead, conversation, design, 
 use factory_core::*;
 use conversation::factory_action;
 use factory_protocol::{intent_history::{Input, InputPage, ComposerMode}, TaskHistoryEntry, TaskHistoryPage};
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, sync::Arc};
 mod initial_load;
 mod sections;
 
@@ -729,7 +729,6 @@ pub(crate) fn show(app:&mut App,ui:&mut egui::Ui,index:usize) {
     });
     app.tabs[index].intent_history.commands=state.commands.clone();
     app.tabs[index].intent_history=state;
-    ui.ctx().request_repaint_after(Duration::from_secs(2));
 }
 
 #[cfg(test)]

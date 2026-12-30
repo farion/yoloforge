@@ -76,6 +76,9 @@ impl FactoryPane {
             self.claude_options.fetch(app, "/v1/model-settings/claude-agent");
             self.claude_refresh = Some(now + Duration::from_secs(5));
         }
+        if let Some(at) = self.claude_refresh.filter(|_| app.online && self.claude_options.request.is_none()) {
+            app.backend.context().request_repaint_after(at.saturating_duration_since(now));
+        }
     }
 
     pub(super) fn show_remove_dialog(&mut self, ctx: &egui::Context, app: &mut App) {

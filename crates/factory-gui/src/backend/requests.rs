@@ -3,6 +3,7 @@ use super::*;
 impl Backend {
     pub(super) fn sender(&self) -> Sender {
         Sender {
+            wake: self.wake.clone(),
             id: self.sender_id,
             tx: self.tx.clone(),
             ctx: self.ctx.clone(),

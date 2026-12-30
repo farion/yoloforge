@@ -1,6 +1,61 @@
 use super::*;
 use std::sync::Mutex;
 
+#[path = "render_replay.rs"]
+mod render_replay;
+
+#[test]
+fn buffered_swaps_do_not_double_the_animation_rate_or_delay_input() {
+    let now = Instant::now();
+    let mut schedule = RepaintSchedule::new(now);
+    for hz in [60., 120., 144.] {
+        let predicted = predicted_frame_seconds(Some(hz));
+        let interval = Duration::from_secs_f32(predicted);
+        let delay = Duration::from_millis(33) - interval;
+        schedule.presented(now, now + Duration::from_millis(1), predicted, delay);
+        assert_eq!(schedule.delay(now), Duration::from_millis(33));
+        schedule.presented(now, now + interval, predicted, delay);
+        assert_eq!(schedule.delay(now), Duration::from_millis(33));
+        schedule.presented(now, now, predicted, Duration::ZERO);
+        assert!(schedule.due(now));
+    }
+}
+
+#[test]
+fn clipped_activity_does_not_schedule_a_frame() {
+    let ctx = egui::Context::default();
+    for n in 0..5 {
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.set_clip_rect(egui::Rect::NOTHING);
+                crate::design::navigation_row_with_activity(ui, "x", "test", false, true,
+                    crate::app::BLUE, "working");
+                crate::conversation::WorkingIndicator::reserve(ui).paint(true);
+                crate::conversation::paint_activity_spinner(ui, ui.painter(),
+                    ui.next_widget_position(), 16., 20.);
+            });
+        });
+        if n >= 2 {
+            assert_eq!(output.viewport_output[&egui::ViewportId::ROOT].repaint_delay, Duration::MAX);
+        }
+    }
+}
+
+#[test]
+fn idle_window_only_schedules_pending_work() {
+    let mut app = crate::tests::fixture();
+    app.settings_dirty = false;
+    assert_eq!(app.next_update(true), None);
+    app.settings_dirty = true;
+    assert_eq!(app.next_update(false), Some(app.next_save));
+    app.settings_dirty = false;
+    app.screenshot = Some("test.png".into());
+    assert_eq!(app.next_update(false), None);
+    assert_eq!(app.next_update(true), Some(app.started + Duration::from_secs(3)));
+    app.exit_after_ms = Some(120);
+    assert_eq!(app.next_update(false), Some(app.started + Duration::from_millis(120)));
+}
+
 #[test]
 fn completed_egui_callbacks_cannot_shorten_the_post_swap_deadline() {
     for millis in [33, 50] {

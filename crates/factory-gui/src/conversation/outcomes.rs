@@ -100,7 +100,7 @@ impl WorkingIndicator {
                 color.unwrap_or(dot),
             );
         }
-        if active && design::animations_enabled(ctx) {
+        if active && painter.is_visible() && painter.clip_rect().is_positive() && design::animations_enabled(ctx) {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
         }
         if active {

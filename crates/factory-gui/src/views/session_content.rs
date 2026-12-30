@@ -118,6 +118,7 @@ impl App {
             // arrive, the native archive alone is authoritative.
             if indexed && detail.is_none() { return None; }
             let shown = detail.unwrap_or(shown);
+            if matches!(shown.state, CommandState::Pending | CommandState::Accepted) { return None; }
             let tab=&self.tabs[index];
             let archived = tab.archives.iter().filter(|(id,_)|tab.archive_in_phase(self.snapshot.as_deref(),**id))
                 .flat_map(|(_,entries)|entries).cloned().collect::<Vec<_>>();
@@ -279,7 +280,7 @@ impl App {
         let older = self.snapshot.as_ref().and_then(|s| tab.older_archive(s));
         let older_blocked = design::offline(self.online);
         let engineer_tab=direct.as_ref().is_some_and(|d|d.release_agent);
-        let transcript_cache_id = ui.make_persistent_id(("prepared-transcript", root));
+        let transcript_cache_id = egui::Id::new("active-prepared-transcript");
         let mut transcript_cache = ui.data_mut(|data|
             data.remove_temp::<conversation::TranscriptCache>(transcript_cache_id)).unwrap_or_default();
         let prepare_rows = || {
@@ -338,6 +339,7 @@ impl App {
         // Factory timelines have additional live inputs; native session rows
         // depend only on these immutable sources and presentation metadata.
         let rows = if merger_tab || engineer_tab || integrator.is_some() {
+            transcript_cache = Default::default();
             std::sync::Arc::new(prepare_rows())
         } else {
             let sources = tab.archives.iter()
@@ -347,6 +349,7 @@ impl App {
             transcript_cache.prepare(self.snapshot.as_ref(), sources, &tab.message_positions,
                 &tab.question_details, (root, selected, tab.intent, tab.show_versions), prepare_rows)
         };
+        let projection = transcript_cache.project(&rows, show_versions, self.snapshot.as_deref());
         ui.data_mut(|data| data.insert_temp(transcript_cache_id, transcript_cache));
         let mut submitted = if integrator.is_none() { self.submitted_session_prompts(index) } else { Default::default() };
         // A newly assigned Intent phase can initially contain just the queued
@@ -369,7 +372,10 @@ impl App {
             && outcome.is_none() && submitted.is_empty() && restored.is_empty() && intent_integration.is_none() && integration_result.is_none()
             && integration_run.is_none();
         let list_key = integrator.map_or_else(|| format!("archive/{root}"), |ticket| format!("intent-integrator/{ticket}"));
-        let content_revision = hash_of(rows.iter().map(conversation::TranscriptRow::key).collect::<Vec<_>>());
+        // VirtualList handles viewport width changes and preserves the user's
+        // offset. A panel resize is not a content change requiring re-anchoring.
+        let content_revision = hash_of((projection.revision, show_versions,
+            ui.ctx().pixels_per_point().to_bits(), &ui.style().text_styles));
         let mut list = self.take_list(
             &list_key,
             content_revision,
@@ -394,7 +400,8 @@ impl App {
             })
             .animated(!history_prepended && !jump_to_end && !selecting && !activity_layout)
             .stick_to_bottom(follow && !selecting);
-        let display_rows = conversation::display_rows_with_execution(&rows, show_versions, self.snapshot.as_deref());
+        let display_rows = projection.display();
+        let live_tail = projection.live_tail(&rows);
         let anchor_id = ui.make_persistent_id(("session-history-anchor", root));
         let layout_revision = content_revision;
         let layout_changed = ui.data_mut(|data| {
@@ -430,7 +437,7 @@ impl App {
                 crate::project_merger_view::page_controls(ui,self,index);
             }
             if let Some(anchor) = prior_anchor {
-                conversation::restore_history_anchor(ui, self, &display_rows, show_versions, visible.top(), anchor);
+                conversation::restore_history_anchor(ui, self, display_rows, show_versions, visible.top(), anchor);
             }
             if let Some(prompt) = &initial_prompt {
                 prompt.show(ui, self, conversation::PENDING_PROMPT_MARKER);
@@ -447,19 +454,21 @@ impl App {
             let _history = ui.scope(|ui| {
             list.list.ui_custom_layout(ui, display_rows.len(), |ui, index| {
                 let top = ui.next_widget_position().y;
+                let row = live_tail.as_ref().filter(|_| index + 1 == display_rows.len())
+                    .unwrap_or(&display_rows[index]);
                 #[cfg(test)]
-                if let conversation::DisplayRow::Original(conversation::TranscriptRow::Message(_, entry)) = &display_rows[index] {
+                if let conversation::DisplayRow::Original(conversation::TranscriptRow::Message(_, entry)) = row {
                     if let Some(text) = entry.message["text"].as_str() {
                         if top >= visible.top() && top < visible.bottom() {
                             row_positions.push((text.to_owned(), top));
                         }
                     }
                 }
-                toggled_activity |= conversation::show_display_row(ui, self, &display_rows[index], show_versions, false);
+                toggled_activity |= conversation::show_display_row(ui, self, row, show_versions, false);
                 let height = conversation::line_height(ui);
                 ui.add_space(height);
                 if next_anchor.is_none() && ui.next_widget_position().y > visible.top() && top < visible.bottom() {
-                    next_anchor = Some(conversation::history_row_anchor(ui, &display_rows[index], show_versions, top, visible));
+                    next_anchor = Some(conversation::history_row_anchor(ui, row, show_versions, top, visible));
                 }
                 1
             });

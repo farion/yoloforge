@@ -172,11 +172,14 @@ pub(crate) struct Profiler {
 }
 
 impl Profiler {
+    pub fn next_flush(&self) -> Option<Instant> {
+        self.sender.as_ref().map(|_| self.deadline.min(self.since + Duration::from_secs(2)))
+    }
+
     fn open_request(directory: &std::path::Path) -> std::io::Result<Option<Self>> {
         let request = directory.join("render-profile.request");
         if !request.is_file() { return Ok(None); }
-        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
-        let path = directory.join(format!("render-profile-{}-{stamp}.jsonl", std::process::id()));
+        let mut stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -184,7 +187,16 @@ impl Profiler {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let file = options.open(&path)?;
+        // A second capture can start in the same clock tick. Reserve a
+        // distinct file without overwriting the first or stopping the watcher.
+        let (file, path) = loop {
+            let path = directory.join(format!("render-profile-{}-{stamp}.jsonl", std::process::id()));
+            match options.open(&path) {
+                Ok(file) => break (file, path),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => stamp += 1,
+                Err(error) => return Err(error),
+            }
+        };
         let (sender, receiver) = mpsc::sync_channel::<String>(8);
         std::thread::Builder::new().name("render-profile-writer".into()).spawn(move || {
             let mut writer = BufWriter::new(file);

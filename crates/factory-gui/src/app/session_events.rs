@@ -83,7 +83,6 @@ impl App {
                                     tab.archive_errors.insert(id, e);
                                     let delay=Duration::from_secs(3);
                                     tab.archive_retry=Some(Instant::now()+delay);
-                                    self.backend.context().request_repaint_after(delay);
                                 }
                             }
                         }

@@ -1,5 +1,13 @@
 use super::*;
 
+impl Profiler {
+    pub(crate) fn replay(now: Instant) -> (Self, mpsc::Receiver<String>) {
+        let (sender, receiver) = mpsc::sync_channel(8);
+        (Self { deadline: now + Duration::from_secs(20), since: now,
+            sender: Some(sender), windows: BTreeMap::new(), devices: BTreeMap::new() }, receiver)
+    }
+}
+
 #[test]
 fn spans_are_opt_in_nested_and_reset_after_a_frame() {
     assert!(Span::new("disabled").start.is_none());

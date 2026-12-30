@@ -47,7 +47,12 @@ fn mcp_tool_rows_show_readable_names_but_details_retain_the_full_identity() {
                 assert!(text.iter().any(|text| text == &format!("{name} image")), "{text:?}");
                 assert!(!text.iter().any(|text| text.contains(server)), "{text:?}");
                 ctx.data_mut(|data| data.insert_temp(tool_dialog_id(), selection.clone()));
-                let frame = ctx.run(egui::RawInput::default(), |ctx| show_tool_dialog(ctx, &rows, true));
+                // egui first measures a new modal invisibly. Its repaint must
+                // produce the full, unshortened tool name on the next pass.
+                let draw = || ctx.run(egui::RawInput::default(), |ctx| show_tool_dialog(ctx, &rows, true));
+                let sizing = draw();
+                assert!(sizing.viewport_output[&egui::ViewportId::ROOT].repaint_delay.is_zero());
+                let frame = draw();
                 let mut text = Vec::new();
                 for shape in &frame.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
                 assert!(text.iter().any(|text| text.contains(&full)), "{text:?}");

@@ -468,7 +468,7 @@ impl HeaderItem {
         );
         if let Some(sync) = self.sync {
             let bar = egui::Rect::from_center_size(egui::pos2(icon_x, rect.bottom() - 9.0), egui::vec2(16.0, 4.0));
-            ui.painter().rect_filled(bar, 2, sync.color(ui.ctx()));
+            if ui.is_rect_visible(bar) { ui.painter().rect_filled(bar, 2, sync.color(ui.ctx())); }
         }
         let x = rect.left() + Self::TEXT_INSET;
         let text_painter = ui.painter().with_clip_rect(rect);

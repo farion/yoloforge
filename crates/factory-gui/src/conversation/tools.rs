@@ -86,8 +86,7 @@ pub(super) fn render_tool_row_active(ui: &mut egui::Ui, part: &Value, source: Op
     let captured_output = tool_output(part);
     // Shell/file/patch output has its own presentation and must retain its source text.
     let generic_json = !shell && patches.is_empty() && !matches!(name, "read" | "read_file");
-    let output_sections = tool_output_sections(&captured_output, generic_json);
-    let output: String = output_sections.iter().map(|(text, _)| text.as_str()).collect();
+    let output_sections = prepared_sections(ui.ctx(), &captured_output, generic_json);
     let error = part["state"].get("error").or_else(|| part.get("error")).filter(|value|!value.is_null());
     let truncated = (part["state"]["metadata"]["truncated"] == true)
         .then(|| crate::tr!("Die erfasste Toolausgabe ist gekürzt; nicht als vollständigen Stand behandeln."));
@@ -95,7 +94,7 @@ pub(super) fn render_tool_row_active(ui: &mut egui::Ui, part: &Value, source: Op
     let heading = tool_heading(name, tool_status(part), summary);
     let block = activity_block(ui, budget.take(&heading).unwrap_or(""), active, fill, |ui| {
         tool_detail_section(ui, "input", |ui| {
-        if input.is_null() && output.is_empty() && error.is_none() {
+        if input.is_null() && captured_output.is_empty() && error.is_none() {
             budget.json(ui, &pretty_tool_value(part));
         }
         if generic_json && !input.is_null() {
@@ -123,14 +122,14 @@ pub(super) fn render_tool_row_active(ui: &mut egui::Ui, part: &Value, source: Op
             ui.colored_label(AMBER, warning);
         }
         });
-        if !output.is_empty() && !budget.cut {
+        if !captured_output.is_empty() && !budget.cut {
             tool_detail_section(ui, "output", |ui| {
             let height = line_height(ui);
             ui.add_space(height);
             let source=matches!(name,"read"|"read_file").then(||input["filePath"].as_str()
                 .or(input["path"].as_str()).or(input["file_path"].as_str())).flatten();
             let mut show_output = |ui: &mut egui::Ui| {
-                for (text, json) in &output_sections {
+                for (text, json) in output_sections.iter() {
                     let Some(visible) = budget.take(text) else { break; };
                     if visible.len() == text.len() && native_blocks::source(ui, visible, source) { continue; }
                     if *json {
@@ -157,7 +156,7 @@ pub(super) fn render_tool_row_active(ui: &mut egui::Ui, part: &Value, source: Op
     tool_details_link(ui, budget.cut, source);
     copy_block(ui, &block, || {
         let mut text = heading.clone();
-        if input.is_null() && output.is_empty() && error.is_none() {
+        if input.is_null() && captured_output.is_empty() && error.is_none() {
             text.push('\n');
             text.push_str(&pretty_tool_value(part));
         } else if generic_json {
@@ -185,9 +184,9 @@ pub(super) fn render_tool_row_active(ui: &mut egui::Ui, part: &Value, source: Op
             text.push('\n');
             text.push_str(warning);
         }
-        if !output.is_empty() {
+        if !captured_output.is_empty() {
             text.push_str("\n\n");
-            text.push_str(&output);
+            for (section, _) in output_sections.iter() { text.push_str(section); }
         }
         if let Some(error) = error {
             text.push('\n');
@@ -279,6 +278,20 @@ pub(super) fn pretty_json_text(text: &str) -> Option<String> {
     // Ordinary scalar output (e.g. a count or a quoted message) stays native text.
     (value.is_object() || value.is_array())
         .then(|| serde_json::to_string_pretty(&value).ok()).flatten()
+}
+
+#[derive(Default)]
+struct Sections;
+
+impl egui::cache::ComputerMut<(&str, bool), Arc<Vec<(String, bool)>>> for Sections {
+    fn compute(&mut self, (text, json): (&str, bool)) -> Arc<Vec<(String, bool)>> {
+        Arc::new(tool_output_sections(text, json))
+    }
+}
+
+pub(super) fn prepared_sections(ctx: &egui::Context, text: &str, json: bool) -> Arc<Vec<(String, bool)>> {
+    type Cache = egui::cache::FrameCache<Arc<Vec<(String, bool)>>, Sections>;
+    ctx.memory_mut(|m| m.caches.cache::<Cache>().get((text, json)))
 }
 
 /// Parse a leading JSON value with serde, leaving any accompanying text intact.

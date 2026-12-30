@@ -33,10 +33,7 @@ impl Picker {
                         Err(message) => error = Some(message),
                     }
                 }
-                Err(mpsc::TryRecvError::Empty) => {
-                    ui.ctx()
-                        .request_repaint_after(std::time::Duration::from_millis(100));
-                }
+                Err(mpsc::TryRecvError::Empty) => {}
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.receiver = None;
                     error = Some(crate::tr!("Das Projektbild konnte nicht geladen werden.").into());
@@ -200,13 +197,18 @@ fn prepare_image(bytes: &[u8]) -> Result<ProjectLogo, String> {
 }
 
 fn image_source(ctx: &egui::Context, image: &ProjectLogo) -> Option<(String, Arc<[u8]>)> {
+    type Logos = hashlink::LruCache<egui::Id, Option<Arc<[u8]>>>;
     let id = egui::Id::new(("project-logo", &image.png_base64));
-    let cached = ctx.data_mut(|data| data.get_temp::<Option<Arc<[u8]>>>(id));
-    let bytes = cached.unwrap_or_else(|| {
+    let (bytes, evicted) = ctx.data_mut(|data| {
+        let logos = data.get_temp_mut_or_insert_with(egui::Id::new("logo-cache"), || Logos::new(128));
+        if let Some(bytes) = logos.get(&id) { return (bytes.clone(), None); }
         let bytes = image.png_bytes().ok().map(Arc::<[u8]>::from);
-        ctx.data_mut(|data| data.insert_temp(id, bytes.clone()));
-        bytes
-    })?;
+        let evicted = if logos.len() == logos.capacity() { logos.remove_lru() } else { None };
+        logos.insert(id, bytes.clone());
+        (bytes, evicted)
+    });
+    if let Some((old, _)) = evicted { ctx.forget_image(&format!("bytes://project-logo-{}.png", old.value())); }
+    let bytes = bytes?;
     Some((format!("bytes://project-logo-{}.png", id.value()), bytes))
 }
 
@@ -285,7 +287,7 @@ fn rail_project_row(ui: &mut Ui, project: &Project, selected: bool,
     ui.painter().galley(egui::pos2(rect.left() + 46.0, rect.center().y - text.size().y / 2.0), text, ui.visuals().text_color());
     let hint = match indicator {
         Some(design::RowIndicator::Activity(color, hint)) => {
-            design::paint_gear(ui, egui::pos2(rect.right() - 16.0, rect.center().y), 18.0, color, design::gear_angle(ui, motion));
+            design::paint_gear(ui, egui::pos2(rect.right() - 16.0, rect.center().y), 18.0, color, design::gear_angle(ui, motion && ui.is_rect_visible(rect)));
             Some(hint)
         }
         Some(design::RowIndicator::Status(icon, color, hint)) => {

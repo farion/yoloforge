@@ -289,6 +289,7 @@ pub struct App {
     pub settings_dirty: bool,
     pub language_save: Option<(crate::i18n::Language, std::sync::mpsc::Receiver<anyhow::Result<()>>)>,
     pub next_save: Instant,
+    next_tick: Option<Instant>,
     pub previews: hashlink::LruCache<String, Option<Result<egui::TextureHandle, String>>>,
     pub(crate) preview_dimensions: hashlink::LruCache<String, Option<egui::Vec2>>,
     pub started: Instant,
@@ -314,10 +315,12 @@ pub struct CachedList {
 impl App {
 
     pub(crate) fn receive(&mut self) {
-        for _ in 0..128 {
+        self.backend.begin_receive();
+        for index in 0..128 {
             let Ok(envelope) = self.backend.rx.try_recv() else {
                 break;
             };
+            if index == 127 { self.backend.continue_receive(); }
             if envelope.generation != self.backend.generation && envelope.generation != u64::MAX {
                 continue;
             }
