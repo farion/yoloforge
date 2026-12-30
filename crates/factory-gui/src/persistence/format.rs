@@ -73,12 +73,24 @@ fn upgrade_v1_drafts(data: &mut Value) -> Result<()> {
     Ok(())
 }
 
+// Required keys belong to the on-disk version, not to today's Settings struct.
+// Later additive preferences (e.g. workspaces and dismissed archive questions)
+// inherit their serde defaults. Making a new key mandatory needs a migration.
+const V1_REQUIRED: &[&str] = &[
+    "archived_orchestrator_failures", "bridge_retired_delivery", "cached_projects",
+    "desktop_notifications", "direct_intent_drafts", "executed_direct_actions",
+    "form_drafts", "hide_overview_session_activity", "language", "local_copies",
+    "local_copy_migrations", "local_factory_claude_login", "merger_drafts",
+    "merger_submissions", "offline_tasks", "page", "pending", "pending_chat_prompts",
+    "pending_direct_actions", "project", "project_saves", "question_drafts",
+    "session_prompts", "sidebar_collapsed", "task_as_draft", "task_drafts", "task_keep_open",
+];
+
 fn decode_settings(value: &Value) -> Result<Settings> {
     let mut data = payload(value, DESKTOP)?.clone();
     upgrade_v1_drafts(&mut data)?;
-    // Navigation was not stored in early v1 documents.
-    if let Some(fields) = data.as_object_mut() {
-        fields.entry("workspaces").or_insert_with(|| serde_json::json!([]));
+    for key in V1_REQUIRED {
+        ensure!(data.get(*key).is_some(), "desktop.data.{key}: missing field; file unchanged");
     }
     let settings = Settings::deserialize(&data)
         .map_err(|error| anyhow::anyhow!("desktop.data: {error}; file unchanged"))?;
@@ -88,7 +100,7 @@ fn decode_settings(value: &Value) -> Result<Settings> {
     // that schema evolves. Keep the desktop document itself strictly versioned.
     check_preserved(&data, &normalized, "desktop.data")?;
     for (key, value) in normalized.as_object().expect("settings object") {
-        let stored = data.get(key).with_context(|| format!("desktop.data.{key}: missing field; file unchanged"))?;
+        let Some(stored) = data.get(key) else { continue; };
         if key != "cached_projects" {
             check_preserved(value, stored, &format!("desktop.data.{key}"))?;
         }

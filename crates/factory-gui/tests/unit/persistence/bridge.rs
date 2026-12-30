@@ -1,6 +1,48 @@
 use super::*;
 use serde_json::{json, Value};
 
+#[test]
+fn stateless_v1_before_archive_questions_restores_login_drafts_and_local_copies() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("desktop.json");
+    let server = "https://factory.example";
+    let credential = save_connection_token_in(&dir.path().join("credentials"), server, "test-secret").unwrap();
+    let profile = RememberedFactory {
+        local: Some(false), server: server.into(), credential_file: credential.clone(),
+    };
+    write_remembered_factory(dir.path(), &RememberedConnection::Connected(profile)).unwrap();
+    let connection = dir.path().join("last-factory.json");
+    let login = fs::read(&connection).unwrap();
+    let mut settings = format::load_settings_in(dir.path()).unwrap();
+    settings.pending_chat_prompts.insert(42, "keep my draft".into());
+    settings.local_copies.push(LocalCopy {server:server.into(),project:ProjectId::new(),
+        path:r"C:\Repos\YoloForge".into(),import_existing:false});
+    format::save_settings_in(dir.path(), &settings).unwrap();
+    let mut old: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let fields = old["data"].as_object_mut().unwrap();
+    fields.remove("dismissed_chat_archive_questions");
+    fields.remove("workspaces");
+    let original = serde_json::to_vec(&old).unwrap();
+    fs::write(&path, &original).unwrap();
+    let mut loaded = format::load_settings_in(dir.path()).unwrap();
+    assert_eq!(loaded.credential_for(&loaded.startup_server(String::new())), Some(&credential));
+    assert!(loaded.dismissed_chat_archive_questions.is_empty());
+    assert_eq!(fs::read(&path).unwrap(), original);
+    let dismissed = (server.to_owned(), CommandId::new());
+    loaded.dismissed_chat_archive_questions.insert(dismissed.clone());
+    format::save_settings_in(dir.path(), &loaded).unwrap();
+    let restarted = format::load_settings_in(dir.path()).unwrap();
+    assert!(restarted.dismissed_chat_archive_questions.contains(&dismissed));
+    assert_eq!(restarted.credential_for(server), Some(&credential));
+    assert_eq!(restarted.pending_chat_prompts, settings.pending_chat_prompts);
+    assert_eq!(restarted.local_copies, settings.local_copies);
+    assert_eq!(fs::read(connection).unwrap(), login);
+    old["data"]["dismissed_chat_archive_questions"] = json!(false);
+    fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+    assert!(format::load_settings_in(dir.path()).is_err());
+    assert!(format::save_settings_in(dir.path(), &loaded).is_err());
+}
+
 fn legacy() -> Value {
     let mut value = serde_json::to_value(Settings::default()).unwrap();
     value.as_object_mut().unwrap().remove("bridge_retired_delivery");
