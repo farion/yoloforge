@@ -546,7 +546,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
         .or(design::pending(app.releases.pending.values().any(|op| matches!(op, Operation::FixChat(..)))));
     let next=o.next_before;
     let historical=app.releases.history_pages.contains_key(&project);
-    egui::ScrollArea::vertical()
+    let (latest, older) = egui::ScrollArea::vertical()
         .id_salt(("release-list", project))
         .auto_shrink([false, true])
         .show(ui, |ui| {
@@ -574,17 +574,18 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
                     picked = Some(release.id);
                 }
             }
-        });
-    if historical && ui.button(crate::tr!("Neueste Releases")).clicked() {
+            let latest = historical && ui.link(crate::tr!("Neueste Releases")).clicked();
+            let older = next.filter(|_| ui.link(crate::tr!("Ältere Releases")).clicked());
+            (latest, older)
+        }).inner;
+    if latest {
         app.releases.history_pages.remove(&project);
         app.releases.history_cursors.remove(&project);
         request(app, Operation::Overview(project), "GET", start_path(project), Value::Null);
     }
-    if let Some(before)=next {
-        if ui.button(crate::tr!("Ältere Releases")).clicked() {
-            app.releases.history_cursors.insert(project,before);
-            request(app,Operation::History(project,before),"GET",format!("{}?before={before}",start_path(project)),Value::Null);
-        }
+    if let Some(before) = older {
+        app.releases.history_cursors.insert(project,before);
+        request(app,Operation::History(project,before),"GET",format!("{}?before={before}",start_path(project)),Value::Null);
     }
     if let Some(id) = picked {
         app.releases.output = Some((project, id));
