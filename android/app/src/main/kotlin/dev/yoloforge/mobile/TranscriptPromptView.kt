@@ -64,7 +64,8 @@ internal class TranscriptPromptView(
 
     private fun purposeText(): String = if (prompt.purpose != 0) context.getString(prompt.purpose)
         else (prompt.instructions.ifEmpty { prompt.text }).lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
-    private fun disclosureText(): String = if (prompt.factoryOrder) context.getString(R.string.factory_full_request) else "Factory Prompt"
+    private fun disclosureText(): String = context.getString(
+        if (prompt.factoryOrder) R.string.factory_full_request else R.string.prompt_additional_instructions)
 
     @Composable
     override fun Content() {
@@ -129,7 +130,7 @@ internal fun TranscriptPromptScreen(
         if (prompt.factoryOrder) PromptLiteral(if (prompt.purpose != 0) stringResource(prompt.purpose)
             else (prompt.instructions.ifEmpty { prompt.text }).lineSequence().firstOrNull { it.isNotBlank() }.orEmpty(), FactoryStyle.PETROL)
         if (prompt.instructions.isNotEmpty()) {
-            val caption = if (prompt.factoryOrder) stringResource(R.string.factory_full_request) else "Factory Prompt"
+            val caption = stringResource(if (prompt.factoryOrder) R.string.factory_full_request else R.string.prompt_additional_instructions)
             TranscriptDisclosureScreen(
                 TranscriptDisclosureState(AnnotatedString(caption), open, true, false, null, caption),
                 toggle,

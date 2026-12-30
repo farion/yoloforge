@@ -489,6 +489,13 @@ impl App {
                     }
                 }
                 Event::QuestionImage(..) => {},
+                Event::AttachmentPreparing(target, import, name) => {
+                    if let Some(task) = self.attachment_task(target) { task.preparing_attachments.insert(import, name); }
+                },
+                Event::AttachmentPrepared(target, import, result) => {
+                    if let Some(task) = self.attachment_task(target) { task.preparing_attachments.remove(&import); }
+                    self.receive_attachment(target, result);
+                },
                 Event::Attachment(target, result) => self.receive_attachment(target, result),
                 Event::ProjectSyncStatus(project, request, view) => {
                     crate::project_sync_view::receive_status(self, project, request, view);

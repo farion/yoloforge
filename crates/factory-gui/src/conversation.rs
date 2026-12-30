@@ -143,6 +143,7 @@ pub(crate) struct SubmittedPrompt {
     pub steering: Option<(CommandId, RequestId)>,
     /// Provenance for ordering provisional input with its own result receipt.
     pub execution: Option<CommandId>,
+    pub transferring: bool,
 }
 
 fn paint_marked_background(ui: &egui::Ui, background: egui::layers::ShapeIdx, rect: egui::Rect, fill: Color32, marker: Color32, marker_width: f32) {

@@ -106,7 +106,9 @@ impl App {
             let ticket = full_intent.as_deref().filter(|full| current.is_none_or(|t| t.revision == full.revision)).or(current)?;
             Some((s, ticket))
         });
-        let status = if tab.merger {
+        let status = if self.session_prompt_transferring(index) {
+            Some((std::borrow::Cow::Borrowed(crate::tr!("Nachricht wird übertragen …")), BLUE))
+        } else if tab.merger {
             crate::project_sync_view::integrator_status(self, tab.project).map(|(label,color)| {
                 (std::borrow::Cow::Borrowed(label),color)
             })

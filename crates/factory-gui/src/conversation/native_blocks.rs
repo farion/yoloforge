@@ -129,7 +129,10 @@ pub(super) fn prompt(ui: &mut egui::Ui,cache: &mut CommonMarkCache,text: &str,sp
         }
     }
     if !before.is_empty()||!after.is_empty() {
-        let caption = if user.is_empty() { crate::tr!("Vollständiger Factory-Auftrag") } else { crate::tr!("Factory Prompt") };
+        let user_input = !spec.images.is_empty() || !spec.files.is_empty()
+            || spec.user_prompt.as_ref().is_some_and(|text| !text.is_empty());
+        let factory = is_factory_generated_prompt(&spec.role, spec.manual_turn, Some(user_input));
+        let caption = if factory { crate::tr!("Vollständiger Factory-Auftrag") } else { crate::tr!("Zusätzliche Anweisungen") };
         let panel=egui::CollapsingHeader::new(RichText::new(caption).monospace().color(PETROL))
             .default_open(false)
             .icon(|ui,open,response| {

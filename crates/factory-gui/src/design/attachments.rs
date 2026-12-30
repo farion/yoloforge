@@ -1,5 +1,18 @@
 use super::*;
 
+/// Overlay only: progress must never advance the surrounding image row.
+pub(crate) fn image_loading_bar(ui: &mut egui::Ui, rect: egui::Rect) -> egui::Rect {
+    let bar = egui::Rect::from_min_size(
+        egui::pos2(rect.left(), (rect.bottom() - 6.0).max(rect.top())),
+        egui::vec2(rect.width(), rect.height().min(6.0)),
+    );
+    let mut overlay = ui.new_child(egui::UiBuilder::new().id_salt("image-progress").max_rect(bar));
+    overlay.set_clip_rect(bar.intersect(ui.clip_rect()));
+    overlay.add(egui::ProgressBar::new(0.0).animate(true)
+        .desired_width(bar.width()).desired_height(bar.height()));
+    bar
+}
+
 /// Compact preview with metadata only on hover and a separate remove action.
 
 pub fn attachment_tile(

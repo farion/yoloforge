@@ -6,6 +6,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class IntentHistoryProjectionTest {
+    @Test fun provisionalPromptsUseEveryIntentAndNativeSessionSendRoute() {
+        val commands = listOf(JSONObject().put("id", "run").put("agent_spec", JSONObject()))
+        for (path in listOf("/v1/tasks/intent/inputs", "/v1/tasks/intent/implementation-prompt",
+                "/v1/tasks/intent/discussion-prompt", "/v1/commands/run/manual-prompt",
+                "/v1/commands/run/idle/manual-prompt", "/v1/commands/run/queued-prompt", "/v1/commands/run/prompt")) {
+            assertTrue(path, IntentHistoryProjection.promptTarget(path, "intent", commands))
+        }
+        assertFalse(IntentHistoryProjection.promptTarget("/v1/tasks/other/inputs", "intent", commands))
+        assertFalse(IntentHistoryProjection.promptTarget("/v1/commands/other/manual-prompt", "intent", commands))
+    }
     @Test fun yolo780ContinuationFollowsReviewAndKeepsNativeOrderAndFullContent() {
         val first = command("first").put("created_unix_ms", 100)
         val review = command("review").put("created_unix_ms", 200)

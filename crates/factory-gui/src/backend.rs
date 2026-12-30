@@ -51,6 +51,8 @@ mod global_reads;
 pub(crate) use global_reads::GlobalModels;
 
 pub enum Event {
+    AttachmentPreparing(RequestId, RequestId, String),
+    AttachmentPrepared(RequestId, RequestId, Result<InputAttachment, String>),
     Statistics(crate::statistics::Target, RequestId, Result<factory_core::statistics::Statistics,String>),
     StatisticsChanged(String),
     ModelSettingsChanged(String,String),
@@ -156,6 +158,17 @@ pub(crate) enum AttachmentTarget {
 }
 
 impl AttachmentTarget {
+    fn preparing(self, import: RequestId, name: String) -> Option<Event> {
+        match self { Self::Prompt(target) => Some(Event::AttachmentPreparing(target, import, name)), _ => None }
+    }
+
+    fn prepared(self, server: String, import: RequestId, result: Result<InputAttachment, String>) -> Event {
+        match self {
+            Self::Prompt(target) => Event::AttachmentPrepared(target, import, result),
+            _ => self.event(server, result),
+        }
+    }
+
     pub(crate) fn event(self, server: String, result: Result<InputAttachment, String>) -> Event {
         match self {
             Self::Prompt(target) => Event::Attachment(target, result),

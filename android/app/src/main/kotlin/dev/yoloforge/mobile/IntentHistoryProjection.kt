@@ -6,6 +6,13 @@ import org.json.JSONObject
 /** Revisions keep their original native turn envelope, even when a later
  * archive repeats the message. Native positions, never message clocks, order it. */
 internal object IntentHistoryProjection {
+    fun promptTarget(path: String, intent: String, commands: Collection<JSONObject>): Boolean {
+        if (path in listOf("/v1/tasks/$intent/inputs", "/v1/tasks/$intent/implementation-prompt",
+                "/v1/tasks/$intent/discussion-prompt")) return true
+        val roots = commands.map(IntentFlow::root).toSet()
+        return roots.any { root -> path in listOf("/v1/commands/$root/manual-prompt",
+            "/v1/commands/$root/idle/manual-prompt", "/v1/commands/$root/queued-prompt", "/v1/commands/$root/prompt") }
+    }
     fun replyQuestions(commands: Set<String>, questions: List<JSONObject>): List<JSONObject> =
         questions.filter { it.optString("command_id") in commands &&
             (OpenCodeQuestion.isOpen(it) || IntentFlow.answerQueued(it)) }

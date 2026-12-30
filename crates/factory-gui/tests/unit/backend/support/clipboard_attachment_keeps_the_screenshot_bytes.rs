@@ -10,3 +10,23 @@ fn clipboard_attachment_keeps_the_screenshot_bytes() {
     assert_eq!(result, PromptImage::from_bytes(crate::tr!("Zwischenablage.png").into(), &bytes).unwrap());
     assert!(clipboard_attachment(crate::tr!("Zwischenablage.png"), &bytes[..8]).is_err());
 }
+
+#[cfg(test)]
+#[test]
+fn windows_clipboard_bmp_becomes_a_lossless_png_before_attachment_size_validation() {
+    let mut pixels = image::RgbaImage::new(1920, 1080);
+    pixels.put_pixel(1919, 1079, image::Rgba([9, 71, 203, 255]));
+    let mut bmp = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(pixels.clone()).write_to(&mut bmp, image::ImageFormat::Bmp).unwrap();
+    assert!(bmp.get_ref().len() > factory_core::IMAGE_BYTES);
+    let InputAttachment::Image(result) = clipboard_attachment("Windows.bmp", bmp.get_ref()).unwrap()
+        else { panic!("Expected an image attachment") };
+    assert_eq!(result.name, "Windows.png");
+    assert_eq!(result.mime, "image/png");
+    use base64::Engine;
+    let encoded = base64::engine::general_purpose::STANDARD.decode(result.data).unwrap();
+    assert!(encoded.len() < factory_core::IMAGE_BYTES);
+    let decoded = image::load_from_memory(&encoded).unwrap().to_rgba8();
+    assert_eq!(pixels, decoded);
+    assert!(clipboard_attachment("Windows.bmp", &bmp.get_ref()[..8]).is_err());
+}

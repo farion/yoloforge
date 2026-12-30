@@ -160,6 +160,9 @@ pub(crate) fn direct_status(app: &App, index: usize) -> Option<SessionTabStatus>
 pub(crate) fn status(app: &App, index: usize) -> Option<SessionTabStatus> {
     use TabSessionStatus::*;
 
+    if app.session_prompt_transferring(index) {
+        return Some(crate::directs::activity(crate::tr!("Nachricht wird übertragen …"), BLUE, true));
+    }
     let server = server(app)?;
     let read = &app.tab_activity;
     let target = target(app, &app.tabs[index], Some(server));

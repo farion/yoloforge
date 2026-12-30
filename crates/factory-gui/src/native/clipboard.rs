@@ -64,6 +64,7 @@ pub(super) fn clipboard_image() -> Result<Option<ClipboardImage>, String> {
         (c"image/jpeg", crate::tr!("Zwischenablage.jpg")),
         (c"image/webp", crate::tr!("Zwischenablage.webp")),
         (c"image/gif", crate::tr!("Zwischenablage.gif")),
+        (c"image/bmp", crate::tr!("Zwischenablage.bmp")),
     ] {
         let mut len = 0;
         // SAFETY: called only on SDL's video thread. SDL owns the clipboard,
@@ -82,11 +83,11 @@ pub(super) fn clipboard_image() -> Result<Option<ClipboardImage>, String> {
                     error = Some(crate::tr!("Das Bild in der Zwischenablage ist leer."));
                     None
                 }
-                1..=factory_core::IMAGE_BYTES => {
+                _ if len <= clipboard_image_limit(mime) => {
                     Some(std::slice::from_raw_parts(data.cast::<u8>(), len).to_vec())
                 }
                 _ => {
-                    error = Some(crate::tr!("Das Bild in der Zwischenablage ist größer als 4 MiB."));
+                    error = Some(crate::tr!("Das Bild in der Zwischenablage überschreitet die zulässige Größe."));
                     None
                 }
             };
@@ -97,6 +98,12 @@ pub(super) fn clipboard_image() -> Result<Option<ClipboardImage>, String> {
         }
     }
     error.map_or(Ok(None), |message| Err(message.into()))
+}
+
+fn clipboard_image_limit(mime: &std::ffi::CStr) -> usize {
+    // SDL maps Windows CF_DIB/CF_DIBV5 to BMP. Its raw pixels are not the
+    // compressed attachment: enforce the normal attachment limit after encoding.
+    if mime == c"image/bmp" { 8192 * 8192 * 4 + 65536 } else { factory_core::IMAGE_BYTES }
 }
 
 pub(super) fn deliver_clipboard_image(
@@ -122,3 +129,7 @@ pub(super) fn paste_shortcut(event: &Event, window: u32) -> Option<bool> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/native/clipboard_bmp.rs"]
+mod tests;

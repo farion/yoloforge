@@ -22,6 +22,7 @@ internal data class SubmittedPromptContent(
     val images: List<ComposerAttachment>,
     val files: List<String>,
     val delivery: SubmittedDelivery?,
+    val transferring: Boolean = false,
 ) {
     companion object {
         @JvmStatic

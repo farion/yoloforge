@@ -37,13 +37,14 @@ internal fun ActivityConversation.updateUnifiedHistory(flow: IntentFlow, current
     if (intent == null) return
     with(owner) {
         bindIntentTitle(screenHeading!!, intent, true)
-        titleStatus?.showIntent(flow.conversationStatus(execution, intent), intent)
         val phase = IntentFlow.state(intent)
         val model = SessionModels.details(flow.snapshot, execution,getString(R.string.reasoning_model_default))
         val runner = IntentFlow.field(flow.runner(execution), "name")
         val details = listOf(model, runner).filter { it.isNotEmpty() }.joinToString(" · ")
         val pending = vault.get("pending")
-        val sending = pending != null && editor?.key == sessionDraftKey(pending.optString("base"), pending.optString("draft_path")) ||
+        val sending = online && Outbox.entries(pending).any {
+            IntentHistoryProjection.promptTarget(it.optString("path"), intent.optString("id"), unifiedHistory?.commands.orEmpty().values)
+        } ||
             submittedAnswers.isNotEmpty()
         val native = unifiedHistory?.page?.messages().orEmpty()
         val ended = !sending && IntentFlow.phase(execution) != "finalizing" &&
@@ -52,9 +53,12 @@ internal fun ActivityConversation.updateUnifiedHistory(flow: IntentFlow, current
         val failed = ended && outcome in listOf("failed", "error")
         val paused = ended && outcome == "interrupted"
         val active = online && !ended && OpenCodeWorkingDots.isWorking(flow, execution, true, pending, submittedAnswers.keys, sending)
-        val label = if (ended) getString(if (failed) R.string.phase_failed else if (paused) R.string.phase_paused else R.string.phase_finished)
+        val label = if (sending) getString(R.string.prompt_transferring)
+            else if (ended) getString(if (failed) R.string.phase_failed else if (paused) R.string.phase_paused else R.string.phase_finished)
             else flow.conversationStatus(execution, intent)
-        val color = if (ended) if (failed) FactoryStyle.RED else if (paused) FactoryStyle.AMBER else FactoryStyle.GREEN else flow.conversationColor(execution, intent)
+        val color = if (sending) FactoryStyle.BLUE else if (ended) if (failed) FactoryStyle.RED else if (paused) FactoryStyle.AMBER else FactoryStyle.GREEN else flow.conversationColor(execution, intent)
+        if (sending) titleStatus?.show(label, color, R.drawable.ic_gear_six)
+        else titleStatus?.showIntent(flow.conversationStatus(execution, intent), intent)
         activityRow.show(ConversationActivityState(label,
             color, details, true, true, active,
             if (execution == null) phase else null, intent.optLong("state_changed_unix_ms")))
@@ -359,16 +363,28 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
             }
         }
         renderer?.finish()
-        val pending = vault.get("pending")
-        if (pending?.optString("path") == "/v1/tasks/${ticket?.optString("id")}/inputs") {
-            val body = pending.optJSONObject("body")
-            if (body != null && state.inputs.values.none { it.optString("request_id") == body.optString("request_id") } &&
-                IntentHistoryProjection.inputMessageId(body.optString("request_id")) !in nativeIds) {
+        val provisional = linkedMapOf<String, Pair<JSONObject, Boolean>>()
+        for ((message, sent) in owner.sentSessionPrompts) {
+            if (sent.command in state.commands && message !in nativeIds) {
+                sent.body?.let { provisional[message] = it to false }
+            }
+        }
+        for (pending in Outbox.entries(vault.get("pending"))) {
+            if (!IntentHistoryProjection.promptTarget(pending.optString("path"),
+                    ticket?.optString("id").orEmpty(), state.commands.values)) continue
+            val body = pending.optJSONObject("body") ?: continue
+            provisional[IntentHistoryProjection.inputMessageId(body.optString("request_id"))] = body to true
+        }
+        for ((message, submitted) in provisional) {
+            val (body, transferring) = submitted
+            if (state.inputs.values.none { it.optString("request_id") == body.optString("request_id") } &&
+                message !in nativeIds) {
                 val renderer = OpenCodeTranscript(messages)
                 renderer.submittedPrompt(body.optString("prompt"), FactoryStyle.MUTED,
                     SubmittedPromptContent.create(IntentFlow.records(body.optJSONArray("images")),
-                        IntentFlow.records(body.optJSONArray("files")).map { it.optString("name") }, null, null),
-                    key = IntentHistoryProjection.inputMessageId(body.optString("request_id")))
+                         IntentFlow.records(body.optJSONArray("files")).map { it.optString("name") }, null, null)
+                         .copy(transferring = transferring),
+                     key = message)
                 renderer.finish()
             }
         }

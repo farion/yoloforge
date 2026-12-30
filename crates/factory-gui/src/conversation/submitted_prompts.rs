@@ -7,7 +7,8 @@ mod tests;
 impl SubmittedPrompt {
     pub(crate) fn new<'a>(text: &str, names: impl Iterator<Item = &'a str>) -> Self {
         Self { text: text.into(), attachments: names.map(str::to_owned).collect(), images: Arc::default(),
-            image_namespace: egui::Id::new(RequestId::new()), native_message_id: None, steering: None, execution: None }
+            image_namespace: egui::Id::new(RequestId::new()), native_message_id: None, steering: None, execution: None,
+            transferring: false }
     }
 
     /// Immutable input identity, not its potentially megabyte-sized image data.
@@ -33,7 +34,8 @@ impl SubmittedPrompt {
     }
 
     pub(crate) fn from_agent(spec: &AgentSpec) -> Self {
-        Self::from_inputs(spec.user_prompt.as_ref().filter(|text| !text.trim().is_empty()).unwrap_or(&spec.prompt),
+        Self::from_inputs(spec.user_prompt.as_ref().filter(|text| !text.trim().is_empty()
+            || !spec.images.is_empty() || !spec.files.is_empty()).unwrap_or(&spec.prompt),
             &spec.images, &spec.files)
     }
 
@@ -82,10 +84,16 @@ impl SubmittedPrompt {
             }
             for (index, image) in self.images.iter().enumerate() {
                 let key = self.image_key(index);
-                transcript_thumbnail(ui, app, key, image);
+                let response = transcript_thumbnail(ui, app, key, image);
+                if self.transferring {
+                    design::image_loading_bar(ui, response.rect);
+                }
             }
             for name in &self.attachments {
                 ui.colored_label(MUTED, crate::tr!("Anhang: {}", name));
+            }
+            if self.transferring {
+                ui.colored_label(MUTED, crate::tr!("Nachricht wird übertragen …"));
             }
             if let Some(state)=self.steering.and_then(|(command,prompt)|app.snapshot.as_ref()?.prompt_deliveries.iter()
                 .find(|s|s.command_id==command && s.prompt_request_id==prompt)).cloned() {

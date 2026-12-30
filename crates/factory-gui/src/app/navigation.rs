@@ -231,7 +231,8 @@ impl App {
 
         for request in self.settings.pending.iter().filter(|r| r.server == self.server && prompt_targets_root(r, tab, tab.root)) {
             if let Some(mut prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
-                if request.path.ends_with("/queued-prompt") {
+                prompt.transferring = self.in_flight.contains(&request.id);
+                if request.path.ends_with("/queued-prompt") || request.path.ends_with("/inputs") {
                     prompt.native_message_id = serde_json::from_value(request.body["request_id"].clone())
                         .ok().map(queued_prompt_message_id);
                 }
@@ -250,7 +251,8 @@ impl App {
             let preparing_direct = direct.filter(|d| key.0 == d.id && execution.is_none());
             let command = execution.or_else(|| ticket.and_then(|t| t.execution_command))
                 .or_else(|| preparing_direct.and_then(|d| d.root_command_id));
-            let durable_history = tab.direct_id.is_none() && prompt.native_message_id.is_none() && command.is_some_and(|id|
+            let durable_history = !crate::intent_history_view::enabled(self, index)
+                && tab.direct_id.is_none() && prompt.native_message_id.is_none() && command.is_some_and(|id|
                 self.snapshot.as_ref().is_some_and(|snapshot| snapshot.commands.iter().any(|command|
                     command.id == id && matches!(command.state, CommandState::Succeeded | CommandState::Failed)
                         && command.agent_spec.as_ref().is_some_and(|spec| spec.manual_turn))));
@@ -311,6 +313,12 @@ impl App {
     pub(crate) fn session_prompt_pending(&self, index: usize) -> bool {
         let tab = &self.tabs[index];
         (tab.selected_execution.is_none() || crate::intent_history_view::enabled(self,index)) && self.tab_prompt_pending(index)
+    }
+
+    pub(crate) fn session_prompt_transferring(&self, index: usize) -> bool {
+        let tab = &self.tabs[index];
+        self.settings.pending.iter().any(|request| request.server == self.server
+            && self.in_flight.contains(&request.id) && prompt_targets_root(request, tab, tab.root))
     }
 
     pub(crate) fn tab_prompt_pending(&self, index: usize) -> bool {

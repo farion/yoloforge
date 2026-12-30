@@ -14,3 +14,4 @@ include!("tests/archive_delivery.rs");
 include!("tests/reviewer_lifecycle.rs");
 include!("tests/event_refresh.rs");
 include!("tests/continuation_order.rs");
+include!("tests/submitted_images.rs");

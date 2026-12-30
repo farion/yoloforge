@@ -71,9 +71,18 @@ fn image_surface_geometry_is_identical_while_loading_ready_or_failed() {
         };
         app.previews.insert(key.clone(), None);
         let loading = draw(&mut app, vec![]);
+        let progress = ctx.data_mut(|d| {
+            let id = egui::Id::new(("test-image-loading", &key));
+            let rect = d.get_temp::<egui::Rect>(id);
+            d.remove::<egui::Rect>(id);
+            rect
+        })
+            .expect("Loading progress must be drawn inside the image");
+        assert!(loading.0.contains_rect(progress));
         assert_eq!(loading.0.size(), size);
         app.receive_preview(key.clone(), Ok(egui::ColorImage::filled(dimensions, BLUE)));
         assert_eq!(draw(&mut app, vec![]), loading, "Ready image must not reflow the document");
+        assert!(ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-image-loading", &key)))).is_none());
         app.previews.insert(key.clone(), Some(Err("decode failed".into())));
         assert_eq!(draw(&mut app, vec![]), loading, "Error must not reflow the document");
         // The entire reserved thumbnail remains clickable, not only its pixels.

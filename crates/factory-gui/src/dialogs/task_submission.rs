@@ -75,6 +75,10 @@ impl TaskDialog {
     }
 
     pub(super) fn submit_checked(&mut self, app: &mut App, action: TaskSubmitAction, mcp_checked: bool) {
+        if !self.preparing_attachments.is_empty() {
+            self.error = Some(crate::tr!("Anhänge werden vorbereitet …").into());
+            return;
+        }
         if self.direct_conversion.is_some() && !app.online {
             return;
         }

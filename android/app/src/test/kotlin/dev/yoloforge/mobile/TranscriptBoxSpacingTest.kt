@@ -73,7 +73,9 @@ class TranscriptBoxSpacingTest {
                         factory.value = false
                         open.value = false
                     }
-                    assertSpacing("transcript-prompt", if (hasInstructions) "Factory Prompt" else "Original", "Original")
+                    val caption = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+                        .getString(R.string.prompt_additional_instructions)
+                    assertSpacing("transcript-prompt", if (hasInstructions) caption else "Original", "Original")
                 }
         }
         compose.runOnIdle {
