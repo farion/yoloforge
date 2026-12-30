@@ -18,6 +18,8 @@ fn stateless_review_keeps_latest_yolo_648_direction_and_does_not_inherit_approva
         "agent_spec":{"role":"reviewer","prompt":DEFECT_POLICY,"profile":ExecutionProfile::default()}
     })).unwrap();
     assert!(!current_review(&reviewer));
+    reviewer.agent_spec.as_mut().unwrap().prompt = format!("{DEFECT_POLICY}\nReview context: user-directions-v2");
+    assert!(!current_review(&reviewer));
     reviewer.agent_spec.as_mut().unwrap().prompt = prompt;
     assert!(current_review(&reviewer));
 }
