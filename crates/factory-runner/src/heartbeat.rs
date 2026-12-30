@@ -95,6 +95,7 @@ impl Lease {
         let (usage, quota) = watch::channel(None);
         let (catalog,mut observed_catalog)=watch::channel(None::<ClaudeCatalog>);
         let (presence_state,mut presence_changed)=watch::channel(false);
+        let (expired,mut expiration)=tokio::sync::mpsc::channel(1);
         let presence=Some({
             let revoke = revoke.clone();
             let client=client.clone();
@@ -103,7 +104,12 @@ impl Lease {
             let health=health.clone();
             crate::lifecycle::spawn(async move {
                 loop {
-                    let result=match client.runner_presence(runner,registration).await {
+                    let response=tokio::select! {
+                        biased;
+                        _=presence_state.closed()=>return,
+                        response=client.runner_presence(runner,registration)=>response,
+                    };
+                    let result=match response {
                         Ok(mut stream)=>{
                             health.record("Runner presence",&Ok::<_,anyhow::Error>(()));
                             presence_state.send_replace(true);
@@ -111,6 +117,10 @@ impl Lease {
                         },
                         Err(error) if access_revoked(&error) => {
                             revoke.send_replace(true);
+                            return;
+                        }
+                        Err(error) if registration_lost(&error) => {
+                            let _=expired.send(error).await;
                             return;
                         }
                         Err(error)=>Err(anyhow::Error::from(error)),
@@ -137,6 +147,10 @@ impl Lease {
             let mut pending_catalog=None;
             loop {
                 let catalog_woken=tokio::select! {
+                    Some(error)=expiration.recv()=>{
+                        status.send_replace(None);
+                        return error;
+                    },
                     _=sleep_until(next)=>false,
                     _=health_changed.changed()=>false,
                     _=resources_changed.changed()=>false,
@@ -238,6 +252,13 @@ impl Lease {
     pub(crate) fn start_file_previews(&mut self, client: FactoryClient, runner: RunnerId, registration: factory_core::RegistrationId, journal: PathBuf) {
         self.diagnostics = Some(crate::lifecycle::spawn(super::runner_diagnostics::listen(client.clone(), runner, registration)));
         self.file_previews = Some(crate::lifecycle::spawn(super::file_preview::listen(client, runner, registration, journal)));
+    }
+
+    /// Wake an idle inbox only on terminal failure. A transient outage sends
+    /// None but keeps the sender and the journaled lanes alive.
+    pub(crate) async fn ended(&self) {
+        let mut state=self.connection();
+        while state.changed().await.is_ok() {}
     }
 
     /// Called only at work-loop boundaries, so losing a lease does not cancel

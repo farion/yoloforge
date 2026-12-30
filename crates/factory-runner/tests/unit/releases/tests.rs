@@ -98,6 +98,9 @@ async fn releases_discover_and_execute_the_confirmed_snapshot_without_personal_f
     git(&source, &["update-ref", "refs/factory/synced-base", &commit]).unwrap();
     let (path, observed) = checked_source(&checkout, &workspace).unwrap();
     assert_eq!(observed, commit);
+    git(&source,&["update-ref","-d","refs/factory/synced-base"]).unwrap();
+    assert!(checked_source(&checkout,&workspace).is_err(),"A prior discovery cannot authorize a missing sync ref");
+    git(&source,&["update-ref","refs/factory/synced-base",&commit]).unwrap();
     let Configuration::Ready(definition) = definition(&path, &commit).unwrap() else { panic!("ready"); };
     std::fs::write(personal.join(SCRIPT), "exit 99\n").unwrap();
     std::fs::write(personal.join("personal-only"), "leave untouched").unwrap();

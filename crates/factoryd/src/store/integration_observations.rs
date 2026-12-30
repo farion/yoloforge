@@ -13,10 +13,17 @@ type RevisionKey=(ProjectId,u64,u64,bool);
 #[derive(Default)]
 pub(super) struct Backfill {
     pending:BTreeSet<RevisionKey>,
+    // A cold timeline is not a desktop change unless a reader saw it pending.
+    // This tracks notification recipients only, never work or its priority.
+    observed_missing:BTreeSet<(ProjectId,u64)>,
     due:u64,
 }
 
 impl Backfill {
+    fn published(&mut self,project:ProjectId,id:u64,replaced:bool)->bool {
+        self.observed_missing.remove(&(project,id)) || replaced
+    }
+
     // A real desktop event can preempt an outbox deadline. Only new/changed
     // revisions bypass that deadline, never the entire historical backlog.
     fn select(&mut self,changed:&BTreeSet<ProjectId>,mut work:Vec<RevisionKey>,now:u64)
@@ -65,6 +72,8 @@ impl Store {
             let mut cache=self.4.lock().map_err(|_|StoreError::Internal)?;
             let ids=rows.iter().map(|row|row.1).collect::<BTreeSet<_>>();
             cache.integrations.retain(|id,sample|!changed.contains(&sample.project) || ids.contains(id));
+            cache.integration_backfill.observed_missing.retain(|(project,id)|
+                !changed.contains(project) || ids.contains(id));
             let work=pending(rows.iter(),&cache.integrations);
             cache.integration_backfill.select(changed,work,crate::unix_ms())
         };
@@ -75,16 +84,27 @@ impl Store {
         }
         if !built.is_empty() {
             let mut cache=self.4.lock().map_err(|_|StoreError::Internal)?;
-            cache.integrations.extend(built);
-            cache.desktop_generation=cache.desktop_generation.checked_add(1).ok_or(StoreError::Internal)?;
+            let mut notify=false;
+            for (id,sample) in built {
+                let project=sample.project;
+                let replaced=cache.integrations.insert(id,sample).is_some();
+                notify|=cache.integration_backfill.published(project,id,replaced);
+            }
+            if notify {
+                cache.desktop_generation=cache.desktop_generation.checked_add(1).ok_or(StoreError::Internal)?;
+            }
         }
         Ok((remaining,deadline))
     }
 
     pub(super) fn observed_intent_integration(&self,db:&Transaction<'_>,project:ProjectId,id:u64,paused:bool,revision:u64)
         ->Result<(Option<IntentIntegration>,bool)> {
-        let sample=self.4.lock().map_err(|_|StoreError::Internal)?.integrations.get(&id)
-            .filter(|sample|sample.project==project).cloned();
+        let sample={
+            let mut cache=self.4.lock().map_err(|_|StoreError::Internal)?;
+            let sample=cache.integrations.get(&id).filter(|sample|sample.project==project).cloned();
+            if sample.is_none() {cache.integration_backfill.observed_missing.insert((project,id));}
+            sample
+        };
         // Progress is a small indexed selection, including time-sensitive leases
         // and shared project availability. Never cache these as timeline facts.
         let progress=project_integrations::integration_progress(db,project,paused,None,Some(id))?

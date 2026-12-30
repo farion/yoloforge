@@ -661,6 +661,8 @@ async fn run(mut args: Args, departure: Departure, control:Option<&control::Cont
                         let mut known = Vec::new();
                         let mut lanes = dispatch::Lanes::default();
                         loop {
+                            let lease=registration.as_mut().expect("active lease");
+                            lease.ready().await?;
                             if managed_server.as_ref().is_some_and(|server| !server.ready()) {
                                 // Keep lanes, their session claims and live output.
                                 // Recovery owns the process, never this dispatch loop.
@@ -668,9 +670,12 @@ async fn run(mut args: Args, departure: Departure, control:Option<&control::Cont
                                 tokio::time::sleep(Duration::from_millis(250)).await;
                                 continue;
                             }
-                            registration.as_mut().expect("active lease").ready().await?;
-                            let result = commands(&client, &journal, &args, registration_id,
-                                &mut known, &health, &startup_readiness, &mut lanes).await;
+                            let result = tokio::select! {
+                                biased;
+                                _=lease.ended()=>continue,
+                                result=commands(&client, &journal, &args, registration_id,
+                                    &mut known, &health, &startup_readiness, &mut lanes)=>result,
+                            };
                             health.command("Command receive", &result);
                             match result {
                                 Ok(()) => (),
