@@ -6,7 +6,7 @@ async fn management_timeout_is_not_reported_as_an_unreachable_factory() {
         gzip_reports: Default::default(),
         reports: std::sync::Arc::new(crate::client::report_stream::Streams::new(reqwest::Client::new())),
         command_changes:Default::default(),
-        last_intent:Default::default(),
+        intent_documents:moka::sync::Cache::new(1),
         queue_wait_seconds:0,
         queue_observer:None,
         http: Client::builder().no_proxy().timeout(Duration::from_millis(30)).build().unwrap(),

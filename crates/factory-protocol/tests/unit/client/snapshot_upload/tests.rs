@@ -42,7 +42,7 @@ pub(in crate::client) fn client(base: String) -> FactoryClient {
         queue_wait_seconds:0,
         queue_observer:None,
         command_changes:Default::default(),
-        last_intent:Default::default(),
+        intent_documents:moka::sync::Cache::new(1),
         http: Client::builder().no_proxy().timeout(Duration::from_millis(100)).build().unwrap(),
         streams: Client::builder().no_proxy().connect_timeout(Duration::from_secs(5))
             .read_timeout(Duration::from_secs(75)).build().unwrap(),

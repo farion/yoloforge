@@ -5,6 +5,9 @@ fn stateless_open_refreshes_stale_intent_contracts_without_rebuilding_current_on
     assert!(contract_needs_refresh(Some("old-contract")));
     assert!(!contract_needs_refresh(Some(&contract_signature())));
     let lifecycle=lifecycle_sql();
+    let mapping=lifecycle.split_once("$contract$;").unwrap().0;
+    assert!(mapping.contains("IMMUTABLE CALLED ON NULL INPUT"));
+    assert!(mapping.contains("SELECT CASE value") && mapping.ends_with("ELSE NULL END "));
     let constraint=contract_sql();
     let allowed=constraint.split_once("CHECK(status IN (").unwrap().1
         .split_once("));").unwrap().0.split(',')

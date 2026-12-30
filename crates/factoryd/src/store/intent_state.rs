@@ -388,8 +388,10 @@ pub(super) fn lifecycle_sql() -> String {
         state.code(),state.lifecycle().code())).collect::<Vec<_>>().join("\n");
     let attention=TicketState::ALL.iter().filter(|state|state.requires_attention())
         .map(|state|format!("'{}'",state.code())).collect::<Vec<_>>().join(",");
+    // CASE already maps NULL to NULL. STRICT prevents PostgreSQL from
+    // inlining a CASE expression and invokes the SQL executor for each row.
     format!("CREATE OR REPLACE FUNCTION factory_intent_lifecycle(value text) RETURNS text
-        LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $contract$
+        LANGUAGE sql IMMUTABLE CALLED ON NULL INPUT PARALLEL SAFE AS $contract$
           SELECT CASE value {cases} ELSE NULL END $contract$;
         CREATE OR REPLACE FUNCTION factory_intent_needs_attention(value text) RETURNS boolean
         LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $contract$

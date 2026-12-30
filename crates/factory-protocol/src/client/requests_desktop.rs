@@ -39,21 +39,21 @@ impl FactoryClient {
     }
 
     pub async fn intent_document(&self,ticket:TicketId)->Result<desktop_reads::IntentDocument,ClientError> {
-        let cached=self.last_intent.lock().ok().and_then(|last|last.as_ref()
-            .filter(|(_,doc)|doc.payload.id==ticket).cloned());
+        let cached=self.intent_documents.get(&ticket);
         let mut request=self.http.get(format!("{}/v1/desktop/intents/{ticket}/context",self.base))
             .query(&[("complete",true)]);
-        if let Some((tag,_))=&cached {request=request.header(reqwest::header::IF_NONE_MATCH,tag);}
+        if let Some((tag,_,_))=&cached {request=request.header(reqwest::header::IF_NONE_MATCH,tag);}
         let response=request.send().await;
         if response.as_ref().is_ok_and(|r|r.status()==reqwest::StatusCode::NOT_MODIFIED) {
-            return cached.map(|(_,doc)|(*doc).clone()).ok_or(ClientError::InvalidResponse);
+            return cached.map(|(_,doc,_)|(*doc).clone()).ok_or(ClientError::InvalidResponse);
         }
         let tag=response.as_ref().ok().and_then(|r|r.headers().get(reqwest::header::ETAG)).cloned();
-        let document:desktop_reads::IntentDocument=Self::decode(response).await?;
+        let (document,size)=Self::decode_sized::<desktop_reads::IntentDocument>(response).await?;
         if !document.is_complete() || document.payload.id!=ticket {return Err(ClientError::InvalidResponse);}
         if let Some(tag)=tag {
-            let entry=(tag,std::sync::Arc::new(document.clone()));
-            if let Ok(mut last)=self.last_intent.lock() {*last=Some(entry);}
+            if size<=self.intent_documents.policy().max_capacity().unwrap_or_default() as usize {
+                self.intent_documents.insert(ticket,(tag,std::sync::Arc::new(document.clone()),size as u32));
+            }
         }
         Ok(document)
     }

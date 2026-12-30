@@ -10,8 +10,12 @@ import org.json.JSONTokener
 /** Existing HTTP/protocol contract. No UI, navigation or storage ownership. */
 internal class ApiHttp(private val base: String, private val token: String?) {
     @Volatile private var pingMillis = -1L
-    private data class IntentResponse(val path: String, val tag: String, val json: String)
-    @Volatile private var lastIntent: IntentResponse? = null
+    private data class IntentResponse(val tag: String, val json: String)
+    private val intentDocuments by lazy {
+        object : android.util.LruCache<String, IntentResponse>(16 * 1024 * 1024) {
+            override fun sizeOf(key: String, value: IntentResponse) = value.json.length * 2
+        }
+    }
 
     fun open(path: String): HttpURLConnection {
         val connection = URI(base + path).toURL().openConnection() as HttpURLConnection
@@ -49,7 +53,7 @@ internal class ApiHttp(private val base: String, private val token: String?) {
         try {
             connection.requestMethod = method
             val complete = method == "GET" && path.matches(Regex("/v1/desktop/intents/[^/?]+/context\\?complete=true"))
-            val cached = lastIntent?.takeIf { complete && it.path == path }
+            val cached = if (complete) intentDocuments.get(path) else null
             if (cached != null) connection.setRequestProperty("If-None-Match", cached.tag)
             if (body != null) {
                 val bytes = (if (body is String) JSONObject.quote(body) else body.toString()).toByteArray(Charsets.UTF_8)
@@ -87,7 +91,7 @@ internal class ApiHttp(private val base: String, private val token: String?) {
                 val json = String(read(it, limit), Charsets.UTF_8)
                 val parsed = JSONTokener(json).nextValue()
                 if (complete) connection.getHeaderField("ETag")?.let { tag ->
-                    lastIntent = IntentResponse(path, tag, json)
+                    if (json.length <= intentDocuments.maxSize() / 2) intentDocuments.put(path, IntentResponse(tag, json))
                 }
                 parsed
             }

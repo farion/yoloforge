@@ -15,11 +15,14 @@ fn live_complete_intent_meets_the_request_to_visible_frame_budget() {
     let token=std::fs::read_to_string(value["credential_file"].as_str().unwrap()).unwrap();
     let client=factory_protocol::client::FactoryClient::new(value["server"].as_str().unwrap(),token.trim()).unwrap();
     let runtime=tokio::runtime::Runtime::new().unwrap();
-    let id:TicketId=std::env::var("YOLOFORGE_INTENT_LIVE_ID").unwrap().parse().unwrap();
-    let started=Instant::now();
-    let document=runtime.block_on(client.intent_document(id)).unwrap();
-    eprintln!("Complete Intent HTTP and decode: {} ms",started.elapsed().as_millis());
-    assert_document_visible_within_budget(document,started);
+    for raw in std::env::var("YOLOFORGE_INTENT_LIVE_ID").unwrap().split(',') {
+        let id:TicketId=raw.trim().parse().unwrap();
+        let started=Instant::now();
+        let document=runtime.block_on(client.intent_document(id)).unwrap();
+        assert_eq!(document.payload.id,id);
+        eprintln!("Complete Intent HTTP and decode: {} ms",started.elapsed().as_millis());
+        assert_document_visible_within_budget(document,started);
+    }
 }
 
 fn assert_document_visible_within_budget(document:factory_protocol::desktop_reads::IntentDocument,started:Instant) {

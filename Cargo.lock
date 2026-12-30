@@ -1451,6 +1451,7 @@ dependencies = [
  "factory-platform",
  "flate2",
  "futures-util",
+ "moka",
  "pulldown-cmark",
  "reqwest",
  "reqwest-websocket",

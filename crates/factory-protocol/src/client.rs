@@ -48,8 +48,8 @@ pub struct FactoryClient {
     snapshot_uploads: snapshot_upload::Uploads,
     git_headers: std::sync::Arc<Vec<String>>,
     command_changes:command_changes::Changes,
-    last_intent:std::sync::Arc<std::sync::Mutex<Option<(reqwest::header::HeaderValue,
-        std::sync::Arc<crate::desktop_reads::IntentDocument>)>>>,
+    intent_documents:moka::sync::Cache<TicketId,(header::HeaderValue,
+        std::sync::Arc<crate::desktop_reads::IntentDocument>,u32)>,
     queue_observer:Option<std::sync::Arc<dyn Fn(QueueObservation)+Send+Sync>>,
 }
 
@@ -372,7 +372,9 @@ impl FactoryClient {
         Ok(Self {
             queue_wait_seconds:0,
             command_changes:Default::default(),
-            last_intent:Default::default(),
+            intent_documents:moka::sync::Cache::builder().max_capacity(32*1024*1024)
+                .weigher(|_,entry:&(header::HeaderValue,std::sync::Arc<desktop_reads::IntentDocument>,u32)|entry.2)
+                .build(),
             queue_observer:None,
             http: builder().timeout(Duration::from_secs(5)).build()?,
             // Presence sends keepalives every 30 s, queues every 10 s.
@@ -396,6 +398,12 @@ impl FactoryClient {
     async fn decode<T: serde::de::DeserializeOwned>(
         response: Result<reqwest::Response, reqwest::Error>,
     ) -> Result<T, ClientError> {
+        Self::decode_sized(response).await.map(|(value,_)|value)
+    }
+
+    async fn decode_sized<T: serde::de::DeserializeOwned>(
+        response: Result<reqwest::Response, reqwest::Error>,
+    ) -> Result<(T,usize), ClientError> {
         let response = response.map_err(ClientError::request)?;
         let status = response.status();
         if !status.is_success() {
@@ -419,7 +427,7 @@ impl FactoryClient {
         // server committed the request. Receipt-backed release reports must be
         // able to retry it. Only a fully received, invalid payload is permanent.
         let body = response.bytes().await.map_err(ClientError::request)?;
-        serde_json::from_slice(&body).map_err(|_| ClientError::InvalidResponse)
+        serde_json::from_slice(&body).map(|value|(value,body.len())).map_err(|_| ClientError::InvalidResponse)
     }
 
     pub async fn snapshot(&self) -> Result<Snapshot, ClientError> {
