@@ -112,18 +112,11 @@ fn executable(command: &[String]) -> bool {
 
 /// Authorize and connect each optional integration independently in the background.
 /// Neither a Factory lease nor OpenCode's transport may delay prompt delivery.
-/// Dropping the returned task handles detaches them; tests can await completion.
-pub async fn configure(
-    client: &OpenCodeClient,
-    directory: &str,
-    factory: Option<(&FactoryClient, RegistrationId)>,
-    command: &RunnerCommand,
-) -> Result<Vec<crate::lifecycle::Task<()>>> {
-    let spec = command
-        .agent_spec
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("Missing agent spec"))?;
-    let mut tasks = configure_remote(client, directory, factory, command, spec);
+pub(crate) fn configure_local(
+    client: &OpenCodeClient, directory: &str, command: &RunnerCommand, spec: &AgentSpec,
+) -> Vec<crate::lifecycle::Task<()>> {
+    let mut tasks = Vec::new();
+    if spec.read_only || spec.discussion { return tasks; }
     for mcp in &spec.local_mcps {
         if !mcp.enabled_on(command.runner_id) { continue; }
         let Ok(name) = name(mcp) else { continue; };
@@ -137,7 +130,7 @@ pub async fn configure(
             }
         }));
     }
-    Ok(tasks)
+    tasks
 }
 
 pub(crate) fn configure_remote(

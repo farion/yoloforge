@@ -234,13 +234,13 @@ impl OpenCodeClient {
 
     pub async fn connect_local_mcp(&self, directory: &str, name: &str, command: &[String]) -> Result<()> {
         self.connect_mcp(directory, name, serde_json::json!({"type":"local","command":command,
-            "codemode":false,"pool":false,"timeout":{"startup":5000,"catalog":5000}})).await
+            "codemode":false,"pool":false}), Duration::from_secs(5)).await
     }
 
     pub async fn connect_remote_mcp(&self, directory: &str, name: &str, url: &str, token: &str) -> Result<()> {
         self.connect_mcp(directory, name, serde_json::json!({"type":"remote","url":url,
             "headers":{"Authorization":format!("Bearer {token}")},"oauth":false,
-            "codemode":false,"pool":false,"timeout":{"startup":8000,"catalog":8000}})).await
+            "codemode":false,"pool":false}), Duration::from_secs(8)).await
     }
 
     pub async fn remove_local_mcp_probe(&self, directory: &str) {
@@ -257,12 +257,17 @@ impl OpenCodeClient {
             .timeout(std::time::Duration::from_secs(4)).send().await;
     }
 
-    pub(super) async fn connect_mcp(&self, directory: &str, name: &str, config: serde_json::Value) -> Result<()> {
+    pub(super) async fn connect_mcp(&self, directory: &str, name: &str, mut config: serde_json::Value,
+        phase: Duration) -> Result<()> {
         ensure!(!name.is_empty() && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'), "Invalid MCP name");
+        // The PUT may cover both the transport handshake and tool discovery.
+        // The short timeout for ordinary session reads must not cancel it.
+        config["timeout"] = serde_json::json!({"startup":phase.as_millis(),"catalog":phase.as_millis()});
         let response = self.client.put(format!(
             "{}/api/experimental/mcp/{name}", self.registration.url.trim_end_matches('/')
         )).basic_auth("opencode", Some(&self.registration.password))
             .query(&[("location[directory]", directory)])
+            .timeout(phase * 2 + Duration::from_secs(3))
             .json(&serde_json::json!({"config":config}))
             .send().await.map_err(|error| error.without_url())
             .with_context(|| format!("OpenCode MCP-Registrierung für {name} nicht erreichbar"))?;

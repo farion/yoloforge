@@ -4,6 +4,16 @@ use factory_core::{CommandId, RunnerId, StreamId};
 use serde_json::json;
 use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst}};
 
+async fn configure(
+    client: &OpenCodeClient, directory: &str, factory: Option<(&FactoryClient, RegistrationId)>,
+    command: &RunnerCommand,
+) -> Result<Vec<crate::lifecycle::Task<()>>> {
+    let spec = command.agent_spec.as_ref().unwrap();
+    let mut tasks = configure_remote(client, directory, factory, command, spec);
+    tasks.extend(configure_local(client, directory, command, spec));
+    Ok(tasks)
+}
+
 #[tokio::test]
 async fn remote_cleanup_follows_pending_registration_without_holding_other_commands() {
     let (release, wait) = tokio::sync::oneshot::channel();
