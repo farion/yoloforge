@@ -35,6 +35,26 @@ impl CheckoutIo {
 }
 
 impl FactoryClient {
+    pub async fn fetch_sync_head(&self, project: ProjectId, runner: Option<(RunnerId,RegistrationId)>,
+        path: &str, head: &str, sources: &[String]) -> anyhow::Result<()> {
+        let (destination,oid,sources)=(path.to_owned(),head.to_owned(),sources.to_vec());
+        let pending=tokio::task::spawn_blocking(move || {
+            if git::contains(&destination,&oid) {return None;}
+            let mut lock=factory_platform::checkout_local::FetchLock::acquire(project).ok();
+            let local=match &mut lock {
+                Some(guard)=>guard.fetch_local(&destination,&sources,&oid),
+                None=>factory_platform::checkout_local::fetch_confirmed(&destination,&sources,&oid),
+            };
+            (!local).then_some(lock)
+        }).await?;
+        if let Some(lock)=pending {
+            let _step=Step::new(project,"fetch objects");
+            self.fetch_git_commit(project,runner,std::path::Path::new(path),head).await?;
+            if let Some(mut guard)=lock {let _=guard.downloaded(path,head);}
+        }
+        Ok(())
+    }
+
     pub async fn report_chat_checkout(&self, runner: RunnerId, reg: RegistrationId, project: ProjectId,
         input: &crate::directs::ChatCheckoutReport) -> Result<(),ClientError> {
         Self::decode(self.http.put(format!("{}/v1/runners/{runner}/sync/{project}/chat-sync",self.base))
@@ -183,14 +203,8 @@ impl FactoryClient {
         let runner = matches!(owner, QuietOwner::Runner(..));
         let io=CheckoutIo {path:path.into(),head:head.into(),scope:scope.into(),lock:lock.clone()};
         if force {io.run(|path,_,scope|git::QuietPeriod::request_now(path,scope)).await?;}
-        let sources=local_sources.to_vec();
-        let present = io.run(move |path,head,_|Ok(git::contains(path,head)
-            || factory_platform::checkout_local::fetch_confirmed(path,&sources,head))).await?;
-        if !present {
-            let _step=Step::new(project,"fetch objects");
-            let runner=match owner {QuietOwner::Runner(id,reg)=>Some((id,reg)),_=>None};
-            self.fetch_git_commit(project,runner,std::path::Path::new(&path),&head).await?;
-        }
+        let registration=match owner {QuietOwner::Runner(id,reg)=>Some((id,reg)),_=>None};
+        self.fetch_sync_head(project,registration,path,head,local_sources).await?;
         let observed=observe_checkout(&io,quiet,report,force).await?;
         if report.auto_submit_at_ms.is_some() { return Ok(true); }
         if report.commit.as_deref()==Some(head) && !observed.dirty {

@@ -1,6 +1,18 @@
 use super::*;
 
 #[test]
+fn stateless_only_original_reviewed_intent_can_publish_without_a_second_validation() {
+    let id=CommandId::new();
+    let source=format!("intent/{id}");
+    assert!(reviewed_tip(&source,Some(id),None));
+    assert!(!reviewed_tip(&source,Some(id),Some("repair")));
+    assert!(!reviewed_tip(&source,None,None));
+    assert!(!reviewed_tip(&source,Some(CommandId::new()),None));
+    assert!(!reviewed_tip(&format!("merger/{id}"),Some(id),None));
+    assert!(!reviewed_tip("personal",None,None));
+}
+
+#[test]
 fn stateless_failed_validation_is_history_only_while_unblocked_repair_owns_work() {
     for failed in ["failed","script_error"] {
         assert!(candidate_failure_blocks(Some(failed),false,None));

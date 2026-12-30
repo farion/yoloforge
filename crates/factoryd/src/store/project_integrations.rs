@@ -288,9 +288,7 @@ fn merge_queue(
     Ok(candidate)
 }
 
-impl Store {
-}
-
+include!("project_integrations/reviewed.rs");
 include!("project_integrations/reads.rs");
 
 impl Store {
@@ -427,12 +425,12 @@ impl Store {
     /// lock, then compare the exact target and queue row before changing either.
     fn process_integration(&self, project: ProjectId, sequence: u64) -> Result<wire::Integration> {
         let token=RequestId::new().to_string();
-        let (row,head,tips)={
+        let (row,head,tips,reviewed)={
             let mut conn=self.0.background("orchestration")?;
             let db=conn.transaction()?;
             // Only this submission is claimed. Uploads and conflict agents do
             // not own the bare repository's target ref. advance() checks that
-            // ref atomically after validation.
+            // ref atomically before publication.
             db.query_row("SELECT sequence FROM project_integrations
                 WHERE project_id=$1 AND sequence=$2 FOR UPDATE",
                 params![project.to_string(),sequence],|r|r.get::<_,u64>(0))?;
@@ -443,20 +441,22 @@ impl Store {
                 params![sequence,now],|r|r.get(0))?;
             if row.status!=Status::Queued || busy {return Ok(row);}
             let head=base(&db,project)?;
-            // Snapshot a bounded queue batch, independent of other proposals
-            // and conflicts. Those keep their own pinned base and validation.
-            let tips=db.prepare("SELECT sequence,COALESCE(resolution_oid,oid) FROM project_integrations i
+            // A reviewed intent must never carry an unrelated submission past validation.
+            let reviewed=reviewed_tip(&row.source,row.command,row.resolution.as_deref());
+            let tips=if reviewed {vec![(sequence,row.oid.clone())]}
+            else { db.prepare("SELECT sequence,COALESCE(resolution_oid,oid) FROM project_integrations i
                 WHERE project_id=$1 AND sequence>=$2 AND status='queued'
+                AND (sequence=$2 OR source NOT LIKE 'intent/%' OR resolution_oid IS NOT NULL)
                 AND processing_until_ms<=$3 AND retry_after_ms<=$3
                 ORDER BY sequence LIMIT 64")?
                 .query_map(params![project.to_string(),sequence,now],|r|Ok((r.get::<_,u64>(0)?,r.get::<_,String>(1)?)))?
-                .collect::<pg::Result<Vec<_>>>()?;
+                .collect::<pg::Result<Vec<_>>>()? };
             db.execute("UPDATE project_integrations SET processing_token=$1,processing_until_ms=$2,processing_failed=false
                 WHERE sequence=$3",params![token,now.saturating_add(600_000),sequence])?;
             super::intent_state::integration_transition(&db,project,sequence)?;
             super::sync_targets::changed(&db,project)?;
             db.commit()?;
-            (row,head,tips)
+            (row,head,tips,reviewed)
         };
         let capture=super::git_journal::Capture::start();
         let mut included=Vec::new();
@@ -469,12 +469,7 @@ impl Store {
                 if matches!(&result,Ok(Some(_))) {included.push((*owner,tip.to_owned()));}
                 result
             })?;
-            if let Some(commit) = &merged {
-                git::keep(&repo, commit)?;
-                // This diagnostic is journaled even if Git cannot produce it;
-                // it does not affect the candidate or its validation.
-                let _ = git::git(&repo,&["log","-n","8","--oneline","--no-decorate",commit,"--"]);
-            }
+            if let Some(commit) = &merged {git::keep(&repo, commit)?;}
             Ok::<_,StoreError>(merged)
         })();
         let mut conn = self.0.background("orchestration")?;
@@ -495,8 +490,12 @@ impl Store {
             return entry(&*self.0.read().map_err(|_|StoreError::Internal)?
                 .read_transaction().map_err(|_|StoreError::Internal)?,project,sequence);
         }
-        // A merge candidate is not yet a new project base. Only the exact
-        // candidate's successful Runner validation can authorize advance().
+        if let Some(commit)=merged.as_deref().filter(|_|reviewed) {
+            let result=publish_reviewed(&db,project,sequence,&head,commit)?;
+            db.commit()?;
+            self.wake_scheduler();
+            return Ok(result);
+        }
         if merged.is_none() {
             super::git_journal::milestone(&db,project,sequence,MergerIntegrationStep::Conflict,repair_source(&row),None,None)?;
         }

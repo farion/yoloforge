@@ -487,14 +487,8 @@ async fn apply_base(client: &FactoryClient, runner: RunnerId, reg: RegistrationI
     cache: &Path, head: &str, current: Option<&str>, applied: Option<&str>, local_sources: &[String],
 ) -> Result<()> {
     let input = wire::Input { registration: reg, source: String::new(), oid: head.into(), error: None };
-    let missing = tokio::task::block_in_place(|| -> Result<bool> {
-        init(cache, head)?;
-        Ok(tip(cache, head).is_none())
-    })?;
-    if missing && !factory_platform::checkout_local::fetch_confirmed(
-        cache.to_str().context("Runner cache path is not UTF-8")?,local_sources,head) {
-        client.fetch_git_commit(p.id,Some((runner,reg)),cache,head).await?;
-    }
+    client.fetch_sync_head(p.id,Some((runner,reg)),
+        cache.to_str().context("Runner cache path is not UTF-8")?,head,local_sources).await?;
     tokio::task::block_in_place(|| -> Result<()> {
         pin_sync_commit(cache, head)?;
         align_cache(cache, &p.branch, head, current, applied, current)?;

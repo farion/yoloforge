@@ -1258,6 +1258,7 @@ name = "factory-platform"
 version = "0.2.172"
 dependencies = [
  "anyhow",
+ "directories",
  "factory-core",
  "fs2",
  "libc",
