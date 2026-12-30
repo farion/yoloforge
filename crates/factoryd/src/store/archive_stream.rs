@@ -35,7 +35,7 @@ impl Store {
         let tx=db.read_transaction()?;
         // Header, typed archive revision and native content share one snapshot.
         // Only release events need the general history decoder.
-        let (mut page,references)=Self::stream_headers(&tx,after,limit.min(4))?;
+        let (mut page,references,mut statuses)=Self::stream_headers(&tx,after,limit.min(4))?;
         let releases=page.events.iter_mut().filter(|e|matches!(e.kind.as_str(),"release.started"|"release.finished"))
             .collect::<Vec<_>>();
         if !releases.is_empty() {
@@ -83,7 +83,7 @@ impl Store {
             let cache=self.4.lock().map_err(|_|StoreError::Internal)?.archive_bodies.clone();
             let (rows,keys):(Vec<_>,Vec<_>)=rows.into_iter().map(|(row,hash)|(row,(row.0,hash))).unzip();
             let bodies=cache.load(&tx,keys)?;
-            let status=super::archive_state_storage::status(&tx,id)?;
+            let status=statuses.remove(&event.sequence);
             event.payload["archive"]=serde_json::to_value(stream_window(revision,rows,bodies,status)?)?;
         }
         Ok(page)

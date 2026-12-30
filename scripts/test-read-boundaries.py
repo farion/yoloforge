@@ -217,7 +217,6 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("WHERE i.project_id=$1 AND {scope}", model)
         self.assertIn("own.integration=i.sequence AND s.project_id=i.project_id", model)
         self.assertIn("FROM integration_merger_commands own", model)
-        self.assertIn("integration_runs_metadata(db,project,id)", model)
         desktop = function("crates/factory-gui/src/views.rs", "session_tab")
         self.assertIn("project_merger_view::prepare_intent(", desktop)
         self.assertNotIn("refresh_intent_log(", desktop)
@@ -350,7 +349,7 @@ class ReadBoundaries(unittest.TestCase):
         self.assertIn("wait(tx.transaction())", atomic)
         self.assertIn("tx.commit_inner(!nested)?", atomic)
         event = function("crates/factoryd/src/store/structured_storage.rs", "insert_event_in")
-        self.assertLess(event.index("save_event("), event.index("sync_project_on_commit("))
+        self.assertLess(event.index("insert_structured_event("), event.index("sync_project_on_commit("))
 
     def test_both_sync_views_do_not_invent_background_work(self):
         for path in ["crates/factory-gui/src/project_sync_view.rs",

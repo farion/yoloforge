@@ -79,6 +79,27 @@ pub(in super::super) fn insert_event(tx: &Connection, kind: &str, aggregate_id: 
 }
 
 pub(super) fn insert_event_in(tx: &Connection, kind: &str, aggregate_id: &str, payload: &serde_json::Value, history_kind: &str) -> Result<u64> {
+    // The validated Revision variant is a single unsigned number. It has no
+    // linked metadata, children or attachments. Insert its complete relational
+    // row together with the event rather than updating both rows afterwards.
+    let seq=if history_kind=="Revision" {
+        let revision=payload.as_u64().ok_or(StoreError::Invalid("Invalid event revision"))?;
+        tx.query_row("WITH header AS (
+            INSERT INTO events(kind,aggregate_id,created_unix_ms,history_kind,has_attachment)
+            VALUES($1,$2,$3,'Revision',false) RETURNING sequence)
+            INSERT INTO history_revision(event_sequence,record_root_present,record_root_value)
+            SELECT sequence,true,$4::text::numeric FROM header RETURNING event_sequence",
+            params![kind,aggregate_id,crate::unix_ms(),revision.to_string()],|r|r.get(0))?
+    } else {
+        insert_structured_event(tx,kind,aggregate_id,payload,history_kind)?
+    };
+    if crate::sync_work::project_event(kind) {
+        tx.sync_project_on_commit(aggregate_id.parse().map_err(|_| StoreError::Internal)?);
+    }
+    Ok(seq)
+}
+
+fn insert_structured_event(tx:&Connection,kind:&str,aggregate_id:&str,payload:&serde_json::Value,history_kind:&str)->Result<u64> {
     let m = extract_event_meta(kind, payload);
     let seq: u64 = tx.query_row(
         "INSERT INTO events(kind,aggregate_id,created_unix_ms,history_kind,has_attachment,project_id,command_id)
@@ -96,9 +117,6 @@ pub(super) fn insert_event_in(tx: &Connection, kind: &str, aggregate_id: &str, p
         )?;
     }
     event_replay::save_event(tx, seq, kind, payload)?;
-    if crate::sync_work::project_event(kind) {
-        tx.sync_project_on_commit(aggregate_id.parse().map_err(|_| StoreError::Internal)?);
-    }
     Ok(seq)
 }
 

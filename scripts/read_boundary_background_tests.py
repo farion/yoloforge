@@ -5,6 +5,44 @@ from read_boundary_support import source, function
 
 
 class BackgroundBoundaries(unittest.TestCase):
+    def test_integration_locks_tickets_before_revision_triggers_in_both_transactions(self):
+        project = "crates/factoryd/src/store/project_integrations.rs"
+        claim, publish = function(project, "process_integration").split("let capture=", 1)
+        self.assertLess(claim.index("lock_integration_tickets("), claim.index("FOR UPDATE"))
+        self.assertLess(publish.index("lock_integration_tickets("), publish.index("capture.save("))
+        self.assertIn("tips.iter()", publish)
+        approve = function(project, "approve_resolution")
+        self.assertLess(approve.index("lock_integration_tickets("), approve.index("advance(&db"))
+        lock = function("crates/factoryd/src/store/project_integrations/reads.rs", "lock_integration_tickets")
+        for field in ("merge_source", "approved_publication_source", "merge_parent"):
+            self.assertIn(field, lock)
+        self.assertIn("ORDER BY t.id FOR NO KEY UPDATE OF t", lock)
+
+    def test_revision_event_writes_complete_header_and_value_before_sync_wake(self):
+        path = "crates/factoryd/src/store/structured_storage/events.rs"
+        wrapper = function(path, "insert_event")
+        self.assertLess(wrapper.index("event_variant("), wrapper.index("atomic_journal_write("))
+        body = function(path, "insert_event_in")
+        revision = body.split('history_kind=="Revision"')[1].split("} else")[0]
+        self.assertEqual(revision.count("tx.query_row("), 1)
+        self.assertIn("INSERT INTO events(", revision)
+        self.assertIn("INSERT INTO history_revision(event_sequence,record_root_present,record_root_value)", revision)
+        self.assertIn("SELECT sequence,true,$4::text::numeric FROM header", revision)
+        self.assertLess(body.index("RETURNING event_sequence"), body.index("sync_project_on_commit("))
+        self.assertIn("save_event(", function(path, "insert_structured_event"))
+
+    def test_integration_backfill_limits_each_timeline_inside_the_project_batch(self):
+        body = function("crates/factoryd/src/store/desktop_reads/pages.rs", "integration_detail")
+        for read in ("integration_runs_metadata", "integration_handoffs"):
+            self.assertIn(f"{read}(db,project,ids)", body)
+            self.assertNotIn(f"{read}(", function("crates/factoryd/src/store/project_merger.rs", "view"))
+        self.assertIn("CROSS JOIN LATERAL", body)
+        self.assertIn("LIMIT 64) steps", body)
+        for read, limit in (("runs_matching", 32), ("handoffs_matching", 64)):
+            query = function("crates/factoryd/src/store/project_checks.rs", read)
+            self.assertIn("CROSS JOIN LATERAL", query)
+            self.assertIn(f"LIMIT {limit} {{order}}", query)
+
     def test_desktop_skips_empty_command_context_and_batches_root_metadata(self):
         body = function("crates/factoryd/src/store/desktop_reads.rs", "desktop_view")
         scoped = body.split("if !command_ids.is_empty() {")[-1]

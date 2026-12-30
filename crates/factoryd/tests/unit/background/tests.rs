@@ -101,6 +101,9 @@ fn stateless_late_commits_publish_history_under_their_own_delivery_position() {
     assert!(archive.contains("Self::stream_headers(&tx,after,limit.min(4))"));
     assert!(headers.contains("project_id,history_id FROM factory_event_feed"));
     assert!(headers.contains("rev.event_sequence=e.history_id"));
+    assert!(headers.contains("a.command_id=e.aggregate_id AND a.revision=rev.record_root_value"));
+    assert!(archive.contains("statuses.remove(&event.sequence)"));
+    assert!(!archive.contains("archive_state_storage::status("));
     assert!(headers.contains("THEN e.history_id END"));
     assert!(headers.contains("references.insert(event.sequence,value)"));
     assert!(archive.contains("references.get(&event.sequence)"));

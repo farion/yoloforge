@@ -17,6 +17,14 @@ impl Default for Bodies {
 }
 
 impl Bodies {
+    pub(super) fn committed(&self,sequences:Vec<u64>,hashes:impl Iterator<Item=String>,bodies:Vec<Option<bytes::Bytes>>) {
+        // insert_archive_batch returns sequences in input order. References
+        // consume their position but never store their wire envelope as JSON.
+        for (key,body) in sequences.into_iter().zip(hashes).zip(bodies) {
+            if let Some(bytes)=body {self.0.insert(key,bytes);}
+        }
+    }
+
     pub(super) fn load(&self,db:&Connection,keys:impl IntoIterator<Item=(u64,String)>)
         ->Result<BTreeMap<u64,serde_json::Value>> {
         self.resolve(keys,|missing|structured_storage::archive_messages_by_sequences(db,missing))

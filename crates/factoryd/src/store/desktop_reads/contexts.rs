@@ -62,10 +62,6 @@ pub(super) fn execution_workspaces(tx:&Transaction<'_>,commands:&[RunnerCommand]
 }
 
 impl Store {
-    pub(in crate::store) fn integration_projection(db:&Transaction<'_>,project:ProjectId,sequence:u64,paused:bool)->Result<IntentIntegration> {
-        integration_detail(db,project,sequence,paused)
-    }
-
     pub fn session_context(&self,root: CommandId,before: Option<u64>) -> Result<SessionContext> {
         if before.is_some_and(|id|id>i64::MAX as u64) { return Err(StoreError::Invalid("Invalid session cursor")); }
         let mut db=self.0.read().map_err(|_|StoreError::Internal)?;

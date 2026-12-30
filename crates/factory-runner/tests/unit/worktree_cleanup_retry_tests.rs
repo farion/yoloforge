@@ -108,7 +108,7 @@ async fn one_deferred_worktree_does_not_repeat_or_block_other_candidates() {
     let args=Args::parse_from(["runner","--id",&runner.to_string(),"--name","test",
         "--workspace-root",f.root.to_str().unwrap()]);
     let client=FactoryClient::new(&url,&"t".repeat(32)).unwrap();
-    let deferred=BTreeMap::from([(f.worktree.key.clone(),(tokio::time::Instant::now()+Duration::from_secs(30),None))]);
+    let deferred=BTreeMap::from([(f.worktree.key.clone(),tokio::time::Instant::now()+Duration::from_secs(30))]);
     let health=crate::health::Health::default();
     let result=step(&client,&f.journal,&args,RegistrationId::new(),&mut VecDeque::new(),&health,&deferred).await.unwrap();
     assert!(matches!(result,CleanupStep::Empty));
@@ -127,6 +127,7 @@ async fn local_failure_retries_automatically_without_notifications_restarting_th
     let f=fixture();
     fs::write(f.worktree.path.join(".gitignore"),"secret\n").unwrap();
     fs::write(f.worktree.path.join("secret"),"preserve").unwrap();
+    fs::write(f.root.join(".retained"),"obstacle").unwrap();
     let other=StreamId::new();
     let other_path=f.root.join(other.to_string().replace('-',""));
     git_bulk(&f.repository,&["worktree","add","-b",&format!("factory/{other}"),
@@ -164,17 +165,14 @@ async fn local_failure_retries_automatically_without_notifications_restarting_th
             tokio::time::advance(Duration::from_secs(29)).await;
             tokio::task::yield_now().await;
             assert_eq!(singles.load(Ordering::SeqCst),1);
-            tokio::time::advance(Duration::from_secs(1)).await;
-            tokio::task::yield_now().await;
-            tokio::time::advance(Duration::from_secs(2)).await;
-            tokio::task::yield_now().await;
-            assert_eq!(singles.load(Ordering::SeqCst),1,"Unchanged local files cannot be resolved by a Factory request");
             assert_eq!(fs::read_to_string(f.worktree.path.join("secret")).unwrap(),"preserve");
-            fs::remove_file(f.worktree.path.join("secret")).unwrap();
-            tokio::time::advance(Duration::from_secs(31)).await;
+            fs::remove_file(f.root.join(".retained")).unwrap();
+            tokio::time::advance(Duration::from_secs(1)).await;
             tokio::time::resume();
             while f.worktree.path.exists() {tokio::task::yield_now().await;}
             assert_eq!(singles.load(Ordering::SeqCst),2,"Local recovery requires fresh authorization");
+            assert_eq!(retained(&f,"secret"),"preserve");
+            assert!(health.issues().is_empty());
             assert!(!other_path.exists(),"A local failure must not block other terminal worktrees");
         })=>result.unwrap(),
     }

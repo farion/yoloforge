@@ -77,10 +77,18 @@ impl Store {
             let work=pending(rows.iter(),&cache.integrations);
             cache.integration_backfill.select(changed,work,crate::unix_ms())
         };
+        let mut groups=BTreeMap::<_,Vec<_>>::new();
+        for (project,id,revision,paused) in work {
+            groups.entry((project,paused)).or_default().push((id,revision));
+        }
         let mut built=Vec::new();
-        for (project,id,revision,paused) in &work {
-            let value=Self::integration_projection(db,*project,*id,*paused)?;
-            built.push((*id,Arc::new(Sample {project:*project,revision:*revision,value})));
+        for ((project,paused),items) in groups {
+            let ids=items.iter().map(|(id,_)|id.to_string()).collect::<Vec<_>>();
+            let mut values=desktop_reads::integration_detail(db,project,&ids,paused)?;
+            for (id,revision) in items {
+                let value=values.remove(&id).ok_or(StoreError::Internal)?;
+                built.push((id,Arc::new(Sample {project,revision,value})));
+            }
         }
         if !built.is_empty() {
             let mut cache=self.4.lock().map_err(|_|StoreError::Internal)?;

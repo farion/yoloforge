@@ -322,11 +322,11 @@ impl Store {
     pub fn event_headers(&self, after: u64, limit: u32) -> Result<EventPage> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;
         let db = db_lease.read_transaction().map_err(|_| StoreError::Internal)?;
-        Self::stream_headers(&db,after,limit).map(|(page,_)|page)
+        Self::stream_headers(&db,after,limit).map(|(page,_,_)|page)
     }
 
     pub(super) fn stream_headers(db:&Transaction<'_>,after:u64,limit:u32)
-        ->Result<(EventPage,std::collections::BTreeMap<u64,u64>)> {
+        ->Result<(EventPage,BTreeMap<u64,u64>,BTreeMap<u64,ArchiveStatus>)> {
         if after > i64::MAX as u64 || !(1..=500).contains(&limit) {
             return Err(StoreError::Invalid("Invalid event cursor or limit"));
         }
@@ -334,10 +334,12 @@ impl Store {
             COALESCE(e.project_id,t.project_id,s.project_id,qs.project_id,p.id,d.project_id),
             COALESCE(ca.continuation_root,c.id,qa.continuation_root,qc.id),
             t.id,CASE WHEN e.kind='archive.updated' THEN rev.record_root_value::bigint
-                WHEN e.kind IN ('release.started','release.finished') THEN e.history_id END
+                WHEN e.kind IN ('release.started','release.finished') THEN e.history_id END,
+            a.session_id,a.captured_ms::text,a.final_scan_complete
             FROM (SELECT sequence,kind,aggregate_id,created_unix_ms,project_id,history_id FROM factory_event_feed
                 WHERE sequence>$1 ORDER BY sequence LIMIT $2) e
             LEFT JOIN history_revision rev ON e.kind='archive.updated' AND rev.event_sequence=e.history_id
+            LEFT JOIN archive_status a ON a.command_id=e.aggregate_id AND a.revision=rev.record_root_value
             LEFT JOIN tickets t ON t.id=e.aggregate_id
             LEFT JOIN commands c ON c.id=e.aggregate_id
             LEFT JOIN command_agents ca ON ca.command_id=c.id
@@ -350,6 +352,12 @@ impl Store {
             LEFT JOIN directs d ON d.id=e.aggregate_id
             ORDER BY e.sequence")?;
         let rows = stmt.query_map(params![after, limit], |r| {
+            let reference=r.get::<_,Option<u64>>(7)?;
+            let status=r.get::<_,Option<String>>(8)?.map(|session_id|Ok::<_,pg::Error>(ArchiveStatus {
+                session_id,revision:reference.ok_or(pg::Error::Conversion)?,
+                captured_unix_ms:r.get::<_,String>(9)?.parse().map_err(|_|pg::Error::Conversion)?,
+                final_scan_complete:r.get(10)?,
+            })).transpose()?;
             Ok((FactoryEvent {
                 sequence: r.get(0)?,
                 kind: r.get(1)?,
@@ -360,20 +368,22 @@ impl Store {
                     "root_command_id":r.get::<_,Option<String>>(5)?,
                     "ticket_id":r.get::<_,Option<String>>(6)?,
                 }),
-            },r.get::<_,Option<u64>>(7)?))
+            },reference,status))
         })?;
         let mut events=Vec::new();
         let mut references=std::collections::BTreeMap::new();
+        let mut statuses=BTreeMap::new();
         for row in rows {
-            let (event,reference)=row?;
+            let (event,reference,status)=row?;
             if let Some(value)=reference {references.insert(event.sequence,value);}
+            if let Some(status)=status {statuses.insert(event.sequence,status);}
             events.push(event);
         }
         let next_cursor = events.last().map_or(after, |e| e.sequence);
         Ok((EventPage {
             events,
             next_cursor,
-        },references))
+        },references,statuses))
     }
     pub fn desktop_events(&self, after: u64) -> Result<EventPage> {
         if after > i64::MAX as u64 {

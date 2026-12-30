@@ -224,19 +224,6 @@ fn progress_items(db: &Connection, project: ProjectId, paused: bool, blocker: Op
     Ok(items)
 }
 
-fn base(db: &Connection, project: ProjectId) -> Result<String> {
-    db.query_row("SELECT s.head FROM project_sync s JOIN active_projects p ON p.id=s.project_id
-        WHERE s.project_id=$1 AND NOT EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=s.project_id)",
-        [project.to_string()], |r| r.get::<_, Option<String>>(0)).optional()?.flatten()
-        .ok_or(StoreError::Invalid("Bestätigter Factory-Stand fehlt; Projekt-Sync in der Projektsynchronisierung prüfen"))
-}
-
-/// A failed/rebased candidate is the next required source, not a new
-/// submission identity. Keep oid unchanged for receipt replay and deduplication.
-fn repair_source(row: &wire::Integration) -> &str {
-    row.resolution.as_deref().unwrap_or(&row.oid)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ProposalAction { Validate, Rebase, Advance }
 
@@ -428,6 +415,7 @@ impl Store {
             let db=conn.transaction()?;
             // A running project Merger owns the next merge. Its completion
             // wakes orchestration; uploads can still enter the queue.
+            lock_integration_tickets(&db,project,[sequence])?;
             db.query_row("SELECT sequence FROM project_integrations
                 WHERE project_id=$1 AND sequence=$2 FOR UPDATE",
                 params![project.to_string(),sequence],|r|r.get::<_,u64>(0))?;
@@ -475,6 +463,7 @@ impl Store {
         })();
         let mut conn = self.0.background("orchestration")?;
         let db = conn.transaction()?;
+        lock_integration_tickets(&db,project,tips.iter().map(|(id,_)|*id))?;
         capture.save(&db,project,Some(sequence))?;
         if candidate.is_err() {
             db.commit()?;
@@ -553,6 +542,7 @@ impl Store {
                 // not depend on its technical failure or backoff.
                 let mut connection = self.0.background("orchestration")?;
                 let db = connection.transaction()?;
+                lock_integration_tickets(&db,id,[sequence])?;
                 db.execute(
                     "UPDATE project_integrations SET retry_after_ms=$1,processing_failed=true,
                         processing_token=NULL,processing_until_ms=0 WHERE sequence=$2 AND status='queued'",
@@ -663,6 +653,7 @@ impl Store {
         }
         let mut conn = self.0.get().map_err(|_| StoreError::Internal)?;
         let db = conn.transaction()?;
+        lock_integration_tickets(&db,project,std::iter::once(sequence).chain(covered.iter().map(|(id,_)|*id)))?;
         let row = entry(&db, project, sequence)?;
         if row.status == Status::Integrated && row.result.as_deref() == Some(&input.resolution) { return Ok(row); }
         if row.status != Status::Proposed || row.base.as_deref() != Some(&input.base)
@@ -706,6 +697,7 @@ impl Store {
     pub(crate) fn retry_personal_merger(&self, project: ProjectId, sequence: u64) -> Result<wire::Integration> {
         let mut conn = self.0.get().map_err(|_| StoreError::Internal)?;
         let db = conn.transaction()?;
+        lock_integration_tickets(&db,project,[sequence])?;
         if db.execute(&format!("UPDATE project_integrations i SET
             status=CASE WHEN status='proposed' THEN status ELSE 'queued' END,
             base_oid=CASE WHEN status='proposed' THEN base_oid END,

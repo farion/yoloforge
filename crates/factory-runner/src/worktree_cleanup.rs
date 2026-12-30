@@ -10,34 +10,9 @@ use tokio::sync::oneshot;
 
 // Retirement is housekeeping, never command admission or prompt delivery.
 #[derive(Debug)]
-enum CleanupStep { Empty, Completed, Busy(StreamId), Deferred(String,Option<LocalBlock>) }
+enum CleanupStep { Empty, Completed, Busy(StreamId), Deferred(String) }
 
-#[derive(Clone,Debug)]
-enum LocalBlock { Ignored(PathBuf,String), TrackedInputs(PathBuf) }
-
-impl std::fmt::Display for LocalBlock {
-    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {
-        match self {
-            Self::Ignored(_,names)=>write!(f,"Ignorierte Dateien prüfen und aus dem Arbeitsverzeichnis verschieben: {}",
-                names.split('\0').filter(|name|!name.is_empty()).take(5).collect::<Vec<_>>().join(", ")),
-            Self::TrackedInputs(_)=>f.write_str(".factory-inputs ist in Git erfasst. Lokale Änderungen außerhalb des Arbeitsverzeichnisses sichern und Index und Arbeitsverzeichnis auf den letzten Commit zurückführen."),
-        }
-    }
-}
-impl std::error::Error for LocalBlock {}
-
-impl LocalBlock {
-    // Only re-enter Factory authorization when the local obstacle changes.
-    // This probe cannot remove files or grant permission to retire anything.
-    fn unchanged(&self)->Result<bool> {
-        let path=match self {Self::Ignored(path,_)|Self::TrackedInputs(path)=>path};
-        if !path.try_exists()? || path.canonicalize()?!=*path {return Ok(false);}
-        match self {
-            Self::Ignored(_,names)=>Ok(ignored_directories(path)?==*names),
-            Self::TrackedInputs(_)=>Ok(tracked_inputs(path)? && !clean(path)?),
-        }
-    }
-}
+mod retention;
 
 fn retry_delay(result:&Result<CleanupStep>)->Option<Duration> {
     (result.is_err() || matches!(result,Ok(CleanupStep::Deferred(..)))).then_some(Duration::from_secs(30))
@@ -162,8 +137,7 @@ fn working_tree(path: &Path, root: &Path) -> Result<String> {
     let index=directory.path().join("index");
     let index=git_path(&index)?;
     let env=[("GIT_INDEX_FILE",index.as_ref())];
-    git_env(path,&["read-tree","HEAD"],&env)?;
-    git_env(path,&["add","--all","--","."],&env)?;
+    crate::input_files::stage_snapshot(path,&env)?;
     ensure!(!git_env(path,&["ls-files","--stage","-z"],&env)?.split('\0')
         .any(|entry|entry.starts_with("160000 ")),
         "Nested repositories or submodules prevent lossless Intent worktree removal");
@@ -180,7 +154,11 @@ fn generated_cache(path: &Path) -> Result<bool> {
     let gradle=|directory:&Path|["settings.gradle","settings.gradle.kts","build.gradle","build.gradle.kts"]
         .iter().any(|name|directory.join(name).is_file());
     Ok(match name {
-        "target"=>parent.join("Cargo.toml").is_file(),
+        "target"=>parent.join("Cargo.toml").is_file() || path.join(".rustc_info.json").is_file(),
+        ".build-cache"=>parent.join("scripts/preflight.py").is_file()
+            && parent.join("crates/factory-runner/Cargo.toml").is_file(),
+        ".ruff_cache"=>fs::read(path.join("CACHEDIR.TAG")).is_ok_and(|tag|
+            tag.starts_with(b"Signature: 8a477f597d28d172789f06886806bc55")),
         // Repository-local SDK/compiler/test fixtures, explicitly ignored by
         // the build harness. Not an arbitrary ignored user folder.
         ".test-toolchain"=>parent.join("Cargo.toml").is_file()
@@ -210,8 +188,7 @@ fn cleanup_generated(path: &Path) -> Result<()> {
         let cache=path.join(relative);
         if !cache.is_dir() {continue;}
         ensure!(cache.canonicalize()?==cache,"Ignored build directory was replaced by a link");
-        if generated_cache(&cache)?
-            && git(path,&["ls-files","-z","--",raw])?.is_empty() {
+        if generated_cache(&cache)? && exclusively_ignored(path,raw)? {
             fs::remove_dir_all(&cache)
                 .with_context(||format!("Generated build cache could not be removed: {}",cache.display()))?;
         }
@@ -219,10 +196,8 @@ fn cleanup_generated(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn require_no_ignored_user_files(path: &Path) -> Result<()> {
-    let ignored=ignored_directories(path)?;
-    if !ignored.is_empty() {return Err(LocalBlock::Ignored(path.into(),ignored).into());}
-    Ok(())
+fn exclusively_ignored(path:&Path,raw:&str)->Result<bool> {
+    Ok(git(path,&["--literal-pathspecs","ls-files","--cached","--others","--exclude-standard","-z","--",raw])?.is_empty())
 }
 
 fn tracked_inputs(path:&Path)->Result<bool> {
@@ -274,24 +249,24 @@ fn retire(journal: &Journal, root: &Path, worktree: &Worktree) -> Result<()> {
         // checkout can be removed normally: the branch retains the originals.
         // Never delete those files as cache or copy them into new snapshots.
         let tracked=tracked_inputs(path)?;
-        if !tracked {
-            crate::input_files::cleanup_terminal_workspace(path)
-                .context("Fremde Dateien in .factory-inputs prüfen und aus dem Arbeitsverzeichnis verschieben")?;
-        }
+        retention::inputs(path,tracked)?;
         cleanup_generated(path)?;
-        require_no_ignored_user_files(path)?;
+        retention::ignored(path)?;
         if clean(path)? {
+            retention::verify(path)?;
             // The common case requires no indexing, hashing, snapshot or forced
             // deletion. Git itself rechecks cleanliness before removing it.
             git_bulk(&worktree.repository,&["worktree","remove","--",&git_path(path)?])?;
             return journal.retire_workspace_plan(&worktree.key,path);
         }
-        if tracked {return Err(LocalBlock::TrackedInputs(path.clone()).into());}
         let head=git(path,&["rev-parse","HEAD"])?;
         let head_tree=git(path,&["rev-parse","HEAD^{tree}"])?;
         let staged=git(path,&["write-tree"]).context("Intent index has unresolved conflicts or cannot be read")?;
         let work=working_tree(path,root)?;
-        for tree in [&staged,&work] {
+        let sanitized=|tree:String|if tracked {retention::without_inputs(path,root,&tree)} else {Ok(tree)};
+        let head_tree=sanitized(head_tree)?;
+        let staged_result=sanitized(staged.clone())?;
+        for tree in [&staged_result,&work] {
             if *tree==head_tree {continue;}
             let oid=snapshot(path,tree,&head)?;
             let reference=format!("refs/yoloforge/workspace-results/{}/{oid}",worktree.key);
@@ -303,7 +278,7 @@ fn retire(journal: &Journal, root: &Path, worktree: &Worktree) -> Result<()> {
             && git(path,&["symbolic-ref","HEAD"])?==branch
             && git(path,&["write-tree"])?==staged && working_tree(path,root)?==work,
             "Intent worktree changed during cleanup: {}",path.display());
-        require_no_ignored_user_files(path)?;
+        retention::verify(path)?;
         git_bulk(&worktree.repository,&["worktree","remove","--force","--",&git_path(path)?])?;
     } else {
         // `prune` would affect unrelated registrations. Let Git remove just this
@@ -320,7 +295,7 @@ fn retire(journal: &Journal, root: &Path, worktree: &Worktree) -> Result<()> {
 
 async fn step(client: &FactoryClient, journal: &Journal, args: &Args,
     registration: RegistrationId, queue: &mut VecDeque<Worktree>, health: &crate::health::Health,
-    deferred: &BTreeMap<String,(tokio::time::Instant,Option<LocalBlock>)>) -> Result<CleanupStep> {
+    deferred: &BTreeMap<String,tokio::time::Instant>) -> Result<CleanupStep> {
     use CleanupStep as Step;
     let Some(configured)=args.workspace_root.as_deref() else {return Ok(Step::Empty)};
     if !configured.try_exists()? {return Ok(Step::Empty);}
@@ -373,7 +348,7 @@ async fn step(client: &FactoryClient, journal: &Journal, args: &Args,
         if unavailable {return result.map(|_|Step::Completed);}
         return Ok(match result {
             Ok(())=>Step::Completed,
-            Err(error)=>Step::Deferred(worktree.key,error.downcast::<LocalBlock>().ok()),
+            Err(_)=>Step::Deferred(worktree.key),
         });
     }
     Ok(Step::Empty)
@@ -393,8 +368,8 @@ async fn run(client:&FactoryClient,journal:&Journal,args:&Args,registration:Regi
             if let Ok(CleanupStep::Busy(stream))=&result {blocked.insert(*stream);}
             if let Some(delay)=retry_delay(&result) {
                 let due=tokio::time::Instant::now()+delay;
-                if let Ok(CleanupStep::Deferred(key,block))=&result {
-                    deferred.insert(key.clone(),(due,block.clone()));
+                if let Ok(CleanupStep::Deferred(key))=&result {
+                    deferred.insert(key.clone(),due);
                 } else {
                     // A failed batch must not fall through to per-worktree
                     // requests, and notifications must not bypass its cooldown.
@@ -405,7 +380,7 @@ async fn run(client:&FactoryClient,journal:&Journal,args:&Args,registration:Regi
             health.deferred("Intent worktree discovery",result.map(|_|()))?;
             if !queue.is_empty() {tokio::task::yield_now().await;continue;}
         }
-        let due=retry.into_iter().chain(deferred.values().map(|(due,_)|*due)).min();
+        let due=retry.into_iter().chain(deferred.values().copied()).min();
         tokio::select! {
             result=changes.changed()=>{
                 if result.is_err() {return Ok(());}
@@ -425,17 +400,9 @@ async fn run(client:&FactoryClient,journal:&Journal,args:&Args,registration:Regi
                 let now=tokio::time::Instant::now();
                 let retry_batch=retry.is_some_and(|due|due<=now);
                 if retry_batch {retry=None;}
-                let mut changed=false;
-                deferred.retain(|_,(due,block)|{
-                    if *due>now {return true;}
-                    if block.as_ref().is_some_and(|block|block.unchanged().unwrap_or(false)) {
-                        *due=now+Duration::from_secs(30);
-                        return true;
-                    }
-                    changed=true;
-                    false
-                });
-                if !changed && !retry_batch {continue;}
+                let previous=deferred.len();
+                deferred.retain(|_,due|*due>now);
+                if previous==deferred.len() && !retry_batch {continue;}
                 queue.clear();
                 blocked.clear();
                 reconcile=true;

@@ -227,29 +227,30 @@ pub(super) fn runs_metadata(db: &Connection, project: ProjectId, through: Option
     runs_matching(db,project,None,false,through,None,None)
 }
 
-pub(super) fn integration_runs_metadata(db: &Connection, project: ProjectId, integration:u64) -> Result<Vec<wire::Run>> {
-    runs_matching(db,project,None,false,None,None,Some(integration))
+pub(super) fn integration_runs_metadata(db: &Connection, project: ProjectId, ids:&[String]) -> Result<Vec<wire::Run>> {
+    runs_matching(db,project,None,false,None,None,Some(ids))
 }
 
-fn runs_matching(db: &Connection, project: ProjectId, run: Option<RequestId>, detail: bool, through: Option<u64>, before:Option<RequestId>, integration:Option<u64>) -> Result<Vec<wire::Run>> {
+fn runs_matching(db: &Connection, project: ProjectId, run: Option<RequestId>, detail: bool, through: Option<u64>, before:Option<RequestId>, integrations:Option<&[String]>) -> Result<Vec<wire::Run>> {
     // Keep an indexable equality for historical timelines even when PostgreSQL
     // switches this frequently reused statement to a generic plan.
     let mut values=params![project.to_string(),run.map(|id|id.to_string()),detail,through,before.map(|id|id.to_string())];
-    let scope=if let Some(id)=integration {
-        values.extend(params![id]);
-        "AND v.integration=$6"
-    } else {""};
-    let rows=db.prepare(&format!("SELECT v.id,v.integration,v.commit_oid,v.state,v.runner_id,v.started_ms,
+    let (outer,scope,order)=if let Some(ids)=integrations {
+        values.extend(params![ids.to_vec()]);
+        ("SELECT runs.* FROM unnest($6::text[]) batch(id) CROSS JOIN LATERAL (",
+         "AND v.integration=batch.id::bigint",") runs ORDER BY runs.integration,runs.sequence DESC")
+    } else {("","","")};
+    let rows=db.prepare(&format!("{outer} SELECT v.id,v.integration,v.commit_oid,v.state,v.runner_id,v.started_ms,
         v.finished_ms,v.exit_code,CASE WHEN $3 THEN v.log_utf8 ELSE ''::bytea END,d.direct_id,v.repair_command,v.engineer_command,
         (i.status='integrated' OR EXISTS(SELECT 1 FROM project_validation_runs newer
-            WHERE newer.integration=v.integration AND newer.sequence>v.sequence)),v.queued_ms
+            WHERE newer.integration=v.integration AND newer.sequence>v.sequence)),v.queued_ms,v.sequence
         FROM project_validation_runs v JOIN project_integrations i ON i.sequence=v.integration
         LEFT JOIN release_agents d ON d.project_id=i.project_id AND v.engineer_command IS NOT NULL
           WHERE i.project_id=$1 AND ($2::text IS NULL OR v.id=$2)
             AND ($4::numeric IS NULL OR v.state IN ('queued','running') OR COALESCE(v.finished_ms,v.started_ms)>$4)
              AND ($5::text IS NULL OR v.sequence<(SELECT sequence FROM project_validation_runs WHERE id=$5))
              {scope}
-          ORDER BY v.sequence DESC LIMIT 32"))?
+          ORDER BY v.sequence DESC LIMIT 32 {order}"))?
           .query_map(values,|r| {
             let state:String=r.get(3)?;
             let engineer:Option<String>=r.get(9)?;
@@ -298,16 +299,22 @@ pub(super) fn handoffs(db:&Connection,project:ProjectId,include_releases:bool) -
     handoffs_matching(db,project,include_releases,None)
 }
 
-pub(super) fn integration_handoffs(db:&Connection,project:ProjectId,integration:u64) -> Result<Vec<wire::Handoff>> {
-    handoffs_matching(db,project,false,Some(integration))
+pub(super) fn integration_handoffs(db:&Connection,project:ProjectId,ids:&[String]) -> Result<Vec<wire::Handoff>> {
+    handoffs_matching(db,project,false,Some(ids))
 }
 
-fn handoffs_matching(db:&Connection,project:ProjectId,include_releases:bool,integration:Option<u64>) -> Result<Vec<wire::Handoff>> {
+fn handoffs_matching(db:&Connection,project:ProjectId,include_releases:bool,integrations:Option<&[String]>) -> Result<Vec<wire::Handoff>> {
     use wire::HandoffReason::*;
-    Ok(db.prepare("SELECT sequence,at_ms,reason,release_id,integration FROM project_handoffs
+    let mut values=params![project.to_string(),include_releases];
+    let (outer,scope,order)=if let Some(ids)=integrations {
+        values.extend(params![ids.to_vec()]);
+        ("SELECT h.* FROM unnest($3::text[]) batch(id) CROSS JOIN LATERAL (",
+         "AND integration=batch.id::bigint",") h ORDER BY h.integration,h.sequence DESC")
+    } else {("","","")};
+    Ok(db.prepare(&format!("{outer} SELECT sequence,at_ms,reason,release_id,integration FROM project_handoffs
         WHERE project_id=$1 AND ($2 OR release_id IS NULL)
-          AND ($3::bigint IS NULL OR integration=$3) ORDER BY sequence DESC LIMIT 64")?
-        .query_map(params![project.to_string(),include_releases,integration],|r| {
+          {scope} ORDER BY sequence DESC LIMIT 64 {order}"))?
+        .query_map(values,|r| {
             let reason=match r.get::<_,String>(2)?.as_str() {
                 "release_failed"=>ReleaseFailed,"engineer_release"=>EngineerRelease,
                 "script_changes"=>ScriptChanges,"script_conflict"=>ScriptConflict,

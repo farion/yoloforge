@@ -171,11 +171,11 @@ fn view(db: &Transaction<'_>, project: ProjectId, paused: bool, query: &wire::Me
         return Ok(view);
     }
     if query.timeline {
-        if let Some(id)=integration {
+        if integration.is_some() {
+            // Historical validation and handoff rows are attached by the
+            // projection worker from the same snapshot, in project batches.
             view.preparing=false;
             view.blocker=None;
-            view.validations=super::project_checks::integration_runs_metadata(db,project,id)?;
-            view.handoffs=super::project_checks::integration_handoffs(db,project,id)?;
         } else {
             view.validations=super::project_checks::runs_metadata(db,project,cleanup.map(|(ms,_)|ms))?;
             view.handoffs=super::project_checks::handoffs(db,project,false)?;

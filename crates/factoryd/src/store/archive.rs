@@ -173,22 +173,26 @@ impl Store {
         let (mut content_changed,fingerprints)=super::conversation_order::capture_batch(&tx,id,&mut messages)?;
         let references=references::resolve(&tx,command.session_root(),id,&messages)?;
         let mut changed=Vec::new();
+        let mut bodies=Vec::new();
         for message in &messages {
             let message_id=message["id"].as_str().ok_or(StoreError::Invalid("Archive message ID missing"))?;
             if let Some((_,hash,size))=references.get(message_id) {
                 if fingerprints.get(message_id)!=Some(hash) {
                     changed.push((message_id,hash.clone(),message,*size));
+                    bodies.push(None);
                 }
                 continue;
             }
-            let data = serde_json::to_string(message)?;
-            let hash = format!("{:x}", Sha256::digest(data.as_bytes()));
+            let data = serde_json::to_vec(message)?;
+            let hash = format!("{:x}", Sha256::digest(&data));
             if fingerprints.get(message_id) != Some(&hash) {
                 changed.push((message_id,hash,message,data.len()));
+                bodies.push(Some(bytes::Bytes::from(data)));
             }
         }
+        let mut sequences=Vec::new();
         if !changed.is_empty() {
-            let sequences=super::structured_storage::insert_archive_batch(&tx,id,batch.revision,batch.captured_unix_ms,&changed,&references)?;
+            sequences=super::structured_storage::insert_archive_batch(&tx,id,batch.revision,batch.captured_unix_ms,&changed,&references)?;
             tx.execute("INSERT INTO archive_conversation_messages(command_id,child_id,message_id,identity_sequence,content_sequence)
                 SELECT command_id,'',message_id,sequence,sequence FROM archive_messages WHERE sequence=ANY($1::text[]::bigint[])
                 ON CONFLICT(command_id,child_id,message_id) DO UPDATE SET content_sequence=excluded.content_sequence",
@@ -212,6 +216,13 @@ impl Store {
             event(&tx, "archive.updated", id.to_string(), &Revision(status.revision))?;
         }
         tx.commit()?;
+        // Feed readers still select visibility and fingerprints in their own
+        // snapshot. Reuse the exact bytes hashed above only after commit.
+        if !sequences.is_empty() {
+            if let Ok(cache)=self.4.lock().map(|state|state.archive_bodies.clone()) {
+                cache.committed(sequences,changed.into_iter().map(|(_,hash,_,_)|hash),bodies);
+            }
+        }
         Ok(status)
     }
     pub fn archive(&self, id: CommandId, after: u64, through: Option<u64>) -> Result<ArchivePage> {

@@ -2,6 +2,35 @@ use super::*;
 use crate::checkout::git;
 
 #[test]
+fn identical_inflight_downloads_share_the_completed_git_source_only() {
+    let temp=tempfile::tempdir().unwrap();
+    let path=temp.path().join("same-commit.lock");
+    let mut owner=FetchLock::join(&path).unwrap();
+    let independent=FetchLock::join(&temp.path().join("different-commit.lock")).unwrap();
+    let file=File::options().read(true).write(true).open(&path).unwrap();
+    let source=temp.path().join("source");
+    let destination=temp.path().join("destination");
+    for repo in [&source,&destination] {
+        std::fs::create_dir(repo).unwrap();
+        git(repo,&["init","--bare"]).unwrap();
+    }
+    let tree=git(&source,&["mktree"]).unwrap();
+    let oid=git(&source,&["-c","user.name=Test","-c","user.email=test@example.invalid",
+        "commit-tree",&tree,"-m","Confirmed"]).unwrap();
+    git(&source,&["update-ref","refs/heads/main",&oid]).unwrap();
+    std::thread::scope(|scope| {
+        let peer=scope.spawn(||FetchLock::join_file(&path,file).unwrap());
+        owner.downloaded(source.to_str().unwrap(),&oid).unwrap();
+        drop(owner);
+        let mut next=peer.join().unwrap();
+        assert!(next.fetch_local(destination.to_str().unwrap(),&[],&oid));
+    });
+    drop(independent);
+    assert!(!path.exists());
+    assert!(checkout::contains(destination.to_str().unwrap(),&oid));
+}
+
+#[test]
 fn attachment_cache_is_not_a_project_change_or_part_of_submissions() {
     use crate::checkout::{changes, commit_runner, has_project_changes};
     let temp = tempfile::tempdir().unwrap();

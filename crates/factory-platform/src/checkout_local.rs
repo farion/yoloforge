@@ -5,23 +5,56 @@ use std::path::Path;
 use std::fs::File;
 use std::io::{Read, Seek, Write};
 
-/// Protect the last successful source hint only. Independent checkouts may
-/// transfer in parallel when the other process is still fetching.
-pub struct FetchLock(File);
+/// Short-lived project hint or an in-flight download of one exact commit.
+pub struct FetchLock(File, Option<std::path::PathBuf>);
+
+impl Drop for FetchLock {
+    fn drop(&mut self) {
+        // Waiters already have a handle to this file. Remove the name before
+        // unlocking, so an unrelated future transfer never inherits the lock.
+        if let Some(path)=&self.1 {let _=std::fs::remove_file(path);}
+    }
+}
 
 impl FetchLock {
-    pub fn acquire(project: factory_core::ProjectId) -> anyhow::Result<Self> {
+    fn directory() -> anyhow::Result<std::path::PathBuf> {
         let dirs=directories::ProjectDirs::from("de","yoloforge","YoloForge")
             .ok_or_else(||anyhow::anyhow!("Lokales Cache-Verzeichnis fehlt"))?;
         let root=dirs.cache_dir().join("fetch");
         std::fs::create_dir_all(&root)?;
-        Self::open(&root.join(format!("{project}.lock")))
+        Ok(root)
+    }
+
+    pub fn acquire(project: factory_core::ProjectId) -> anyhow::Result<Self> {
+        Self::open(&Self::directory()?.join(format!("{project}.lock")))
+    }
+
+    /// Only call on a blocking worker, with a bounded wait at the caller.
+    pub fn download(project:factory_core::ProjectId,oid:&str)->anyhow::Result<Self> {
+        anyhow::ensure!(factory_core::valid_git_oid(oid),"Invalid commit");
+        Self::join(&Self::directory()?.join(format!("{project}-{oid}.lock")))
+    }
+
+    fn join(path:&Path)->anyhow::Result<Self> {
+        let file=File::options().create(true).truncate(false).read(true).write(true).open(path)?;
+        Self::join_file(path,file)
+    }
+
+    fn join_file(path:&Path,file:File)->anyhow::Result<Self> {
+        match file.try_lock() {
+            Ok(())=>Ok(Self(file,Some(path.to_owned()))),
+            Err(std::fs::TryLockError::WouldBlock)=>{
+                file.lock()?;
+                Ok(Self(file,None))
+            }
+            Err(error)=>Err(error.into()),
+        }
     }
 
     fn open(path: &Path) -> anyhow::Result<Self> {
         let file=File::options().create(true).truncate(false).read(true).write(true).open(path)?;
         file.try_lock()?;
-        Ok(Self(file))
+        Ok(Self(file,None))
     }
 
     pub fn fetch_local(&mut self, destination: &str, sources: &[String], oid: &str) -> bool {

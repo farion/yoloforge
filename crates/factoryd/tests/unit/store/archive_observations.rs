@@ -1,6 +1,24 @@
 use super::*;
 
 #[test]
+fn stateless_committed_archive_skips_references_without_shifting_native_bodies() {
+    let cache=Bodies::default();
+    cache.committed(vec![12,15,16],["first","shared","last"].map(String::from).into_iter(),
+        vec![Some(bytes::Bytes::from_static(br#"{"id":"a"}"#)),None,
+             Some(bytes::Bytes::from_static(br#"{"id":"c"}"#))]);
+    let rows=cache.resolve([(12,"first".into()),(15,"shared".into()),(16,"last".into())],|ids| {
+        assert_eq!(ids,[15]);
+        Ok(BTreeMap::from([(15,serde_json::json!({"id":"b"}))]))
+    }).unwrap();
+    for (seq,id) in [(12,"a"),(15,"b"),(16,"c")] {assert_eq!(rows[&seq]["id"],id);}
+    let corrected=cache.resolve([(16,"purged".into())],|ids| {
+        assert_eq!(ids,[16]);
+        Ok(BTreeMap::from([(16,serde_json::json!({"id":"redacted"}))]))
+    }).unwrap();
+    assert_eq!(corrected[&16]["id"],"redacted");
+}
+
+#[test]
 fn stateless_archive_observation_is_snapshot_scoped_and_batches_corrections() {
     let cache=Bodies::default();
     let old=(1,"old".to_owned());

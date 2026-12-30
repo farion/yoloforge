@@ -1,4 +1,37 @@
-// Integration list projections, in the existing Store module context.
+// Runner results acquire tickets before changing command state. Both command
+// and integration triggers write the same integration_read_revisions row.
+// Take the same ticket locks before any claim, Git journal or publication write.
+fn lock_integration_tickets(db:&Transaction<'_>,project:ProjectId,ids:impl IntoIterator<Item=u64>)->Result<()> {
+    let ids=ids.into_iter().map(|id|id.to_string()).collect::<Vec<_>>();
+    db.prepare("WITH sources AS MATERIALIZED (
+        SELECT command_id FROM project_integrations WHERE project_id=$1
+            AND sequence=ANY($2::text[]::bigint[]) AND command_id IS NOT NULL
+        ), owners AS (
+            SELECT command_id FROM sources
+            UNION ALL SELECT a.command_id FROM command_agents a JOIN sources s ON s.command_id=a.merge_source
+            UNION ALL SELECT a.command_id FROM command_agents a JOIN sources s ON s.command_id=a.approved_publication_source
+            UNION ALL SELECT a.command_id FROM command_agents a JOIN command_agents p ON p.command_id=a.merge_parent
+                JOIN sources s ON s.command_id=p.merge_source
+        )
+        SELECT t.id FROM tickets t WHERE t.project_id=$1 AND t.execution_command IN (SELECT command_id FROM owners)
+        ORDER BY t.id FOR NO KEY UPDATE OF t")?
+        .query_map(params![project.to_string(),ids],|_|Ok(()))?.collect::<pg::Result<()>>()?;
+    Ok(())
+}
+
+fn base(db: &Connection, project: ProjectId) -> Result<String> {
+    db.query_row("SELECT s.head FROM project_sync s JOIN active_projects p ON p.id=s.project_id
+        WHERE s.project_id=$1 AND NOT EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=s.project_id)",
+        [project.to_string()], |r| r.get::<_, Option<String>>(0)).optional()?.flatten()
+        .ok_or(StoreError::Invalid("Bestätigter Factory-Stand fehlt; Projekt-Sync in der Projektsynchronisierung prüfen"))
+}
+
+/// A failed/rebased candidate is the next required source, not a new
+/// submission identity. Keep oid unchanged for receipt replay and deduplication.
+fn repair_source(row: &wire::Integration) -> &str {
+    row.resolution.as_deref().unwrap_or(&row.oid)
+}
+
 impl Store {
     pub(crate) fn integrations(&self, project: ProjectId, query: wire::IntegrationQuery) -> Result<wire::IntegrationPage> {
         let mut db_lease = self.0.read().map_err(|_| StoreError::Internal)?;

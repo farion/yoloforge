@@ -129,13 +129,14 @@ pub(super) fn intent_integration_source(db: &crate::database::Transaction<'_>, t
     Ok(selected)
 }
 
-pub(super) fn integration_detail(db:&crate::database::Transaction<'_>,project:ProjectId,sequence:u64,paused:bool)
-    ->Result<IntentIntegration> {
+pub(in crate::store) fn integration_detail(db:&crate::database::Transaction<'_>,project:ProjectId,ids:&[String],paused:bool)
+    ->Result<std::collections::BTreeMap<u64,IntentIntegration>> {
     // Keep logical merge steps, not repository setup or ancestry probes that
     // returned false. A successful ancestry check also covers fast-forwards.
     // commands.created_ms is NUMERIC(20,0), so UNION promotes every timestamp
     // to NUMERIC. Sort numerically but read the full unsigned value as text.
-    let mut steps = db.prepare("WITH timeline AS (
+    let rows = db.prepare("SELECT steps.*,batch.id::bigint FROM unnest($1::text[]) batch(id)
+      CROSS JOIN LATERAL (WITH timeline AS (
         SELECT g.finished_ms AS at_ms, 0 AS rank, g.sequence AS serial, 'git' AS kind,
             arg.value AS detail, g.exit_code, g.spawn_failed,
             substring(o.stdout FROM 1 FOR 384) AS log, NULL::text AS validation_log_run,
@@ -144,26 +145,28 @@ pub(super) fn integration_detail(db:&crate::database::Transaction<'_>,project:Pr
         FROM project_merger_git_operations g JOIN project_merger_git_arguments arg
            ON arg.operation_sequence=g.sequence AND arg.position=6
         LEFT JOIN project_merger_git_output o ON o.operation_sequence=g.sequence
-        WHERE g.project_id=$2 AND g.integration_sequence=$1 AND (arg.value IN ('merge-tree','commit-tree','log')
+        WHERE g.project_id=$2 AND g.integration_sequence=batch.id::bigint AND (arg.value IN ('merge-tree','commit-tree','log')
             OR (arg.value='merge-base' AND g.exit_code=0) OR g.spawn_failed)
         UNION ALL
         SELECT g.started_ms, CASE g.integration_step WHEN 'conflict' THEN 1 WHEN 'handoff' THEN 3 ELSE 5 END,
              g.sequence,g.integration_step,g.commit_oid,NULL,false,convert_to(g.blocker,'UTF8'),NULL,NULL,NULL,false
-        FROM project_merger_git_operations g WHERE g.project_id=$2 AND g.integration_sequence=$1
+        FROM project_merger_git_operations g WHERE g.project_id=$2 AND g.integration_sequence=batch.id::bigint
             AND g.integration_step IN ('conflict','handoff','factory_merged')
         UNION ALL
         SELECT c.created_ms,2,c.rowid,'agent',
              CASE WHEN c.state='accepted' AND NOT e.prompt_admitted THEN 'pending' ELSE c.state END,NULL,false,NULL,NULL,NULL,NULL,false
         FROM integration_merger_commands own JOIN factory_merger_executions e ON e.command_id=own.command_id
             JOIN commands c ON c.id=e.command_id
-        WHERE e.project_id=$2 AND own.integration=$1
+        WHERE e.project_id=$2 AND own.integration=batch.id::bigint
         UNION ALL
          SELECT COALESCE(v.finished_ms,GREATEST(v.queued_ms,v.started_ms)),4,v.sequence,v.state,v.commit_oid,NULL,false,
              substring(v.log_utf8 FROM 1 FOR 4096),CASE WHEN octet_length(v.log_utf8)>4096 THEN v.id END,NULL,NULL,false
-        FROM project_validation_runs v WHERE v.integration=$1
-      ) SELECT at_ms::text AS at_ms_text,kind,detail,exit_code,spawn_failed,log,validation_log_run,git_log_sequence,stderr,cut FROM timeline
-        ORDER BY at_ms DESC,rank DESC,serial DESC LIMIT 64")?
-        .query_map(params![sequence,project.to_string()], |r| {
+        FROM project_validation_runs v WHERE v.integration=batch.id::bigint
+      ) SELECT at_ms::text AS at_ms_text,kind,detail,exit_code,spawn_failed,log,validation_log_run,git_log_sequence,stderr,cut,
+            at_ms,rank,serial FROM timeline
+        ORDER BY at_ms DESC,rank DESC,serial DESC LIMIT 64) steps
+        ORDER BY batch.id,steps.at_ms,steps.rank,steps.serial")?
+        .query_map(params![ids.to_vec(),project.to_string()], |r| {
             use IntentIntegrationEvent::*;
             let kind:String = r.get(1)?;
             let detail:String = r.get(2)?;
@@ -190,13 +193,27 @@ pub(super) fn integration_detail(db:&crate::database::Transaction<'_>,project:Pr
                  (_,Some(log)) if log.is_empty()=>None,
                  (_,log)=>log,
              };
-             Ok(IntentIntegrationStep {at_ms,event,log,validation_log_run,git_log_sequence:r.get(7)?})
+             Ok((r.get::<_,u64>(13)?,IntentIntegrationStep {at_ms,event,log,validation_log_run,git_log_sequence:r.get(7)?}))
         })?.collect::<pg::Result<Vec<_>>>()?;
-    steps.reverse();
-    let timeline=super::super::project_merger::integration_view(db,project,sequence,paused)?;
-    let progress=timeline.tasks.iter().find(|task|task.integration==sequence)
-        .ok_or(StoreError::Internal)?.progress.clone();
-    Ok(IntentIntegration {progress,steps,timeline:Some(timeline)})
+    let mut steps=std::collections::BTreeMap::<_,Vec<_>>::new();
+    for (id,step) in rows {steps.entry(id).or_default().push(step);}
+    let mut runs=std::collections::BTreeMap::<_,Vec<_>>::new();
+    for run in super::super::project_checks::integration_runs_metadata(db,project,ids)? {
+        runs.entry(run.integration).or_default().push(run);
+    }
+    let mut handoffs=std::collections::BTreeMap::<_,Vec<_>>::new();
+    for handoff in super::super::project_checks::integration_handoffs(db,project,ids)? {
+        handoffs.entry(handoff.integration.ok_or(StoreError::Internal)?).or_default().push(handoff);
+    }
+    ids.iter().map(|id| {
+        let sequence=id.parse().map_err(|_|StoreError::Internal)?;
+        let mut timeline=super::super::project_merger::integration_view(db,project,sequence,paused)?;
+        timeline.validations=runs.remove(&sequence).unwrap_or_default();
+        timeline.handoffs=handoffs.remove(&sequence).unwrap_or_default();
+        let progress=timeline.tasks.iter().find(|task|task.integration==sequence)
+            .ok_or(StoreError::Internal)?.progress.clone();
+        Ok((sequence,IntentIntegration {progress,steps:steps.remove(&sequence).unwrap_or_default(),timeline:Some(timeline)}))
+    }).collect()
 }
 
 pub(super) fn integration_log_preview(bytes: &[u8]) -> String {

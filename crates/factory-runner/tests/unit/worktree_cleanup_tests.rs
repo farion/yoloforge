@@ -8,7 +8,7 @@ fn housekeeping_has_no_idle_timer_and_only_retries_concrete_failures() {
     assert_eq!(retry_delay(&Ok(Step::Empty)),None);
     assert_eq!(retry_delay(&Ok(Step::Completed)),None);
     assert_eq!(retry_delay(&Ok(Step::Busy(StreamId::new()))),None);
-    assert_eq!(retry_delay(&Ok(Step::Deferred("failed-worktree".into(),None))),Some(Duration::from_secs(30)));
+    assert_eq!(retry_delay(&Ok(Step::Deferred("failed-worktree".into()))),Some(Duration::from_secs(30)));
     assert_eq!(retry_delay(&Err(anyhow::anyhow!("Filesystem access denied"))),Some(Duration::from_secs(30)));
 }
 use clap::Parser;
@@ -241,25 +241,25 @@ fn dirty_terminal_results_keep_commits_staged_work_and_untracked_files_reachable
         git(&f.repository,&["show",&format!("{oid}:untracked")]).ok().as_deref()==Some("draft")));
 }
 
+fn retained(f:&Fixture,name:&str)->String {
+    fs::read_dir(f.root.join(".retained")).unwrap().find_map(|dir|
+        fs::read_to_string(dir.unwrap().path().join(name)).ok()).unwrap_or_else(||panic!("Missing {name}"))
+}
+
 #[test]
-fn ignored_user_files_and_foreign_input_folders_block_removal_without_data_loss() {
+fn ignored_user_files_and_foreign_input_folders_are_moved_outside_git() {
     let f=fixture();
     let path=&f.worktree.path;
     fs::write(path.join(".gitignore"),"secret\n").unwrap();
     fs::write(path.join("secret"),"private").unwrap();
-    let blocked=retire(&f.journal,&f.root,&f.worktree).unwrap_err().downcast::<LocalBlock>().unwrap();
-    assert!(blocked.to_string().contains("Ignorierte Dateien"));
-    assert!(blocked.unchanged().unwrap());
-    assert_eq!(fs::read_to_string(path.join("secret")).unwrap(),"private");
-    fs::remove_file(path.join("secret")).unwrap();
-    assert!(!blocked.unchanged().unwrap());
     fs::create_dir(path.join(".factory-inputs")).unwrap();
     fs::write(path.join(".factory-inputs/foreign"),"preserve").unwrap();
-    assert!(retire(&f.journal,&f.root,&f.worktree).is_err());
-    fs::remove_file(path.join(".factory-inputs/foreign")).unwrap();
-    fs::remove_dir(path.join(".factory-inputs")).unwrap();
     retire(&f.journal,&f.root,&f.worktree).unwrap();
-    assert!(!path.exists(),"Concrete failures retry automatically rather than losing their cleanup candidate");
+    assert!(!path.exists());
+    assert_eq!(retained(&f,"secret"),"private");
+    assert_eq!(retained(&f,".factory-inputs/foreign"),"preserve");
+    let oid=git(&f.repository,&["for-each-ref","--format=%(objectname)","refs/yoloforge/workspace-results"]).unwrap();
+    assert_eq!(git(&f.repository,&["ls-tree","-r","--name-only",&oid]).unwrap(),".gitignore");
 }
 
 #[test]
@@ -291,13 +291,10 @@ fn generated_ignored_build_outputs_are_removed_but_unknown_ignored_files_are_pre
     }
     fs::write(path.join(".gitignore"),"target/\n.test-toolchain/\n.gradle/\nbuild/\nnode_modules/\n__pycache__/\n.env\n").unwrap();
     fs::write(path.join(".env"),"private").unwrap();
-    assert!(retire(&f.journal,&f.root,&f.worktree).is_err());
-    for name in ["target",".test-toolchain","android/.gradle","android/app/build","node_modules","scripts/__pycache__"] {
-        assert!(!path.join(name).exists(),"{name}");
-    }
-    assert_eq!(fs::read_to_string(path.join(".env")).unwrap(),"private");
-    fs::remove_file(path.join(".env")).unwrap();
     retire(&f.journal,&f.root,&f.worktree).unwrap();
+    assert_eq!(retained(&f,".env"),"private");
+    let dest=fs::read_dir(f.root.join(".retained")).unwrap().next().unwrap().unwrap().path();
+    assert_eq!(fs::read_dir(dest).unwrap().count(),1);
     assert!(!path.exists());
 }
 
@@ -312,12 +309,10 @@ fn kotlin_build_caches_allow_cleanup_for_directory_and_sessions_only_ignore_rule
             fs::write(path.join(".gitignore"),format!("{ignored}\n.env\n")).unwrap();
             fs::write(path.join("android/.kotlin/sessions/kotlin-compiler.salive"),"generated").unwrap();
             fs::write(path.join(".env"),"private").unwrap();
-            let error=retire(&f.journal,&f.root,&f.worktree).unwrap_err();
-            assert!(error.to_string().contains("Ignorierte Dateien"),"{error:#}");
-            assert!(!path.join("android/.kotlin/sessions").exists(),"{manifest}: {ignored}");
-            assert_eq!(fs::read_to_string(path.join(".env")).unwrap(),"private");
-            fs::remove_file(path.join(".env")).unwrap();
             retire(&f.journal,&f.root,&f.worktree).unwrap();
+            assert_eq!(retained(&f,".env"),"private");
+            let dest=fs::read_dir(f.root.join(".retained")).unwrap().next().unwrap().unwrap().path();
+            assert!(!dest.join("android").exists(),"{manifest}: {ignored}");
             assert!(!path.exists(),"{manifest}: {ignored}");
         }
     }
@@ -351,9 +346,9 @@ fn unknown_pycache_content_and_unconfigured_output_names_are_not_disposable() {
         fs::create_dir(path.join(name)).unwrap();
         fs::write(path.join(name).join("user-notes"),"preserve").unwrap();
     }
-    assert!(retire(&f.journal,&f.root,&f.worktree).is_err());
+    retire(&f.journal,&f.root,&f.worktree).unwrap();
     for name in ["target","__pycache__"] {
-        assert_eq!(fs::read_to_string(path.join(name).join("user-notes")).unwrap(),"preserve");
+        assert_eq!(retained(&f,&format!("{name}/user-notes")),"preserve");
     }
 }
 
@@ -448,11 +443,8 @@ fn committed_inputs_survive_clean_retirement_on_the_original_branch() {
     fs::create_dir(path.join(".factory-inputs")).unwrap();
     fs::write(path.join(".factory-inputs/original"),"private").unwrap();
     git(path,&["add","--force",".factory-inputs"]).unwrap();
-    let blocked=retire(&f.journal,&f.root,&f.worktree).unwrap_err().downcast::<LocalBlock>().unwrap();
-    assert!(blocked.unchanged().unwrap());
     let head=snapshot(path,&git(path,&["write-tree"]).unwrap(),&f.head).unwrap();
     git(path,&["reset","--soft",&head]).unwrap();
-    assert!(!blocked.unchanged().unwrap());
     retire(&f.journal,&f.root,&f.worktree).unwrap();
     assert!(!path.exists());
     assert_eq!(git(&f.repository,&["show",&format!("factory/{}:.factory-inputs/original",f.worktree.key)]).unwrap(),"private");
@@ -460,18 +452,69 @@ fn committed_inputs_survive_clean_retirement_on_the_original_branch() {
 }
 
 #[test]
-fn ignored_factory_data_requires_a_specific_action_and_recovers_after_move() {
+fn historical_build_outputs_and_mixed_directories_retire_in_one_pass() {
+    let f=fixture();
+    let path=&f.worktree.path;
+    fs::write(path.join(".gitignore"),".build-cache/\ntarget/\nsources/*/build/*.log\nsources/*/build/*.png\n").unwrap();
+    for file in [".build-cache/output","scripts/preflight.py","crates/factory-runner/Cargo.toml",
+        "target/.rustc_info.json","sources/lisa/build/body.log",
+        "sources/lisa/build/body.png","sources/lisa/build/source",".ruff_cache/.gitignore",
+        ".ruff_cache/0.17.8/entry",".ruff_cache/CACHEDIR.TAG"] {
+        fs::create_dir_all(path.join(file).parent().unwrap()).unwrap();
+        fs::write(path.join(file),match file {
+            ".ruff_cache/.gitignore"=>"*",
+            ".ruff_cache/CACHEDIR.TAG"=>"Signature: 8a477f597d28d172789f06886806bc55\n",
+            _=>"content",
+        }).unwrap();
+    }
+    let old=discover(&f.journal,&f.root).unwrap().pop_front().unwrap();
+    retire(&f.journal,&f.root,&old).unwrap();
+    assert!(discover(&f.journal,&f.root).unwrap().is_empty());
+    assert_eq!(retained(&f,"sources/lisa/build/body.png"),"content");
+    let oid=git(&f.repository,&["for-each-ref","--format=%(objectname)","refs/yoloforge/workspace-results"]).unwrap();
+    assert_eq!(git(&f.repository,&["ls-tree","-r","--name-only",&oid]).unwrap(),
+        ".gitignore\ncrates/factory-runner/Cargo.toml\nscripts/preflight.py\nsources/lisa/build/source");
+    for dir in fs::read_dir(f.root.join(".retained")).unwrap() {
+        let dir=dir.unwrap().path();
+        assert!(!dir.join("target").exists() && !dir.join(".ruff_cache").exists() && !dir.join(".build-cache").exists());
+    }
+}
+
+#[test]
+fn committed_inputs_do_not_block_unrelated_staged_and_unstaged_results() {
+    let f=fixture();
+    let path=&f.worktree.path;
+    fs::create_dir(path.join(".factory-inputs")).unwrap();
+    fs::write(path.join(".factory-inputs/original"),"original").unwrap();
+    git(path,&["add","--force",".factory-inputs"]).unwrap();
+    let head=snapshot(path,&git(path,&["write-tree"]).unwrap(),&f.head).unwrap();
+    git(path,&["reset","--soft",&head]).unwrap();
+    fs::write(path.join("source"),"staged").unwrap();
+    git(path,&["add","source"]).unwrap();
+    fs::write(path.join("source"),"edited").unwrap();
+    retire(&f.journal,&f.root,&f.worktree).unwrap();
+    let refs=git(&f.repository,&["for-each-ref","--format=%(objectname)","refs/yoloforge/workspace-results"]).unwrap();
+    let mut contents=Vec::new();
+    for oid in refs.lines() {
+        assert_eq!(git(&f.repository,&["ls-tree","-r","--name-only",oid]).unwrap(),"source");
+        contents.push(git(&f.repository,&["show",&format!("{oid}:source")]).unwrap());
+    }
+    contents.sort();
+    assert_eq!(contents,["edited","staged"]);
+    assert!(!f.root.join(".retained").exists());
+}
+
+#[test]
+fn ignored_factory_data_is_retained_automatically() {
     let f=fixture();
     let path=&f.worktree.path;
     fs::write(path.join(".gitignore"),".factory-data/\n").unwrap();
     let data=path.join(".factory-data");
     fs::create_dir(&data).unwrap();
     fs::write(data.join("runner.sqlite3"),"private").unwrap();
-    let error=retire(&f.journal,&f.root,&f.worktree).unwrap_err().to_string();
-    assert!(error.contains(".factory-data/") && error.contains("verschieben"),"{error}");
-    fs::rename(data,f.root.join("retained")).unwrap();
     retire(&f.journal,&f.root,&f.worktree).unwrap();
-    assert_eq!(fs::read_to_string(f.root.join("retained/runner.sqlite3")).unwrap(),"private");
+    assert!(!path.exists());
+    assert_eq!(retained(&f,".factory-data/runner.sqlite3"),"private");
 }
 
 #[test]
@@ -481,8 +524,13 @@ fn staged_original_inputs_are_not_deleted_or_copied_into_result_snapshots() {
     fs::create_dir(&inputs).unwrap();
     fs::write(inputs.join("original"),"private").unwrap();
     git(&f.worktree.path,&["add","--force",".factory-inputs"]).unwrap();
-    assert!(retire(&f.journal,&f.root,&f.worktree).is_err());
-    assert_eq!(fs::read_to_string(inputs.join("original")).unwrap(),"private");
+    fs::write(inputs.join("original"),"edited").unwrap();
+    retention::inputs(&f.worktree.path,true).unwrap();
+    retire(&f.journal,&f.root,&f.worktree).unwrap();
+    assert!(!f.worktree.path.exists());
+    assert_eq!(fs::read_dir(f.root.join(".retained")).unwrap().count(),2);
+    assert_eq!(retained(&f,"index/.factory-inputs/original"),"private");
+    assert_eq!(retained(&f,".factory-inputs/original"),"edited");
     assert!(git(&f.repository,&["for-each-ref","refs/yoloforge/workspace-results"]).unwrap().is_empty());
 }
 

@@ -38,20 +38,39 @@ impl FactoryClient {
     pub async fn fetch_sync_head(&self, project: ProjectId, runner: Option<(RunnerId,RegistrationId)>,
         path: &str, head: &str, sources: &[String]) -> anyhow::Result<()> {
         let (destination,oid,sources)=(path.to_owned(),head.to_owned(),sources.to_vec());
-        let pending=tokio::task::spawn_blocking(move || {
+        let found=tokio::task::spawn_blocking(move || {
             let _step=Step::new(project,"check and fetch local objects");
-            if git::contains(&destination,&oid) {return None;}
+            if git::contains(&destination,&oid) {return true;}
             let mut lock=factory_platform::checkout_local::FetchLock::acquire(project).ok();
-            let local=match &mut lock {
+            match &mut lock {
                 Some(guard)=>guard.fetch_local(&destination,&sources,&oid),
                 None=>factory_platform::checkout_local::fetch_confirmed(&destination,&sources,&oid),
-            };
-            (!local).then_some(lock)
+            }
         }).await?;
-        if let Some(lock)=pending {
-            let _step=Step::new(project,"fetch objects");
-            self.fetch_git_commit(project,runner,std::path::Path::new(path),head).await?;
-            if let Some(mut guard)=lock {let _=guard.downloaded(path,head);}
+        if found {return Ok(());}
+        // Coalesce only identical downloads on this host. A slow or crashed
+        // peer must not prevent a direct Git fetch. Never mutate a checkout
+        // in a blocking task that can outlive the timeout.
+        let oid=head.to_owned();
+        let wait=tokio::task::spawn_blocking(move ||
+            factory_platform::checkout_local::FetchLock::download(project,&oid));
+        let mut transfer=match tokio::time::timeout(Duration::from_secs(8),wait).await {
+            Ok(Ok(Ok(mut guard)))=>{
+                let (destination,oid)=(path.to_owned(),head.to_owned());
+                let (guard,local)=tokio::task::spawn_blocking(move || {
+                    let local=guard.fetch_local(&destination,&[],&oid);
+                    (guard,local)
+                }).await?;
+                if local {return Ok(());}
+                Some(guard)
+            }
+            _=>None,
+        };
+        let _step=Step::new(project,"fetch objects");
+        self.fetch_git_commit(project,runner,std::path::Path::new(path),head).await?;
+        if let Some(guard)=&mut transfer {let _=guard.downloaded(path,head);}
+        if let Ok(mut hint)=factory_platform::checkout_local::FetchLock::acquire(project) {
+            let _=hint.downloaded(path,head);
         }
         Ok(())
     }
