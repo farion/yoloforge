@@ -87,7 +87,9 @@ impl Store {
                         UNION ALL SELECT d.next_ms FROM delivery_retries d JOIN tickets t ON t.id=d.ticket_id
                             WHERE t.project_id=$1 AND d.step='main-confirmation' AND d.next_ms>$2
                         UNION ALL SELECT greatest(retry_after_ms,processing_until_ms)::bigint FROM project_integrations
-                            WHERE project_id=$1 AND status IN ('queued','proposed') AND greatest(retry_after_ms,processing_until_ms)>$2
+                            WHERE project_id=$1 AND (status IN ('queued','proposed')
+                                OR (status='conflict' AND merger_command IS NULL))
+                                AND greatest(retry_after_ms,processing_until_ms)>$2
                         UNION ALL SELECT v.lease_until FROM project_validation_runs v
                             JOIN project_integrations i ON i.sequence=v.integration
                             WHERE i.project_id=$1 AND v.state='running'

@@ -48,7 +48,7 @@ fn trim_timeline(view: &mut wire::MergerView, through_ms: u64, through_integrati
 #[cfg(test)]
 include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/unit/store/project_merger/support/stateless_integrator_cleanup_clears_projection_without_changing_intent_logs.rs"));
 
-const MERGER_WORKTREE_BUSY: &str = "SELECT EXISTS(SELECT 1 FROM project_mergers m
+pub(super) const MERGER_WORKTREE_BUSY: &str = "SELECT EXISTS(SELECT 1 FROM project_mergers m
     JOIN commands c ON c.id=m.command_id
     WHERE m.project_id=$1 AND c.state IN ('pending','accepted'))";
 
@@ -74,7 +74,8 @@ pub(super) fn prepared(db: &Transaction<'_>, project: ProjectId) -> Result<Optio
         }
         return Err(StoreError::Invalid("Merger-Arbeitsbereich fehlgeschlagen; Factory-Log prüfen und Vorbereitung erneut starten"));
     }
-    super::factory_merger::schedule_prepare(db,project)?;
+    // Provisioning belongs to project sync, never to a conflict or repair.
+    db.sync_project_on_commit(project);
     Ok(None)
 }
 
@@ -267,12 +268,12 @@ impl Store {
         let project: ProjectId=project.parse().map_err(|_|StoreError::Internal)?;
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
         let db=connection.transaction()?;
+        let paused:bool=db.query_row("SELECT paused FROM active_projects WHERE id=$1 FOR NO KEY UPDATE",
+            [project.to_string()],|r|r.get(0))?;
         let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM project_mergers WHERE project_id=$1)",
             [project.to_string()],|r|r.get(0))?;
-        let paused:bool=db.query_row("SELECT paused FROM active_projects WHERE id=$1",
-            [project.to_string()],|r|r.get(0))?;
         if exists || paused {return Ok(());}
-        prepared(&db,project)?;
+        super::factory_merger::schedule_prepare(&db,project)?;
         db.commit()?;
         self.wake_scheduler();
         Ok(())

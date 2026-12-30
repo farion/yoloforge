@@ -1,4 +1,5 @@
-Resolve the Git conflict for this Factory integration in the isolated worktree.
+Resolve the Git conflict in this project's existing Merger working copy.
+Never clone, check out another tree, create a worktree or switch branches.
 The immutable Factory base is `{base}` and the submitted commit is `{source}`.
 First merge the Factory base into this project's worktree if needed, then
 merge the submitted commit into that base and resolve the conflicting

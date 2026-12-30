@@ -430,9 +430,8 @@ impl Store {
         let (row,head,tips)={
             let mut conn=self.0.background("orchestration")?;
             let db=conn.transaction()?;
-            // Only this submission is claimed. Uploads and conflict agents do
-            // not own the bare repository's target ref. advance() checks that
-            // ref atomically after validation.
+            // A running project Merger owns the next merge. Its completion
+            // wakes orchestration; uploads can still enter the queue.
             db.query_row("SELECT sequence FROM project_integrations
                 WHERE project_id=$1 AND sequence=$2 FOR UPDATE",
                 params![project.to_string(),sequence],|r|r.get::<_,u64>(0))?;
@@ -442,6 +441,8 @@ impl Store {
                 FROM project_integrations WHERE sequence=$1",
                 params![sequence,now],|r|r.get(0))?;
             if row.status!=Status::Queued || busy {return Ok(row);}
+            if db.query_row(super::project_merger::MERGER_WORKTREE_BUSY,
+                [project.to_string()], |r|r.get::<_,bool>(0))? {return Ok(row);}
             let head=base(&db,project)?;
             // Snapshot a bounded queue batch, independent of other proposals
             // and conflicts. Those keep their own pinned base and validation.
@@ -471,9 +472,6 @@ impl Store {
             })?;
             if let Some(commit) = &merged {
                 git::keep(&repo, commit)?;
-                // This diagnostic is journaled even if Git cannot produce it;
-                // it does not affect the candidate or its validation.
-                let _ = git::git(&repo,&["log","-n","8","--oneline","--no-decorate",commit,"--"]);
             }
             Ok::<_,StoreError>(merged)
         })();
@@ -780,7 +778,7 @@ impl Store {
         }
         let rows = db.prepare(&format!("SELECT i.project_id,i.sequence,COALESCE(i.resolution_oid,i.oid),i.base_oid,i.status
             FROM project_integrations i JOIN active_projects p ON p.id=i.project_id
-            WHERE (i.status='conflict' OR ({FAILED_CANDIDATE})) AND i.merger_command IS NULL AND NOT p.paused
+            WHERE {scope} AND (i.status='conflict' OR ({FAILED_CANDIDATE})) AND i.merger_command IS NULL AND NOT p.paused
             AND i.retry_after_ms<=$1
             ORDER BY i.sequence LIMIT 16 FOR UPDATE OF i SKIP LOCKED"))?
             .query_map([now], |r| Ok((r.get::<_, String>(0)?,r.get::<_, u64>(1)?,r.get::<_, String>(2)?,

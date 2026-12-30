@@ -236,18 +236,13 @@ pub(super) fn merge_tips(repo: &Path, base: &str, tips: &[String]) -> Result<Opt
             merged = tip.clone();
             continue;
         }
+        // A conflict belongs to the project Merger, never to another Git trial.
         let output = git_output(repo, &["merge-tree", "--write-tree", &merged, tip], &[])?;
-        let clean=merge_succeeded(&output)?;
-        let text=String::from_utf8_lossy(&output.stdout);
-        let tree = text.lines().next().unwrap_or_default();
+        if !merge_succeeded(&output)? { return Ok(None); }
+        let text = String::from_utf8_lossy(&output.stdout);
+        let tree = text.trim();
         if !valid_git_oid(tree) {return Err(StoreError::Invalid("Git-Merge hat keinen gültigen Ergebnisbaum geliefert"));}
-        if clean {
-            merged = merge_commit(repo, tree, &merged, tip)?;
-        } else if let Some(commit) = retry_merge(repo, &merged, tip)? {
-            merged = commit;
-        } else {
-            return Ok(None);
-        }
+        merged = merge_commit(repo, tree, &merged, tip)?;
     }
     Ok(Some(merged))
 }
@@ -263,39 +258,6 @@ fn merge_commit(repo: &Path, tree: &str, left: &str, right: &str) -> Result<Stri
         "-m", "Merge Factory project bases"], &[("GIT_AUTHOR_DATE", &date), ("GIT_COMMITTER_DATE", &date)])?;
     if !ok || !valid_git_oid(&commit) { return Err(StoreError::Internal); }
     Ok(commit)
-}
-
-fn retry_merge(repo: &Path, left: &str, right: &str) -> Result<Option<String>> {
-    // Git merge supports strategy options on older supported hosts where
-    // merge-tree does not. Each attempt owns an isolated disposable checkout;
-    // no user's worktree, branch, index or unresolved files are ever reset.
-    // Never use ours/theirs, ignore whitespace, or discard a parent's changes.
-    for algorithm in ["histogram", "patience", "minimal"] {
-        let attempt = tempfile::Builder::new().prefix("factory-merge-").tempdir_in(repo)
-            .map_err(|_| StoreError::Internal)?;
-        let workspace = attempt.path().join("checkout");
-        let source = repo.canonicalize().map_err(|_| StoreError::Internal)?;
-        let source = factory_platform::git_path(&source).map_err(|_| StoreError::Internal)?;
-        let target = factory_platform::git_path(&workspace).map_err(|_| StoreError::Internal)?;
-        checked(repo, &["clone", "--shared", "--no-checkout", "--no-hardlinks", "--", &source, &target])?;
-        checked(&workspace, &["checkout", "--detach", left, "--"])?;
-        let option = format!("diff-algorithm={algorithm}");
-        let output = git_output(&workspace, &["merge", "--no-commit", "--no-ff", "--no-edit",
-            "-s", "ort", "-Xrenormalize", "-X", &option, "--", right], &[])?;
-        if !merge_succeeded(&output)? {
-            if checked(&workspace,&["ls-files","--unmerged"])?.is_empty() {
-                return Err(StoreError::Invalid("Git-Merge fehlgeschlagen, ohne einen Inhaltskonflikt zu hinterlassen"));
-            }
-            continue;
-        }
-        let tree = checked(&workspace, &["write-tree"])?;
-        let commit = merge_commit(&workspace, &tree, left, right)?;
-        // Import objects only. main still advances solely after validation.
-        checked(repo, &["-c", "protocol.file.allow=always", "fetch", "--no-tags",
-            "--no-write-fetch-head", "--", &target, &commit])?;
-        return Ok(Some(commit));
-    }
-    Ok(None)
 }
 
 fn project(db: &Connection, id: ProjectId) -> Result<Project> {
