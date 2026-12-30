@@ -1,4 +1,24 @@
 #[test]
+fn stateless_growing_intervals_preserve_other_sources_and_skip_gaps() {
+    use super::{intervals::{apply_changes,changes,overlap},Interval,CoveredInterval};
+    let span=|start,end|Interval {kind:"agent".into(),start,end};
+    let old=[span(10,20),span(10,20)];
+    let new=[span(10,35),span(80,90)];
+    let edits=changes(&old,&new);
+    assert_eq!(overlap(&edits),(2,35));
+    let segment=|start,end,count|CoveredInterval {start,end,count};
+    // A different source covers 15..25 throughout the correction.
+    let previous=vec![segment(10,15,2),segment(15,20,3),segment(20,25,1)];
+    let (result,elapsed)=apply_changes(previous.clone(),&edits[..2]).unwrap();
+    assert_eq!(elapsed,10);
+    assert_eq!(result,vec![segment(10,15,1),segment(15,25,2),segment(25,35,1)]);
+    let reverse=changes(&new,&old);
+    assert_eq!(apply_changes(result,&reverse[..2]).unwrap(),(previous,-10));
+    assert!(apply_changes(vec![],&edits[..2]).is_err());
+    assert_eq!(apply_changes(vec![],&edits[2..]).unwrap(),(vec![segment(80,90,1)],10));
+}
+
+#[test]
 fn stateless_open_activity_source_lookup_has_a_source_leading_index() {
     let schema=include_str!("../../../../postgres/168_statistics_activity_lookup.sql");
     assert!(schema.contains("ON statistics_sources(source)"));
