@@ -33,9 +33,9 @@ pub(super) fn locked(db: &Connection, id: ProjectId) -> Result<bool> {
 
 pub(super) fn failure_notices(db: &Connection) -> Result<Vec<FailureNotice>> {
     let mut stmt = db.prepare(
-        "SELECT COALESCE(delivery, sequence), project_id FROM events
+        "SELECT sequence, project_id FROM factory_event_feed
         WHERE kind='release.finished' AND entity_state='failed' AND project_id IS NOT NULL
-        ORDER BY COALESCE(delivery, sequence) DESC LIMIT 40",
+        ORDER BY sequence DESC LIMIT 40",
     )?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?)))?;
     rows.map(|row| {
