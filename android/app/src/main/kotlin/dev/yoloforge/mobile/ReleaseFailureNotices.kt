@@ -8,7 +8,7 @@ internal class ReleaseFailureNotices {
     private var boot: String? = null
     private var cursor = 0L
 
-    fun observe(endpoint: String, snapshot: JSONObject): List<JSONObject> {
+    fun observe(endpoint: String, snapshot: JSONObject, project: String?): List<JSONObject> {
         val next = snapshot.optLong("event_cursor", -1)
         if (next < 0) return emptyList()
         val nextBoot = snapshot.optString("boot_id")
@@ -28,7 +28,7 @@ internal class ReleaseFailureNotices {
         for (event in failures) {
             val sequence = event.optLong("sequence")
             if (sequence > last && sequence <= next) {
-                unseen.add(event)
+                if (project != null && event.optString("project") == project) unseen.add(event)
                 last = sequence
             }
         }

@@ -119,11 +119,17 @@ pub(crate) struct Toast(
     pub ToastKind,
     pub Option<(Option<ProjectLogo>, String)>,
     RequestId,
+    Option<ProjectId>,
 );
 
 impl Toast {
-    fn new(message: String, kind: ToastKind, logo: Option<(Option<ProjectLogo>, String)>) -> Self {
-        Self(message, Instant::now(), kind, logo, RequestId::new())
+    fn new(
+        message: String,
+        kind: ToastKind,
+        logo: Option<(Option<ProjectLogo>, String)>,
+        project: Option<ProjectId>,
+    ) -> Self {
+        Self(message, Instant::now(), kind, logo, RequestId::new(), project)
     }
 }
 

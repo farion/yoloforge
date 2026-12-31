@@ -171,8 +171,7 @@ impl App {
                 self.detail = None;
                 self.enqueue_draft(t.id);
             }
-        } else if t.status.permits("enqueue")
-            && s.editable_tasks.contains_key(&t.id)
+        } else if s.editable_tasks.contains_key(&t.id)
             && item(ui, crate::tr!("Aus der Queue nehmen"), offline).clicked()
         {
             self.take_out_of_queue(t.id);

@@ -319,7 +319,7 @@ fn submit_with_reasoning(
     }
     let now = super::super::super::unix_ms();
     let mut t = if let Some(id) = b.id {
-        let t = super::super::relational::load_ticket(tx, id)?;
+        let mut t = super::super::relational::load_visible_ticket(tx, id)?;
         if t.project_id != b.project_id {
             return Err(StoreError::WorkConflict);
         }
@@ -343,7 +343,7 @@ fn submit_with_reasoning(
                 "Bearbeitung gehört zu einem anderen Entwurf",
             ));
         }
-        super::super::routing::invalidate_for_edit(tx, id)?;
+        invalidate_assignment_for_edit(tx, &mut t)?;
         t
     } else {
         if b.expected_revision != Revision(0) {
