@@ -29,8 +29,7 @@ fn sync_queue_distinguishes_waiting_from_running_and_finished_work() {
 
 #[test]
 fn sync_queue_renders_waiting_clock_and_status_in_yellow() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     open(&mut app, project);
     let mut running = task(7, CommandId::new());
     running.title = None;
@@ -86,8 +85,7 @@ fn validation_task_titles_name_the_intent_without_claiming_a_repair() {
 
 #[test]
 fn standalone_successful_validation_renders_as_validation_not_sync_repair() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     open(&mut app, project);
     let run = factory_protocol::project_checks::Run {
         id: RequestId::new(),
@@ -151,8 +149,7 @@ fn concise_task_titles_use_server_intent_numbers_and_named_sync_endpoints() {
 
 #[test]
 fn intent_git_pages_finish_without_a_project_tab_and_have_independent_cursors() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     let intent = app.snapshot.as_ref().unwrap().tickets[0].id;
     open(&mut app, project);
     app.tabs[0].merger = false;
@@ -234,8 +231,7 @@ fn intent_git_pages_finish_without_a_project_tab_and_have_independent_cursors() 
 
 #[test]
 fn task_git_pages_merge_without_changing_the_global_cursor_or_other_tasks() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     open(&mut app, project);
     app.tabs[0].merger_git_next = Some(100);
     app.tabs[0].merger_reading = true;
@@ -282,8 +278,7 @@ fn task_git_pages_merge_without_changing_the_global_cursor_or_other_tasks() {
 #[test]
 fn intent_timeline_shows_each_command_and_native_agent_reply_without_parent_groups() {
     use crate::conversation::TranscriptRow;
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     open(&mut app, project);
     let command = app.snapshot.as_ref().unwrap().commands[0].id;
     app.tabs[0].intent = Some(app.snapshot.as_ref().unwrap().tickets[0].id);
@@ -373,8 +368,7 @@ fn intent_timeline_shows_each_command_and_native_agent_reply_without_parent_grou
 
 #[test]
 fn expanded_git_rows_are_indented_without_a_factory_prompt_marker() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     open(&mut app, project);
     app.tabs[0].merger_tasks = vec![task(7, CommandId::new())];
     app.tabs[0].merger_tasks[0].intent_key = Some("YOLO-123".into());

@@ -87,7 +87,7 @@ fn sidebar_creation_buttons_have_exactly_one_tooltip() {
         ] {
             let mut app = fixture();
             app.settings.sidebar_collapsed = collapsed;
-            Arc::make_mut(app.snapshot.as_mut().unwrap())
+            app.fixture_snapshot_mut()
                 .server_capabilities
                 .push(factory_protocol::directs::CAPABILITY.into());
             let size = egui::vec2(1360.0, 1100.0);
@@ -271,7 +271,7 @@ fn sidebar_rail_navigation_and_creation_have_separate_targets() {
     let mut app = fixture();
     app.settings.sidebar_collapsed = true;
     app.settings.page = Page::Overview;
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
+    app.fixture_snapshot_mut()
         .server_capabilities
         .push(factory_protocol::directs::CAPABILITY.into());
     let size = egui::vec2(1360.0, 1100.0);
@@ -367,7 +367,7 @@ fn sidebar_rail_small_window_scrolls_footer_but_keeps_toggle_visible() {
 fn sidebar_rail_project_switch_menu_and_empty_list() {
     let mut app = fixture();
     app.settings.sidebar_collapsed = true;
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let first = snapshot.projects[0].id;
     snapshot.projects[0].logo = None;
     let mut second = snapshot.projects[0].clone();
@@ -430,9 +430,7 @@ fn sidebar_rail_project_switch_menu_and_empty_list() {
     frame(&mut app, size, click_events(rows[1].center()));
     assert!(app.dialog.is_some(), "Project settings remain reachable");
     app.dialog = None;
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .projects
-        .clear();
+    app.fixture_snapshot_mut().projects.clear();
     let size = egui::vec2(760.0, 1100.0);
     frame(&mut app, size, vec![]);
     frame(&mut app, size, vec![]);

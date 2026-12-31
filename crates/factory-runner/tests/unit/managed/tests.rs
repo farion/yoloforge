@@ -1,5 +1,4 @@
 use super::*;
-use clap::Parser;
 
 #[test]
 fn clone_errors_distinguish_branch_ownership_and_windows_paths_without_echoing_urls() {
@@ -84,17 +83,15 @@ async fn exercise(import: bool, local: bool, existing_empty: bool) {
     } else {
         "factory:managed".into()
     };
-    let args = Args::parse_from([
-        "runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--workspace-root",
-        root.to_str().unwrap(),
-        "--journal",
-        path.to_str().unwrap(),
-    ]);
+    let args = Args::for_test(
+        runner,
+        &[
+            "--workspace-root",
+            root.to_str().unwrap(),
+            "--journal",
+            path.to_str().unwrap(),
+        ],
+    );
     let c:RunnerCommand=serde_json::from_value(serde_json::json!({"id":CommandId::new(),"stream_id":stream,"runner_id":runner,"ownership_epoch":1,"kind":"prepare_workspace","state":"accepted","created_unix_ms":1,"workspace_spec":{"project_id":project,"branch":format!("factory/{stream}"),"base_branch":"main","setup":{"runner_id":runner,"repository_source":source,"repository_path":"","service_registration":"","harness":null}}})).unwrap();
     let j = Journal::open(&path, &args.server, runner).unwrap();
     let mut r = j.receive(c.clone()).unwrap();

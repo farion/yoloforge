@@ -24,16 +24,7 @@ async fn failed_discovery_keeps_the_queue_empty_instead_of_falling_through_to_si
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let runner = RunnerId::new();
-    let args = Args::parse_from([
-        "runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--workspace-root",
-        f.root.to_str().unwrap(),
-    ]);
+    let args = f.args();
     let client = FactoryClient::new(&url, &"t".repeat(32)).unwrap();
     let mut queue = VecDeque::new();
     assert!(step(
@@ -85,16 +76,7 @@ async fn assert_remote_cooldown(batch_fails: bool) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let runner = RunnerId::new();
-    let args = Args::parse_from([
-        "runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--workspace-root",
-        f.root.to_str().unwrap(),
-    ]);
+    let args = f.args();
     let client = FactoryClient::new(&url, &"t".repeat(32)).unwrap();
     let (wake, changes) = tokio::sync::watch::channel(None);
     let health = crate::health::Health::default();
@@ -151,16 +133,7 @@ async fn one_deferred_worktree_does_not_repeat_or_block_other_candidates() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let runner = RunnerId::new();
-    let args = Args::parse_from([
-        "runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--workspace-root",
-        f.root.to_str().unwrap(),
-    ]);
+    let args = f.args();
     let client = FactoryClient::new(&url, &"t".repeat(32)).unwrap();
     let deferred = BTreeMap::from([(
         f.worktree.key.clone(),
@@ -249,16 +222,7 @@ async fn local_failure_retries_automatically_without_notifications_restarting_th
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let runner = RunnerId::new();
-    let args = Args::parse_from([
-        "runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--workspace-root",
-        f.root.to_str().unwrap(),
-    ]);
+    let args = f.args();
     let client = FactoryClient::new(&url, &"t".repeat(32)).unwrap();
     let (wake, changes) = tokio::sync::watch::channel(None);
     let health = crate::health::Health::default();

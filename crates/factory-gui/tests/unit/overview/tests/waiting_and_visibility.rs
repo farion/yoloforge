@@ -34,8 +34,7 @@ fn queued_intent_stays_in_orchestrator_when_waiting_for_session() {
 #[test]
 fn opencode_initialization_replaces_implementation_pill_in_orchestrator() {
     let mut app = crate::tests::fixture();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    s.questions.clear();
+    let s = app.fixture_without_questions();
     s.commands[0].state = CommandState::Pending;
     s.commands[0].agent_progress = None;
     s.tickets[0].status = TicketState::DispatchPreparing;
@@ -52,7 +51,7 @@ fn opencode_initialization_replaces_implementation_pill_in_orchestrator() {
         .any(|text| text == TicketState::DispatchPreparing.label_de()));
     assert!(!text.iter().any(|text| text == crate::tr!("Implementieren")));
 
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.runners[0].opencode = OpenCodeStatus::Ready {
         version: "test".into(),
     };
@@ -99,7 +98,7 @@ fn opencode_initialization_uses_the_linked_orchestrator_run() {
 #[test]
 fn session_wait_is_yellow_in_intent_details_and_overview() {
     let mut app = crate::tests::fixture();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.commands.clear();
     s.questions.clear();
     let ticket = &mut s.tickets[0];
@@ -435,7 +434,7 @@ fn overview_phase_change_moves_the_card_and_reflows_both_lanes_together() {
     let mut app = crate::tests::fixture();
     app.settings.page = Page::Overview;
     let project = app.settings.project;
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.server_capabilities.push(SCROLL_CAPABILITY.into());
     snapshot.commands.clear();
     snapshot.questions.clear();
@@ -475,7 +474,7 @@ fn overview_phase_change_moves_the_card_and_reflows_both_lanes_together() {
     frame(&mut app, size, vec![]);
     let before = [moving_id, source_id, destination_id].map(card_rect);
 
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::Validating;
+    app.fixture_snapshot_mut().tickets[0].status = TicketState::Validating;
     app.factory_flow.last_wall = Some(u64::MAX);
     frame(&mut app, size, vec![]);
     assert_eq!(

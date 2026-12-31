@@ -34,7 +34,7 @@ internal class IntentListShell(
     fun loading() {
         rows.removeAllViews()
         rows.addView(
-            ContentSkeleton(context, ContentSkeleton.Kind.INTENTS),
+            ContentSkeleton(context, SkeletonKind.INTENTS),
             LinearLayout.LayoutParams(-1, FactoryStyle.dp(context, 448)),
         )
     }

@@ -1,11 +1,12 @@
 package dev.yoloforge.mobile
 
+import io.ktor.client.statement.HttpResponse
 import java.io.InputStream
-import java.net.HttpURLConnection
 import java.net.URI
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 
 /** Java-interoperable facade; transport and JSON projections have separate responsibilities. */
 internal class Api(
@@ -21,7 +22,8 @@ internal class Api(
 
     fun withoutDiagnostics(): Api = Api(base, token)
 
-    fun open(path: String): HttpURLConnection = transport.open(path)
+    suspend fun events(cursor: Long, consume: suspend (HttpResponse) -> Boolean) =
+        transport.events(cursor, consume)
 
     fun request(method: String, path: String, body: JSONObject?): JSONObject =
         requestJson(method, path, body) as JSONObject
@@ -34,7 +36,7 @@ internal class Api(
                 request("GET", "/v1/projects/$id", null)
             }
         }
-        modelCatalog.attach(view.snapshot, { optionalObject("/v1/model-settings") }, diagnostic)
+        modelCatalog.attach(view.snapshot, ::modelSettings, diagnostic)
         return view
     }
 
@@ -67,9 +69,20 @@ internal class Api(
 
     fun array(path: String): JSONArray = requestJson("GET", path, null) as JSONArray
 
-    fun requestJson(method: String, path: String, body: Any?): Any {
+    fun modelSettings(): FactoryModelSettings? =
+        requestDecoded("GET", "/v1/model-settings", null, FactoryModelSettings::decode)
+
+    fun requestJson(method: String, path: String, body: Any?): Any =
+        requestDecoded(method, path, body) { JSONTokener(it).nextValue() }
+
+    private fun <T> requestDecoded(
+        method: String,
+        path: String,
+        body: Any?,
+        decode: (String) -> T,
+    ): T {
         try {
-            val result = transport.exchange(method, path, body)
+            val result = transport.exchange(method, path, body, decode)
             validateIntentResponse(method, path, result)
             return result
         } catch (failure: Exception) {
@@ -129,7 +142,12 @@ internal class Api(
         fun retrySignIn(failure: Exception): Boolean {
             if (failure is HttpFailure)
                 return failure.status in listOf(408, 429) || failure.status in 500..599
-            return failure is java.io.IOException && failure !is javax.net.ssl.SSLException
+            return failure is java.io.IOException &&
+                generateSequence<Throwable>(failure) { it.cause }
+                    .none {
+                        it is javax.net.ssl.SSLException ||
+                            it is java.security.cert.CertificateException
+                    }
         }
 
         fun readView(query: JSONObject, reader: ViewReader): JSONObject = reader.read(query)

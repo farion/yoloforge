@@ -11,12 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.core.view.doOnPreDraw
 import androidx.core.view.isVisible
 
-internal object TranscriptInsets {
-    const val Horizontal = 10
-    const val Top = 8
-    const val Bottom = 16
-}
-
 /** Native transcript host retained while rich transcript blocks migrate independently. */
 internal class ConversationViewport(context: Context) : FrameLayout(context) {
     private val latest = androidx.compose.ui.platform.ComposeView(context)
@@ -31,7 +25,7 @@ internal class ConversationViewport(context: Context) : FrameLayout(context) {
                 }
             }
         }
-    private val loading = ContentSkeleton(context, ContentSkeleton.Kind.HISTORY)
+    private val loading = ContentSkeleton(context, SkeletonKind.HISTORY)
     val startPanel = LinearLayout(context)
     val scroll = TranscriptScroll(context)
 

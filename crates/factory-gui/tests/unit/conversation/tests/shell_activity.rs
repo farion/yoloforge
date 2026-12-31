@@ -165,8 +165,7 @@ fn background_shell_lifetime_merges_results_and_keeps_animation_across_agent_tur
 #[test]
 fn escape_closes_tool_dialog_without_interrupting_the_underlying_chat() {
     let mut app = crate::tests::fixture();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     snapshot.commands[0].state = factory_core::CommandState::Accepted;
     let command = snapshot.commands[0].id;
     app.open_session(app.settings.project.unwrap(), command);

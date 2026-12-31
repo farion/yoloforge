@@ -33,6 +33,7 @@ class ComposerClipboardComposeTest {
         compose.setContent {
             YoloTheme {
                 ComposerBody(
+                    AndroidComposerPlatform,
                     field,
                     ComposerUiState(answering = true),
                     remember { FocusRequester() },

@@ -39,11 +39,12 @@ class TranscriptSubagentBoxRenderTest {
                 Column(Modifier.width(220.dp)) {
                     for (start in listOf(true, false)) {
                         TranscriptPanelScreen(
+                            AndroidTranscriptPlatform,
                             listOf(
                                 TranscriptPanelPart.Text("Subagent", FactoryStyle.SUBAGENT_ACCENT)
                             ),
-                            null,
                             subagent = true,
+                            richText = { TranscriptRichText(it) },
                             subagentStart = start,
                         )
                     }

@@ -236,8 +236,7 @@ fn task_header_uses_transcript_disclosure_and_keeps_result_visible_with_long_tit
 
 #[test]
 fn hierarchical_task_rows_have_equal_width_and_keep_result_at_the_same_position() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     open(&mut app, project);
     let root = app.snapshot.as_ref().unwrap().commands[0].id;
     let mut a = task(7, root);
@@ -409,8 +408,7 @@ fn validation_steps_have_their_own_identity_and_show_real_script_output() {
 }
 #[test]
 fn long_validation_log_opens_without_a_transcript_discard_loop() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     open_validation(&mut app, project, 7);
     let root = app.snapshot.as_ref().unwrap().commands[0].id;
     let run = factory_protocol::project_checks::Run {

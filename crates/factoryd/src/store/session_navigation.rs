@@ -92,9 +92,7 @@ impl Store {
         let mut stmt = db.prepare(&sql)?;
         let rows = stmt.query_map(params![ids, epochs, runner.to_string()], |r| {
             Ok((
-                r.get::<_, String>(0)?
-                    .parse()
-                    .map_err(|_| pg::Error::Conversion)?,
+                relational::parsed(r, 0)?,
                 NavigationPresence {
                     navigation: r.get(1)?,
                     questions: r.get(2)?,

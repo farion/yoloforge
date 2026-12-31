@@ -50,28 +50,20 @@ internal class TranscriptHandoffView(
         val blocks = textBlocks()
         for (index in blocks.indices.reversed()) {
             val text = blocks[index]
-            var end = text.length
-            while (end > 0 && result.size < 3) {
-                var start = end
-                while (start > 0 && text[start - 1] != '\n' && text[start - 1] != '\r') start--
-                val line = SpannableString(text.substring(start, end))
-                if (!TextPolicy.blank(line.toString())) {
-                    if (index == 0)
-                        line.setSpan(
-                            StyleSpan(Typeface.BOLD),
-                            0,
-                            line.length,
-                            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-                        )
-                    result.addFirst(
-                        OpenCodeTranscript.PreviewLine(
-                            line,
-                            if (index == 0) FactoryStyle.PETROL else FactoryStyle.MUTED,
-                            false,
-                        )
+            result.prependTranscriptLines(text) { content, _ ->
+                val line = SpannableString(content)
+                if (index == 0)
+                    line.setSpan(
+                        StyleSpan(Typeface.BOLD),
+                        0,
+                        line.length,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
                     )
-                }
-                end = start - 1
+                OpenCodeTranscript.PreviewLine(
+                    line,
+                    if (index == 0) FactoryStyle.PETROL else FactoryStyle.MUTED,
+                    false,
+                )
             }
         }
         return result.toList()

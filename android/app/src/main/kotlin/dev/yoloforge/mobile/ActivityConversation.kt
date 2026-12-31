@@ -264,21 +264,17 @@ internal class ActivityConversation(
                         }
 
                         override fun selectTab(version: String, index: Int) {
-                            if (
-                                currentReply(version) && index >= 0 && index <= reply!!.choices.size
-                            )
-                                selectReplyTab(index)
+                            if (currentReply(version)) selectReplyTab(index)
                         }
 
                         override fun selectOption(version: String, value: String, custom: Boolean) {
-                            if (!currentReply(version) || replyLocked() || reply!!.active() == null)
+                            if (!currentReply(version)) return
+                            if (
+                                !reply!!.selectOption(value, custom, replyLocked()) {
+                                    editor?.flushEdit()
+                                }
+                            )
                                 return
-                            if (editor != null) editor!!.flushEdit()
-                            val choice = reply!!.active()
-                            if (custom)
-                                choice!!.own =
-                                    !OpenCodeQuestion.multiple(choice.schema) || !choice.own
-                            else choice!!.select(value)
                             updateReplyTabs()
                             updateReplyComposer()
                             saveReplyDraft()

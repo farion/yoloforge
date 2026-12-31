@@ -3,7 +3,7 @@ use serde_json::json;
 use std::time::{Duration, Instant};
 fn setup() -> (App, TicketId, CommandId) {
     let mut app = crate::tests::fixture();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.server_capabilities.extend([
         factory_protocol::intent_history::CAPABILITY.into(),
         factory_protocol::SESSION_PROMPT_DELIVERY_CAPABILITY.into(),
@@ -240,7 +240,7 @@ fn shared_projection_groups_tools_and_keeps_the_handoff_after_the_answer() {
     question.external.payload = json!({"action":"factory_handoff",
         "source":{"type":"tool","id":"handoff-call","messageID":"handoff-message"}});
     question.state = QuestionState::Answered;
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).questions = vec![question];
+    app.fixture_snapshot_mut().questions = vec![question];
     let mut tool = message("handoff-message", 1, "");
     Arc::make_mut(&mut tool).message = json!({"id":"handoff-message","type":"assistant","content":[
         {"type":"tool","id":"read-call","name":"read","state":{"status":"completed","input":{"path":"README.md"},"output":"read output"}},
@@ -315,10 +315,10 @@ fn visible_intent_composer_receives_clipboard_across_phase_changes() {
     let stable = CommandId(intent.0);
     let target = app.session_prompts[&stable].id;
     assert_eq!(app.clipboard_image_target(), Some(target));
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::Validating;
+    app.fixture_snapshot_mut().tickets[0].status = TicketState::Validating;
     draw(&mut app, vec![]);
     assert_eq!(app.clipboard_image_target(), None);
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::InProgress;
+    app.fixture_snapshot_mut().tickets[0].status = TicketState::InProgress;
     draw(&mut app, vec![]);
     assert_eq!(app.clipboard_image_target(), Some(target));
     app.active_tab = 0;
@@ -337,7 +337,7 @@ fn a_visible_question_composer_uses_its_current_execution_root_for_native_images
         .commands
         .insert(command.id, command.clone());
     app.question_attachment_target = Some((command.session_root(), question.id));
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).questions = vec![question.clone()];
+    app.fixture_snapshot_mut().questions = vec![question.clone()];
     assert!(
         matches!(app.native_attachment_target(),Some(crate::backend::AttachmentTarget::Question(id)) if id==question.id)
     );
@@ -372,7 +372,7 @@ fn navigation_actions_are_beside_the_header_status_not_above_the_history() {
 fn footer_uses_the_current_execution_model_runner_and_native_completion() {
     for variant in [None, Some("high")] {
         let (mut app, _, root) = setup();
-        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let s = app.fixture_snapshot_mut();
         let mut next = s.commands[0].clone();
         next.id = CommandId::new();
         let profile = &mut next.agent_spec.as_mut().unwrap().profile;
@@ -404,7 +404,7 @@ fn footer_uses_the_current_execution_model_runner_and_native_completion() {
             active(),
             "the current execution, not the original session {root}, is running"
         );
-        Arc::make_mut(app.snapshot.as_mut().unwrap())
+        app.fixture_snapshot_mut()
             .commands
             .retain(|command| command.id != next.id);
         draw(&mut app, vec![]);
@@ -568,7 +568,7 @@ fn unified_saved_native_form_loads_selects_and_submits_through_the_answer_compos
     }]});
     let full = question.clone();
     question.external.payload = json!({"_factory_metadata_only":true,"title":"Questions"});
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).questions = vec![question];
+    app.fixture_snapshot_mut().questions = vec![question];
     app.tabs[0].archives.insert(command,vec![Arc::new(ArchivedMessage {
         sequence:1,sample_revision:1,captured_unix_ms:1,
         message:json!({"id":"native-question","type":"assistant","content":[{
@@ -636,7 +636,7 @@ fn unified_generic_form_uses_one_inline_submit_and_queued_answers_do_not_block_t
     generic.external.payload = json!({"fields":[{
         "key":"confirmed","title":"Confirm saved form","type":"boolean","required":true,"default":true
     }]});
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).questions = vec![queued, generic.clone()];
+    app.fixture_snapshot_mut().questions = vec![queued, generic.clone()];
     let ctx = app.backend.context().clone();
     for _ in 0..3 {
         draw(&mut app, vec![]);

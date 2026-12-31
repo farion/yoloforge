@@ -3,7 +3,7 @@ use factory_core::{AgentPhase, CommandState, RunnerCommand};
 use factory_protocol::SESSION_INTERRUPT_CAPABILITY;
 
 fn select_command(app: &mut App, command: &RunnerCommand) {
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0] = command.clone();
+    app.fixture_snapshot_mut().commands[0] = command.clone();
     if app.tabs.is_empty() {
         app.open_session(app.settings.project.unwrap(), command.session_root());
     }
@@ -20,8 +20,7 @@ fn double_escape_in_opencode_view_preserves_prompt_draft() {
         (true, false, true),
     ] {
         let mut app = crate::tests::fixture();
-        let s = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
-        s.questions.clear();
+        let s = app.fixture_without_questions();
         s.runners[0]
             .capabilities
             .push(SESSION_INTERRUPT_CAPABILITY.into());
@@ -35,28 +34,8 @@ fn double_escape_in_opencode_view_preserves_prompt_draft() {
         s.manual_sessions.push(root);
         s.commands[0].state = CommandState::Accepted;
         s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
-        let chat = direct.then(|| factory_protocol::directs::Direct {
-            deferred_release_command_id: None,
-            follow_ups: Default::default(),
-            checkout_sync: None,
-            queue_wait: None,
-            decision_pending: false,
-            reference: None,
-            release_agent: false,
-            id: factory_core::CommandId::new(),
-            project_id: s.projects[0].id,
-            state: factory_protocol::directs::DirectState::Open,
-            created_unix_ms: 1,
-            stream_id: Some(s.commands[0].stream_id),
-            selection: Some(factory_protocol::directs::DirectSelection {
-                reasoning: Default::default(),
-                runner_id: s.commands[0].runner_id,
-                model: None,
-                optional_mcps: None,
-            }),
-            root_command_id: Some(root),
-            current_command_id: Some(root),
-            preparation_failed: false,
+        let chat = direct.then(|| {
+            crate::tests::fixture_runner_chat(s.projects[0].id, &s.commands[0], Some(root))
         });
         if let Some(chat) = &chat {
             s.commands[0].agent_spec.as_mut().unwrap().role =
@@ -200,7 +179,7 @@ fn escape_outside_composer_or_in_a_popup_is_not_consumed_and_clears_the_gesture(
 #[test]
 fn hint_expires_without_input_and_next_execution_can_be_interrupted() {
     let mut app = crate::tests::fixture();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.runners[0]
         .capabilities
         .push(SESSION_INTERRUPT_CAPABILITY.into());
@@ -262,7 +241,7 @@ fn double_escape_interrupts_once_and_ignores_timeout_and_repeat() {
         "factory",
     ] {
         let mut app = crate::tests::fixture();
-        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         snapshot.runners[0]
             .capabilities
             .push(SESSION_INTERRUPT_CAPABILITY.into());
@@ -357,8 +336,7 @@ fn focused_composer_interrupts_every_delivery_phase_without_capabilities() {
             Some(AgentPhase::Unknown),
         ] {
             let mut app = crate::tests::fixture();
-            let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
-            snapshot.questions.clear();
+            let snapshot = app.fixture_without_questions();
             snapshot.runners[0].capabilities.clear();
             snapshot.server_capabilities.clear();
             let mut command = snapshot.commands[0].clone();
@@ -394,17 +372,14 @@ fn focused_composer_interrupts_every_delivery_phase_without_capabilities() {
 
 #[test]
 fn escape_before_factory_receipt_withdraws_only_current_submission_and_preserves_queue() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     let direct: factory_protocol::directs::Direct = serde_json::from_value(serde_json::json!({
         "id":CommandId::new(),"project_id":project,"state":"open","created_unix_ms":1,
         "root_command_id":null,"current_command_id":null,"selection":null,
         "stream_id":null,"preparation_failed":false
     }))
     .unwrap();
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .directs
-        .push(direct.clone());
+    app.fixture_snapshot_mut().directs.push(direct.clone());
     app.open_direct(&direct);
     let first = RequestId::new();
     let second = RequestId::new();

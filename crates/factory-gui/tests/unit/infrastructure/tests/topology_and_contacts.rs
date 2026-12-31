@@ -22,7 +22,7 @@ fn topology_links_exact_runner_and_instance_and_marks_waiting_work() {
 #[test]
 fn topology_does_not_count_answer_delivery_or_a_previous_turn() {
     let mut app = live_fixture();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     for question in &mut s.questions {
         question.state = factory_core::QuestionState::AnswerQueued;
     }
@@ -80,7 +80,7 @@ fn topology_uses_global_server_counts_instead_of_counting_the_current_page() {
 #[test]
 fn shared_instances_are_scoped_per_project_without_hiding_unassigned_services() {
     let mut app = live_fixture();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
     let first = s.projects[0].id;
     let mut other = s.projects[0].clone();
     other.id = ProjectId::new();
@@ -135,8 +135,7 @@ fn runner_status_follows_factory_while_presence_ages_locally() {
     assert_eq!(graph.columns[0].1[0].status, "Online");
     assert_eq!(graph.columns[0].1[0].color, GREEN);
     assert_eq!(graph.columns[1].1[0].color, MUTED);
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection =
-        ConnectionState::Unreachable;
+    app.fixture_snapshot_mut().runners[0].connection = ConnectionState::Unreachable;
     assert_eq!(
         workers(&app, None, false, later).columns[0].1[0].color,
         MUTED
@@ -152,8 +151,7 @@ fn runner_status_follows_factory_while_presence_ages_locally() {
     assert_eq!(graph.columns[1].1[0].color, MUTED);
 
     app.online = true;
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection =
-        ConnectionState::Unreachable;
+    app.fixture_snapshot_mut().runners[0].connection = ConnectionState::Unreachable;
     let graph = workers(&app, None, false, observed);
     assert_eq!(graph.columns[0].1[0].status, "Offline");
     assert_eq!(graph.columns[0].1[0].color, MUTED);
@@ -221,7 +219,7 @@ fn multiple_projects_and_servers_share_one_runner_tile() {
     let mut second = app.instances[0].clone();
     second.id = "instance-two".into();
     app.instances.push(second);
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     let runner = s.runners[0].id;
     let mut project = s.projects[0].clone();
     project.id = ProjectId::new();

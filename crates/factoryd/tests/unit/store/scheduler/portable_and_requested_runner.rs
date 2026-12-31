@@ -223,19 +223,8 @@ fn requested_runner_survives_draft_and_waits_instead_of_using_project_default() 
             runner_id: Some(chosen),
         }),
         include_project_knowledge: Some(false),
-        grill_me: None,
-        edit_token: None,
         draft: true,
-        files: vec![],
-        task: SaveTask {
-            request_id: RequestId::new(),
-            id: None,
-            expected_revision: Revision(0),
-            project_id: project.id,
-            requested_session: None,
-            prompt: "Pinned intent".into(),
-            images: vec![],
-        },
+        ..new_task::submission(project.id, "Pinned intent")
     };
     let draft = store.submit_task(submit.clone()).unwrap();
     assert_eq!(
@@ -336,15 +325,7 @@ fn assert_automatic_runner_replacement(repository: &str) {
     let remote = RunnerId::new();
     let local = RunnerId::new();
     store
-        .submit_task(task_submission(SaveTask {
-            request_id: RequestId::new(),
-            id: None,
-            expected_revision: Revision(0),
-            project_id: project.id,
-            requested_session: None,
-            prompt: "Run on an available host".into(),
-            images: vec![],
-        }))
+        .submit_task(new_task::submission(project.id, "Run on an available host"))
         .unwrap();
     store.autostart_runner(old).unwrap();
     // A legacy project could be pinned to its server even though the path

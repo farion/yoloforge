@@ -1,7 +1,6 @@
 #[tokio::test(flavor = "multi_thread")]
 async fn old_opencode_is_rejected_without_startup_reporting_or_protocol_fallback() {
     use axum::{extract::Request, response::IntoResponse, Json, Router};
-    use clap::Parser;
     for version in [None, Some("1.4.1"), Some("2.0.27"), Some("2.4.0")] {
         let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let observed = requests.clone();
@@ -41,18 +40,15 @@ async fn old_opencode_is_rejected_without_startup_reporting_or_protocol_fallback
         )
         .unwrap();
         let mut record = journal.receive(command.clone()).unwrap();
-        let args = Args::try_parse_from([
-            "factory-runner",
-            "--id",
-            &command.runner_id.to_string(),
-            "--name",
-            "test",
-            "--server",
-            "http://factory.invalid",
-            "--opencode-registration",
-            registration.to_str().unwrap(),
-        ])
-        .unwrap();
+        let args = Args::for_test(
+            command.runner_id,
+            &[
+                "--server",
+                "http://factory.invalid",
+                "--opencode-registration",
+                registration.to_str().unwrap(),
+            ],
+        );
         let mut checked = None;
         let result = super::startup::advance_with_startup(
             &journal,

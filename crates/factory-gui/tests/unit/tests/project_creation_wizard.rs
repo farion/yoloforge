@@ -93,7 +93,7 @@ fn project_import_choice_picks_a_folder_and_skips_the_local_copy_step() {
     let canonical = directory.path().canonicalize().unwrap();
     std::fs::write(directory.path().join("existing.txt"), "keep").unwrap();
     let mut app = fixture();
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
+    app.fixture_snapshot_mut()
         .server_capabilities
         .push(factory_protocol::project_sync::TARGETS_CAPABILITY.into());
     app.project_editor(None);
@@ -188,7 +188,7 @@ fn project_creation_wizard_sends_only_after_both_steps_and_retains_the_local_cop
         let directory = tempfile::tempdir().unwrap();
         let copy_path = directory.path().join("my-project");
         let mut app = fixture();
-        Arc::make_mut(app.snapshot.as_mut().unwrap())
+        app.fixture_snapshot_mut()
             .server_capabilities
             .push(factory_protocol::project_sync::TARGETS_CAPABILITY.into());
         app.project_editor(None);
@@ -311,7 +311,7 @@ fn project_creation_wizard_sends_only_after_both_steps_and_retains_the_local_cop
 #[test]
 fn project_creation_copy_choice_changes_height_without_separating_the_actions() {
     let mut app = fixture();
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
+    app.fixture_snapshot_mut()
         .server_capabilities
         .push(factory_protocol::project_sync::TARGETS_CAPABILITY.into());
     app.project_editor(None);

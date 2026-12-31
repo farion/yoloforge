@@ -1,28 +1,14 @@
 #[test]
 fn a_direct_release_action_loads_the_form_without_starting_a_release() {
-    use factory_protocol::directs::{Direct, DirectState};
+    use factory_protocol::directs::Direct;
     let mut app = crate::tests::fixture();
     app.online = true;
     let project = app.settings.project.unwrap();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.server_capabilities.push(CAPABILITY.into());
     let direct = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        id: factory_core::CommandId::new(),
-        project_id: project,
-        reference: None,
-        state: DirectState::Open,
         created_unix_ms: 0,
-        release_agent: false,
-        stream_id: None,
-        root_command_id: None,
-        current_command_id: None,
-        selection: None,
-        preparation_failed: false,
+        ..crate::tests::fixture_chat(project, None)
     };
     snapshot.directs.push(direct.clone());
     let runner = snapshot.runners[0].id;
@@ -202,7 +188,7 @@ fn new_release_stays_visible_when_runner_is_temporarily_unavailable() {
 #[test]
 fn release_dialog_lists_online_runners_without_configuration_filters() {
     let mut app = crate::tests::fixture();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.protocol_version = factory_protocol::PROTOCOL_VERSION;
     snapshot.server_capabilities.push(CAPABILITY.into());
     let project = app.settings.project.unwrap();

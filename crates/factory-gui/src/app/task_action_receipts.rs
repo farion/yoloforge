@@ -3,23 +3,17 @@ use super::*;
 impl App {
     pub(super) fn task_action_receipts(
         &mut self,
-        id: u64,
+        pending: Option<&PendingWrite>,
         toast_project: Option<ProjectId>,
         mut result: Result<Value, Failure>,
     ) -> (Result<Value, Failure>, Option<String>) {
+        let Some(request) =
+            pending.filter(|r| r.method == "POST" && r.path.starts_with("/v1/tasks/"))
+        else {
+            return (result, None);
+        };
         let mut task_notice = None;
-        if let Some(request) = self
-            .settings
-            .pending
-            .iter()
-            .find(|r| {
-                r.id == id
-                    && r.method == "POST"
-                    && r.path.starts_with("/v1/tasks/")
-                    && r.path.ends_with("/return-to-draft")
-            })
-            .cloned()
-        {
+        if request.path.ends_with("/return-to-draft") {
             if let Ok(value) = &result {
                 match serde_json::from_value::<DraftReset>(value.clone()) {
                                 Ok(reset) if request.path == format!("/v1/tasks/{}/return-to-draft", reset.ticket_id)
@@ -49,18 +43,7 @@ impl App {
                 ));
             }
         }
-        if let Some(request) = self
-            .settings
-            .pending
-            .iter()
-            .find(|r| {
-                r.id == id
-                    && r.method == "POST"
-                    && r.path.starts_with("/v1/tasks/")
-                    && r.path.ends_with("/action")
-            })
-            .cloned()
-        {
+        if request.path.ends_with("/action") {
             if let Ok(value) = &result {
                 let receipt = serde_json::from_value::<RunIntentAction>(request.body.clone())
                     .ok()
@@ -127,18 +110,7 @@ impl App {
                 ));
             }
         }
-        if let Some(request) = self
-            .settings
-            .pending
-            .iter()
-            .find(|r| {
-                r.id == id
-                    && r.method == "POST"
-                    && r.path.starts_with("/v1/tasks/")
-                    && (r.path.ends_with("/retry") || r.path.ends_with("/accept-solution"))
-            })
-            .cloned()
-        {
+        if request.path.ends_with("/retry") || request.path.ends_with("/accept-solution") {
             let accept = request.path.ends_with("/accept-solution");
             let action = if accept { "accept-solution" } else { "retry" };
             if let Ok(value) = &result {

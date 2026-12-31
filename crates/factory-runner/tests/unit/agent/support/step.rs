@@ -16,3 +16,13 @@ async fn step(
     ))
     .await
 }
+
+pub(crate) fn test_result(
+    command: &RunnerCommand,
+    phase: AgentPhase,
+    summary: &str,
+) -> CommandOutput {
+    CommandOutput::Agent {
+        agent: progress(command, phase, summary),
+    }
+}

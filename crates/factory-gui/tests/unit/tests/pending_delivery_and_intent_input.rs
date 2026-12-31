@@ -1,10 +1,9 @@
 #[test]
 fn pending_delivery_does_not_repeat_question_toasts_and_recovery_opens_in_intent_tab() {
     use crate::app::ToastKind;
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = project_fixture();
     let (ticket, command, question) = {
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         snapshot.tickets[0].status = TicketState::HandoffBlocked;
         let ticket = snapshot.tickets[0].id;
         let command = snapshot.commands[0].id;
@@ -130,15 +129,11 @@ fn accepted_attachments_return_keyboard_focus_to_the_intent_and_session_prompts(
 
     for session in [false, true] {
         let mut app = fixture();
-        Arc::make_mut(app.snapshot.as_mut().unwrap())
-            .questions
-            .clear();
+        app.fixture_snapshot_mut().questions.clear();
         let project = app.settings.project.unwrap();
         let root = app.snapshot.as_ref().unwrap().commands[0].session_root();
-        Arc::make_mut(app.snapshot.as_mut().unwrap())
-            .manual_sessions
-            .push(root);
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
+        app.fixture_snapshot_mut().manual_sessions.push(root);
+        app.fixture_snapshot_mut().commands[0].state = CommandState::Succeeded;
         if session {
             app.open_session(project, root);
         } else {
@@ -267,7 +262,7 @@ fn question_answer_receipt_updates_intent_status_before_the_next_snapshot() {
 #[test]
 fn discussion_status_shows_when_the_current_turn_needs_a_reply() {
     let mut app = fixture();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.questions.truncate(1);
     s.tickets[0].routing_note = DISCUSSION_OPEN_NOTE.into();
     let spec = s.commands[0].agent_spec.as_mut().unwrap();
@@ -437,9 +432,8 @@ fn manual_command_receipt(previous: &RunnerCommand, prompt: &str) -> RunnerComma
 
 #[test]
 fn intent_never_offers_user_takeover_or_handoff() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let (mut app, project) = project_fixture();
+    let snapshot = app.fixture_snapshot_mut();
     snapshot
         .server_capabilities
         .push(MANUAL_SESSION_CAPABILITY.into());
@@ -475,13 +469,13 @@ fn intent_never_offers_user_takeover_or_handoff() {
     assert!(action().is_none());
     assert!(app.settings.pending.is_empty());
 
-    let cmd = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+    let cmd = &mut app.fixture_snapshot_mut().commands[0];
     cmd.state = CommandState::Succeeded;
     let mut agent = cmd.agent_progress.clone().unwrap();
     agent.phase = AgentPhase::Succeeded;
     agent.summary = format!("{PUBLICATION_PREPARED_PREFIX}\nWorktree snapshot ready.");
     cmd.result = Some(CommandOutput::Agent { agent });
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::ManualHeld;
+    app.fixture_snapshot_mut().tickets[0].status = TicketState::ManualHeld;
     for _ in 0..3 {
         draw(&mut app, vec![]);
     }

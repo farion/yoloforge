@@ -3,8 +3,7 @@ fn memorizer_lists_old_and_new_extractions_without_counting_them_as_orchestratio
     let mut app = fixture();
     app.online = true;
     let project = app.settings.project.unwrap();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    s.questions.clear();
+    let s = app.fixture_without_questions();
     for (role, state, phase) in [
         ("memorizer", CommandState::Accepted, AgentPhase::Running),
         (
@@ -44,9 +43,8 @@ fn memorizer_lists_old_and_new_extractions_without_counting_them_as_orchestratio
 
 #[test]
 fn reviewer_runs_remain_on_the_intent_and_out_of_directs() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let (mut app, project) = project_fixture();
+    let s = app.fixture_snapshot_mut();
     let ticket = s.tickets[0].clone();
     for state in [
         CommandState::Pending,
@@ -107,9 +105,8 @@ fn reviewer_runs_remain_on_the_intent_and_out_of_directs() {
 
 #[test]
 fn controller_title_fallback_uses_role_not_the_shared_workspace_name() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let (mut app, project) = project_fixture();
+    let s = app.fixture_snapshot_mut();
     s.streams[0].goal = "Orchestrator".into();
     let mut command = s.commands[0].clone();
     command.agent_spec.as_mut().unwrap().read_only = true;
@@ -144,9 +141,8 @@ fn controller_title_fallback_uses_role_not_the_shared_workspace_name() {
 
 #[test]
 fn assignment_hides_closed_sessions_and_uses_opencode_titles() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let (mut app, project) = project_fixture();
+    let snapshot = app.fixture_snapshot_mut();
     let command = sessions(snapshot, project, false)[0].clone();
     snapshot.session_titles.insert(
         command.session_id(),
@@ -177,7 +173,7 @@ fn selected_execution_details_survive_compact_session_refreshes() {
     let mut app = fixture();
     let full = app.snapshot.as_ref().unwrap().commands[0].clone();
     app.open_session(app.settings.project.unwrap(), full.session_root());
-    let compact = Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0]
+    let compact = app.fixture_snapshot_mut().commands[0]
         .agent_spec
         .as_mut()
         .unwrap();
@@ -224,7 +220,7 @@ fn selected_execution_details_survive_compact_session_refreshes() {
 #[test]
 fn inactive_intent_tab_keeps_its_caption_when_paged_context_disappears() {
     let mut app = fixture();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.tickets[0].key = "YOLO-206".into();
     s.tickets[0].intent_title = Some("Factory-Projektverwaltung vereinheitlichen".into());
     let intent = s.tickets[0].id;
@@ -233,9 +229,7 @@ fn inactive_intent_tab_keeps_its_caption_when_paged_context_disappears() {
         .display_title(app.snapshot.as_deref())
         .into_owned();
     app.active_tab = 0;
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .tickets
-        .clear();
+    app.fixture_snapshot_mut().tickets.clear();
     assert_eq!(app.tabs[0].display_title(app.snapshot.as_deref()), expected);
     assert_eq!(app.tabs[0].display_title(None), expected);
     app.active_tab = 1;
@@ -244,17 +238,14 @@ fn inactive_intent_tab_keeps_its_caption_when_paged_context_disappears() {
     let mut other = fixture().snapshot.as_ref().unwrap().tickets[0].clone();
     other.id = TicketId::new();
     other.intent_title = Some("Unrelated".into());
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .tickets
-        .push(other);
+    app.fixture_snapshot_mut().tickets.push(other);
     assert_eq!(app.tabs[0].display_title(app.snapshot.as_deref()), expected);
 }
 
 #[test]
 fn opencode_tab_and_window_start_with_the_assigned_intent() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let (mut app, project) = project_fixture();
+    let snapshot = app.fixture_snapshot_mut();
     let command = snapshot.commands[0].clone();
     let intent = snapshot.tickets[0].id;
     let title = "Bildvergrößerung und Anhangsvorschau verbessern";
@@ -276,7 +267,7 @@ fn opencode_tab_and_window_start_with_the_assigned_intent() {
     assert_eq!(app.window_title(), "Projekt 界 — YoloForge");
 
     // A snapshot update applies the assignment without reopening the tab.
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].execution_command = Some(command.id);
+    app.fixture_snapshot_mut().tickets[0].execution_command = Some(command.id);
     assert_eq!(
         app.tabs[0].display_title(app.snapshot.as_deref()),
         expected.as_str()
@@ -315,8 +306,7 @@ fn opencode_tab_and_window_start_with_the_assigned_intent() {
     assert!(app.dialog.is_none());
     assert_eq!(app.tabs[app.active_tab - 1].root, command.session_root());
     assert_eq!(app.window_title(), format!("Projekt 界 — {expected}"));
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].intent_title =
-        Some("Bildvorschau aktualisieren".into());
+    app.fixture_snapshot_mut().tickets[0].intent_title = Some("Bildvorschau aktualisieren".into());
     assert_eq!(
         app.window_title(),
         "Projekt 界 — YOLO-123: Bildvorschau aktualisieren"
@@ -325,12 +315,11 @@ fn opencode_tab_and_window_start_with_the_assigned_intent() {
 
 #[test]
 fn advanced_intent_composer_does_not_offer_existing_sessions() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = project_fixture();
     let command = sessions(app.snapshot.as_ref().unwrap(), project, false)[0].clone();
     let title =
         "Dateiimport verbessern und lange OpenCode-Sessiontitel ohne Abschneiden darstellen";
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
+    app.fixture_snapshot_mut()
         .session_titles
         .insert(command.session_id(), title.into());
     let ctx = app.backend.context().clone();

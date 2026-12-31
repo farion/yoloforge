@@ -133,7 +133,6 @@ fn binding_and_progress_are_atomic_unique_and_immutable_in_the_database() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_orphan_sidecar_is_a_blocker_not_an_implicit_import() {
-    use clap::Parser;
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
     let original = example(&root);
@@ -144,15 +143,10 @@ async fn an_orphan_sidecar_is_a_blocker_not_an_implicit_import() {
     let journal =
         Journal::open(&root.join("runner.db"), SERVER, original.command.runner_id).unwrap();
     let mut record = journal.receive(original.command.clone()).unwrap();
-    let args = crate::Args::parse_from([
-        "factory-runner",
-        "--id",
-        &original.command.runner_id.to_string(),
-        "--name",
-        "test",
-        "--workspace-root",
-        root.to_str().unwrap(),
-    ]);
+    let args = crate::Args::for_test(
+        original.command.runner_id,
+        &["--workspace-root", root.to_str().unwrap()],
+    );
     let error = crate::managed::ensure_repository(&journal, &mut record, &args)
         .await
         .unwrap_err();

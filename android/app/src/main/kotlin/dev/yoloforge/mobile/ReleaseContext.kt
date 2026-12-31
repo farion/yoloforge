@@ -57,7 +57,7 @@ internal object ReleaseContext {
                 (0 until fields.length())
                     .map { fields.getJSONObject(it) }
                     .filter { it.optString("key") in versionKeys }
-                    .flatMap { ReleaseFormState.options(it) }
+                    .flatMap { it.releaseOptions() }
         val tags = available.filter { it.isNotEmpty() && it in words }.toSet()
         for (i in 0 until fields.length()) {
             val field = fields.getJSONObject(i)
@@ -78,8 +78,7 @@ internal object ReleaseContext {
                 val tag = tags.single()
                 if (
                     field.optString("kind") == "text" ||
-                        field.optString("kind") == "choice" &&
-                            ReleaseFormState.options(field).contains(tag)
+                        field.optString("kind") == "choice" && field.releaseOptions().contains(tag)
                 )
                     field.put("default", tag)
             }

@@ -2,7 +2,6 @@ use super::*;
 #[tokio::test]
 async fn prepared_project_readiness_needs_no_agent_or_factory_token() {
     use axum::{routing::get, Json, Router};
-    use clap::Parser;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("journal");
     let reg = dir.path().join("service.json");
@@ -42,23 +41,20 @@ async fn prepared_project_readiness_needs_no_agent_or_factory_token() {
         },
     });
     journal.save(&record).unwrap();
-    let args = Args::try_parse_from([
-        "factory-runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--server",
-        "http://factory.invalid",
-        "--journal",
-        path.to_str().unwrap(),
-        "--opencode-registration",
-        reg.to_str().unwrap(),
-        "--open-session",
-        &id.to_string(),
-        "--session-readiness",
-    ])
-    .unwrap();
+    let args = Args::for_test(
+        runner,
+        &[
+            "--server",
+            "http://factory.invalid",
+            "--journal",
+            path.to_str().unwrap(),
+            "--opencode-registration",
+            reg.to_str().unwrap(),
+            "--open-session",
+            &id.to_string(),
+            "--session-readiness",
+        ],
+    );
     open(&args, id).await.unwrap();
     assert!(journal.record(id).unwrap().unwrap().agent.is_none());
     server.abort();
@@ -92,7 +88,6 @@ fn inspection_does_not_take_runner_lock_or_create_missing_journal() {
 }
 #[tokio::test]
 async fn fetch_uses_recorded_workspace_and_preserves_dirty_index_and_branch() {
-    use clap::Parser;
     let dir = tempfile::tempdir().unwrap();
     fn git(path: &std::path::Path, args: &[&str]) -> String {
         let output = std::process::Command::new("git")
@@ -153,20 +148,17 @@ async fn fetch_uses_recorded_workspace_and_preserves_dirty_index_and_branch() {
         },
     });
     journal.save(&record).unwrap();
-    let args = Args::try_parse_from([
-        "factory-runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--server",
-        "http://factory.invalid",
-        "--journal",
-        path.to_str().unwrap(),
-        "--fetch-repository",
-        &id.to_string(),
-    ])
-    .unwrap();
+    let args = Args::for_test(
+        runner,
+        &[
+            "--server",
+            "http://factory.invalid",
+            "--journal",
+            path.to_str().unwrap(),
+            "--fetch-repository",
+            &id.to_string(),
+        ],
+    );
     for _ in 0..2 {
         fetch_repository(&args, id).await.unwrap();
     }

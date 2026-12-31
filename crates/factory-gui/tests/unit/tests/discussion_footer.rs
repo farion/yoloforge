@@ -7,7 +7,7 @@ fn discussion_decision_footer_has_secondary_exits_without_replacing_send() {
             for implement in [true, false] {
                 let mut app = fixture();
                 set_language(language);
-                let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+                let s = app.fixture_snapshot_mut();
                 s.server_capabilities.extend([
                     DISCUSSION_CAPABILITY.into(),
                     MANUAL_SESSION_CAPABILITY.into(),
@@ -116,7 +116,7 @@ fn discussion_footer_exits_require_a_finished_turn_without_questions_and_preserv
         "draft",
     ] {
         let mut app = fixture();
-        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let s = app.fixture_snapshot_mut();
         s.server_capabilities.extend([
             DISCUSSION_CAPABILITY.into(),
             MANUAL_SESSION_CAPABILITY.into(),
@@ -250,7 +250,7 @@ fn completed_discussion_needs_a_decision_and_keeps_explicit_menu_actions() {
         (false, "close", egui::vec2(820.0, 560.0)),
     ] {
         let mut app = fixture();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         snapshot.projects[0].key = "PARITY".into();
         snapshot
             .server_capabilities
@@ -310,9 +310,8 @@ fn completed_discussion_needs_a_decision_and_keeps_explicit_menu_actions() {
         let _ = draw(&mut app, click_events(more.center()));
         let _ = draw(&mut app, vec![]);
         assert!(!control(true).1 && !control(false).1);
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status =
-            TicketState::DiscussionNeedsDecision;
+        app.fixture_snapshot_mut().commands[0].state = CommandState::Succeeded;
+        app.fixture_snapshot_mut().tickets[0].status = TicketState::DiscussionNeedsDecision;
         for _ in 0..2 {
             let _ = draw(&mut app, vec![]);
         }
@@ -444,7 +443,7 @@ fn completed_discussion_needs_a_decision_and_keeps_explicit_menu_actions() {
 fn discussion_options_without_a_native_form_accept_a_reply_not_implementation() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
         let mut app = fixture();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         snapshot.server_capabilities.extend([
             DISCUSSION_CAPABILITY.into(),
             MANUAL_SESSION_CAPABILITY.into(),
@@ -518,7 +517,7 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
         (egui::vec2(1360.0, 900.0), false),
     ] {
         let mut app = fixture();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         snapshot
             .server_capabilities
             .push(DISCUSSION_CAPABILITY.into());

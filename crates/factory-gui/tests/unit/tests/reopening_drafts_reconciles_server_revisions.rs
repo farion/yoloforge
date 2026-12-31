@@ -14,7 +14,7 @@ fn reopening_drafts_reconciles_server_revisions_without_losing_edits() {
         let mut app = fixture();
         app.online = true;
         app.settings.task_as_draft = true;
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         snapshot.commands.clear();
         snapshot.streams.clear();
         snapshot.questions.clear();
@@ -62,7 +62,7 @@ fn reopening_drafts_reconciles_server_revisions_without_losing_edits() {
         // More than the single reservation increment: the local copy predates
         // metadata changes or the receipt of a previously successful save.
         current.revision.0 += 2;
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0] = current.clone();
+        app.fixture_snapshot_mut().tickets[0] = current.clone();
         app.edit_task(current.id);
         let Some(Dialog::TaskEditing { request, .. }) = app.dialog else {
             panic!("Editor must acquire its reservation");
@@ -162,7 +162,7 @@ fn reopening_drafts_reconciles_server_revisions_without_losing_edits() {
             "Do not resurrect a confirmed local copy"
         );
 
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0] = current.clone();
+        app.fixture_snapshot_mut().tickets[0] = current.clone();
         app.edit_task(current.id);
         let Some(Dialog::TaskEditing { request, .. }) = app.dialog else {
             panic!("Reopening must reserve the saved draft again");

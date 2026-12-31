@@ -1,7 +1,6 @@
 #[tokio::test(flavor = "multi_thread")]
 async fn native_child_deletion_requires_the_final_verified_receipt_and_is_retryable() {
     use axum::routing::get;
-    use clap::Parser;
     use serde_json::json;
     use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
     let runner = RunnerId::new();
@@ -57,21 +56,8 @@ async fn native_child_deletion_requires_the_final_verified_receipt_and_is_retrya
             .unwrap(),
         )
         .unwrap();
-    record.agent = Some(
-        serde_json::from_value(
-            json!({"workspace":{"path":"/work","branch":"main","base_commit":"a".repeat(40)},
-        "endpoint":endpoint,"session_attempted":true,"prompt_attempted":true}),
-        )
-        .unwrap(),
-    );
-    let args = Args::try_parse_from([
-        "factory-runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-    ])
-    .unwrap();
+    record.agent = Some(started_execution(&endpoint));
+    let args = Args::for_test(runner, &[]);
     let registration = RegistrationId::new();
     assert!(
         delete_final_children(&factory, &native, &journal, &record, &args, registration)
@@ -80,14 +66,11 @@ async fn native_child_deletion_requires_the_final_verified_receipt_and_is_retrya
     );
     record.reported = true;
     record.archive.finished = true;
-    record.result = Some(CommandOutput::Agent {
-        agent: AgentProgress {
-            session_id: record.command.session_id(),
-            message_id: agent_message_id(id),
-            phase: AgentPhase::Succeeded,
-            summary: "Done".into(),
-        },
-    });
+    record.result = Some(crate::agent::test_result(
+        &record.command,
+        AgentPhase::Succeeded,
+        "Done",
+    ));
     assert!(
         delete_final_children(&factory, &native, &journal, &record, &args, registration)
             .await
@@ -107,7 +90,6 @@ async fn native_child_deletion_requires_the_final_verified_receipt_and_is_retrya
 
 #[tokio::test(flavor = "multi_thread")]
 async fn unsent_terminal_turn_gets_an_empty_final_archive_and_retries_after_restart() {
-    use clap::Parser;
     use serde_json::json;
     let seen = Arc::new(Mutex::new(Vec::new()));
     let router = Router::new()
@@ -121,14 +103,7 @@ async fn unsent_terminal_turn_gets_an_empty_final_archive_and_retries_after_rest
     let path = dir.path().join("journal");
     let runner = RunnerId::new();
     let id = CommandId::new();
-    let args = Args::try_parse_from([
-        "factory-runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-    ])
-    .unwrap();
+    let args = Args::for_test(runner, &[]);
     let journal = Journal::open(&path, &endpoint, runner).unwrap();
     let command = serde_json::from_value(json!({
         "id":id,"stream_id":StreamId::new(),"runner_id":runner,"ownership_epoch":1,
@@ -153,14 +128,11 @@ async fn unsent_terminal_turn_gets_an_empty_final_archive_and_retries_after_rest
     );
     assert!(seen.lock().unwrap().is_empty());
     record.reported = true;
-    record.result = Some(CommandOutput::Agent {
-        agent: AgentProgress {
-            session_id: record.command.session_id(),
-            message_id: agent_message_id(id),
-            phase: AgentPhase::Failed,
-            summary: factory_protocol::releases::CONTINUATION_NOT_SENT.into(),
-        },
-    });
+    record.result = Some(crate::agent::test_result(
+        &record.command,
+        AgentPhase::Failed,
+        factory_protocol::releases::CONTINUATION_NOT_SENT,
+    ));
     let result = record.result.clone();
     journal.save(&record).unwrap();
     assert!(
@@ -251,7 +223,6 @@ async fn rejected_backfill_page_retries_from_durable_cursor_without_stopping_run
 
 #[tokio::test(flavor = "multi_thread")]
 async fn historical_backfill_replays_outbox_after_restart_and_never_reexecutes_work() {
-    use clap::Parser;
     let seen = Arc::new(Mutex::new(Vec::new()));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
@@ -265,26 +236,16 @@ async fn historical_backfill_replays_outbox_after_restart_and_never_reexecutes_w
     let runner = RunnerId::new();
     let id = CommandId::new();
     let command:RunnerCommand=serde_json::from_value(serde_json::json!({"id":id,"stream_id":StreamId::new(),"runner_id":runner,"ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1})).unwrap();
-    let args = Args::try_parse_from([
-        "factory-runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-    ])
-    .unwrap();
+    let args = Args::for_test(runner, &[]);
     let journal = Journal::open(&path, &endpoint, runner).unwrap();
     let mut record = journal.receive(command).unwrap();
     record.reported = true;
-    record.result = Some(CommandOutput::Agent {
-        agent: AgentProgress {
-            session_id: record.command.session_id(),
-            message_id: agent_message_id(id),
-            phase: AgentPhase::Succeeded,
-            summary: "original result".into(),
-        },
-    });
-    record.agent=Some(serde_json::from_value(serde_json::json!({"workspace":{"path":"/work","branch":"main","base_commit":"a".repeat(40)},"endpoint":"http://never-contacted","session_attempted":true,"prompt_attempted":true})).unwrap());
+    record.result = Some(crate::agent::test_result(
+        &record.command,
+        AgentPhase::Succeeded,
+        "original result",
+    ));
+    record.agent = Some(started_execution("http://never-contacted"));
     record.archive.pending = Some(ArchiveBatch {
         session_id: record.command.session_id(),
         revision: 1,
@@ -342,20 +303,7 @@ async fn restart_replays_identical_archive_outbox_before_advancing() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("journal");
     let runner = RunnerId::new();
-    let command = RunnerCommand {
-        intent_key: None,
-        id: CommandId::new(),
-        stream_id: StreamId::new(),
-        runner_id: runner,
-        ownership_epoch: 1,
-        kind: CommandKind::RunAgent,
-        state: CommandState::Accepted,
-        result: None,
-        created_unix_ms: 1,
-        workspace_spec: None,
-        agent_spec: None,
-        agent_progress: None,
-    };
+    let command = crate::dispatch_tests::agent_command(runner, CommandState::Accepted);
     let journal = Journal::open(&path, &endpoint, runner).unwrap();
     let mut record = journal.receive(command.clone()).unwrap();
     record.archive.pending = Some(ArchiveBatch {

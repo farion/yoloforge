@@ -148,9 +148,7 @@ impl Store {
                     row.get::<_, Option<bool>>(1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, Option<u64>>(3)?,
-                    row.get::<_, Option<String>>(4)?
-                        .map(|id| id.parse().map_err(|_| pg::Error::Conversion))
-                        .transpose()?,
+                    relational::opt_id(row, 4)?,
                 ))
             },
         )?

@@ -74,7 +74,7 @@ fn only_factory_prompts_have_a_petrol_bar_not_git_tool_blocks() {
     let mut app = crate::tests::fixture();
     let ctx = app.backend.context().clone();
     let command = {
-        let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+        let command = &mut app.fixture_snapshot_mut().commands[0];
         let spec = command.agent_spec.as_mut().unwrap();
         spec.role = "reviewer".into();
         spec.manual_turn = false;
@@ -119,7 +119,7 @@ fn transcript_bars_follow_prompt_origin_not_factory_instructions() {
     ] {
         let mut app = crate::tests::fixture();
         let ctx = app.backend.context().clone();
-        let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+        let command = &mut app.fixture_snapshot_mut().commands[0];
         let spec = command.agent_spec.as_mut().unwrap();
         spec.role = role.into();
         spec.manual_turn = manual;
@@ -313,7 +313,7 @@ fn repeated_text_parts_are_not_silently_removed() {
 fn orchestrator_json_is_highlighted_without_changing_the_capture() {
     let mut app = crate::tests::fixture();
     let command = {
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         snapshot.commands[0].agent_spec.as_mut().unwrap().role = "orchestrator".into();
         snapshot.commands[0].id
     };

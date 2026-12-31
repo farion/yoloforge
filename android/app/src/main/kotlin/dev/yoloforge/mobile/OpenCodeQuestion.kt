@@ -98,33 +98,16 @@ internal data class OpenCodeQuestion(
     fun placement(rows: List<ConversationHistory.Message>): Placement =
         QuestionPlacement.resolve(this, rows)
 
-    class Reply(val question: OpenCodeQuestion, draft: JSONObject?) {
-        val choices = ArrayList<Choice>()
+    class Reply(val question: OpenCodeQuestion, draft: JSONObject?) :
+        QuestionReply<Choice>(choices(question, draft)) {
         val images = ArrayList<JSONObject>()
-        var index = 0
 
         init {
-            var storedFields = child(draft, "fields")
-            if (storedFields != null && draft?.optInt("version") == 1)
+            if (child(draft, "fields") != null && draft?.optInt("version") == 1)
                 images.addAll(records(draft.optJSONArray("images")))
-            else storedFields = draft
-            val saved = question.row.optJSONObject("answer")
-            for (field in question.fields) {
-                val key = field.optString("key")
-                val value =
-                    if (saved != null && saved.has(key)) saved.opt(key) else field.opt("default")
-                choices.add(Choice(field, value, child(storedFields, key)))
-            }
         }
 
-        fun multi(): Boolean = choices.size > 1
-
-        fun review(): Boolean = index == choices.size
-
-        fun active(): Choice? = if (review()) null else choices[index]
-
-        fun ready(): Boolean =
-            choices.all { it.valid() || multi() && !it.required() && !it.started() }
+        override fun version() = question.version()
 
         fun answer(): JSONObject =
             JSONObject().also { result ->
@@ -149,11 +132,24 @@ internal data class OpenCodeQuestion(
         }
     }
 
-    class Choice(val schema: JSONObject, value: Any?, draft: JSONObject?) {
-        val options = records(schema.optJSONArray("options"))
-        val selected = LinkedHashSet<String>()
-        var own = false
-        var text = ""
+    class Choice(val schema: JSONObject, value: Any?, draft: JSONObject?) :
+        QuestionChoice(
+            title = schema.optString("title", schema.optString("key")),
+            heading = questionText(schema),
+            options =
+                records(schema.optJSONArray("options")).map {
+                    val key = it.optString("value")
+                    Option(key, it.optString("label", key), optionText(it))
+                },
+            multiple = OpenCodeQuestion.multiple(schema),
+            custom = schema.optBoolean("custom"),
+            required = schema.optBoolean("required"),
+        ) {
+        override val minimum
+            get() = schema.optLong(if (multiple) "minItems" else "minLength", 0)
+
+        override val maximum
+            get() = schema.optLong(if (multiple) "maxItems" else "maxLength", Long.MAX_VALUE)
 
         init {
             when {
@@ -164,82 +160,28 @@ internal data class OpenCodeQuestion(
                     own = draft.optBoolean("own")
                     text = draft.optString("text")
                 }
-                value is String -> {
-                    if (options.isEmpty() || schema.optBoolean("custom") && !offered(value)) {
-                        own = options.isNotEmpty()
-                        text = value
-                    } else selected.add(value)
-                }
-                value is JSONArray -> {
-                    for (i in 0 until value.length()) {
-                        val item = value.optString(i)
-                        if (offered(item)) selected.add(item)
-                        else if (schema.optBoolean("custom")) {
-                            own = true
-                            text = item
-                        }
-                    }
-                }
+                value is String -> restore(value)
+                value is JSONArray -> restore(List(value.length()) { value.optString(it) })
             }
         }
 
         fun key(): String = schema.optString("key")
 
-        fun title(): String = schema.optString("title", key())
-
-        fun required(): Boolean = schema.optBoolean("required")
-
-        fun editable(): Boolean = own || !multiple(schema) && options.isEmpty()
-
-        fun started(): Boolean =
-            own || selected.isNotEmpty() || !TextPolicy.blank(text) && options.isEmpty()
-
-        fun offered(value: String): Boolean = options.any { it.optString("value") == value }
-
-        fun select(value: String) {
-            if (multiple(schema)) {
-                if (!selected.remove(value)) selected.add(value)
-            } else {
-                selected.clear()
-                selected.add(value)
-                own = false
-            }
-        }
-
-        fun value(): Any {
-            if (!multiple(schema)) return if (editable()) text else selected.firstOrNull() ?: ""
-            val values = LinkedHashSet(selected)
-            if (own && !TextPolicy.blank(text)) values.add(text)
-            return JSONArray(values)
-        }
-
-        fun valid(): Boolean {
-            val value = value()
-            if (value is JSONArray) {
-                return value.length() > 0 &&
-                    value.length() >= schema.optLong("minItems", 0) &&
-                    value.length() <= schema.optLong("maxItems", Long.MAX_VALUE)
-            }
-            val text = value as String
-            val length = text.codePointCount(0, text.length)
-            return !TextPolicy.blank(text) &&
-                length >= schema.optLong("minLength", 0) &&
-                length <= schema.optLong("maxLength", Long.MAX_VALUE)
-        }
-
-        fun preview(): String {
-            val value = value()
-            if (value is String) return if (editable()) value else optionLabel(schema, value)
-            val values = value as JSONArray
-            return (0 until values.length()).joinToString(", ") {
-                optionLabel(schema, values.optString(it))
-            }
-        }
-
-        fun editorText(): String = if (editable()) text else preview()
+        fun value(): Any = if (multiple) JSONArray(values()) else singleValue()
     }
 
     companion object {
+        private fun choices(question: OpenCodeQuestion, draft: JSONObject?): List<Choice> {
+            val stored = child(draft, "fields")?.takeIf { draft?.optInt("version") == 1 } ?: draft
+            val saved = question.row.optJSONObject("answer")
+            return question.fields.map { field ->
+                val key = field.optString("key")
+                val value =
+                    if (saved != null && saved.has(key)) saved.opt(key) else field.opt("default")
+                Choice(field, value, child(stored, key))
+            }
+        }
+
         fun description(payload: JSONObject): String {
             val description = field(payload, "description")
             if (description.isNotBlank()) return description

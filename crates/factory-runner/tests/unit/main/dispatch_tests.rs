@@ -1,5 +1,38 @@
 use super::*;
 
+impl Args {
+    pub(crate) fn for_test(runner: RunnerId, extra: &[&str]) -> Self {
+        let id = runner.to_string();
+        let base = ["factory-runner", "--id", &id, "--name", "test"];
+        Self::try_parse_from(base.into_iter().chain(extra.iter().copied())).unwrap()
+    }
+}
+
+pub(crate) fn agent_command(runner: RunnerId, state: CommandState) -> RunnerCommand {
+    command(runner, CommandKind::RunAgent, state)
+}
+
+pub(crate) fn command(
+    runner_id: RunnerId,
+    kind: CommandKind,
+    state: CommandState,
+) -> RunnerCommand {
+    RunnerCommand {
+        id: CommandId::new(),
+        intent_key: None,
+        stream_id: StreamId::new(),
+        runner_id,
+        ownership_epoch: 1,
+        kind,
+        state,
+        result: None,
+        created_unix_ms: 1,
+        workspace_spec: None,
+        agent_spec: None,
+        agent_progress: None,
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn journal_wakeups_preserve_delivery_backoff_without_delaying_new_results() {
     use axum::{http::StatusCode, routing::post, Router};
@@ -33,20 +66,7 @@ async fn journal_wakeups_preserve_delivery_backoff_without_delaying_new_results(
     ]);
     let temp = tempfile::tempdir().unwrap();
     let journal = Journal::open(&temp.path().join("journal"), &endpoint, runner).unwrap();
-    let command = RunnerCommand {
-        id: CommandId::new(),
-        stream_id: StreamId::new(),
-        runner_id: runner,
-        intent_key: None,
-        ownership_epoch: 1,
-        kind: CommandKind::CheckOpenCode,
-        state: CommandState::Pending,
-        created_unix_ms: 1,
-        result: None,
-        agent_spec: None,
-        workspace_spec: None,
-        agent_progress: None,
-    };
+    let command = command(runner, CommandKind::CheckOpenCode, CommandState::Pending);
     let mut record = journal.receive(command.clone()).unwrap();
     record.result = Some(OpenCodeStatus::NotConfigured.into());
     journal.save(&record).unwrap();

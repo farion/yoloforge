@@ -1,9 +1,9 @@
 use super::*;
 
-pub(super) fn read_selection(
+pub(in super::super) fn read_selection(
     row: &pg::Row,
-    access_col: &str,
-    model_col: &str,
+    access_col: impl pg::ColumnIndex,
+    model_col: impl pg::ColumnIndex,
 ) -> pg::Result<Option<ModelSelection>> {
     match row.get::<_, Option<String>>(access_col)? {
         Some(access_id) => Ok(Some(ModelSelection {

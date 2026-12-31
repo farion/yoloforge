@@ -216,7 +216,7 @@ fn project_menu_is_an_adjacent_icon_with_only_basic_actions() {
     image::DynamicImage::new_rgba8(128, 128)
         .write_to(&mut png, image::ImageFormat::Png)
         .unwrap();
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).projects[0].logo =
+    app.fixture_snapshot_mut().projects[0].logo =
         Some(ProjectLogo::from_png(png.get_ref()).unwrap());
     let ctx = app.backend.context().clone();
     let size = egui::vec2(1360.0, 900.0);

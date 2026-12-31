@@ -25,7 +25,7 @@ fn manual_session_create_explains_missing_server_support() {
     let _ = draw(&mut app, crate::tests::click_events(create));
     assert!(app.settings.pending.is_empty());
 
-    let s = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.server_capabilities.push(CAPABILITY.into());
     s.protocol_version += 1;
     assert!(!server_supports(s, CAPABILITY));
@@ -43,22 +43,9 @@ fn queue_wait_outranks_native_idle_and_exposes_retry_details() {
     let s = app.snapshot.as_deref().unwrap();
     let command = &s.commands[0];
     let mut direct = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        reference: None,
         release_agent: true,
-        id: CommandId::new(),
-        project_id: s.projects[0].id,
-        state: DirectState::Open,
-        created_unix_ms: 1,
         stream_id: Some(command.stream_id),
-        selection: None,
-        root_command_id: Some(command.id),
-        current_command_id: Some(command.id),
-        preparation_failed: false,
+        ..crate::tests::fixture_chat(s.projects[0].id, Some(command.id))
     };
     for (wait, label, color) in [
         (
@@ -109,27 +96,14 @@ fn queue_wait_outranks_native_idle_and_exposes_retry_details() {
 fn shared_server_state_outranks_native_idle_for_every_interactive_role() {
     use factory_protocol::interactive::InteractiveState as I;
     let mut app = crate::tests::fixture();
-    let s = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.commands[0].state = CommandState::Accepted;
     s.commands[0].result = None;
     let command = &s.commands[0];
     let direct = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        reference: None,
         release_agent: true,
-        id: CommandId::new(),
-        project_id: s.projects[0].id,
-        state: DirectState::Open,
-        created_unix_ms: 1,
         stream_id: Some(command.stream_id),
-        selection: None,
-        root_command_id: Some(command.id),
-        current_command_id: Some(command.id),
-        preparation_failed: false,
+        ..crate::tests::fixture_chat(s.projects[0].id, Some(command.id))
     };
     let id = command.id;
     let fixtures: Vec<serde_json::Value> = serde_json::from_str(include_str!(
@@ -185,33 +159,12 @@ fn shared_server_state_outranks_native_idle_for_every_interactive_role() {
 fn direct_intent_is_visible_in_its_tab_and_linked_from_the_inbox() {
     let mut app = crate::tests::fixture();
     app.online = true;
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let command = &mut snapshot.commands[0];
     command.agent_spec.as_mut().unwrap().role = ROLE.into();
     command.state = CommandState::Accepted;
-    let direct = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        reference: None,
-        release_agent: false,
-        id: CommandId::new(),
-        project_id: snapshot.projects[0].id,
-        state: DirectState::Open,
-        created_unix_ms: 1,
-        stream_id: Some(command.stream_id),
-        selection: Some(DirectSelection {
-            reasoning: Default::default(),
-            runner_id: command.runner_id,
-            model: None,
-            optional_mcps: None,
-        }),
-        root_command_id: Some(command.id),
-        current_command_id: Some(command.id),
-        preparation_failed: false,
-    };
+    let direct =
+        crate::tests::fixture_runner_chat(snapshot.projects[0].id, command, Some(command.id));
     let question = &mut snapshot.questions[0];
     question.command_id = command.id;
     question.session_id = command.session_id();

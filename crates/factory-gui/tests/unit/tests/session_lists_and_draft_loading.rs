@@ -120,22 +120,8 @@ fn session_list_index_preserves_activity_and_last_task_semantics() {
     missing_review.agent_spec.as_mut().unwrap().review_of = Some(TicketId::new());
     assert!(index.last_task(&missing_review).is_none());
     let mut direct = factory_protocol::directs::Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        reference: None,
-        id: CommandId::new(),
-        project_id: s.projects[0].id,
-        release_agent: false,
-        state: factory_protocol::directs::DirectState::Open,
         created_unix_ms: 42,
-        stream_id: None,
-        selection: None,
-        root_command_id: None,
-        current_command_id: None,
-        preparation_failed: false,
+        ..crate::tests::fixture_chat(s.projects[0].id, None)
     };
     assert_eq!(index.direct_activity(&direct), 42);
     direct.root_command_id = Some(CommandId::new());
@@ -220,22 +206,10 @@ fn direct_list_large_snapshot_only_renders_visible_rows() {
         let mut snapshot = large_session_list_snapshot(300);
         for command in snapshot.commands.iter().step_by(4) {
             snapshot.directs.push(factory_protocol::directs::Direct {
-                deferred_release_command_id: None,
-                follow_ups: Default::default(),
-                checkout_sync: None,
-                queue_wait: None,
-                decision_pending: false,
                 id: command.id,
-                reference: None,
-                release_agent: false,
-                project_id: snapshot.projects[0].id,
-                state: factory_protocol::directs::DirectState::Open,
                 created_unix_ms: command.created_unix_ms,
                 stream_id: Some(command.stream_id),
-                selection: None,
-                root_command_id: Some(command.id),
-                current_command_id: Some(command.id),
-                preparation_failed: false,
+                ..crate::tests::fixture_chat(snapshot.projects[0].id, Some(command.id))
             });
         }
         app.snapshot = Some(Arc::new(snapshot));
@@ -283,29 +257,18 @@ fn direct_list_large_snapshot_only_renders_visible_rows() {
 #[test]
 fn direct_row_opens_its_session_without_legacy_intent_actions() {
     let mut app = fixture();
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status =
-        TicketState::ImplementationNeedsReply;
+    app.fixture_snapshot_mut().tickets[0].status = TicketState::ImplementationNeedsReply;
     app.settings.page = Page::Sessions;
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     let command = s.commands[0].clone();
     let root = command.session_root();
     s.directs.push(factory_protocol::directs::Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
         id: root,
         reference: Some("DEMO-17".into()),
-        release_agent: false,
-        project_id: s.projects[0].id,
-        state: factory_protocol::directs::DirectState::Open,
         created_unix_ms: 10,
         stream_id: Some(command.stream_id),
-        selection: None,
-        root_command_id: Some(root),
         current_command_id: Some(command.id),
-        preparation_failed: false,
+        ..crate::tests::fixture_chat(s.projects[0].id, Some(root))
     });
     s.session_titles
         .insert(command.session_id(), "Titel aus OpenCode".into());
@@ -368,7 +331,7 @@ fn opening_a_draft_blocks_the_full_window_until_the_edit_response() {
     for size in [egui::vec2(600.0, 400.0), egui::vec2(1440.0, 900.0)] {
         let mut app = fixture();
         app.online = true;
-        let ticket = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0];
+        let ticket = &mut app.fixture_snapshot_mut().tickets[0];
         ticket.draft = true;
         ticket.status = TicketState::Draft;
         let ticket = ticket.clone();
@@ -512,7 +475,7 @@ fn intent_edit_loading_overlay_explains_why_the_window_is_blocked() {
 fn editing_waits_for_admission_and_keeps_full_payload_and_ownership_when_closed() {
     let mut app = fixture();
     app.online = true;
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.payloads_deferred = true;
     s.commands.clear();
     s.streams.clear();
@@ -562,9 +525,7 @@ fn editing_waits_for_admission_and_keeps_full_payload_and_ownership_when_closed(
         request,
         enqueue: false,
     });
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0]
-        .revision
-        .0 += 1;
+    app.fixture_snapshot_mut().tickets[0].revision.0 += 1;
     app.accept_task_edit(
         request,
         TaskEdit {

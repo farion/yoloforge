@@ -259,8 +259,7 @@ fn factory_dialogs_keep_the_selected_tile_artwork_in_the_header() {
 fn local_copy_waiting_is_not_an_error_and_recovery_clears_only_its_own_toast() {
     use crate::{app::ToastKind, backend::Event};
     use factory_protocol::project_sync::{TargetPhase, TargetReport};
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = project_fixture();
     let other = ProjectId::new();
     let report = |phase| TargetReport {
         auto_submit_at_ms: None,
@@ -320,8 +319,7 @@ fn local_copy_waiting_is_not_an_error_and_recovery_clears_only_its_own_toast() {
 fn local_copy_failure_shows_the_concrete_blocker_without_a_second_generic_toast() {
     use crate::{app::ToastKind, backend::Event};
     use factory_protocol::project_sync::{TargetPhase, TargetReport};
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = project_fixture();
     app.backend.emit_for_test(Event::LocalSyncFailure(
         project,
         "Native Dateisystemüberwachung: permission denied".into(),

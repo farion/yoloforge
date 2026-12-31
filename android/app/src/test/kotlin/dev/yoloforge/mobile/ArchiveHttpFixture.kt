@@ -1,20 +1,26 @@
 package dev.yoloforge.mobile
 
+import com.sun.net.httpserver.Headers
+import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executors
 
 /** In-process HTTP fixture only; no Factory service, database, model or external endpoint. */
 internal class ArchiveHttpFixture : AutoCloseable {
-    data class Request(val method: String, val body: String, val protocol: String)
+    data class Request(val method: String, val body: String, val protocol: String) {
+        val headers = Headers()
+    }
 
-    private data class Reply(val status: Int, val body: String, val contentType: String)
+    private val pool = Executors.newCachedThreadPool()
 
-    private val replies = ConcurrentHashMap<String, ConcurrentLinkedQueue<Reply>>()
+    private val replies = ConcurrentHashMap<String, ConcurrentLinkedQueue<(HttpExchange) -> Unit>>()
     private val received = ConcurrentHashMap<String, ConcurrentLinkedQueue<Request>>()
     private val server =
         HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            executor = pool
             createContext("/") { exchange ->
                 val path = exchange.requestURI.toString()
                 val payload =
@@ -23,28 +29,38 @@ internal class ArchiveHttpFixture : AutoCloseable {
                     }
                 received
                     .computeIfAbsent(path) { ConcurrentLinkedQueue() }
-                    .add(Request(exchange.requestMethod, payload, exchange.protocol))
-                val (status, body, contentType) =
-                    replies[path]?.poll() ?: Reply(404, "{}", "application/json")
-                exchange.responseHeaders.set("Content-Type", contentType)
-                val bytes = body.toByteArray(Charsets.UTF_8)
-                exchange.sendResponseHeaders(status, bytes.size.toLong())
-                exchange.responseBody.use { it.write(bytes) }
+                    .add(
+                        Request(exchange.requestMethod, payload, exchange.protocol).also {
+                            it.headers.putAll(exchange.requestHeaders)
+                        }
+                    )
+                exchange.use {
+                    replies[path]?.poll()?.invoke(it) ?: it.sendResponseHeaders(404, -1)
+                }
             }
             start()
         }
 
-    val client = Api("http://127.0.0.1:${server.address.port}", "fixture")
+    val base = "http://127.0.0.1:${server.address.port}"
+    val client = Api(base, "fixture")
 
     fun reply(
         path: String,
         status: Int = 200,
         json: String,
         contentType: String = "application/json",
-    ) {
-        replies
-            .computeIfAbsent(path) { ConcurrentLinkedQueue() }
-            .add(Reply(status, json, contentType))
+        headers: Map<String, String> = emptyMap(),
+    ) =
+        respond(path) { exchange ->
+            exchange.responseHeaders.set("Content-Type", contentType)
+            headers.forEach { (key, value) -> exchange.responseHeaders.set(key, value) }
+            val bytes = json.toByteArray(Charsets.UTF_8)
+            exchange.sendResponseHeaders(status, if (status == 304) -1 else bytes.size.toLong())
+            if (status != 304) exchange.responseBody.use { it.write(bytes) }
+        }
+
+    fun respond(path: String, handler: (HttpExchange) -> Unit) {
+        replies.computeIfAbsent(path) { ConcurrentLinkedQueue() }.add(handler)
     }
 
     fun requests(path: String): List<Request> = received[path]?.toList().orEmpty()
@@ -53,5 +69,6 @@ internal class ArchiveHttpFixture : AutoCloseable {
 
     override fun close() {
         server.stop(0)
+        pool.shutdownNow()
     }
 }

@@ -8,6 +8,16 @@ use axum::{
 };
 use std::sync::{Arc, Mutex};
 
+fn started_execution(endpoint: &str) -> crate::agent::Execution {
+    serde_json::from_value(serde_json::json!({
+        "workspace": {"path": "/work", "branch": "main", "base_commit": "a".repeat(40)},
+        "endpoint": endpoint,
+        "session_attempted": true,
+        "prompt_attempted": true
+    }))
+    .unwrap()
+}
+
 #[test]
 fn repeated_chat_page_keeps_file_sources_corrections_and_unconfirmed_bodies() {
     use factory_core::conversation_order::{wrap, BodyInventory, BODY_REFERENCE};
@@ -48,11 +58,7 @@ fn prepared_session_deletion_retires_imports_durably_without_acknowledging_delet
     let path = dir.path().join("journal");
     let runner = RunnerId::new();
     let journal = Journal::open(&path, "http://test", runner).unwrap();
-    let command: RunnerCommand = serde_json::from_value(serde_json::json!({
-        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
-        "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1
-    }))
-    .unwrap();
+    let command = crate::dispatch_tests::agent_command(runner, CommandState::Accepted);
     journal.receive(command.clone()).unwrap();
     let root = command.session_id();
     journal
@@ -92,7 +98,6 @@ fn prepared_session_deletion_retires_imports_durably_without_acknowledging_delet
 #[tokio::test(flavor = "multi_thread")]
 async fn decision_cleanup_requires_receipts_idle_identity_and_survives_restart() {
     use axum::{extract::Path, routing::get};
-    use clap::Parser;
     use serde_json::json;
     let dir = tempfile::tempdir().unwrap();
     let runner = RunnerId::new();
@@ -101,7 +106,7 @@ async fn decision_cleanup_requires_receipts_idle_identity_and_survives_restart()
     let active = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let updates = Arc::new(Mutex::new(Vec::new()));
     let active_state = active.clone();
-    let active_id = session_id.clone();
+    let active_id = session_id;
     let seen = updates.clone();
     let observed_updates = updates.clone();
     let router = Router::new()
@@ -134,18 +139,15 @@ async fn decision_cleanup_requires_receipts_idle_identity_and_survives_restart()
         json!({"url":endpoint,"password":"test"}).to_string(),
     )
     .unwrap();
-    let args = Args::try_parse_from([
-        "factory-runner",
-        "--server",
-        "http://127.0.0.1:1",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--opencode-registration",
-        registration.to_str().unwrap(),
-    ])
-    .unwrap();
+    let args = Args::for_test(
+        runner,
+        &[
+            "--server",
+            "http://127.0.0.1:1",
+            "--opencode-registration",
+            registration.to_str().unwrap(),
+        ],
+    );
     let path = dir.path().join("journal");
     let journal = Journal::open(&path, "http://127.0.0.1:1", runner).unwrap();
     let command: RunnerCommand = serde_json::from_value(json!({
@@ -154,21 +156,12 @@ async fn decision_cleanup_requires_receipts_idle_identity_and_survives_restart()
         "agent_spec":{"prompt":"Extract observations","profile":ExecutionProfile::default(),"read_only":true,"role":"memorizer"}
     })).unwrap();
     let mut record = journal.receive(command).unwrap();
-    record.agent = Some(
-        serde_json::from_value(json!({
-            "workspace":{"path":"/work","branch":"main","base_commit":"a".repeat(40)},
-            "endpoint":endpoint,"session_attempted":true,"prompt_attempted":true
-        }))
-        .unwrap(),
-    );
-    record.result = Some(CommandOutput::Agent {
-        agent: AgentProgress {
-            session_id,
-            message_id: agent_message_id(id),
-            phase: AgentPhase::Succeeded,
-            summary: "new".into(),
-        },
-    });
+    record.agent = Some(started_execution(&endpoint));
+    record.result = Some(crate::agent::test_result(
+        &record.command,
+        AgentPhase::Succeeded,
+        "new",
+    ));
     // No archive or result receipt: do not contact or mutate OpenCode.
     archive_decision(&journal, &mut record, &args)
         .await
@@ -256,7 +249,6 @@ async fn reported_partial_answers_are_repaired_before_background_history_and_aft
 
 async fn completed_tail(reported: bool) {
     use axum::routing::get;
-    use clap::Parser;
     use serde_json::json;
     for (role, manual_turn) in [
         (factory_protocol::directs::ROLE, false),
@@ -303,29 +295,17 @@ async fn completed_tail(reported: bool) {
             json!({"url":endpoint,"password":"test"}).to_string(),
         )
         .unwrap();
-        let args = Args::try_parse_from([
-            "factory-runner",
-            "--id",
-            &runner.to_string(),
-            "--name",
-            "test",
-            "--opencode-registration",
-            service.to_str().unwrap(),
-        ])
-        .unwrap();
+        let args = Args::for_test(
+            runner,
+            &["--opencode-registration", service.to_str().unwrap()],
+        );
         let journal = Journal::open(&dir.path().join("journal"), &endpoint, runner).unwrap();
         let mut record = journal.receive(serde_json::from_value(json!({
         "id":id,"stream_id":StreamId::new(),"runner_id":runner,"ownership_epoch":1,
         "kind":"run_agent","state":"accepted","created_unix_ms":1,
         "agent_spec":{"prompt":"Continue the migration","profile":ExecutionProfile::default(),"role":role,"manual_turn":manual_turn}
     })).unwrap()).unwrap();
-        record.agent = Some(
-            serde_json::from_value(json!({
-                "workspace":{"path":"/work","branch":"main","base_commit":"a".repeat(40)},
-                "endpoint":endpoint,"session_attempted":true,"prompt_attempted":true
-            }))
-            .unwrap(),
-        );
+        record.agent = Some(started_execution(&endpoint));
         let pending = ArchiveBatch {
             session_id: record.command.session_id(),
             revision: 1,
@@ -336,14 +316,11 @@ async fn completed_tail(reported: bool) {
         };
         record.archive.pending = Some(pending.clone());
         if reported {
-            record.result = Some(CommandOutput::Agent {
-                agent: AgentProgress {
-                    session_id: record.command.session_id(),
-                    message_id: agent_message_id(id),
-                    phase: AgentPhase::Succeeded,
-                    summary: "Old completed turn".into(),
-                },
-            });
+            record.result = Some(crate::agent::test_result(
+                &record.command,
+                AgentPhase::Succeeded,
+                "Old completed turn",
+            ));
             record.reported = true;
         }
         journal.save(&record).unwrap();
@@ -409,7 +386,6 @@ async fn completed_tail(reported: bool) {
 #[tokio::test(flavor = "multi_thread")]
 async fn implementer_archives_latest_prompt_and_partial_reply_before_turn_finishes() {
     use axum::{extract::Query, routing::get};
-    use clap::Parser;
     use serde_json::json;
     use std::collections::BTreeMap;
 
@@ -466,29 +442,17 @@ async fn implementer_archives_latest_prompt_and_partial_reply_before_turn_finish
         json!({"url":endpoint,"password":"test"}).to_string(),
     )
     .unwrap();
-    let args = Args::try_parse_from([
-        "factory-runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--opencode-registration",
-        service.to_str().unwrap(),
-    ])
-    .unwrap();
+    let args = Args::for_test(
+        runner,
+        &["--opencode-registration", service.to_str().unwrap()],
+    );
     let journal = Journal::open(&dir.path().join("journal"), &endpoint, runner).unwrap();
     let mut record = journal.receive(serde_json::from_value(json!({
         "id":id,"stream_id":StreamId::new(),"runner_id":runner,"ownership_epoch":1,
         "kind":"run_agent","state":"accepted","created_unix_ms":1,
         "agent_spec":{"prompt":"Implement the Intent","profile":ExecutionProfile::default(),"role":"implementer"}
     })).unwrap()).unwrap();
-    record.agent = Some(
-        serde_json::from_value(json!({
-            "workspace":{"path":"/work","branch":"main","base_commit":"a".repeat(40)},
-            "endpoint":endpoint,"session_attempted":true,"prompt_attempted":true
-        }))
-        .unwrap(),
-    );
+    record.agent = Some(started_execution(&endpoint));
     record.archive.next = Some("stale-live-cursor".into());
     record.recovery_required = false;
     journal.save(&record).unwrap();
@@ -531,14 +495,11 @@ async fn implementer_archives_latest_prompt_and_partial_reply_before_turn_finish
         vec![prompt.clone(), partial]
     );
 
-    record.result = Some(CommandOutput::Agent {
-        agent: AgentProgress {
-            session_id: record.command.session_id(),
-            message_id: agent_message_id(id),
-            phase: AgentPhase::Succeeded,
-            summary: "Done".into(),
-        },
-    });
+    record.result = Some(crate::agent::test_result(
+        &record.command,
+        AgentPhase::Succeeded,
+        "Done",
+    ));
     assert!(!step(&client, &journal, &mut record, &args, registration)
         .await
         .unwrap());
@@ -557,7 +518,6 @@ async fn implementer_archives_latest_prompt_and_partial_reply_before_turn_finish
 #[tokio::test(flavor = "multi_thread")]
 async fn publication_follows_full_native_page_and_survives_restart() {
     use axum::routing::get;
-    use clap::Parser;
     use serde_json::json;
     let runner = RunnerId::new();
     let id = CommandId::new();
@@ -609,16 +569,10 @@ async fn publication_follows_full_native_page_and_survives_restart() {
         json!({"url":endpoint,"password":"test"}).to_string(),
     )
     .unwrap();
-    let args = Args::try_parse_from([
-        "factory-runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--opencode-registration",
-        service.to_str().unwrap(),
-    ])
-    .unwrap();
+    let args = Args::for_test(
+        runner,
+        &["--opencode-registration", service.to_str().unwrap()],
+    );
     let journal = Journal::open(&path, &endpoint, runner).unwrap();
     let mut record = journal
         .receive(
@@ -629,21 +583,12 @@ async fn publication_follows_full_native_page_and_survives_restart() {
             .unwrap(),
         )
         .unwrap();
-    record.agent = Some(
-        serde_json::from_value(json!({
-            "workspace":{"path":"/work","branch":"main","base_commit":"a".repeat(40)},
-            "endpoint":endpoint,"session_attempted":true,"prompt_attempted":true
-        }))
-        .unwrap(),
-    );
-    record.result = Some(CommandOutput::Agent {
-        agent: AgentProgress {
-            session_id: sid.clone(),
-            message_id: agent_message_id(id),
-            phase: AgentPhase::Succeeded,
-            summary: "Done".into(),
-        },
-    });
+    record.agent = Some(started_execution(&endpoint));
+    record.result = Some(crate::agent::test_result(
+        &record.command,
+        AgentPhase::Succeeded,
+        "Done",
+    ));
     record.publication_notice = Some(PublicationNotice {
         unix_ms: 100,
         outcome: PublicationOutcome::Local,

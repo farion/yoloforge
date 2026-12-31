@@ -272,7 +272,7 @@ fn publication_result_is_a_separate_notice_without_a_date() {
 #[test]
 fn implementer_notice_shows_the_confirmed_merger_target_in_monospace() {
     let mut app = crate::tests::fixture();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let mut merger = snapshot.commands[0].clone();
     let command = merger.id;
     merger.id = CommandId::new();

@@ -80,4 +80,31 @@ class TranscriptToolKeyTest {
                 .resolve(JSONObject().put("type", "user").put("text", "not a shell result"))
         )
     }
+
+    @Test
+    fun findsTheSameCallWhenLivePartsMove() {
+        val key = OpenCodeTranscript.ToolKey("message", 0, "selected")
+        val snapshot =
+            JSONObject(
+                """
+                {"content":[{"type":"tool","callId":"selected","state":{"status":"running"}}]}
+                
+                """
+                    .trimIndent()
+            )
+        assertTrue(requireNotNull(key.resolve(snapshot)).running())
+        val next =
+            JSONObject(
+                """
+                {"content":[{"type":"tool","callId":"neighbor","state":{"status":"running"}},
+                {"type":"tool","callId":"selected","state":{"status":"completed","output":"last output"}}]}
+                
+                """
+                    .trimIndent()
+            )
+        val selected = requireNotNull(key.resolve(next))
+        assertFalse(selected.running())
+        assertEquals("last output", selected.value.getJSONObject("state").getString("output"))
+        assertNull(OpenCodeTranscript.ToolKey("message", 0, "absent").resolve(next))
+    }
 }

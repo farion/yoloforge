@@ -123,7 +123,7 @@ fn overview_header_has_no_integrator_action() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 900.0)] {
         let mut app = fixture();
         app.settings.page = Page::Overview;
-        Arc::make_mut(app.snapshot.as_mut().unwrap())
+        app.fixture_snapshot_mut()
             .server_capabilities
             .push(FACTORY_MERGER_CAPABILITY.into());
         let ctx = app.backend.context().clone();
@@ -170,7 +170,7 @@ fn draft_cards_open_the_prefilled_editor_without_optional_editable_task_metadata
 fn assert_draft_card_opens_editor(target: &str) {
     let mut app = fixture();
     app.online = true;
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.commands.clear();
     snapshot.streams.clear();
     snapshot.questions.clear();
@@ -401,7 +401,7 @@ fn saved_runner_page_opens_infrastructure_instead() {
 #[test]
 fn empty_project_lists_center_the_matching_icon_and_short_message_below_the_toolbar() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.tickets.clear();
     snapshot.commands.clear();
     snapshot.questions.clear();
@@ -442,7 +442,7 @@ fn empty_project_lists_center_the_matching_icon_and_short_message_below_the_tool
 #[test]
 fn overview_menu_shows_activity_only_for_the_selected_project() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.tickets[0].status = TicketState::ImplementationNeedsReply;
     let mut other = snapshot.projects[0].clone();
     other.id = ProjectId::new();
@@ -479,8 +479,7 @@ fn overview_menu_shows_activity_only_for_the_selected_project() {
     let (idle_row, spinner) = draw(&mut app);
     assert!(spinner.is_none(), "Waiting for input is not active work");
 
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     snapshot.tickets[0].status = TicketState::InProgress;
     let busy_project = snapshot.tickets[0].project_id;

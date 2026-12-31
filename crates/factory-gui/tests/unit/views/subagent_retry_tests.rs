@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn archive_change_during_initial_child_read_reloads_after_the_stale_response() {
     let mut app = crate::tests::fixture();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot
         .server_capabilities
         .push(factory_protocol::subagents::CAPABILITY.into());
@@ -77,7 +77,7 @@ fn archive_change_during_initial_child_read_reloads_after_the_stale_response() {
 #[test]
 fn an_empty_subagent_list_is_cached_until_an_archive_event_or_reconnect() {
     let mut app = crate::tests::fixture();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot
         .server_capabilities
         .push(factory_protocol::subagents::CAPABILITY.into());
@@ -141,7 +141,7 @@ fn an_empty_subagent_list_is_cached_until_an_archive_event_or_reconnect() {
 #[test]
 fn subagent_initial_read_uses_history_skeleton_and_completion_removes_it() {
     let mut app = crate::tests::fixture();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot
         .server_capabilities
         .push(factory_protocol::subagents::CAPABILITY.into());
@@ -197,7 +197,7 @@ fn subagent_initial_read_uses_history_skeleton_and_completion_removes_it() {
 fn subagent_reads_retry_the_exact_page_without_toasts() {
     for child in [false, true] {
         let mut app = crate::tests::fixture();
-        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         snapshot
             .server_capabilities
             .push(factory_protocol::subagents::CAPABILITY.into());

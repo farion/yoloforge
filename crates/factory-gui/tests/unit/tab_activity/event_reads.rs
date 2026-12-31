@@ -19,7 +19,7 @@ fn setup() -> (App, TabStatusTarget, u64) {
     let snapshot = app.snapshot.as_ref().unwrap();
     let (project, command) = (snapshot.projects[0].id, snapshot.commands[0].id);
     app.open_session(project, command);
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
+    app.fixture_snapshot_mut()
         .server_capabilities
         .push(TAB_STATUS_CAPABILITY.into());
     let ctx = app.backend.context().clone();
@@ -29,7 +29,7 @@ fn setup() -> (App, TabStatusTarget, u64) {
     (app, target, request)
 }
 
-fn idle() -> TabStatus {
+pub(super) fn idle() -> TabStatus {
     TabStatus {
         runner_id: None,
         intent_state_changed_unix_ms: 0,

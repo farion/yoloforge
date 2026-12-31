@@ -16,7 +16,7 @@ fn live_review_keeps_its_native_answer_when_merge_is_already_newer() {
         tab.intent_history
             .commands
             .insert(review.id, review.clone());
-        Arc::make_mut(app.snapshot.as_mut().unwrap())
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
             .commands
             .extend([review.clone(), merge.clone()]);
         let mut window = factory_protocol::ArchiveWindow {

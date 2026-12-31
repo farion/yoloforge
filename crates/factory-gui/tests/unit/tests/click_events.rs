@@ -193,8 +193,7 @@ fn image_preview_stays_above_the_opencode_tab_and_new_intent_dialog() {
             let root = app.snapshot.as_ref().unwrap().commands[0].id;
             let mut task_id = None;
             let thumbnail = if opencode {
-                let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-                snapshot.questions.clear();
+                let snapshot = app.fixture_without_questions();
                 snapshot.commands[0].state = CommandState::Succeeded;
                 let ticket = snapshot.tickets[0].id;
                 app.view_intent_run(ticket, Some(root));
@@ -378,8 +377,7 @@ fn image_preview_stays_above_the_opencode_tab_and_new_intent_dialog() {
 #[test]
 fn legacy_publication_failure_stays_in_queue_and_completion_notice_is_corrected() {
     let mut app = fixture();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    s.questions.clear();
+    let s = app.fixture_without_questions();
     let command = &mut s.commands[0];
     command.state = CommandState::Succeeded;
     let agent = command.agent_progress.as_mut().unwrap();
@@ -413,7 +411,7 @@ fn legacy_publication_failure_stays_in_queue_and_completion_notice_is_corrected(
 #[test]
 fn manually_completed_merger_moves_to_archive_without_changing_run_history() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let command = &mut snapshot.commands[0];
     command.agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
     command.state = CommandState::Failed;
@@ -493,7 +491,7 @@ fn manually_completed_merger_moves_to_archive_without_changing_run_history() {
 #[test]
 fn intent_offers_reset_after_merger_only_with_a_compatible_runner() {
     let mut app = fixture();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.tickets[0].status = TicketState::MergerExhausted;
     s.streams[0].status = StreamState::Blocked;
     s.questions.clear();
@@ -537,7 +535,7 @@ fn intent_offers_reset_after_merger_only_with_a_compatible_runner() {
         "The blocker must be visible even when the runner cannot reset it"
     );
     assert!(!labels.iter().any(|label| label == reset_label));
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0]
+    app.fixture_snapshot_mut().runners[0]
         .capabilities
         .push(MERGER_DRAFT_RESET_CAPABILITY.into());
     let more = ctx
@@ -553,8 +551,7 @@ fn intent_offers_reset_after_merger_only_with_a_compatible_runner() {
         .any(|label| label == reset_label));
 
     // Automatic Merger recovery does not offer a user action for an earlier failure.
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status =
-        TicketState::IntegrationCheckoutBlocked;
+    app.fixture_snapshot_mut().tickets[0].status = TicketState::IntegrationCheckoutBlocked;
     assert_eq!(
         active_intent_problems(app.snapshot.as_ref().unwrap(), project).count(),
         0
@@ -569,7 +566,7 @@ fn completion_notifications_use_the_ticket_key_instead_of_the_project_name() {
     use crate::i18n::{set_language, Language};
 
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.projects[0].name = "YoloForge".into();
     let ticket = &mut snapshot.tickets[0];
     ticket.key = "YOLO-5".into();

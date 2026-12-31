@@ -45,8 +45,7 @@ fn overview_navigation_requires_a_project_and_sits_below_intents() {
 fn overview_navigation_gear_rotates_only_during_work_and_waiting_clock_stays_quiet() {
     let mut app = fixture();
     // The canonical Intent state, not a stale native progress phase, drives the menu.
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status =
-        TicketState::ImplementationNeedsReply;
+    app.fixture_snapshot_mut().tickets[0].status = TicketState::ImplementationNeedsReply;
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App, time| {
         let output = ctx.run(
@@ -82,7 +81,7 @@ fn overview_navigation_gear_rotates_only_during_work_and_waiting_clock_stays_qui
     let _ = draw(&mut app, 0.0);
     let (idle_row, idle) = draw(&mut app, 0.1);
     assert_eq!(idle, None); // Waiting for answers is not work.
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     let mut other_project = s.projects[0].clone();
     other_project.id = ProjectId::new();
     s.streams[0].project_id = other_project.id;
@@ -103,13 +102,11 @@ fn overview_navigation_gear_rotates_only_during_work_and_waiting_clock_stays_qui
     app.online = false;
     assert_eq!(draw(&mut app, 0.8).1, None);
     app.online = true;
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Pending;
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status =
-        TicketState::ImplementationQueued;
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].state_changed_unix_ms =
-        crate::overview::now_ms();
+    app.fixture_snapshot_mut().commands[0].state = CommandState::Pending;
+    app.fixture_snapshot_mut().tickets[0].status = TicketState::ImplementationQueued;
+    app.fixture_snapshot_mut().tickets[0].state_changed_unix_ms = crate::overview::now_ms();
     assert_eq!(draw(&mut app, 0.9).1.unwrap().1, crate::app::BLUE);
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].state_changed_unix_ms = 1;
+    app.fixture_snapshot_mut().tickets[0].state_changed_unix_ms = 1;
     let (waiting_row, waiting) = draw(&mut app, 1.0);
     let (_, waiting_later) = draw(&mut app, 1.1);
     assert_eq!(waiting_row, idle_row);
@@ -117,9 +114,8 @@ fn overview_navigation_gear_rotates_only_during_work_and_waiting_clock_stays_qui
     assert_eq!(waiting_later.unwrap().1, crate::app::AMBER);
     assert_eq!(waiting.unwrap().0, 0.0);
     assert_eq!(waiting_later.unwrap().0, 0.0);
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status =
-        TicketState::TargetMainConfirmed;
+    app.fixture_snapshot_mut().commands[0].state = CommandState::Succeeded;
+    app.fixture_snapshot_mut().tickets[0].status = TicketState::TargetMainConfirmed;
     assert_eq!(draw(&mut app, 1.2).1, None);
 }
 
@@ -129,8 +125,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     use egui_phosphor::regular::{CLOCK, GEAR_SIX, QUESTION, WARNING_CIRCLE};
 
     let mut app = fixture();
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status =
-        TicketState::ImplementationNeedsReply;
+    app.fixture_snapshot_mut().tickets[0].status = TicketState::ImplementationNeedsReply;
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App, events| shell_frame(app, egui::vec2(1360.0, 1000.0), events);
     let overview_row = || -> egui::Rect {
@@ -166,7 +161,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
         [(QUESTION.to_owned(), PURPLE)]
     );
 
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     let mut other = s.tickets[0].clone();
     other.id = TicketId::new();
     other.execution_command = None;
@@ -177,13 +172,13 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
         [(QUESTION.to_owned(), PURPLE)]
     );
 
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].status = TicketState::HandoffBlocked;
+    app.fixture_snapshot_mut().tickets[1].status = TicketState::HandoffBlocked;
     assert_eq!(
         status_icons(draw(&mut app, vec![])),
         [(WARNING_CIRCLE.to_owned(), RED)]
     );
 
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.tickets.pop();
     for question in &mut s.questions {
         question.state = QuestionState::Answered;
@@ -196,8 +191,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     );
 
     // A finished proposal still awaits the user's explicit decision.
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    s.questions.clear();
+    let s = app.fixture_without_questions();
     s.tickets[0].routing_note = DISCUSSION_OPEN_NOTE.into();
     s.tickets[0].status = TicketState::DiscussionNeedsDecision;
     let spec = s.commands[0].agent_spec.as_mut().unwrap();
@@ -225,7 +219,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     );
 
     // Another queued intent must not turn a visible request for a reply into a gear.
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     let mut queued = s.tickets[0].clone();
     queued.id = TicketId::new();
     queued.execution_command = None;
@@ -237,13 +231,13 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
         [(QUESTION.to_owned(), PURPLE)]
     );
 
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].status = TicketState::HandoffBlocked;
+    app.fixture_snapshot_mut().tickets[1].status = TicketState::HandoffBlocked;
     assert_eq!(
         status_icons(draw(&mut app, vec![])),
         [(WARNING_CIRCLE.to_owned(), RED)]
     );
 
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.tickets.pop();
     let command = &mut s.commands[0];
     command.state = CommandState::Pending;
@@ -261,7 +255,7 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
     use factory_protocol::desktop_reads::DirectsAttention;
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
         let mut app = fixture();
-        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let s = app.fixture_snapshot_mut();
         s.server_capabilities
             .push(factory_protocol::desktop_reads::CAPABILITY.into());
         let project = app.settings.project.unwrap();
@@ -305,7 +299,7 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
                 DirectsAttention::NeedsInput | DirectsAttention::WorkingNeedsInput
             );
             app.navigation_counts.as_mut().unwrap().directs_attention = Some(attention);
-            let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+            let s = app.fixture_snapshot_mut();
             // Deliberately unrelated list pages, including an empty search.
             if page != Page::Overview {
                 s.tickets.clear();
@@ -451,7 +445,7 @@ fn overview_attention_uses_the_requested_project_even_on_an_empty_indexed_page()
     let current = app.settings.project.unwrap();
     let other = ProjectId::new();
     let empty = ProjectId::new();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.tickets.clear();
     snapshot
         .server_capabilities

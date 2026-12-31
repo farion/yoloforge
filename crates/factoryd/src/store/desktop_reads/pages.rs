@@ -93,9 +93,7 @@ pub(super) fn session_page(
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?
-                    .parse::<u64>()
-                    .map_err(|_| pg::Error::Conversion)?,
+                relational::integer(row, 2)?,
             ))
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -282,9 +280,8 @@ pub(in crate::store) fn integration_detail(
                 "factory_merged" => Integrated {commit:detail},
                 state => Validation {state:state.into(),commit:detail},
             };
-            let at_ms = r.get::<_,String>(0)?.parse().map_err(|_| pg::Error::Conversion)?;
-             let validation_log_run=r.get::<_,Option<String>>(6)?
-                 .map(|id|id.parse().map_err(|_|pg::Error::Conversion)).transpose()?;
+            let at_ms = relational::parsed(r, 0)?;
+             let validation_log_run=relational::opt_id(r, 6)?;
              let log=r.get::<_,Option<Vec<u8>>>(5)?.map(|bytes| integration_log_preview(&bytes));
              let log=match (&event,log) {
                  (Git{..},Some(stdout))=>{

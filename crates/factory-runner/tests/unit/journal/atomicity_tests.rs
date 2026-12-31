@@ -6,9 +6,7 @@ const SERVER: &str = "http://factory.invalid";
 #[test]
 fn cancelled_initial_prompt_survives_restart_without_cancelling_other_commands() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("journal.db");
-    let runner = RunnerId::new();
-    let journal = Journal::open(&path, SERVER, runner).unwrap();
+    let (path, runner, journal) = Journal::test_db(&dir, SERVER);
     let current = command(runner);
     let queued = command(runner);
     journal.receive(current.clone()).unwrap();
@@ -25,9 +23,7 @@ fn cancelled_initial_prompt_survives_restart_without_cancelling_other_commands()
 #[test]
 fn session_interrupt_turn_fence_survives_restart_and_retry() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("journal.db");
-    let runner = RunnerId::new();
-    let journal = Journal::open(&path, SERVER, runner).unwrap();
+    let (path, runner, journal) = Journal::test_db(&dir, SERVER);
     let command = command(runner);
     journal.receive(command.clone()).unwrap();
     let request = RequestId::new();
@@ -80,20 +76,7 @@ fn session_interrupt_turn_fence_survives_restart_and_retry() {
 }
 
 fn command(runner_id: RunnerId) -> RunnerCommand {
-    RunnerCommand {
-        id: CommandId::new(),
-        intent_key: None,
-        stream_id: StreamId::new(),
-        runner_id,
-        ownership_epoch: 1,
-        kind: CommandKind::CheckOpenCode,
-        state: CommandState::Pending,
-        result: None,
-        created_unix_ms: 1,
-        workspace_spec: None,
-        agent_spec: None,
-        agent_progress: None,
-    }
+    crate::dispatch_tests::command(runner_id, CommandKind::CheckOpenCode, CommandState::Pending)
 }
 
 #[test]
@@ -135,9 +118,7 @@ fn writer_reserves_database_before_reading_and_releases_on_error() {
 #[test]
 fn parallel_lanes_serialize_writes_without_blocking_readers() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("journal.db");
-    let runner = RunnerId::new();
-    let journal = Journal::open(&path, SERVER, runner).unwrap();
+    let (_, runner, journal) = Journal::test_db(&dir, SERVER);
     let original = journal.receive(command(runner)).unwrap();
     let reader = journal.maintenance_lane().unwrap();
     let lanes: Vec<_> = (0..4)
@@ -212,9 +193,7 @@ fn fail_detail_insert(db: &Connection) {
 #[test]
 fn failed_receive_leaves_no_header_or_partial_record() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("journal.db");
-    let runner = RunnerId::new();
-    let journal = Journal::open(&path, SERVER, runner).unwrap();
+    let (path, runner, journal) = Journal::test_db(&dir, SERVER);
     let cmd = command(runner);
     fail_detail_insert(&journal.db);
     let error = journal.receive(cmd.clone()).unwrap_err();
@@ -241,9 +220,7 @@ fn failed_receive_leaves_no_header_or_partial_record() {
 #[test]
 fn failed_save_preserves_previous_header_and_all_details_after_reopen() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("journal.db");
-    let runner = RunnerId::new();
-    let journal = Journal::open(&path, SERVER, runner).unwrap();
+    let (path, runner, journal) = Journal::test_db(&dir, SERVER);
     let original = journal.receive(command(runner)).unwrap();
     let mut changed = original.clone();
     changed.result = Some(OpenCodeStatus::NotConfigured.into());
@@ -282,8 +259,7 @@ fn failed_save_preserves_previous_header_and_all_details_after_reopen() {
 #[test]
 fn save_rejects_identity_changes_instead_of_diverging_header_and_details() {
     let dir = tempfile::tempdir().unwrap();
-    let runner = RunnerId::new();
-    let journal = Journal::open(&dir.path().join("journal.db"), SERVER, runner).unwrap();
+    let (_, runner, journal) = Journal::test_db(&dir, SERVER);
     let original = journal.receive(command(runner)).unwrap();
     for field in 0..4 {
         let mut changed = original.clone();
@@ -308,9 +284,7 @@ fn save_rejects_identity_changes_instead_of_diverging_header_and_details() {
 #[test]
 fn failed_purge_save_preserves_manifest_proofs_and_completion_together() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("journal.db");
-    let runner = RunnerId::new();
-    let journal = Journal::open(&path, SERVER, runner).unwrap();
+    let (path, runner, journal) = Journal::test_db(&dir, SERVER);
     let first = CommandId::new();
     let second = CommandId::new();
     let original = crate::input_purges::Receipt {
@@ -401,9 +375,7 @@ fn failed_purge_save_preserves_manifest_proofs_and_completion_together() {
 #[test]
 fn concurrent_reader_sees_only_committed_record_versions() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("journal.db");
-    let runner = RunnerId::new();
-    let journal = Journal::open(&path, SERVER, runner).unwrap();
+    let (path, runner, journal) = Journal::test_db(&dir, SERVER);
     let original = journal.receive(command(runner)).unwrap();
     let reader = Connection::open(&path).unwrap();
     let mut changed = original.clone();
@@ -442,9 +414,7 @@ fn process_exit_before_commit_preserves_the_previous_record() {
     }
 
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("journal.db");
-    let runner = RunnerId::new();
-    let journal = Journal::open(&path, SERVER, runner).unwrap();
+    let (path, runner, journal) = Journal::test_db(&dir, SERVER);
     let original = journal.receive(command(runner)).unwrap();
     drop(journal);
     let output = std::process::Command::new(std::env::current_exe().unwrap())

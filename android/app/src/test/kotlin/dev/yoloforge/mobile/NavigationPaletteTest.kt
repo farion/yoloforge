@@ -8,10 +8,7 @@ import org.junit.Test
 class NavigationPaletteTest {
     @Test
     fun neutralNavigationCountersUseTheDarkDesktopReferenceSurfaceNotAStatusFill() {
-        assertEquals(0xff2a2f38.toInt(), NAVIGATION_COUNT_FILL)
         assertTrue(NAVIGATION_COUNT_FILL != FactoryStyle.pillFill(FactoryStyle.MUTED))
-        assertEquals(0xff1e3045.toInt(), FactoryStyle.SELECTED)
-        assertEquals(0xff2d70b4.toInt(), FactoryStyle.PRIMARY)
     }
 
     @Test

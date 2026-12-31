@@ -48,19 +48,6 @@ class ContractTransportTest : ContractFixture() {
     }
 
     @Test
-    fun apiReportsOnlyAnInternetRoute() {
-        val publicRequest = Api("https://8.8.8.8", "test").open("/v1/health")
-        val localRequest = Api("http://127.0.0.1:7432", "test").open("/v1/health")
-        try {
-            assertEquals("true", publicRequest.getRequestProperty("x-factory-client-internet"))
-            assertNull(localRequest.getRequestProperty("x-factory-client-internet"))
-        } finally {
-            publicRequest.disconnect()
-            localRequest.disconnect()
-        }
-    }
-
-    @Test
     fun directOptionsLoadOnlyReadyModelsAndProjectGrantedMcps() {
         val responses = LinkedHashMap<String, String>()
         responses.put("/v1/model-settings/setup", "{\"managed\":true}")

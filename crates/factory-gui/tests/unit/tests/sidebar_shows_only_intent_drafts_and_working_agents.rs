@@ -1,7 +1,7 @@
 #[test]
 fn sidebar_shows_only_intent_drafts_and_working_agents() {
     let mut app = fixture();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     let project = s.projects[0].id;
     let worker = s.commands[0].clone();
     let mut add_run = |role: &str, state, phase| {
@@ -284,8 +284,7 @@ fn agents_dashboard_shows_all_roles_and_assigned_intent_counts() {
 #[test]
 fn agent_navigation_activity_tracks_each_role_and_ignores_waiting_sessions() {
     use factory_protocol::project_agents::{AgentSession, ProjectAgents};
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = project_fixture();
     let roles = ["merger", "orchestrator", "memorizer", "supervisor"];
     for (state, expected) in [
         ("accepted", true),
@@ -325,32 +324,15 @@ fn agent_navigation_activity_tracks_each_role_and_ignores_waiting_sessions() {
 
 #[test]
 fn agent_navigation_has_no_role_shortcuts_and_keeps_agents_page_accessible() {
-    use factory_protocol::directs::{Direct, DirectState};
+    use factory_protocol::directs::Direct;
     use factory_protocol::project_agents::{AgentSession, ProjectAgents};
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = project_fixture();
     let root = CommandId::new();
     let direct = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        id: CommandId::new(),
-        reference: None,
-        project_id: project,
         release_agent: true,
-        state: DirectState::Open,
-        created_unix_ms: 1,
-        stream_id: None,
-        selection: None,
-        root_command_id: Some(root),
-        current_command_id: Some(root),
-        preparation_failed: false,
+        ..crate::tests::fixture_chat(project, Some(root))
     };
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .directs
-        .push(direct.clone());
+    app.fixture_snapshot_mut().directs.push(direct.clone());
     crate::project_agents::set_test_data(
         &mut app,
         ProjectAgents {

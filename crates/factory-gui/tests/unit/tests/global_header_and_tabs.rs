@@ -1,14 +1,13 @@
 #[test]
 fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
     let mut app = fixture();
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status =
-        TicketState::ImplementationNeedsReply;
+    app.fixture_snapshot_mut().tickets[0].status = TicketState::ImplementationNeedsReply;
     app.set_page(Page::Infrastructure);
     let project = app.settings.project.unwrap();
     let snapshot = app.snapshot.as_ref().unwrap();
     let command = snapshot.commands[0].clone();
     let runner_id = snapshot.runners[0].id;
-    let intent = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0];
+    let intent = &mut app.fixture_snapshot_mut().tickets[0];
     intent.title = format!("Titel\n{}", "Ein sehr langer Intent-Titel ".repeat(12));
     intent.key = "YOLO-123".into();
     let ctx = app.backend.context().clone();
@@ -261,8 +260,7 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
 #[test]
 fn header_tab_gear_uses_pill_color_and_rotates_only_during_agent_work() {
     let mut app = fixture();
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status =
-        TicketState::ImplementationNeedsReply;
+    app.fixture_snapshot_mut().tickets[0].status = TicketState::ImplementationNeedsReply;
     let project = app.settings.project.unwrap();
     let root = app.snapshot.as_ref().unwrap().commands[0].id;
     app.open_session(project, root);
@@ -290,8 +288,7 @@ fn header_tab_gear_uses_pill_color_and_rotates_only_during_agent_work() {
         })
     };
     assert!(gear(&draw(&mut app, 0.0)).is_none());
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     snapshot.tickets[0].status = TicketState::InProgress;
     snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     let color = crate::views::intent_pill_color(snapshot.tickets[0].status);
@@ -299,12 +296,12 @@ fn header_tab_gear_uses_pill_color_and_rotates_only_during_agent_work() {
     let second = gear(&draw(&mut app, 0.4)).unwrap();
     assert_ne!(first.0, second.0);
     assert_eq!((first.1, second.1), (color, color));
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.tickets[0].status = TicketState::ImplementationQueued;
     let command = &mut snapshot.commands[0];
     command.state = CommandState::Pending;
     assert!(gear(&draw(&mut app, 0.6)).is_none());
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.tickets[0].status = TicketState::WaitingAcceptance;
     let command = &mut snapshot.commands[0];
     command.state = CommandState::Succeeded;
@@ -330,7 +327,7 @@ fn header_shows_connection_attempts_and_live_server_details() {
                 && text.galley.rows.len() == 1 && !text.galley.elided)
         })
     };
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.server_version = "0.1.11".into();
     let mut runner = snapshot.runners[0].clone();
     runner.id = RunnerId::new();
@@ -339,7 +336,7 @@ fn header_shows_connection_attempts_and_live_server_details() {
     let output = draw(&mut app);
     assert!(has_status(&output, "Factory"));
     assert!(has_status(&output, "v0.1.11"));
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.server_version = "v0.1.12".into();
     snapshot.runners.pop();
     let output = draw(&mut app);

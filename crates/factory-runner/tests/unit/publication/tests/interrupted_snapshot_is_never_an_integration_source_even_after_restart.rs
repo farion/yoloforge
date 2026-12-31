@@ -1,5 +1,4 @@
 use super::*;
-use clap::Parser;
 
 #[test]
 fn interrupted_snapshot_is_never_an_integration_source_even_after_restart() {
@@ -66,17 +65,15 @@ async fn fixture_with(configure: impl FnOnce(&mut RunnerCommand)) -> Fixture {
     let runner = RunnerId::new();
     let project = ProjectId::new();
     let stream = StreamId::new();
-    let args = Args::parse_from([
-        "runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--journal",
-        path.to_str().unwrap(),
-        "--workspace-root",
-        root.to_str().unwrap(),
-    ]);
+    let args = Args::for_test(
+        runner,
+        &[
+            "--journal",
+            path.to_str().unwrap(),
+            "--workspace-root",
+            root.to_str().unwrap(),
+        ],
+    );
     let mut command:RunnerCommand=serde_json::from_value(serde_json::json!({"id":CommandId::new(),"stream_id":stream,"runner_id":runner,"ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1,"workspace_spec":{"project_id":project,"branch":format!("factory/{stream}"),"base_branch":"main","setup":{"runner_id":runner,"repository_source":target.to_str().unwrap(),"repository_path":"","service_registration":"","harness":null}}})).unwrap();
     configure(&mut command);
     let journal = Journal::open(&path, &args.server, runner).unwrap();

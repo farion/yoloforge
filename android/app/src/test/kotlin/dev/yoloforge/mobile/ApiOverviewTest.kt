@@ -12,7 +12,13 @@ class ApiOverviewTest {
         val query = JSONObject().put("view", "intent").put("direct", "chat-id")
         val missing =
             """{"code":"not_found","message":"Requested aggregate not found","request_id":"request"}"""
-        fun failure(body: String) = ApiHttp.viewNotFound(query, body.byteInputStream())
+        fun failure(body: String) =
+            ArchiveHttpFixture().use { http ->
+                http.reply(Api.VIEW_PATH, 404, body)
+                assertThrows(Api.HttpFailure::class.java) {
+                    http.client.request("POST", Api.VIEW_PATH, query)
+                }
+            }
         assertEquals("chat-id", (failure(missing) as Api.MissingChat).id)
         assertFalse(failure("<html>404</html>") is Api.MissingChat)
         assertFalse(failure("""{"code":"not_found"}""") is Api.MissingChat)

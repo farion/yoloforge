@@ -74,8 +74,7 @@ fn sidebar_project_picker_fully_shows_both_projects_without_scrolling() {
     let mut second = template.clone();
     second.id = ProjectId::new();
     second.name = "Second project".into();
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).projects =
-        vec![template.clone(), second.clone()];
+    app.fixture_snapshot_mut().projects = vec![template.clone(), second.clone()];
     let ctx = app.backend.context().clone();
     let mut draw = |events| crate::tests::shell_frame(&mut app, egui::vec2(1280.0, 900.0), events);
     for _ in 0..3 {
@@ -243,7 +242,7 @@ fn project_picker_uses_viewport_height_and_selects_an_inactive_row_with_logo_and
 #[test]
 fn new_intent_dialog_centers_its_project_logo_without_moving_the_header() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let mut other_project = snapshot.projects[0].clone();
     other_project.id = factory_core::ProjectId::new();
     other_project.logo = Some(logo());
@@ -324,11 +323,7 @@ fn new_intent_dialog_centers_its_project_logo_without_moving_the_header() {
         "{image:?} vs {close:?}"
     );
 
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .projects
-        .last_mut()
-        .unwrap()
-        .logo = None;
+    app.fixture_snapshot_mut().projects.last_mut().unwrap().logo = None;
     let output = render(&mut dialog, &mut app, vec![]);
     assert!(logo_rect(&output).is_none());
     let (plain_title, _) = title(&output);
@@ -362,7 +357,7 @@ fn new_intent_dialog_centers_its_project_logo_without_moving_the_header() {
 #[test]
 fn session_tab_breadcrumb_uses_uploaded_or_letter_logo_instead_of_the_key() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let ticket = snapshot.tickets[0].id;
     snapshot.projects[0].key = "TABKEY".into();
     app.view_intent(ticket);
@@ -386,7 +381,7 @@ fn session_tab_breadcrumb_uses_uploaded_or_letter_logo_instead_of_the_key() {
         .to_uppercase()
         .collect::<String>();
     assert!(text.contains(&initial));
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).projects[0].logo = Some(logo());
+    app.fixture_snapshot_mut().projects[0].logo = Some(logo());
     // The real egui image loader decodes PNGs on a background thread.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     let (output, image, title) = loop {

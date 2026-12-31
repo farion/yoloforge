@@ -13,29 +13,47 @@ internal class ModelCatalog {
         revision.incrementAndGet()
     }
 
-    fun interface Reader {
-        fun read(): JSONObject?
-    }
-
     @Synchronized
-    fun attach(snapshot: JSONObject, reader: Reader, diagnostic: ((String) -> Unit)? = null) {
+    fun attach(
+        snapshot: JSONObject,
+        reader: () -> FactoryModelSettings?,
+        diagnostic: ((String) -> Unit)? = null,
+    ) {
         val observed = revision.get()
         if (loadedRevision == observed) {
             snapshot.put("_model_accesses", accesses)
             return
         }
         try {
-            val settings = reader.read()
-            val current = if (settings == null) JSONArray() else settings.getJSONArray("accesses")
-            if (revision.get() == observed) accesses = current
+            val settings = reader()
+            if (revision.get() == observed) accesses = settings?.labels() ?: JSONArray()
             loadedRevision = observed
         } catch (cancelled: InterruptedException) {
             throw cancelled
         } catch (failure: Exception) {
             // A transient read failure must not discard names already loaded by this client.
-            diagnostic?.invoke("Model provider names could not be refreshed: $failure")
+            diagnostic?.invoke(
+                "Model provider names could not be refreshed: ${failure.javaClass.simpleName}"
+            )
             loadedRevision = observed
         }
         snapshot.put("_model_accesses", accesses)
     }
 }
+
+/** Snapshot consumers only need provider and model names, never the full settings. */
+private fun FactoryModelSettings.labels(): JSONArray =
+    JSONArray().also { labels ->
+        for (access in accesses) {
+            val provider = JSONObject().put("id", access.id).put("name", access.name)
+            if (access.details.isNotEmpty()) {
+                val details = JSONObject()
+                for ((id, model) in access.details) details.put(
+                    id,
+                    JSONObject().put("name", model.name),
+                )
+                provider.put("details", details)
+            }
+            labels.put(provider)
+        }
+    }

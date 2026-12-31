@@ -53,30 +53,30 @@ import kotlin.math.min
 
 /** Android counterparts of the desktop palette and component treatments. */
 internal object FactoryStyle {
-    const val PANEL: Int = -0xe9e6e1
-    const val SHELL: Int = -0xece9e4
+    const val PANEL: Int = FactoryColors.PANEL
+    const val SHELL: Int = FactoryColors.SHELL
     const val INPUT: Int = -0xedeae5
-    const val CELL: Int = -0xe4e0d9
-    const val SUBAGENT_BACKGROUND: Int = -0xeedcdd
-    const val SUBAGENT_ACCENT: Int = -0xb04361
-    const val CONTROL: Int = -0xd5cfc5
-    const val SELECTED: Int = -0xe1cfbb
+    const val CELL: Int = FactoryColors.CELL
+    const val SUBAGENT_BACKGROUND: Int = FactoryColors.SUBAGENT_BACKGROUND
+    const val SUBAGENT_ACCENT: Int = FactoryColors.SUBAGENT_ACCENT
+    const val CONTROL: Int = FactoryColors.CONTROL
+    const val SELECTED: Int = FactoryColors.SELECTED
     const val HOVER: Int = -0xc9beaf
-    const val LINE: Int = -0xd3cdc2
+    const val LINE: Int = FactoryColors.LINE
     const val IDLE_AGENT_BORDER: Int = -0x7b6f5b
     private const val NESTED_ACTION_HOVER = -0xb9ae9f
     private const val PILL_ACTION_FILL = -0xbcb7af
-    const val TEXT: Int = -0x181510
-    const val MUTED: Int = -0x524b40
-    const val HINT: Int = -0x8b8376
-    const val BLUE: Int = -0xc97419
-    const val PRIMARY: Int = -0xd28f4c
-    const val GREEN: Int = -0xa23477
-    const val RED: Int = -0x78b95
-    const val AMBER: Int = -0xb41ac
+    const val TEXT: Int = FactoryColors.TEXT
+    const val MUTED: Int = FactoryColors.MUTED
+    const val HINT: Int = FactoryColors.HINT
+    const val BLUE: Int = FactoryColors.BLUE
+    const val PRIMARY: Int = FactoryColors.PRIMARY
+    const val GREEN: Int = FactoryColors.GREEN
+    const val RED: Int = FactoryColors.RED
+    const val AMBER: Int = FactoryColors.AMBER
     const val PURPLE: Int = -0x4b7015
     private const val PRIMARY_HOVER = -0xcf8841
-    const val PETROL: Int = -0xbe524b
+    const val PETROL: Int = FactoryColors.PETROL
     const val FACTORY_BACKGROUND: Int = -0xebd5d2
 
     fun markFactoryOrder(view: View) {
@@ -112,7 +112,7 @@ internal object FactoryStyle {
     }
 
     const val FLOW_HEADER: Int = -0xe2ddd5
-    const val FLOW_CARD: Int = -0xdfccb5
+    const val FLOW_CARD: Int = FactoryColors.FLOW_CARD
     const val FLOW_ACTION_TEXT: Int = -0x522701
     const val FLOW_TITLE_SIZE: Int = 14
     const val FLOW_META_SIZE: Int = 12
@@ -731,13 +731,7 @@ internal object FactoryStyle {
         return row
     }
 
-    fun pillFill(color: Int): Int {
-        // Same opaque light card-pill fill as desktop, regardless of its surface.
-        return (-0x1000000 or
-            (((color shr 16 and 255) * 45 + (FLOW_CARD shr 16 and 255) * 55) / 100 shl 16) or
-            (((color shr 8 and 255) * 45 + (FLOW_CARD shr 8 and 255) * 55) / 100 shl 8) or
-            ((color and 255) * 45 + (FLOW_CARD and 255) * 55) / 100)
-    }
+    fun pillFill(color: Int): Int = FactoryColors.pillFill(color)
 
     private class StatusPill(context: Context?) : TextView(context) {
         var spin: ObjectAnimator? = null

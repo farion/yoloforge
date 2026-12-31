@@ -306,10 +306,7 @@ impl Store {
                     Ok::<_, pg::Error>(ArchiveStatus {
                         session_id,
                         revision: reference.ok_or(pg::Error::Conversion)?,
-                        captured_unix_ms: r
-                            .get::<_, String>(9)?
-                            .parse()
-                            .map_err(|_| pg::Error::Conversion)?,
+                        captured_unix_ms: relational::parsed(r, 9)?,
                         final_scan_complete: r.get(10)?,
                     })
                 })
@@ -547,10 +544,7 @@ impl Store {
                     id: r.get(0)?,
                     label: r.get(1)?,
                     state: r.get(2)?,
-                    revision: r
-                        .get::<_, Option<String>>(3)?
-                        .map(|s| s.parse::<u64>().map_err(|_| pg::Error::Conversion))
-                        .transpose()?,
+                    revision: relational::opt_id(r, 3)?,
                     parent_id: r.get(4)?,
                 })
             })?

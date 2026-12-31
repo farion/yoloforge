@@ -106,17 +106,6 @@ internal class TranscriptPromptView(
 
     fun previewLines(): List<OpenCodeTranscript.PreviewLine> {
         val blocks = ArrayDeque<OpenCodeTranscript.PreviewLine>()
-        fun plain(text: String, color: Int) {
-            var end = text.length
-            while (end > 0 && blocks.size < 3) {
-                var start = end
-                while (start > 0 && text[start - 1] != '\n' && text[start - 1] != '\r') start--
-                val line = text.substring(start, end)
-                if (!TextPolicy.blank(line))
-                    blocks.addFirst(OpenCodeTranscript.PreviewLine(line, color, false))
-                end = start - 1
-            }
-        }
         fun rich(content: List<RichTranscriptBlock>) {
             if (blocks.size >= 3) return
             for (line in TranscriptPreview.lines(content).asReversed()) {
@@ -126,21 +115,22 @@ internal class TranscriptPromptView(
         }
         prompt.submitted?.let { content ->
             content.delivery?.let { state ->
-                plain(state.error, FactoryStyle.RED)
+                blocks.prependPreview(state.error, FactoryStyle.RED)
                 if (state.actions.isNotEmpty())
-                    plain(context.getString(state.mode), FactoryStyle.MUTED)
+                    blocks.prependPreview(context.getString(state.mode), FactoryStyle.MUTED)
             }
             for (file in content.files.asReversed()) {
                 if (blocks.size >= 3) break
-                plain(file, FactoryStyle.MUTED)
+                blocks.prependPreview(file, FactoryStyle.MUTED)
             }
         }
-        if (prompt.markdown) rich(prompt.body) else plain(prompt.text, FactoryStyle.TEXT)
+        if (prompt.markdown) rich(prompt.body)
+        else blocks.prependPreview(prompt.text, FactoryStyle.TEXT)
         if (prompt.instructions.isNotEmpty()) {
             if (open) rich(prompt.factoryCode)
-            plain(disclosureText(), FactoryStyle.PETROL)
+            blocks.prependPreview(disclosureText(), FactoryStyle.PETROL)
         }
-        if (prompt.factoryOrder) plain(purposeText(), FactoryStyle.PETROL)
+        if (prompt.factoryOrder) blocks.prependPreview(purposeText(), FactoryStyle.PETROL)
         return blocks.toList()
     }
 }
@@ -178,6 +168,7 @@ internal fun TranscriptPromptScreen(
                     else R.string.prompt_additional_instructions
                 )
             TranscriptDisclosureScreen(
+                AndroidTranscriptPlatform,
                 TranscriptDisclosureState(
                     AnnotatedString(caption),
                     open,

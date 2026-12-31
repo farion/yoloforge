@@ -2,17 +2,6 @@ package dev.yoloforge.mobile
 
 import org.json.JSONObject
 
-internal sealed interface TranscriptPanelPart {
-    data class Text(
-        val text: String,
-        val color: Int,
-        val selectable: Boolean = true,
-        val badge: Boolean = false,
-    ) : TranscriptPanelPart
-
-    data class Rich(val blocks: List<RichTranscriptBlock>) : TranscriptPanelPart
-}
-
 internal data class TranscriptCompaction(
     val title: Int,
     val reason: Int,

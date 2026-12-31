@@ -48,7 +48,7 @@ fn retired_runner_drafts_are_removed_without_losing_general_edits() {
 }
 
 fn personal_checkout(app: &mut App, project: ProjectId) -> (tempfile::TempDir, RunnerId, String) {
-    use std::{process::Command, sync::Arc};
+    use std::process::Command;
 
     let checkout = tempfile::tempdir().unwrap();
     let root = checkout.path().canonicalize().unwrap();
@@ -80,7 +80,7 @@ fn personal_checkout(app: &mut App, project: ProjectId) -> (tempfile::TempDir, R
         "Confirmed Factory base",
     ]);
 
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let runner = snapshot.runners[0].id;
     snapshot.project_sync.insert(
         project,

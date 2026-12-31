@@ -52,9 +52,7 @@ fn pinned_harness_round_trips_all_supported_shapes_without_documents() {
         Some(json!({"instructions":["a","原始\u{0}路径","a"],"mcp":{"servers":{}}})),
     ] {
         let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("journal");
-        let runner = RunnerId::new();
-        let journal = Journal::open(&path, SERVER, runner).unwrap();
+        let (path, runner, journal) = Journal::test_db(&temp, SERVER);
         let (workspace, git) = plans(spec(runner, harness));
         journal.save_workspace_plan("stream", &workspace).unwrap();
         journal.save_target_git_execution("command", &git).unwrap();
@@ -90,8 +88,7 @@ fn pinned_harness_round_trips_all_supported_shapes_without_documents() {
 #[test]
 fn harness_child_failure_rolls_back_both_workspace_and_git_identity() {
     let temp = tempfile::tempdir().unwrap();
-    let runner = RunnerId::new();
-    let journal = Journal::open(&temp.path().join("journal"), SERVER, runner).unwrap();
+    let (_, runner, journal) = Journal::test_db(&temp, SERVER);
     let (workspace, mut git) = plans(spec(runner, Some(json!({"instructions":["a","b"]}))));
     // Distinct specs force both saves to insert their own harness rows.
     git.spec.branch = "factory/git-test".into();

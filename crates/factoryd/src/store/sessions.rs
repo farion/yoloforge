@@ -5,18 +5,9 @@ pub(super) const CLOSURE_COLUMNS: &str =
 
 pub(super) fn closure_row(row: &pg::Row) -> pg::Result<SessionClosure> {
     Ok(SessionClosure {
-        root_command_id: row
-            .get::<_, String>(0)?
-            .parse()
-            .map_err(|_| pg::Error::Conversion)?,
-        request_id: row
-            .get::<_, String>(1)?
-            .parse()
-            .map_err(|_| pg::Error::Conversion)?,
-        last_command_id: row
-            .get::<_, String>(2)?
-            .parse()
-            .map_err(|_| pg::Error::Conversion)?,
+        root_command_id: relational::parsed(row, 0)?,
+        request_id: relational::parsed(row, 1)?,
+        last_command_id: relational::parsed(row, 2)?,
         session_id: row.get(3)?,
         reason: row.get(4)?,
         closed_unix_ms: row.get(5)?,

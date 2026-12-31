@@ -12,7 +12,7 @@ fn runner_role_icons_in_headers_follow_capability_not_location_or_health() {
             for online in [false, true] {
                 let mut app = crate::tests::fixture();
                 app.online = online;
-                let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+                let snapshot = app.fixture_snapshot_mut();
                 let runner = &mut snapshot.runners[0];
                 runner.location = location;
                 runner.capabilities = if no_intents {
@@ -169,7 +169,7 @@ fn personal_header_icon_is_green_only_for_a_current_local_copy() {
 #[test]
 fn component_tooltips_keep_status_version_sync_resources_and_optional_activity_separate() {
     let mut app = crate::tests::fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.commands.clear();
     snapshot.questions.clear();
     snapshot.runners[0].release_running = false;

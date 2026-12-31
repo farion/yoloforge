@@ -261,9 +261,7 @@ fn existing_identity_is_checked_before_upgrade_or_wal() {
 fn bridge_preserves_every_original_cell_statistics_cursor_and_terminal_receipt() {
     for old in 36..=41 {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("journal");
-        let runner = RunnerId::new();
-        let journal = Journal::open(&path, SERVER, runner).unwrap();
+        let (path, runner, journal) = Journal::test_db(&dir, SERVER);
         let mut record = journal
             .receive(RunnerCommand {
                 id: CommandId::new(),
@@ -350,9 +348,7 @@ fn bridge_preserves_every_original_cell_statistics_cursor_and_terminal_receipt()
 #[test]
 fn replacement_registration_is_bound_to_the_exclusively_locked_journal() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("journal");
-    let runner = RunnerId::new();
-    let journal = Journal::open(&path, SERVER, runner).unwrap();
+    let (path, runner, journal) = Journal::test_db(&dir, SERVER);
     assert_eq!(journal.previous_registration().unwrap(), None);
     let id = RegistrationId::new();
     journal.remember_registration(id).unwrap();

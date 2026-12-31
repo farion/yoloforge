@@ -1,7 +1,6 @@
 #[test]
 fn integrator_cleanup_discards_cached_rows_and_rejects_late_pages() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     open(&mut app, project);
     receive(
         &mut app,
@@ -69,8 +68,7 @@ fn integrator_cleanup_discards_cached_rows_and_rejects_late_pages() {
 fn merger_timeline_keeps_exact_arguments_and_ignores_late_pages() {
     assert_eq!(shell_argument("a b'c"), "'a b'\\''c'");
     assert_eq!(shell_argument("--is-ancestor"), "--is-ancestor");
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     open(&mut app, project);
     app.tabs[0].merger_git_before = Some(40);
     let entry = factory_protocol::project_sync::MergerGitOperation {
@@ -160,8 +158,7 @@ fn current_progress_distinguishes_running_work_from_waiting() {
 #[test]
 fn merger_timeline_orders_factory_steps_between_native_rows_and_keeps_real_confirmation() {
     use crate::conversation::{DisplayRow, TranscriptRow};
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     open(&mut app, project);
     let command = app.tabs[0].root;
     let message = |sequence, time| {
@@ -458,9 +455,8 @@ fn integration_git_preview_links_to_the_exact_invocation_even_when_short() {
 
 #[test]
 fn project_merger_reuses_one_named_tab_and_keeps_draft_when_native_session_changes() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).projects[0].key = "RUFL".into();
+    let (mut app, project) = crate::tests::project_fixture();
+    app.fixture_snapshot_mut().projects[0].key = "RUFL".into();
     app.settings
         .merger_drafts
         .push(crate::persistence::MergerDraft {
@@ -503,8 +499,7 @@ fn project_merger_reuses_one_named_tab_and_keeps_draft_when_native_session_chang
 #[test]
 fn integrator_blocker_belongs_to_a_task_without_a_detached_notice_or_composer() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 900.0)] {
-        let mut app = crate::tests::fixture();
-        let project = app.settings.project.unwrap();
+        let (mut app, project) = crate::tests::project_fixture();
         open(&mut app, project);
         app.tabs[0].merger_blocker = Some("model_missing".into());
         let root = app.tabs[0].root;
@@ -534,9 +529,8 @@ fn integrator_blocker_belongs_to_a_task_without_a_detached_notice_or_composer() 
 }
 #[test]
 fn slow_merger_reads_do_not_overlap_or_repeat_the_same_error_toast() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
+    let (mut app, project) = crate::tests::project_fixture();
+    app.fixture_snapshot_mut()
         .server_capabilities
         .push(factory_protocol::project_sync::FACTORY_MERGER_CAPABILITY.into());
     open(&mut app, project);

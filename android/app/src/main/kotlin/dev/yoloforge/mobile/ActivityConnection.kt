@@ -123,8 +123,7 @@ internal fun MainActivity.probeConnection() {
                     }
                 }
                 connectionHandler.postDelayed(connectionProbe, 10000)
-                if (result && observedClient == activeApi)
-                    connectionModel.refreshDetails(requireNotNull(observedClient), vault)
+                if (observedClient === activeApi) connectionModel.refreshDetails()
             }
         }
     )
@@ -200,7 +199,9 @@ internal fun MainActivity.renderConnectionState() {
     renderProviderUsage()
     renderConnectionHeader()
     connectionModel.present(
-        activeApiBase ?: "",
+        activeApi,
+        vault,
+        online,
         connectionStatus(),
         connectionColor(),
         online || connecting,

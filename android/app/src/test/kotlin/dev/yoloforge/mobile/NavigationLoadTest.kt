@@ -1,7 +1,5 @@
 package dev.yoloforge.mobile
 
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -18,18 +16,6 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class NavigationLoadTest {
-    private class Connection : HttpURLConnection(URL("http://localhost/")) {
-        @Volatile var disconnected = false
-
-        override fun disconnect() {
-            disconnected = true
-        }
-
-        override fun usingProxy() = false
-
-        override fun connect() {}
-    }
-
     @Test
     fun delayedResponseCannotRenderAfterSelectionChanged() = runTest {
         val io = StandardTestDispatcher(testScheduler)
@@ -76,110 +62,108 @@ class NavigationLoadTest {
         assertTrue(load.cancelled())
     }
 
-    @Test
-    fun backInterruptsReadWithoutWaitingForDisconnect() {
-        val load = NavigationLoad()
-        val connection = Connection()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val opened = CountDownLatch(1)
-        val finished = CountDownLatch(1)
-        val interrupted = AtomicBoolean()
-        val rejected = AtomicBoolean()
-        try {
-            load.start(
-                scope,
-                {
+    @Test fun backInterruptsReadWithoutWaitingForDisconnect() = cancelRead(false)
+
+    @Test fun scopeCancellationAlsoInterruptsAnActiveRead() = cancelRead(true)
+
+    private fun cancelRead(cancelScope: Boolean) {
+        ArchiveHttpFixture().use { http ->
+            val load = NavigationLoad()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val opened = CountDownLatch(1)
+            val finished = CountDownLatch(1)
+            val interrupted = AtomicBoolean()
+            val rejected = AtomicBoolean()
+            val release = CountDownLatch(1)
+            http.respond("/pending") { exchange ->
+                if (!cancelScope) {
+                    exchange.sendResponseHeaders(200, 0)
+                    exchange.responseBody.write('{'.code)
+                    exchange.responseBody.flush()
+                }
+                opened.countDown()
+                release.await(10, TimeUnit.SECONDS)
+            }
+            try {
+                load.start(scope) {
                     try {
-                        NavigationLoad.opened(connection)
-                        opened.countDown()
-                        CountDownLatch(1).await()
+                        http.client.request("GET", "/pending", null)
                     } catch (_: InterruptedException) {
                         interrupted.set(true)
                         try {
-                            NavigationLoad.opened(connection)
+                            http.client.request("GET", "/late", null)
                         } catch (_: InterruptedException) {
                             rejected.set(true)
                         }
                     } finally {
                         finished.countDown()
                     }
-                },
-            )
-            assertTrue(opened.await(2, TimeUnit.SECONDS))
-            load.cancel()
-            assertTrue(finished.await(2, TimeUnit.SECONDS))
-            assertTrue(interrupted.get())
-            assertTrue(rejected.get())
-        } finally {
-            scope.cancel()
+                }
+                assertTrue(opened.await(5, TimeUnit.SECONDS))
+                if (cancelScope) scope.cancel()
+                else {
+                    load.cancel()
+                    load.cancel()
+                }
+                assertTrue(finished.await(2, TimeUnit.SECONDS))
+                assertTrue(interrupted.get())
+                assertTrue(rejected.get())
+                assertEquals(0, http.count("/late"))
+                assertEquals(1, http.count("/pending"))
+            } finally {
+                release.countDown()
+                scope.cancel()
+            }
         }
     }
 
     @Test
-    fun completedConnectionIsNotDisconnectedAgain() = runTest {
-        val load = NavigationLoad(StandardTestDispatcher(testScheduler))
-        val connection = Connection()
-        load.start(
-            this,
-            {
-                NavigationLoad.opened(connection)
-                NavigationLoad.closed(connection)
-            },
-        )
-        runCurrent()
-        load.cancel()
-        runCurrent()
-        assertFalse(connection.disconnected)
+    fun cancellingCompletedLoadLeavesSameConnectionReusable() = runTest {
+        ArchiveHttpFixture().use { http ->
+            val peers = mutableListOf<Int>()
+            repeat(2) {
+                http.respond("/ok") { exchange ->
+                    peers.add(exchange.remoteAddress.port)
+                    exchange.sendResponseHeaders(200, 2)
+                    exchange.responseBody.write("{}".toByteArray())
+                }
+            }
+            val load = NavigationLoad(StandardTestDispatcher(testScheduler))
+            load.start(this) { http.client.request("GET", "/ok", null) }
+            runCurrent()
+            load.cancel()
+            runCurrent()
+            http.client.request("GET", "/ok", null)
+            assertEquals(2, peers.size)
+            assertEquals(peers.first(), peers.last())
+        }
     }
 
     @Test
-    fun connectionCleanupIsQueuedOffTheCancellingCallerAndRunsOnlyOnce() = runTest {
-        val load = NavigationLoad(StandardTestDispatcher(testScheduler))
-        val connection = Connection()
-        load.start(this, { NavigationLoad.opened(connection) })
-        runCurrent()
-        load.cancel()
-        load.cancel()
-        assertFalse(connection.disconnected)
-        runCurrent()
-        assertTrue(connection.disconnected)
-    }
-
-    @Test
-    fun cancellationScopeDoesNotLeakIntoOtherRequests() = runTest {
-        val load = NavigationLoad(StandardTestDispatcher(testScheduler))
-        load.start(this, {})
-        runCurrent()
-        load.cancel()
-        val unrelated = Connection()
-        NavigationLoad.opened(unrelated)
-        NavigationLoad.closed(unrelated)
-        assertFalse(unrelated.disconnected)
-    }
-
-    @Test
-    fun scopeCancellationAlsoInterruptsAnActiveRead() {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val opened = CountDownLatch(1)
-        val finished = CountDownLatch(1)
-        NavigationLoad()
-            .start(
-                scope,
-                {
-                    try {
-                        opened.countDown()
-                        CountDownLatch(1).await()
-                    } catch (_: InterruptedException) {
-                        finished.countDown()
-                    }
-                },
-            )
-        try {
-            assertTrue(opened.await(2, TimeUnit.SECONDS))
-            scope.cancel()
-            assertTrue(finished.await(2, TimeUnit.SECONDS))
-        } finally {
-            scope.cancel()
+    fun cancellationScopeDoesNotLeakIntoConcurrentWrites() {
+        ArchiveHttpFixture().use { http ->
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val load = NavigationLoad()
+            val opened = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            http.respond("/read") {
+                opened.countDown()
+                release.await(10, TimeUnit.SECONDS)
+            }
+            http.respond("/save") { exchange ->
+                load.cancel()
+                exchange.sendResponseHeaders(200, 2)
+                exchange.responseBody.write("{}".toByteArray())
+            }
+            try {
+                load.start(scope) { runCatching { http.client.request("GET", "/read", null) } }
+                assertTrue(opened.await(5, TimeUnit.SECONDS))
+                assertEquals("{}", http.client.request("POST", "/save", null).toString())
+                assertTrue(load.cancelled())
+            } finally {
+                release.countDown()
+                scope.cancel()
+            }
         }
     }
 }

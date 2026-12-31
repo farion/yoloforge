@@ -15,8 +15,15 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -32,6 +39,33 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class TranscriptBoxSpacingTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun sharedBodyKeepsAndroidMonospaceMetricsWithoutFontPadding() {
+        val sample = "Mg 0123\nÄgj"
+        lateinit var expected: TextLayoutResult
+        lateinit var actual: TextLayoutResult
+        compose.setContent {
+            YoloTheme {
+                expected =
+                    rememberTextMeasurer()
+                        .measure(
+                            sample,
+                            TextStyle(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 14.sp,
+                                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            ),
+                        )
+                TranscriptText(AnnotatedString(sample), FactoryStyle.TEXT) { actual = it }
+            }
+        }
+        compose.runOnIdle {
+            assertEquals(expected.size, actual.size)
+            assertEquals(expected.firstBaseline, actual.firstBaseline, 0f)
+            assertEquals(expected.lastBaseline, actual.lastBaseline, 0f)
+        }
+    }
 
     private fun assertSpacing(tag: String, first: String, last: String = first) {
         val outside = compose.onNodeWithTag("$tag-spacing").getUnclippedBoundsInRoot()
@@ -135,12 +169,13 @@ class TranscriptBoxSpacingTest {
                     if (handoff.value) TranscriptHandoffScreen("Receipt", "Note")
                     else
                         TranscriptPanelScreen(
+                            AndroidTranscriptPlatform,
                             listOf(
                                 TranscriptPanelPart.Text("Subagent", FactoryStyle.TEXT),
                                 TranscriptPanelPart.Text("Body", FactoryStyle.TEXT),
                             ),
-                            null,
                             subagent = true,
+                            richText = { TranscriptRichText(it) },
                         )
                 }
             }
@@ -166,6 +201,7 @@ class TranscriptBoxSpacingTest {
                     when (kind.value) {
                         "tool" ->
                             ToolCardScreen(
+                                "Full",
                                 ToolCardState(listOf(ToolCardLine("Tool")), false),
                                 false,
                                 FactoryStyle.CELL,

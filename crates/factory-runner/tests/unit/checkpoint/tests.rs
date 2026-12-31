@@ -1,5 +1,4 @@
 use super::*;
-use clap::Parser;
 #[cfg(windows)]
 #[test]
 fn windows_checkpoint_bundle_exports_pinned_commit_from_long_repository_path() {
@@ -135,18 +134,15 @@ async fn dirty_snapshot_preserves_index_and_worktree_imports_and_replays_after_r
     cmd.id = CommandId::new();
     cmd.kind = CommandKind::Checkpoint;
     let mut record = journal.receive(cmd.clone()).unwrap();
-    let args = Args::try_parse_from([
-        "factory-runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--repositories",
-        mapping.to_str().unwrap(),
-        "--workspace-root",
-        root.to_str().unwrap(),
-    ])
-    .unwrap();
+    let args = Args::for_test(
+        runner,
+        &[
+            "--repositories",
+            mapping.to_str().unwrap(),
+            "--workspace-root",
+            root.to_str().unwrap(),
+        ],
+    );
     let spec = CheckpointSpec {
         committed_only: false,
         project_result: None,

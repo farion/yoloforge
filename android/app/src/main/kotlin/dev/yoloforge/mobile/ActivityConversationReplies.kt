@@ -15,7 +15,6 @@ import dev.yoloforge.mobile.PromptDelivery.target
 import dev.yoloforge.mobile.PromptDeliveryNotices.changed
 import dev.yoloforge.mobile.SentDraft.matches
 import java.util.stream.Collectors
-import kotlin.math.min
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -318,13 +317,11 @@ internal fun ActivityConversation.updateQuestionTool(
                     reply = Reply(next, draft)
                     val restoredIndex =
                         conversationModel.restoredReplyIndex(next.version(), reply!!.choices.size)
-                    if (restoredIndex != null) reply!!.index = restoredIndex
-                    else {
-                        if (previous != null && previous.question.id() == next.id())
-                            reply!!.index = min(previous.index, reply!!.choices.size)
-                        if (reply!!.multi() && !OpenCodeQuestion.isOpen(next.row))
-                            reply!!.index = reply!!.choices.size
-                    }
+                    reply!!.restoreTab(
+                        restoredIndex,
+                        previous?.takeIf { it.question.id() == next.id() }?.index,
+                        OpenCodeQuestion.isOpen(next.row),
+                    )
                 } else if (
                     previous != null &&
                         toolQuestions.stream().anyMatch { q ->
@@ -381,9 +378,7 @@ internal fun ActivityConversation.replyLocked(): Boolean {
 internal fun ActivityConversation.selectReplyTab(index: Int) {
     with(this@selectReplyTab.owner) {
         with(this@selectReplyTab) {
-            if (reply == null || reply!!.index == index) return
-            saveReplyDraft()
-            reply!!.index = index
+            if (reply?.selectTab(index) { saveReplyDraft() } != true) return
             renderReplyControls()
             updateReplyComposer()
         }

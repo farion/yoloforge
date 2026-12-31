@@ -71,6 +71,7 @@ internal class IntentComposer(
             setContent {
                 YoloTheme {
                     ComposerBody(
+                        AndroidComposerPlatform,
                         textState.field,
                         ui,
                         focus,

@@ -3,7 +3,7 @@ use crate::backend::Event;
 
 fn indexed() -> (App, TicketId, CommandId) {
     let mut app = crate::tests::fixture();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot
         .server_capabilities
         .push(desktop_reads::CAPABILITY.into());
@@ -55,7 +55,7 @@ fn intent_loading_deduplicates_clicks_initial_context_and_revision_refreshes() {
         "Initial context already supplies the phases"
     );
     assert_eq!(app.intent_phase_poll[&id], completed);
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot
         .tickets
         .iter_mut()
@@ -82,7 +82,7 @@ fn intent_loading_deduplicates_clicks_initial_context_and_revision_refreshes() {
 #[test]
 fn intent_loading_does_not_confuse_orchestrator_waiting_with_a_missing_execution() {
     let (mut app, id, _) = indexed();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.commands[0].agent_spec.as_mut().unwrap().role = "orchestrator".into();
     app.view_intent(id);
     assert!(app.tabs[0].awaiting_session);
@@ -136,7 +136,7 @@ fn intent_loading_resolves_each_placeholder_without_stealing_focus() {
     second.id = TicketId::new();
     second.execution_command = None;
     let other = second.id;
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.tickets.push(second);
     snapshot.commands.clear();
     app.view_intent(id);

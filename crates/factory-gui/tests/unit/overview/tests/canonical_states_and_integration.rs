@@ -243,8 +243,7 @@ fn overview_tile_renders_git_commands_then_the_integrator_transcript() {
     app.settings.page = Page::Overview;
     app.settings.hide_overview_session_activity = false;
     app.factory_flow.motion = false;
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    s.questions.clear();
+    let s = app.fixture_without_questions();
     s.tickets.truncate(1);
     let ticket = s.tickets[0].id;
     s.tickets[0].execution_command = Some(s.commands[0].id);
@@ -277,7 +276,7 @@ fn overview_tile_renders_git_commands_then_the_integrator_transcript() {
         "{lines:?}"
     );
     assert!(lines.iter().any(|line| line == "Git Merge"), "{lines:?}");
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     let mut integrator = s.commands[0].clone();
     integrator.id = CommandId::new();
     integrator.agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();

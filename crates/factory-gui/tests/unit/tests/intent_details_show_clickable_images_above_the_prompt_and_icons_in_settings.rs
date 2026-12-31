@@ -1,7 +1,7 @@
 #[test]
 fn intent_details_show_clickable_images_above_the_prompt_and_icons_in_settings() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.questions.clear();
     let ticket = &mut snapshot.tickets[0];
     let (id, revision) = (ticket.id, ticket.revision);
@@ -97,7 +97,7 @@ fn waiting_intent_tab_reuses_the_assigned_session_without_closing_a_dialog() {
 
 fn assert_waiting_intent_reuses_assigned_session(focus: &str) {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let project = snapshot.projects[0].id;
     let run = snapshot.commands[0].clone();
     let root = run.session_root();
@@ -200,9 +200,7 @@ fn assert_waiting_intent_reuses_assigned_session(focus: &str) {
         other.id = CommandId::new();
         other.agent_spec.as_mut().unwrap().continuation = None;
         let other_root = other.session_root();
-        Arc::make_mut(app.snapshot.as_mut().unwrap())
-            .commands
-            .push(other);
+        app.fixture_snapshot_mut().commands.push(other);
         app.open_session(project, other_root);
         assert_eq!(app.tabs.len(), 3);
     } else if focus == "overview" {
@@ -212,7 +210,7 @@ fn assert_waiting_intent_reuses_assigned_session(focus: &str) {
         .active_tab
         .checked_sub(1)
         .map(|index| app.tabs[index].root);
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].execution_command = Some(run.id);
+    app.fixture_snapshot_mut().tickets[0].execution_command = Some(run.id);
     app.poll_tabs();
     assert_eq!(
         app.active_tab
@@ -272,7 +270,7 @@ fn assert_waiting_intent_reuses_assigned_session(focus: &str) {
 fn acceptance_checkmark_sits_between_status_and_menu_in_opencode() {
     for width in [820.0, 1440.0] {
         let mut app = fixture();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         snapshot
             .server_capabilities
             .push(INTENT_ACTION_CAPABILITY.into());
@@ -320,7 +318,7 @@ fn acceptance_checkmark_sits_between_status_and_menu_in_opencode() {
         assert_eq!(body.action, IntentAction::Accept);
         assert_eq!(body.expected_revision, revision);
 
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::Accepted;
+        app.fixture_snapshot_mut().tickets[0].status = TicketState::Accepted;
         ctx.data_mut(|data| data.remove::<egui::Rect>(accept_id));
         let _ = draw(&mut app, vec![]);
         assert!(ctx
@@ -335,25 +333,11 @@ fn chat_statistics_is_immediately_left_of_rightmost_more_and_opens_dialog() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
         for state in [DirectState::Open, DirectState::Archived] {
             let mut app = fixture();
-            let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-            snapshot.questions.clear();
+            let snapshot = app.fixture_without_questions();
             let direct = Direct {
-                deferred_release_command_id: None,
-                follow_ups: Default::default(),
-                checkout_sync: None,
-                id: CommandId::new(),
-                project_id: snapshot.projects[0].id,
                 state,
                 reference: Some("Ein sehr langer Chat-Titel ".repeat(12)),
-                release_agent: false,
-                created_unix_ms: 1,
-                stream_id: None,
-                selection: None,
-                root_command_id: None,
-                current_command_id: None,
-                preparation_failed: false,
-                queue_wait: None,
-                decision_pending: false,
+                ..crate::tests::fixture_chat(snapshot.projects[0].id, None)
             };
             snapshot.directs.push(direct.clone());
             app.open_direct(&direct);
@@ -406,8 +390,7 @@ fn chat_statistics_is_immediately_left_of_rightmost_more_and_opens_dialog() {
 fn intent_statistics_is_immediately_left_of_more_and_opens_dialog() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
         let mut app = fixture();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        snapshot.questions.clear();
+        let snapshot = app.fixture_without_questions();
         snapshot.tickets[0].title = "Ein sehr langer Intent-Titel ".repeat(12);
         let id = snapshot.tickets[0].id;
         app.view_intent(id);

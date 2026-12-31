@@ -237,8 +237,7 @@ fn session_footer_separates_attachments_from_the_joined_send_button() {
 
 #[test]
 fn double_escape_cancels_local_prompt_preparation_before_a_late_mcp_response() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     let root = CommandId::new();
     let direct = serde_json::from_value(json!({
         "id":root,"project_id":project,"state":"open","created_unix_ms":1,
@@ -246,9 +245,7 @@ fn double_escape_cancels_local_prompt_preparation_before_a_late_mcp_response() {
         "stream_id":null,"preparation_failed":false
     }))
     .unwrap();
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .directs
-        .push(direct);
+    app.fixture_snapshot_mut().directs.push(direct);
     app.open_direct(
         &app.snapshot
             .as_ref()
@@ -307,8 +304,7 @@ fn double_escape_cancels_local_prompt_preparation_before_a_late_mcp_response() {
 
 #[test]
 fn initial_chat_prompt_rechecks_remote_grants_without_changing_the_prompt() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     let root = CommandId::new();
     let mut composer = TaskDialog::session(&app, project, root);
     composer.mcp_prompt_check = Some((
@@ -332,8 +328,7 @@ fn initial_chat_prompt_rechecks_remote_grants_without_changing_the_prompt() {
 
 #[test]
 fn task_submission_reloads_grants_before_sending_an_explicit_mcp_selection() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     let mut dialog = Dialog::task(app.server.clone(), project, None);
     let Dialog::Task(task) = &mut dialog else {
         unreachable!()
@@ -377,8 +372,7 @@ fn follow_up_submission_tracks_the_link_only_after_explicit_confirmation() {
         TaskSubmitAction::SaveDraft,
         TaskSubmitAction::SaveDraftAndNew,
     ] {
-        let mut app = crate::tests::fixture();
-        let project = app.settings.project.unwrap();
+        let (mut app, project) = crate::tests::project_fixture();
         let direct = CommandId::new();
         let key = (app.server.clone(), direct, "answer".to_owned());
         let mut dialog = Dialog::task(app.server.clone(), project, None);
@@ -707,7 +701,7 @@ fn project_editor_creates_managed_projects_even_with_legacy_drafts() {
 #[test]
 fn editing_project_details_does_not_reconfigure_an_existing_repository() {
     let mut app = crate::tests::fixture();
-    let project = &mut std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).projects[0];
+    let project = &mut app.fixture_snapshot_mut().projects[0];
     project.key = "OLD".into();
     project.repository = "git@example.test:repo".into();
     project.base_branch = "develop".into();

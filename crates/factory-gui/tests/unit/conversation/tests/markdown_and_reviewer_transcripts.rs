@@ -303,7 +303,7 @@ fn reviewer_decision_reads_split_text_and_legacy_followup() {
 fn reviewer_transcript_paints_status_and_details_before_the_model_footer() {
     use egui_phosphor::regular::{CHECK_CIRCLE, WARNING_CIRCLE};
     let mut app = crate::tests::fixture();
-    let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+    let command = &mut app.fixture_snapshot_mut().commands[0];
     command.agent_spec.as_mut().unwrap().role = "reviewer".into();
     let id = command.id;
     let ctx = app.backend.context().clone();
@@ -444,7 +444,7 @@ fn reviewer_transcript_keeps_unrecognized_replies_and_other_roles_as_text() {
         ),
         ("reviewer", "stop", r#"{"action":"rework""#),
     ] {
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0]
+        app.fixture_snapshot_mut().commands[0]
             .agent_spec
             .as_mut()
             .unwrap()
@@ -471,7 +471,7 @@ fn reviewer_transcript_keeps_unrecognized_replies_and_other_roles_as_text() {
 #[test]
 fn compact_engineer_context_is_collapsed_above_request() {
     let mut app = crate::tests::fixture();
-    let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+    let command = &mut app.fixture_snapshot_mut().commands[0];
     let id = command.id;
     let spec = command.agent_spec.as_mut().unwrap();
     spec.role = factory_protocol::releases::AGENT_ROLE.into();
@@ -523,7 +523,7 @@ fn compact_engineer_context_is_collapsed_above_request() {
 #[test]
 fn factory_prompt_in_rearchived_discussion_is_collapsed_but_user_text_stays_visible() {
     let mut app = crate::tests::fixture();
-    let commands = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands;
+    let commands = &mut app.fixture_snapshot_mut().commands;
     let command = &mut commands[0];
     let spec = command.agent_spec.as_mut().unwrap();
     spec.discussion = true;

@@ -2,8 +2,7 @@
 fn intent_tab_has_a_separate_history_dialog_and_is_reused() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
         let mut app = fixture();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        snapshot.questions.clear();
+        let snapshot = app.fixture_without_questions();
         let root = snapshot.commands[0].id;
         snapshot.manual_sessions.push(root);
         snapshot.commands[0].state = CommandState::Succeeded;
@@ -158,8 +157,7 @@ fn intent_tab_has_a_separate_history_dialog_and_is_reused() {
 #[test]
 fn opencode_tab_fills_main_pane_without_an_extra_intent_sidebar() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     let root = snapshot.commands[0].id;
     let ticket = &mut snapshot.tickets[0];
     ticket.execution_command = Some(root);
@@ -238,8 +236,7 @@ fn opencode_tab_fills_main_pane_without_an_extra_intent_sidebar() {
 #[test]
 fn discussion_is_selectable_and_implementation_is_unnumbered() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     let intent = snapshot.tickets[0].id;
     let mut run = snapshot.commands[0].clone();
     let first = run.id;
@@ -308,7 +305,7 @@ fn discussion_is_selectable_and_implementation_is_unnumbered() {
         Some(continued_id)
     );
 
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     run.id = CommandId::new();
     run.created_unix_ms = 4;
     snapshot.tickets[0].execution_command = Some(run.id);
@@ -336,7 +333,7 @@ fn discussion_is_selectable_and_implementation_is_unnumbered() {
 fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
     for size in [egui::vec2(620.0, 560.0), egui::vec2(1440.0, 1000.0)] {
         let mut app = fixture();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         let intent = snapshot.tickets[0].id;
         let implementation = snapshot.commands[0].id;
         let mut question = snapshot.questions.remove(0);
@@ -493,8 +490,7 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
         assert_eq!(gear(&still, rect("Implementer")).unwrap().0, 0.0);
         app.factory_flow.motion = true;
 
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection =
-            ConnectionState::Unreachable;
+        app.fixture_snapshot_mut().runners[0].connection = ConnectionState::Unreachable;
         let waiting = draw(&mut app, 0.43, vec![]);
         assert!(gear(&waiting, header).is_none());
         assert!(icon(&waiting, "Implementer", CLOCK, crate::app::MUTED));
@@ -503,8 +499,7 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
             (status.glyph, status.color, status.working),
             (CLOCK, crate::app::MUTED, false)
         );
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection =
-            ConnectionState::Online;
+        app.fixture_snapshot_mut().runners[0].connection = ConnectionState::Online;
         assert_eq!(
             app.top_tab_status(app.active_tab - 1).color,
             crate::app::BLUE
@@ -525,7 +520,7 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
             ))))
             .unwrap());
 
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         question.command_id = implementation;
         question.session_id = agent_session_id(implementation);
         snapshot.commands.last_mut().unwrap().state = CommandState::Pending;
@@ -540,8 +535,7 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
         assert!(icon(&blocked, "Reviewer", X, crate::app::RED));
         assert!(gear(&blocked, rect("Implementer")).is_none());
 
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        snapshot.questions.clear();
+        let snapshot = app.fixture_without_questions();
         snapshot.commands[0].state = CommandState::Succeeded;
         snapshot.commands.last_mut().unwrap().state = CommandState::Succeeded;
         app.intent_review_outcomes.clear();
@@ -551,8 +545,7 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
         }
         assert!(icon(&finished, "Reviewer", CLOCK, crate::app::AMBER));
 
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status =
-            TicketState::IntegrationAgentMerge;
+        app.fixture_snapshot_mut().tickets[0].status = TicketState::IntegrationAgentMerge;
         let merging = draw(&mut app, 1.05, vec![]);
         assert_eq!(
             gear(&merging, header).expect("active Intent workflow").1,
@@ -563,8 +556,7 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
             Some("Agent Merge")
         );
 
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status =
-            TicketState::IntegrationQueued;
+        app.fixture_snapshot_mut().tickets[0].status = TicketState::IntegrationQueued;
         let integration = serde_json::from_value(json!({
             "progress":{"integration":1,"status":"queued","target_confirmed":false,"working":false},
             "steps":[]
@@ -582,8 +574,7 @@ fn intent_phase_tabs_show_live_work_and_actual_outcomes() {
 
         // A delayed progress poll must not leave the Integrator blue while
         // Overview and the Intent header already await acceptance.
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status =
-            TicketState::TargetMainConfirmed;
+        app.fixture_snapshot_mut().tickets[0].status = TicketState::TargetMainConfirmed;
         let progress =
             &mut Arc::make_mut(app.intent_integrations.get_mut(&intent).unwrap()).progress;
         progress.status = factory_protocol::project_sync::IntegrationStatus::Proposed;

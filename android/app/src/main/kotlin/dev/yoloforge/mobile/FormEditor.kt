@@ -2,10 +2,8 @@ package dev.yoloforge.mobile
 
 import android.content.Context
 import android.widget.LinearLayout
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -24,10 +22,7 @@ internal class FormEditor(
                 setViewCompositionStrategy(
                     ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool
                 )
-                setContent {
-                    val state by model.state.collectAsStateWithLifecycle()
-                    YoloTheme { FormScreen(state, model::text, model::check, model::select) }
-                }
+                setContent { YoloTheme { FormScreen(model.state) } }
             },
             LinearLayout.LayoutParams(-1, -2),
         )

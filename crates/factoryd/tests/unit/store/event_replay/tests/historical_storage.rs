@@ -389,20 +389,7 @@ fn event_context_retains_nul_reason_without_a_second_payload_copy() {
 
 #[test]
 fn all_command_outcome_contracts_and_flattened_receipts_are_closed() {
-    let command = RunnerCommand {
-        id: CommandId::new(),
-        stream_id: StreamId::new(),
-        runner_id: RunnerId::new(),
-        ownership_epoch: 1,
-        kind: CommandKind::RunAgent,
-        state: CommandState::Succeeded,
-        result: None,
-        intent_key: None,
-        workspace_spec: None,
-        agent_spec: None,
-        agent_progress: None,
-        created_unix_ms: 1,
-    };
+    let command = runner_command::command(CommandKind::RunAgent, CommandState::Succeeded);
     for result in [
         CommandOutput::OpenCode(OpenCodeStatus::NotConfigured),
         CommandOutput::OpenCode(OpenCodeStatus::Ready {

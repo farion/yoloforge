@@ -45,39 +45,17 @@ fn restored_chat_drafts_only_reuse_the_identity_of_their_exact_pending_submissio
 #[test]
 fn direct_composer_accepts_interjections_before_receipts_and_preserves_the_next_draft() {
     use crate::backend::Event;
-    use factory_protocol::directs::{
-        Direct, DirectSelection, DirectState, CAPABILITY, PROMPT_QUEUE_CAPABILITY,
-    };
+    use factory_protocol::directs::{Direct, CAPABILITY, PROMPT_QUEUE_CAPABILITY};
     let mut app = fixture();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    s.questions.clear();
+    let s = app.fixture_without_questions();
     s.server_capabilities
         .extend([CAPABILITY.into(), PROMPT_QUEUE_CAPABILITY.into()]);
     let command = &mut s.commands[0];
     command.state = CommandState::Accepted;
     command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     let direct = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        id: CommandId::new(),
-        reference: None,
-        project_id: s.projects[0].id,
-        state: DirectState::Open,
-        created_unix_ms: 1,
-        release_agent: false,
-        stream_id: Some(command.stream_id),
-        selection: Some(DirectSelection {
-            reasoning: Default::default(),
-            runner_id: command.runner_id,
-            model: None,
-            optional_mcps: None,
-        }),
-        root_command_id: Some(command.session_root()),
         current_command_id: Some(command.id),
-        preparation_failed: false,
+        ..crate::tests::fixture_runner_chat(s.projects[0].id, command, Some(command.session_root()))
     };
     s.directs.push(direct.clone());
     app.open_direct(&direct);
@@ -148,7 +126,7 @@ fn direct_composer_accepts_interjections_before_receipts_and_preserves_the_next_
             "A late receipt must not erase a new draft, even if its text equals the submitted prompt");
     }
     assert!(app.settings.pending.is_empty());
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
+    app.fixture_snapshot_mut().commands[0].state = CommandState::Succeeded;
     app.session_prompts.get_mut(&direct.id).unwrap().request = Some(u64::MAX);
     draw(&mut app, vec![]);
     assert!(
@@ -198,12 +176,9 @@ fn session_prompt_receipts_and_rejections_preserve_newer_draft_edits() {
 
 #[test]
 fn direct_composer_can_send_while_workspace_is_preparing() {
-    use factory_protocol::directs::{
-        Direct, DirectSelection, DirectState, CAPABILITY, PROMPT_QUEUE_CAPABILITY,
-    };
+    use factory_protocol::directs::{Direct, CAPABILITY, PROMPT_QUEUE_CAPABILITY};
     let mut app = fixture();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    s.questions.clear();
+    let s = app.fixture_without_questions();
     s.server_capabilities
         .extend([CAPABILITY.into(), PROMPT_QUEUE_CAPABILITY.into()]);
     let prepare = &mut s.commands[0];
@@ -211,27 +186,8 @@ fn direct_composer_can_send_while_workspace_is_preparing() {
     prepare.state = CommandState::Accepted;
     prepare.agent_spec = None;
     let direct = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        id: CommandId::new(),
-        reference: None,
-        project_id: s.projects[0].id,
-        state: DirectState::Open,
-        created_unix_ms: 1,
-        release_agent: false,
-        stream_id: Some(prepare.stream_id),
-        selection: Some(DirectSelection {
-            reasoning: Default::default(),
-            runner_id: prepare.runner_id,
-            model: None,
-            optional_mcps: None,
-        }),
-        root_command_id: None,
         current_command_id: Some(prepare.id),
-        preparation_failed: false,
+        ..crate::tests::fixture_runner_chat(s.projects[0].id, prepare, None)
     };
     s.directs.push(direct.clone());
     app.open_direct(&direct);
@@ -262,29 +218,12 @@ fn direct_composer_can_send_while_workspace_is_preparing() {
 
 #[test]
 fn direct_dropdown_fits_single_runner() {
-    use factory_protocol::directs::{Direct, DirectState, CAPABILITY};
+    use factory_protocol::directs::CAPABILITY;
     let mut app = fixture();
     app.online = true;
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.runners[0].capabilities.push(CAPABILITY.into());
-    let direct = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        reference: None,
-        id: CommandId::new(),
-        project_id: s.projects[0].id,
-        release_agent: false,
-        state: DirectState::Open,
-        created_unix_ms: 1,
-        stream_id: None,
-        selection: None,
-        root_command_id: None,
-        current_command_id: None,
-        preparation_failed: false,
-    };
+    let direct = crate::tests::fixture_chat(s.projects[0].id, None);
     s.directs.push(direct.clone());
     app.open_direct(&direct);
     let ctx = app.backend.context().clone();
@@ -427,12 +366,11 @@ fn row_dropdowns_scroll_only_when_the_current_viewport_needs_it() {
 fn new_direct_uses_its_indexed_view_and_sends_the_first_prompt() {
     use factory_protocol::{
         desktop_reads::ViewQuery,
-        directs::{Direct, DirectState, CAPABILITY},
+        directs::{DirectState, CAPABILITY},
     };
 
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     snapshot.server_capabilities.push(CAPABILITY.into());
     let runner = &mut snapshot.runners[0];
     runner.capabilities.push(CAPABILITY.into());
@@ -445,24 +383,7 @@ fn new_direct_uses_its_indexed_view_and_sends_the_first_prompt() {
             service_registration: Default::default(),
         },
     );
-    let direct = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        reference: None,
-        id: CommandId::new(),
-        project_id: project.id,
-        release_agent: false,
-        state: DirectState::Open,
-        created_unix_ms: 1,
-        stream_id: None,
-        selection: None,
-        root_command_id: None,
-        current_command_id: None,
-        preparation_failed: false,
-    };
+    let direct = crate::tests::fixture_chat(project.id, None);
     snapshot.directs.push(direct.clone());
     app.open_direct(&direct);
 
@@ -608,7 +529,7 @@ fn new_direct_uses_its_indexed_view_and_sends_the_first_prompt() {
         Some(app.session_prompts[&direct.id].id)
     );
 
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0].state = DirectState::Archiving;
+    app.fixture_snapshot_mut().directs[0].state = DirectState::Archiving;
     ctx.data_mut(|d| {
         d.remove::<bool>(enabled_id);
         d.remove::<egui::Id>(egui::Id::new("test-task-prompt-id"));
@@ -629,7 +550,7 @@ fn new_direct_uses_its_indexed_view_and_sends_the_first_prompt() {
         .shapes
         .iter()
         .all(|shape| text_rect(&shape.shape, hint).is_none()));
-    let chat = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0];
+    let chat = &mut std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0];
     chat.selection = Some(serde_json::from_value(request.body["selection"].clone()).unwrap());
     let root = CommandId::new();
     chat.root_command_id = Some(root);

@@ -9,7 +9,7 @@ fn factory_session_prompt_stays_visible_when_takeover_is_unavailable() {
         ] {
             let mut app = fixture();
             app.online = true;
-            let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+            let s = app.fixture_snapshot_mut();
             s.server_capabilities.push(SESSION_CHAT_CAPABILITY.into());
             s.questions.clear();
             s.commands[0].state = CommandState::Succeeded;
@@ -109,7 +109,7 @@ fn review_blocked_continuation_keeps_chat_without_loading_the_root() {
         let mut app = fixture();
         crate::i18n::set_language(language);
         app.online = true;
-        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let s = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
         s.server_capabilities.extend([
             MANUAL_SESSION_CAPABILITY.into(),
             SESSION_CHAT_CAPABILITY.into(),
@@ -188,7 +188,7 @@ fn completed_factory_session_does_not_require_a_user_handoff() {
     ] {
         let mut app = fixture();
         app.online = true;
-        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let s = app.fixture_snapshot_mut();
         s.server_capabilities.extend([
             MANUAL_SESSION_CAPABILITY.into(),
             SESSION_CHAT_CAPABILITY.into(),
@@ -236,7 +236,7 @@ fn sending_followup_keeps_automatic_ownership_and_the_prompt_box_position() {
     ] {
         let mut app = fixture();
         app.online = true;
-        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let s = app.fixture_snapshot_mut();
         // Exercise the deferred manual-prompt fallback and its receipt, not the native queue.
         s.server_capabilities.extend([
             MANUAL_SESSION_CAPABILITY.into(),
@@ -346,7 +346,7 @@ fn sending_followup_keeps_automatic_ownership_and_the_prompt_box_position() {
             .any(|label| label == crate::tr!("An Factory übergeben")));
         assert_eq!(geometry(), initial_geometry);
 
-        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let s = app.fixture_snapshot_mut();
         s.deferred_manual_turns.clear();
         s.commands[0].state = CommandState::Succeeded;
         turn.state = CommandState::Succeeded;

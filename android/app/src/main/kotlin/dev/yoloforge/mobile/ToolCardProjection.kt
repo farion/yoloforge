@@ -3,19 +3,6 @@ package dev.yoloforge.mobile
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal data class ToolCardLine(
-    val text: String,
-    val color: Int = FactoryStyle.MUTED,
-    val bold: Boolean = false,
-    val indent: Int = 0,
-    val active: Boolean = false,
-    val code: List<TranscriptCodeLine>? = null,
-    val fileRead: Boolean = false,
-    val key: String = "",
-)
-
-internal data class ToolCardState(val lines: List<ToolCardLine>, val cut: Boolean)
-
 /** Pure projection of captured data; neither rendering nor expansion reads any status endpoint. */
 internal object ToolCardProjection {
     fun from(

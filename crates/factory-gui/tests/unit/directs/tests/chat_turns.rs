@@ -2,8 +2,7 @@
 fn failed_native_turn_is_not_input_needed_and_missing_scoped_commands_do_not_lock_deletion() {
     let mut app = crate::tests::fixture();
     app.online = true;
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     snapshot
         .server_capabilities
         .extend([DELETE_CAPABILITY.into(), ARCHIVE_CAPABILITY.into()]);
@@ -12,29 +11,8 @@ fn failed_native_turn_is_not_input_needed_and_missing_scoped_commands_do_not_loc
     command.state = CommandState::Accepted;
     command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     let command_id = command.id;
-    let direct = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        reference: None,
-        release_agent: false,
-        id: CommandId::new(),
-        project_id: snapshot.projects[0].id,
-        state: DirectState::Open,
-        created_unix_ms: 1,
-        stream_id: Some(command.stream_id),
-        selection: Some(DirectSelection {
-            reasoning: Default::default(),
-            runner_id: command.runner_id,
-            model: None,
-            optional_mcps: None,
-        }),
-        root_command_id: Some(command_id),
-        current_command_id: Some(command_id),
-        preparation_failed: false,
-    };
+    let direct =
+        crate::tests::fixture_runner_chat(snapshot.projects[0].id, command, Some(command_id));
     snapshot.directs.push(direct.clone());
     app.open_direct(&direct);
     let index = app.active_tab - 1;
@@ -60,8 +38,7 @@ fn failed_native_turn_is_not_input_needed_and_missing_scoped_commands_do_not_loc
         app.top_tab_status(index).working,
         "Loading an archived failure cannot change live activity"
     );
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state =
-        CommandState::Failed;
+    app.fixture_snapshot_mut().commands[0].state = CommandState::Failed;
     let failed = app.top_tab_status(index);
     assert_eq!(failed.label.as_deref(), Some(crate::tr!("Fehlgeschlagen")));
     assert_eq!(failed.color, RED);
@@ -75,13 +52,10 @@ fn failed_native_turn_is_not_input_needed_and_missing_scoped_commands_do_not_loc
         !app.top_tab_status(index).working,
         "Loading a user message cannot restart a failed execution"
     );
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state =
-        CommandState::Accepted;
+    app.fixture_snapshot_mut().commands[0].state = CommandState::Accepted;
     assert!(app.top_tab_status(index).working);
 
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .commands
-        .clear();
+    app.fixture_snapshot_mut().commands.clear();
     let snapshot = app.snapshot.as_deref().unwrap();
     assert!(delete_blocker(&app, snapshot, &direct).is_none());
     assert!(archive_blocker(&app, snapshot, &direct).is_none());
@@ -92,29 +66,14 @@ fn failed_native_turn_is_not_input_needed_and_missing_scoped_commands_do_not_loc
 #[test]
 fn chat_attention_and_connection_waits_are_not_normal_prompt_activity() {
     let mut app = crate::tests::fixture();
-    let s = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
-    s.questions.clear();
+    let s = app.fixture_without_questions();
     s.commands[0].state = CommandState::Accepted;
     s.commands[0].result = None;
     s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     let command = &s.commands[0];
     let direct = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        reference: None,
-        release_agent: false,
-        id: CommandId::new(),
-        project_id: s.projects[0].id,
-        state: DirectState::Open,
-        created_unix_ms: 1,
         stream_id: Some(command.stream_id),
-        selection: None,
-        root_command_id: Some(command.id),
-        current_command_id: Some(command.id),
-        preparation_failed: false,
+        ..crate::tests::fixture_chat(s.projects[0].id, Some(command.id))
     };
     let runner = command.runner_id;
     s.session_states.insert(
@@ -161,28 +120,14 @@ fn chat_attention_and_connection_waits_are_not_normal_prompt_activity() {
 #[test]
 fn completed_answer_preserves_server_decision_until_handled() {
     let mut app = crate::tests::fixture();
-    let s = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
-    s.questions.clear();
+    let s = app.fixture_without_questions();
     s.commands[0].state = CommandState::Succeeded;
     s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
     let command = &s.commands[0];
     let mut direct = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
         decision_pending: true,
-        reference: None,
-        release_agent: false,
-        id: CommandId::new(),
-        project_id: s.projects[0].id,
-        state: DirectState::Open,
-        created_unix_ms: 1,
         stream_id: Some(command.stream_id),
-        selection: None,
-        root_command_id: Some(command.id),
-        current_command_id: Some(command.id),
-        preparation_failed: false,
+        ..crate::tests::fixture_chat(s.projects[0].id, Some(command.id))
     };
     let attention = status(s, &direct, true, false, true);
     assert_eq!(attention.label.as_deref(), Some(crate::tr!("Bereit")));
@@ -204,22 +149,8 @@ fn completed_answer_preserves_server_decision_until_handled() {
 fn follow_up_link_can_be_reopened_after_closing_without_confirmation() {
     let mut app = crate::tests::fixture();
     let direct = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
         decision_pending: true,
-        reference: None,
-        release_agent: false,
-        id: CommandId::new(),
-        project_id: app.settings.project.unwrap(),
-        state: DirectState::Open,
-        created_unix_ms: 1,
-        stream_id: None,
-        selection: None,
-        root_command_id: None,
-        current_command_id: None,
-        preparation_failed: false,
+        ..crate::tests::fixture_chat(app.settings.project.unwrap(), None)
     };
     let key = (app.server.clone(), direct.id, "answer".to_owned());
     let ctx = egui::Context::default();
@@ -272,22 +203,8 @@ fn follow_up_link_can_be_reopened_after_closing_without_confirmation() {
 fn executed_action_stays_disabled_after_settings_reload() {
     let mut app = crate::tests::fixture();
     let direct = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
         decision_pending: true,
-        reference: None,
-        release_agent: false,
-        id: CommandId::new(),
-        project_id: app.settings.project.unwrap(),
-        state: DirectState::Open,
-        created_unix_ms: 1,
-        stream_id: None,
-        selection: None,
-        root_command_id: None,
-        current_command_id: None,
-        preparation_failed: false,
+        ..crate::tests::fixture_chat(app.settings.project.unwrap(), None)
     };
     let key = (app.server.clone(), direct.id, "answer".to_owned());
     app.settings.executed_direct_actions.insert(key.clone());
@@ -336,8 +253,7 @@ fn executed_action_stays_disabled_after_settings_reload() {
 
 #[test]
 fn a_completed_direct_answer_can_open_an_editable_follow_up_without_a_request() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     let direct = CommandId::new();
     let brief = "Suche verbessern\n\nErgebnisliste nach Datum sortieren.";
     let link = "[Folge-Intent erstellen](yoloforge://direct/follow-up)";

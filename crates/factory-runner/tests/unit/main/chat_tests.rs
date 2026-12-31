@@ -96,16 +96,10 @@ async fn chat_reports_native_completion_without_git_bundle_or_full_history_captu
         json!({"url":endpoint,"password":"test"}).to_string(),
     )
     .unwrap();
-    let args = Args::try_parse_from([
-        "factory-runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--opencode-registration",
-        service.to_str().unwrap(),
-    ])
-    .unwrap();
+    let args = Args::for_test(
+        runner,
+        &["--opencode-registration", service.to_str().unwrap()],
+    );
     record.agent.as_mut().unwrap().endpoint = endpoint;
     record.archive.pending = Some(ArchiveBatch {
         session_id: record.command.session_id(),

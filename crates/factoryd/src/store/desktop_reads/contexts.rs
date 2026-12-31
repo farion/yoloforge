@@ -1,5 +1,4 @@
 use super::*;
-use factory_protocol::models::ModelSelection;
 use std::collections::BTreeMap;
 
 pub(super) fn session_metadata(
@@ -23,17 +22,8 @@ pub(super) fn session_metadata(
             .get::<_, Option<String>>(0)?
             .map(|_| super::super::sessions::closure_row(row))
             .transpose()?;
-        let root = row
-            .get::<_, String>(6)?
-            .parse::<CommandId>()
-            .map_err(|_| pg::Error::Conversion)?;
-        let model = match row.get::<_, Option<String>>(7)? {
-            Some(access_id) => Some(ModelSelection {
-                access_id,
-                model_id: row.get(8)?,
-            }),
-            None => None,
-        };
+        let root = relational::parsed::<CommandId>(row, 6)?;
+        let model = catalog_storage::read_selection(row, 7, 8)?;
         Ok((
             root,
             closure,
@@ -80,20 +70,14 @@ pub(super) fn execution_workspaces(
     tx: &Transaction<'_>,
     commands: &[RunnerCommand],
 ) -> Result<BTreeMap<CommandId, String>> {
-    let ids = commands
-        .iter()
-        .map(|command| command.id.to_string())
-        .collect::<Vec<_>>();
+    let ids = command_ids(commands);
     let mut statement=tx.prepare("SELECT c.id,COALESCE(NULLIF(b.workspace,''),NULLIF(e.workspace_path,'')) AS path
         FROM commands c LEFT JOIN runtime_bindings b ON b.command_id=c.id
         LEFT JOIN factory_merger_executions e ON e.command_id=c.id
         WHERE c.id=ANY($1::text[]) AND COALESCE(NULLIF(b.workspace,''),NULLIF(e.workspace_path,'')) IS NOT NULL")?;
     Ok(statement
         .query_map([ids], |row| {
-            let id = row
-                .get::<_, String>(0)?
-                .parse()
-                .map_err(|_| pg::Error::Conversion)?;
+            let id = relational::parsed(row, 0)?;
             Ok((id, row.get(1)?))
         })?
         .collect::<pg::Result<_>>()?)
@@ -112,33 +96,17 @@ impl Store {
                 WHERE root.id=$1 AND (a.continuation_root IS NULL OR a.continuation_root=$1)
                 UNION SELECT command_id FROM command_agents WHERE continuation_root=$1)
             AND c.rowid<$2 ORDER BY c.rowid DESC LIMIT 26")?;
-        let mut rows = statement
+        let rows = statement
             .query_map(
                 params![root.to_string(), before.unwrap_or(i64::MAX as u64)],
                 |row| Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?)),
             )?
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        let next_before = if rows.len() > PAGE_SIZE {
-            rows.pop();
-            rows.last().map(|(id, _)| *id)
-        } else {
-            None
-        };
-        let selected = rows
-            .into_iter()
-            .rev()
-            .map(|(_, id)| id.parse().map_err(|_| StoreError::Internal))
-            .collect::<Result<Vec<_>>>()?;
+        let (selected, next_before) = ContextSelection::Session.select(rows)?;
         let commands = super::super::command_storage::list_for_ids(&tx, &selected)?;
         let workspaces = execution_workspaces(&tx, &commands)?;
-        let ids = commands
-            .iter()
-            .map(|c| c.id.to_string())
-            .collect::<Vec<_>>();
-        let streams = super::super::relational::streams_for_ids(
-            &tx,
-            &commands.iter().map(|c| c.stream_id).collect::<Vec<_>>(),
-        )?;
+        let ids = command_ids(&commands);
+        let streams = command_streams(&tx, &commands)?;
         let mut questions=super::super::structured_storage::query_questions(
             &tx,
             &format!("SELECT {} FROM questions q WHERE q.command_id=ANY($1::text[]) ORDER BY q.rowid DESC LIMIT 25",
@@ -273,7 +241,7 @@ impl Store {
             WHERE a.review_of=$1 AND a.role='reviewer' AND c.kind='run_agent' AND c.rowid<$2
             ORDER BY rowid DESC LIMIT $3",
         )?;
-        let mut records = statement
+        let records = statement
             .query_map(
                 params![
                     ticket.id.to_string(),
@@ -283,16 +251,12 @@ impl Store {
                 |row| Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?)),
             )?
             .collect::<pg::Result<Vec<_>>>()?;
-        let next_before = if !complete && records.len() > PAGE_SIZE {
-            records.pop();
-            records.last().map(|(id, _)| *id)
+        let selection = if complete {
+            ContextSelection::Document
         } else {
-            None
+            ContextSelection::Intent
         };
-        let mut selected = records
-            .into_iter()
-            .map(|(_, id)| id.parse().map_err(|_| StoreError::Internal))
-            .collect::<Result<Vec<_>>>()?;
+        let (mut selected, next_before) = selection.select(records)?;
         // Resolve all known owners before loading the relational command graph.
         // Legacy tickets may have only a pinned execution; several integration
         // tasks can also refer to the same command.
@@ -330,10 +294,7 @@ impl Store {
                 ORDER BY command_id,sequence DESC")?;
             let rows = statement
                 .query_map(params![ticket.id.to_string(), reviewers], |row| {
-                    let id = row
-                        .get::<_, String>(0)?
-                        .parse()
-                        .map_err(|_| pg::Error::Conversion)?;
+                    let id = relational::parsed(row, 0)?;
                     let outcome = if row.get::<_, String>(1)? == "validation.approved" {
                         ReviewOutcome::Approved
                     } else {
@@ -344,14 +305,8 @@ impl Store {
                 .collect::<pg::Result<_>>()?;
             rows
         };
-        let ids = commands
-            .iter()
-            .map(|c| c.id.to_string())
-            .collect::<Vec<_>>();
-        let streams = super::super::relational::streams_for_ids(
-            &tx,
-            &commands.iter().map(|c| c.stream_id).collect::<Vec<_>>(),
-        )?;
+        let ids = command_ids(&commands);
+        let streams = command_streams(&tx, &commands)?;
         let mut questions = super::super::structured_storage::query_questions(
             &tx,
             &format!("SELECT {} FROM questions q WHERE q.command_id=ANY($1::text[]) ORDER BY q.rowid DESC {}",

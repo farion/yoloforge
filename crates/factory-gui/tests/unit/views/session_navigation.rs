@@ -17,8 +17,7 @@ fn window(task: &str) -> SubagentWindow {
 
 #[test]
 fn chat_navigation_uses_the_stored_session_root_without_snapshot_command_headers() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     let root = CommandId::new();
     let direct: factory_protocol::directs::Direct = serde_json::from_value(json!({
         "id":CommandId::new(),"project_id":project,"state":"open","created_unix_ms":1,
@@ -26,7 +25,7 @@ fn chat_navigation_uses_the_stored_session_root_without_snapshot_command_headers
         "stream_id":null,"preparation_failed":false
     }))
     .unwrap();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.server_capabilities.push(CAPABILITY.into());
     snapshot.commands.clear();
     snapshot.directs.push(direct.clone());
@@ -53,8 +52,7 @@ fn chat_navigation_uses_the_stored_session_root_without_snapshot_command_headers
 
 #[test]
 fn shell_counter_refreshes_for_session_root_events_without_continuation_headers() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     let root = CommandId::new();
     let direct: factory_protocol::directs::Direct = serde_json::from_value(json!({
         "id":CommandId::new(),"project_id":project,"state":"open","created_unix_ms":1,
@@ -62,7 +60,7 @@ fn shell_counter_refreshes_for_session_root_events_without_continuation_headers(
         "stream_id":null,"preparation_failed":false
     }))
     .unwrap();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.server_capabilities.push(CAPABILITY.into());
     snapshot.commands.clear();
     snapshot.directs.push(direct.clone());
@@ -160,7 +158,7 @@ fn yolo_739_rendered_counters_keep_completed_and_repeated_native_sessions() {
 #[test]
 fn subsession_switch_preserves_main_draft_and_each_scroll_position_and_full_history() {
     let mut app = crate::tests::fixture();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.server_capabilities.push(CAPABILITY.into());
     snapshot.questions.clear();
     let (root, project) = (snapshot.commands[0].id, snapshot.projects[0].id);
@@ -241,7 +239,7 @@ fn subsession_switch_preserves_main_draft_and_each_scroll_position_and_full_hist
 #[test]
 fn native_subsession_question_enables_existing_reply_composer_and_uses_purple_status() {
     let mut app = crate::tests::fixture();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.server_capabilities.push(CAPABILITY.into());
     let (root, project) = (snapshot.commands[0].id, snapshot.projects[0].id);
     let mut question = snapshot.questions[0].clone();
@@ -396,7 +394,7 @@ fn shell_dialog_dismissal_preserves_the_native_process() {
 #[test]
 fn older_shell_detail_cannot_undo_a_native_exit_or_replace_another_selected_process() {
     let mut app = crate::tests::fixture();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.server_capabilities.push(CAPABILITY.into());
     let (root, project) = (snapshot.commands[0].id, snapshot.projects[0].id);
     app.open_session(project, root);

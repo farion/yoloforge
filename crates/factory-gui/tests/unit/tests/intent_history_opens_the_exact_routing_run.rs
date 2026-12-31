@@ -1,7 +1,7 @@
 #[test]
 fn intent_history_opens_the_exact_routing_run() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.tickets[0].prompt = Some("Kurzer Test-Intent".into());
     let ticket = snapshot.tickets[0].id;
     let execution = snapshot.commands[0].id;
@@ -167,7 +167,7 @@ fn intent_history_only_calls_a_confirmed_merge_successful() {
 #[test]
 fn task_history_is_colored_and_rendered_below_the_prompt() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let runner = snapshot
         .runners
         .iter_mut()
@@ -277,7 +277,7 @@ fn draft_editor_hides_history_and_reports_revision_conflicts_without_a_compariso
         let mut reserved = app.snapshot.as_ref().unwrap().tickets[0].clone();
         reserved.draft = true;
         reserved.revision.0 += 1;
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0] = reserved.clone();
+        app.fixture_snapshot_mut().tickets[0] = reserved.clone();
         let mut dialog = Dialog::task(app.server.clone(), reserved.project_id, Some(&reserved));
         let Dialog::Task(task) = &mut dialog else {
             unreachable!()
@@ -332,7 +332,7 @@ fn draft_editor_hides_history_and_reports_revision_conflicts_without_a_compariso
                 }],
             }),
         );
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         snapshot.event_cursor += 1;
         snapshot.tickets[0].revision.0 = reserved.revision.0 + 1;
         let text = draw(&mut dialog, &mut app, vec![]);
@@ -372,7 +372,7 @@ fn intent_history_colors_queued_mergers_and_runner_warnings_yellow() {
     use crate::app::AMBER;
 
     let mut app = fixture();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     let ticket = s.tickets[0].id;
     s.tickets[0].prompt = Some("Kurzer Test-Intent".into());
     let command = &mut s.commands[0];
@@ -429,7 +429,7 @@ fn intent_history_colors_queued_mergers_and_runner_warnings_yellow() {
         crate::tr!("Runner unterstützt Merger nicht"),
         AMBER,
     );
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
+    app.fixture_snapshot_mut()
         .runners
         .iter_mut()
         .find(|r| r.id == runner)
@@ -439,8 +439,6 @@ fn intent_history_colors_queued_mergers_and_runner_warnings_yellow() {
     check_color(&mut app, crate::tr!("Merger eingereiht"), AMBER);
 
     // The history event still uses the queue color after its command is gone.
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .commands
-        .clear();
+    app.fixture_snapshot_mut().commands.clear();
     check_color(&mut app, crate::tr!("Merger eingereiht"), AMBER);
 }

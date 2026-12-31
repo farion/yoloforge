@@ -1,8 +1,7 @@
 #[test]
 fn failed_intent_can_be_requeued_from_its_dialog_without_duplicate_writes() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     snapshot.tickets[0].status = TicketState::RecoveryQueued;
     snapshot.commands[0].kind = CommandKind::TargetGit;
     snapshot.commands[0].state = CommandState::Failed;
@@ -63,7 +62,7 @@ fn retry_failures_are_toasts_and_active_or_offline_intents_are_not_requeued() {
     assert!(!retryable_task(app.snapshot.as_ref().unwrap(), &ticket));
     app.requeue_task(&ticket);
     assert!(app.settings.pending.is_empty());
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Failed;
+    app.fixture_snapshot_mut().commands[0].state = CommandState::Failed;
     ticket.status = TicketState::RecoveryQueued;
     app.online = false;
     app.requeue_task(&ticket);
@@ -93,7 +92,7 @@ fn retry_failures_are_toasts_and_active_or_offline_intents_are_not_requeued() {
 fn fresh_retry_receipt_replaces_the_failed_preview_with_the_queue() {
     let mut app = fixture();
     app.online = true;
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.commands[0].state = CommandState::Failed;
     snapshot.tickets[0].status = TicketState::RecoveryQueued;
     let mut ticket = snapshot.tickets[0].clone();
@@ -119,7 +118,7 @@ fn fresh_retry_receipt_replaces_the_failed_preview_with_the_queue() {
 fn opencode_session_view_shows_automatic_answers_without_native_messages() {
     let mut app = fixture();
     app.online = true;
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let root = snapshot.commands[0].session_root();
     snapshot.questions.truncate(1);
     snapshot.questions[0].state = QuestionState::Answered;
@@ -352,7 +351,7 @@ fn opencode_keeps_an_open_question_pinned_during_archive_updates() {
         (egui::vec2(1100.0, 800.0), false),
     ] {
         let mut app = fixture();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         let root = snapshot.commands[0].session_root();
         let ticket = snapshot.tickets[0].id;
         snapshot.tickets[0].execution_command = Some(root);

@@ -70,21 +70,13 @@ impl Store {
                     None => None,
                     Some(session_id) => Some(ArchiveStatus {
                         session_id,
-                        revision: r
-                            .get::<_, String>(3)?
-                            .parse()
-                            .map_err(|_| pg::Error::Conversion)?,
-                        captured_unix_ms: r
-                            .get::<_, String>(4)?
-                            .parse()
-                            .map_err(|_| pg::Error::Conversion)?,
+                        revision: relational::parsed(r, 3)?,
+                        captured_unix_ms: relational::parsed(r, 4)?,
                         final_scan_complete: r.get(5)?,
                     }),
                 };
                 Ok((
-                    r.get::<_, String>(0)?
-                        .parse::<CommandId>()
-                        .map_err(|_| pg::Error::Conversion)?,
+                    relational::parsed::<CommandId>(r, 0)?,
                     r.get::<_, String>(1)?,
                     status,
                 ))

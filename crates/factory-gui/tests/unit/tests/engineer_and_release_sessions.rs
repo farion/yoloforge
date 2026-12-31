@@ -1,10 +1,9 @@
 #[test]
 fn engineer_result_follows_its_own_prompt_and_precedes_the_next_prompt_during_archive_delay() {
-    use factory_protocol::directs::{Direct, DirectSelection, DirectState};
+    use factory_protocol::directs::Direct;
     for size in [egui::vec2(820., 720.), egui::vec2(1360., 900.)] {
         let mut app = fixture();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        snapshot.questions.clear();
+        let snapshot = app.fixture_without_questions();
         snapshot
             .server_capabilities
             .push(factory_protocol::directs::CAPABILITY.into());
@@ -22,27 +21,13 @@ fn engineer_result_follows_its_own_prompt_and_precedes_the_next_prompt_during_ar
         });
         let command = command.clone();
         let direct = Direct {
-            deferred_release_command_id: None,
-            follow_ups: Default::default(),
-            checkout_sync: None,
-            queue_wait: None,
-            decision_pending: false,
-            id: CommandId::new(),
-            project_id: snapshot.projects[0].id,
-            reference: None,
             release_agent: true,
-            state: DirectState::Open,
-            created_unix_ms: 1,
-            stream_id: Some(command.stream_id),
-            selection: Some(DirectSelection {
-                reasoning: Default::default(),
-                runner_id: command.runner_id,
-                model: None,
-                optional_mcps: None,
-            }),
-            root_command_id: Some(command.session_root()),
             current_command_id: Some(command.id),
-            preparation_failed: false,
+            ..crate::tests::fixture_runner_chat(
+                snapshot.projects[0].id,
+                &command,
+                Some(command.session_root()),
+            )
         };
         snapshot.directs.push(direct.clone());
         app.open_direct(&direct);
@@ -122,37 +107,18 @@ fn engineer_result_follows_its_own_prompt_and_precedes_the_next_prompt_during_ar
 
 #[test]
 fn engineer_transcript_keeps_instructions_after_their_prompt_despite_conflicting_clocks() {
-    use factory_protocol::directs::{Direct, DirectSelection, DirectState};
+    use factory_protocol::directs::Direct;
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     snapshot
         .server_capabilities
         .push(factory_protocol::directs::CAPABILITY.into());
     let command = snapshot.commands[0].clone();
     let project = snapshot.projects[0].id;
     let direct = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        id: CommandId::new(),
-        project_id: project,
-        reference: None,
         release_agent: true,
-        state: DirectState::Open,
-        created_unix_ms: 1,
-        stream_id: Some(command.stream_id),
-        selection: Some(DirectSelection {
-            reasoning: Default::default(),
-            runner_id: command.runner_id,
-            model: None,
-            optional_mcps: None,
-        }),
-        root_command_id: Some(command.session_root()),
         current_command_id: Some(command.id),
-        preparation_failed: false,
+        ..crate::tests::fixture_runner_chat(project, &command, Some(command.session_root()))
     };
     snapshot.directs.push(direct.clone());
     app.open_direct(&direct);
@@ -186,13 +152,9 @@ fn engineer_transcript_keeps_instructions_after_their_prompt_despite_conflicting
 
 #[test]
 fn engineer_history_tab_reuses_the_direct_composer_while_busy() {
-    use factory_protocol::{
-        directs::{Direct, DirectSelection, DirectState},
-        releases,
-    };
+    use factory_protocol::{directs::Direct, releases};
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     snapshot
         .server_capabilities
         .push(factory_protocol::directs::CAPABILITY.into());
@@ -208,27 +170,9 @@ fn engineer_history_tab_reuses_the_direct_composer_while_busy() {
         .session_titles
         .insert(agent_session_id(root), "Release Agent".into());
     let direct = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        id: CommandId::new(),
-        project_id: project,
-        reference: None,
         release_agent: true,
-        state: DirectState::Open,
-        created_unix_ms: 1,
-        stream_id: Some(command.stream_id),
-        selection: Some(DirectSelection {
-            reasoning: Default::default(),
-            runner_id: command.runner_id,
-            model: None,
-            optional_mcps: None,
-        }),
-        root_command_id: Some(root),
         current_command_id: Some(command.id),
-        preparation_failed: false,
+        ..crate::tests::fixture_runner_chat(project, command, Some(root))
     };
     app.open_session(project, root);
     assert_eq!(
@@ -236,9 +180,7 @@ fn engineer_history_tab_reuses_the_direct_composer_while_busy() {
         1,
         "Historical Engineer sessions remain readable without opening a new Engineer"
     );
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .directs
-        .push(direct.clone());
+    app.fixture_snapshot_mut().directs.push(direct.clone());
     app.open_direct(&direct);
     assert_eq!(app.tabs.len(), 1);
     assert_eq!(app.tabs[0].title, crate::tr!("Projekt-Engineer"));
@@ -274,36 +216,16 @@ fn engineer_history_tab_reuses_the_direct_composer_while_busy() {
 fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
     use crate::backend::{ArchiveRead, Event};
     use factory_protocol::{
-        directs::{Direct, DirectSelection, DirectState, CAPABILITY},
+        directs::{Direct, CAPABILITY},
         releases,
     };
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     snapshot.server_capabilities.push(CAPABILITY.into());
     let command = snapshot.commands[0].clone();
     let mut direct = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        reference: None,
-        id: CommandId::new(),
-        project_id: snapshot.projects[0].id,
         release_agent: true,
-        state: DirectState::Open,
-        created_unix_ms: 1,
-        stream_id: Some(command.stream_id),
-        selection: Some(DirectSelection {
-            reasoning: Default::default(),
-            runner_id: command.runner_id,
-            model: None,
-            optional_mcps: None,
-        }),
-        root_command_id: None,
-        current_command_id: None,
-        preparation_failed: false,
+        ..crate::tests::fixture_runner_chat(snapshot.projects[0].id, &command, None)
     };
     snapshot.directs.push(direct.clone());
     app.open_direct(&direct);
@@ -368,7 +290,7 @@ fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
     direct.preparation_failed = false;
     direct.root_command_id = Some(command.id);
     direct.current_command_id = Some(command.id);
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.directs[0] = direct;
     let spec = snapshot.commands[0].agent_spec.as_mut().unwrap();
     spec.role = releases::AGENT_ROLE.into();
@@ -384,7 +306,7 @@ fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
             .collect::<Vec<_>>(),
         [crate::conversation::PENDING_PROMPT_MARKER]
     );
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0]
+    app.fixture_snapshot_mut().commands[0]
         .agent_progress
         .as_mut()
         .unwrap()
@@ -449,7 +371,7 @@ fn completed_intent_follows_prompt(implementation: bool) {
 
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
         let mut app = fixture();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         snapshot.server_capabilities.extend([
             DISCUSSION_CAPABILITY.into(),
             DISCUSSION_PROMPT_CAPABILITY.into(),
@@ -494,9 +416,7 @@ fn completed_intent_follows_prompt(implementation: bool) {
 
         let prompt = "Können wir auch TSV besprechen?";
         app.session_prompts.get_mut(&root).unwrap().draft.prompt = prompt.into();
-        Arc::make_mut(app.snapshot.as_mut().unwrap())
-            .questions
-            .push(question);
+        app.fixture_snapshot_mut().questions.push(question);
         let text = draw(&mut app, vec![]);
         assert!(text.iter().any(|text| text == "First answer"), "{text:?}");
         assert!(
@@ -506,12 +426,9 @@ fn completed_intent_follows_prompt(implementation: bool) {
         assert!(app.clipboard_image_target().is_none());
         assert_eq!(app.session_prompts[&root].draft.prompt, prompt);
         assert!(app.settings.pending.is_empty());
-        Arc::make_mut(app.snapshot.as_mut().unwrap())
-            .questions
-            .clear();
+        app.fixture_snapshot_mut().questions.clear();
         if implementation {
-            Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status =
-                TicketState::ValidationStarting;
+            app.fixture_snapshot_mut().tickets[0].status = TicketState::ValidationStarting;
             let _ = draw(&mut app, vec![]);
             assert_eq!(
                 ctx.data(
@@ -521,8 +438,7 @@ fn completed_intent_follows_prompt(implementation: bool) {
             );
             assert!(app.clipboard_image_target().is_none());
             assert_eq!(app.session_prompts[&root].draft.prompt, prompt);
-            Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status =
-                TicketState::WaitingAcceptance;
+            app.fixture_snapshot_mut().tickets[0].status = TicketState::WaitingAcceptance;
         }
         let text = draw(&mut app, vec![]);
         assert!(text
@@ -653,8 +569,7 @@ fn factory_and_read_only_sessions_do_not_offer_a_prompt_target() {
         let mut app = fixture();
         let root = app.snapshot.as_ref().unwrap().commands[0].session_root();
         let project = app.settings.project.unwrap();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        snapshot.questions.clear();
+        let snapshot = app.fixture_without_questions();
         if read_only {
             snapshot.commands[0].agent_spec.as_mut().unwrap().read_only = true;
         } else {

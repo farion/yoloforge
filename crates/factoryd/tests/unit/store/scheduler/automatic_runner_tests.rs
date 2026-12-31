@@ -1,7 +1,6 @@
-#[path = "../../../support/task_submission.rs"]
-mod task_submission_support;
+#[path = "../new_task.rs"]
+mod new_task;
 use super::*;
-use task_submission_support::task_submission;
 
 #[test]
 fn server_runner_does_not_inherit_a_desktop_path_from_an_empty_binding() {
@@ -70,15 +69,7 @@ fn assigned_work_moves_only_after_explicit_restart_and_safe_start_fencing() {
             )
             .unwrap();
         let ticket = store
-            .submit_task(task_submission(SaveTask {
-                request_id: RequestId::new(),
-                id: None,
-                expected_revision: Revision(0),
-                project_id: project.id,
-                requested_session: None,
-                prompt: "Continue work".into(),
-                images: vec![],
-            }))
+            .submit_task(new_task::submission(project.id, "Continue work"))
             .unwrap();
         store
             .0
@@ -132,6 +123,20 @@ fn assigned_work_moves_only_after_explicit_restart_and_safe_start_fencing() {
                     },
                 )
                 .unwrap();
+        };
+        let complete_agent = |command: &RunnerCommand, summary: &str| {
+            store.acknowledge(target, command.id, ack(command)).unwrap();
+            complete(
+                command,
+                CommandOutput::Agent {
+                    agent: AgentProgress {
+                        session_id: command.session_id(),
+                        message_id: agent_message_id(command.id),
+                        phase: AgentPhase::Succeeded,
+                        summary: summary.into(),
+                    },
+                },
+            );
         };
         store
             .acknowledge(source, prepare.id, ack(&prepare))
@@ -358,15 +363,10 @@ fn assigned_work_moves_only_after_explicit_restart_and_safe_start_fencing() {
         if !accepted {
             let queue = || {
                 store
-                    .submit_task(task_submission(SaveTask {
-                        request_id: RequestId::new(),
-                        id: None,
-                        expected_revision: Revision(0),
-                        project_id: project.id,
-                        requested_session: None,
-                        prompt: "A new intent while the laptop is offline".into(),
-                        images: vec![],
-                    }))
+                    .submit_task(new_task::submission(
+                        project.id,
+                        "A new intent while the laptop is offline",
+                    ))
                     .unwrap()
             };
             let offline_ticket = queue();
@@ -419,18 +419,7 @@ fn assigned_work_moves_only_after_explicit_restart_and_safe_start_fencing() {
                             .is_some_and(|spec| spec.role == "orchestrator")
                 })
                 .unwrap();
-            store.acknowledge(target, title.id, ack(&title)).unwrap();
-            complete(
-                &title,
-                CommandOutput::Agent {
-                    agent: AgentProgress {
-                        session_id: title.session_id(),
-                        message_id: agent_message_id(title.id),
-                        phase: AgentPhase::Succeeded,
-                        summary: r#"{"intent_title":"Offline work"}"#.into(),
-                    },
-                },
-            );
+            complete_agent(&title, r#"{"intent_title":"Offline work"}"#);
             store.scheduler_tick().unwrap();
             let snapshot = store.snapshot().unwrap();
             let work = snapshot
@@ -453,20 +442,7 @@ fn assigned_work_moves_only_after_explicit_restart_and_safe_start_fencing() {
                 checkpoint.id
             );
 
-            store
-                .acknowledge(target, remote_agent.id, ack(&remote_agent))
-                .unwrap();
-            complete(
-                &remote_agent,
-                CommandOutput::Agent {
-                    agent: AgentProgress {
-                        session_id: remote_agent.session_id(),
-                        message_id: agent_message_id(remote_agent.id),
-                        phase: AgentPhase::Succeeded,
-                        summary: "Made newer changes".into(),
-                    },
-                },
-            );
+            complete_agent(&remote_agent, "Made newer changes");
             let too_old = queue();
             store.scheduler_tick().unwrap();
             let snapshot = store.snapshot().unwrap();
@@ -510,20 +486,7 @@ fn assigned_work_moves_only_after_explicit_restart_and_safe_start_fencing() {
             assert!(!store.pending(target).unwrap().iter().any(|c| c.stream_id
                 == remote_agent.stream_id
                 && c.kind == CommandKind::Checkpoint));
-            store
-                .acknowledge(target, reviewer.id, ack(&reviewer))
-                .unwrap();
-            complete(
-                &reviewer,
-                CommandOutput::Agent {
-                    agent: AgentProgress {
-                        session_id: reviewer.session_id(),
-                        message_id: agent_message_id(reviewer.id),
-                        phase: AgentPhase::Succeeded,
-                        summary: r#"{"action":"approve"}"#.into(),
-                    },
-                },
-            );
+            complete_agent(&reviewer, r#"{"action":"approve"}"#);
             store.scheduler_tick().unwrap();
             let export = store
                 .pending(target)
@@ -569,18 +532,7 @@ fn assigned_work_moves_only_after_explicit_restart_and_safe_start_fencing() {
                     })
                 })
                 .expect("the newer intent still needs its title response");
-            store.acknowledge(target, title.id, ack(&title)).unwrap();
-            complete(
-                &title,
-                CommandOutput::Agent {
-                    agent: AgentProgress {
-                        session_id: title.session_id(),
-                        message_id: agent_message_id(title.id),
-                        phase: AgentPhase::Succeeded,
-                        summary: r#"{"intent_title":"Use the exported result"}"#.into(),
-                    },
-                },
-            );
+            complete_agent(&title, r#"{"intent_title":"Use the exported result"}"#);
             store.scheduler_tick().unwrap();
             let fresh = store
                 .task_payload(too_old.id)

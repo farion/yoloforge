@@ -3,12 +3,15 @@ package dev.yoloforge.mobile
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import io.ktor.client.HttpClient
+import io.ktor.http.contentLength
 import java.io.File
 import java.io.FileOutputStream
-import java.net.HttpURLConnection
 import java.net.URI
 import java.security.MessageDigest
 import java.util.Locale
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 
 /** Explicit update downloads. Public requests never receive Factory credentials. */
@@ -21,47 +24,48 @@ internal object Updates {
         return AppRelease.fromGithub(JSONObject(String(metadata, Charsets.UTF_8))).toJson()
     }
 
-    fun download(url: String, maximum: Int): ByteArray {
-        var target = url
-        repeat(5) {
-            val uri = URI(target)
-            if (
-                uri.scheme != "https" ||
-                    uri.userInfo != null ||
-                    uri.fragment != null ||
-                    uri.host !in
-                        listOf(
-                            "api.github.com",
-                            "github.com",
-                            "release-assets.githubusercontent.com",
-                            "objects.githubusercontent.com",
-                        )
-            )
-                throw Exception("Unzulaessiges Update-Downloadziel")
-            val connection = uri.toURL().openConnection() as HttpURLConnection
-            connection.instanceFollowRedirects = false
-            connection.connectTimeout = 10_000
-            connection.readTimeout = 30_000
-            connection.setRequestProperty("User-Agent", "YoloForge-Android")
-            try {
-                val status = connection.responseCode
-                if (status in 300..399) {
-                    val location =
-                        connection.getHeaderField("Location")
-                            ?: throw Exception("Ungueltige Downloadumleitung")
-                    target = uri.resolve(location).toString()
-                    return@repeat
-                }
-                if (status != 200) throw Exception("Release-Download HTTP $status")
-                if (connection.contentLengthLong > maximum)
-                    throw Exception("Update groesser als erlaubt")
-                return connection.inputStream.use { Api.read(it, maximum) }
-            } finally {
-                connection.disconnect()
+    fun download(url: String, maximum: Int, client: HttpClient = androidHttp): ByteArray =
+        runBlocking {
+            var target = url
+            repeat(5) {
+                val uri = URI(target)
+                if (
+                    uri.scheme != "https" ||
+                        uri.userInfo != null ||
+                        uri.fragment != null ||
+                        uri.host !in
+                            listOf(
+                                "api.github.com",
+                                "github.com",
+                                "release-assets.githubusercontent.com",
+                                "objects.githubusercontent.com",
+                            )
+                )
+                    throw Exception("Unzulaessiges Update-Downloadziel")
+                val bytes =
+                    client.exchangeHttp(
+                        target,
+                        headers = mapOf("User-Agent" to "YoloForge-Android"),
+                        socketMillis = 30_000,
+                    ) { response ->
+                        val status = response.status.value
+                        if (status in 300..399) {
+                            val location =
+                                response.headers["Location"]
+                                    ?: throw Exception("Ungueltige Downloadumleitung")
+                            target = uri.resolve(location).toString()
+                            response.cancel()
+                            return@exchangeHttp null
+                        }
+                        if (status != 200) throw Exception("Release-Download HTTP $status")
+                        if ((response.contentLength() ?: -1L) > maximum)
+                            throw Exception("Update groesser als erlaubt")
+                        response.readBytesLimited(maximum)
+                    }
+                if (bytes != null) return@runBlocking bytes
             }
+            throw Exception("Zu viele Downloadumleitungen")
         }
-        throw Exception("Zu viele Downloadumleitungen")
-    }
 
     fun digest(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") {

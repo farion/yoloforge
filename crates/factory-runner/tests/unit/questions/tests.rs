@@ -279,47 +279,13 @@ async fn reply_recovery(
     )
     .unwrap();
     let args = Args {
-        no_intents: false,
-        instance_id: None,
-        control_file: None,
-        open_session: None,
-        fetch_repository: None,
-        session_readiness: false,
-        inspect_model: None,
-        publish_review: None,
-        hosting_config: None,
-        archive_source_root: Vec::new(),
-        rescan_archive_files: None,
-        watch_publications: None,
-        publish_result: None,
-        record_integrated_snapshot: None,
-        review_image: None,
-        review_docker_socket: "/var/run/docker.sock".into(),
-        containment: None,
         server: endpoint.clone(),
-        id: runner,
-        name: "test".into(),
-        location: crate::Location::Local,
         opencode_registration: Some(reg),
-        managed_opencode: None,
-        replace_managed_opencode: false,
-        journal: None,
-        repositories: None,
-        workspace_root: None,
+        ..Args::for_test(runner, &[])
     };
     let command = RunnerCommand {
-        intent_key: None,
         id: command_id,
-        stream_id: StreamId::new(),
-        runner_id: runner,
-        ownership_epoch: 1,
-        kind: CommandKind::RunAgent,
-        state: CommandState::Accepted,
-        result: None,
-        workspace_spec: None,
-        agent_spec: None,
-        agent_progress: None,
-        created_unix_ms: 1,
+        ..crate::dispatch_tests::agent_command(runner, CommandState::Accepted)
     };
     let path = dir.path().join("journal.db");
     let journal = Journal::open(&path, &endpoint, runner).unwrap();

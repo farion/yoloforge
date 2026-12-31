@@ -212,7 +212,7 @@ constructor(
                     Text(target, color = Color(FactoryStyle.MUTED), fontSize = 14.sp)
                     if (loading) {
                         Box(Modifier.fillMaxWidth().height(360.dp)) {
-                            SkeletonScreen(ContentSkeleton.Kind.HISTORY)
+                            SkeletonScreen(SkeletonKind.HISTORY)
                         }
                     }
                     val blocks = markdown

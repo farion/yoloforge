@@ -6,7 +6,7 @@ fn runner_card_separates_availability_sync_problems_and_measures_all_content() {
     ] {
         crate::i18n::set_language(language);
         let mut app = live_fixture();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         snapshot.runners[0].opencode = OpenCodeStatus::Ready {
             version: "2.4.1".into(),
         };
@@ -106,7 +106,7 @@ fn runner_card_separates_availability_sync_problems_and_measures_all_content() {
 #[test]
 fn cleanup_action_is_visible_once_on_card_and_paths_stay_in_details() {
     let mut app = live_fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.runners[0].issues = ["/first", "/second"]
         .map(|path| RunnerIssue {
             operation: "Intent-Bereinigung".into(),
@@ -142,7 +142,7 @@ fn cleanup_action_is_visible_once_on_card_and_paths_stay_in_details() {
 #[test]
 fn diagnostics_remain_visible_when_the_runner_disconnects_but_do_not_define_either_status() {
     let mut app = live_fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.runners[0].issues = vec![RunnerIssue {
         operation: "Historical statistics source".into(),
         message: "snapshot cannot be read".into(),

@@ -1,21 +1,10 @@
+#[path = "../runner_command.rs"]
+mod runner_command;
 use super::*;
 use crate::store::structured_storage::event_replay::check_original;
 
 fn pending_command() -> RunnerCommand {
-    RunnerCommand {
-        id: CommandId::new(),
-        stream_id: StreamId::new(),
-        runner_id: RunnerId::new(),
-        ownership_epoch: 1,
-        kind: CommandKind::RunAgent,
-        state: CommandState::Pending,
-        result: None,
-        intent_key: None,
-        workspace_spec: None,
-        agent_spec: None,
-        agent_progress: None,
-        created_unix_ms: 1,
-    }
+    runner_command::command(CommandKind::RunAgent, CommandState::Pending)
 }
 
 #[test]

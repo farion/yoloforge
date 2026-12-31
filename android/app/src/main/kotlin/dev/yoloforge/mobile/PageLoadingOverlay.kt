@@ -26,7 +26,7 @@ internal class PageLoadingOverlay(
     private val surface: View,
     private val header: View,
     private val back: View?,
-    kind: ContentSkeleton.Kind? = null,
+    kind: SkeletonKind? = null,
 ) : FrameLayout(frame.context) {
     private val enabled = IdentityHashMap<View, Boolean>()
     private val composed =

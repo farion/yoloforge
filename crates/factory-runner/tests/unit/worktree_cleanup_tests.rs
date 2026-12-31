@@ -17,7 +17,6 @@ fn housekeeping_has_no_idle_timer_and_only_retries_concrete_failures() {
         Some(Duration::from_secs(30))
     );
 }
-use clap::Parser;
 
 fn cleanup_decisions(input: &serde_json::Value, allowed: bool) -> serde_json::Value {
     if let Some(candidates) = input.as_array() {
@@ -64,16 +63,7 @@ async fn historical_denied_worktrees_are_checked_in_one_batch_not_one_request_ea
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let runner = RunnerId::new();
-    let args = Args::parse_from([
-        "runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--workspace-root",
-        f.root.to_str().unwrap(),
-    ]);
+    let args = f.args();
     let client = FactoryClient::new(&url, &"t".repeat(32)).unwrap();
     let result = step(
         &client,
@@ -116,16 +106,7 @@ async fn claimed_worktrees_wait_for_their_claim_release_without_rechecking_the_f
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let runner = RunnerId::new();
-    let args = Args::parse_from([
-        "runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--workspace-root",
-        f.root.to_str().unwrap(),
-    ]);
+    let args = f.args();
     let client = FactoryClient::new(&url, &"t".repeat(32)).unwrap();
     let (_wake, changes) = tokio::sync::watch::channel(None);
     let health = crate::health::Health::default();
@@ -184,16 +165,7 @@ async fn cleanup_waits_for_command_changes_and_ignores_unrelated_journal_writes(
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let runner = RunnerId::new();
-    let args = Args::parse_from([
-        "runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--workspace-root",
-        f.root.to_str().unwrap(),
-    ]);
+    let args = f.args();
     let client = FactoryClient::new(&url, &"t".repeat(32)).unwrap();
     let (wake, changes) = tokio::sync::watch::channel(None);
     let health = crate::health::Health::default();
@@ -229,6 +201,15 @@ struct Fixture {
     journal: Journal,
     worktree: Worktree,
     head: String,
+}
+
+impl Fixture {
+    fn args(&self) -> Args {
+        Args::for_test(
+            RunnerId::new(),
+            &["--workspace-root", self.root.to_str().unwrap()],
+        )
+    }
 }
 
 fn fixture() -> Fixture {

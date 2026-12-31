@@ -178,7 +178,7 @@ fn local_copy_menu_opens_compact_dialog_with_safe_folder_actions() {
             !choose().1,
             "A server without sync-target support cannot configure a folder"
         );
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         snapshot.protocol_version = PROTOCOL_VERSION;
         snapshot
             .server_capabilities
@@ -412,13 +412,11 @@ fn offline_tasks_keep_missing_projects_and_definite_rejections_locally() {
     task.draft.prompt = "Bleibt lokal".into();
     let id = app.save_offline_task(None, task.draft.clone()).unwrap();
     let projects = app.snapshot.as_ref().unwrap().projects.clone();
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .projects
-        .clear();
+    app.fixture_snapshot_mut().projects.clear();
     app.sync_offline_tasks(false);
     assert!(app.settings.pending.is_empty());
     assert!(app.settings.offline_tasks[0].sync_error.is_some());
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).projects = projects;
+    app.fixture_snapshot_mut().projects = projects;
     app.settings.offline_tasks[0].sync_error = None;
     app.sync_offline_tasks(false);
     let request = app.settings.pending[0].id;
@@ -452,14 +450,10 @@ fn offline_tasks_keep_missing_projects_and_definite_rejections_locally() {
 #[test]
 fn native_image_drop_and_clipboard_target_work_in_an_open_session() {
     let mut app = fixture();
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .questions
-        .clear();
+    app.fixture_snapshot_mut().questions.clear();
     let root = app.snapshot.as_ref().unwrap().commands[0].session_root();
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .manual_sessions
-        .push(root);
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
+    app.fixture_snapshot_mut().manual_sessions.push(root);
+    app.fixture_snapshot_mut().commands[0].state = CommandState::Succeeded;
     let project = app.settings.project.unwrap();
     app.open_session(project, root);
     let ctx = app.backend.context().clone();
@@ -520,7 +514,7 @@ fn toasts_use_pill_colors_and_the_originating_project_logo() {
         .write_to(&mut png, image::ImageFormat::Png)
         .unwrap();
     let logo = ProjectLogo::from_png(png.get_ref()).unwrap();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let mut other_project = snapshot.projects[0].clone();
     other_project.id = ProjectId::new();
     other_project.logo = Some(logo.clone());
@@ -571,11 +565,7 @@ fn toasts_use_pill_colors_and_the_originating_project_logo() {
         );
     }
     app.notices.clear();
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .projects
-        .last_mut()
-        .unwrap()
-        .logo = None;
+    app.fixture_snapshot_mut().projects.last_mut().unwrap().logo = None;
     app.project_notice(ToastKind::Info, Some(project), "Without uploaded logo");
     let (_, name) = app.notices[0].3.as_ref().unwrap();
     let initial = name

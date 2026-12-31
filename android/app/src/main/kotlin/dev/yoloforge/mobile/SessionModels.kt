@@ -51,13 +51,14 @@ internal object SessionModels {
                         it.isNotEmpty() && it != "null"
                     }
             }
-        return ModelLabels.execution(
-            selected ?: profile,
-            if (selected == null) "provider_id" else "access_id",
-            snapshot?.optJSONArray("_model_accesses"),
-            variant,
-            modelDefault,
-        )
+        val model = selected ?: profile ?: return ""
+        val key = if (selected == null) "provider_id" else "access_id"
+        val identity = model.optString(key)
+        val provider =
+            IntentFlow.records(snapshot?.optJSONArray("_model_accesses"))
+                .firstOrNull { it.optString("id") == identity }
+                ?.optString("name", identity)
+        return ModelLabels.execution(model, key, provider, variant, modelDefault)
     }
 
     fun initialDetails(
@@ -79,7 +80,7 @@ internal object SessionModels {
         return ModelLabels.execution(
             selected,
             "access_id",
-            options.accesses,
+            options.access(selected)?.name,
             reasoning.takeIf { it.optString("mode") == "variant" }?.optString("id"),
             modelDefault,
         )

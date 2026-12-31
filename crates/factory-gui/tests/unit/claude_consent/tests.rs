@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn busy_runner_without_restart_capability_remains_selectable() {
     let mut app = crate::tests::fixture();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let id = snapshot.runners[0].id;
     snapshot.commands[0].state = factory_core::CommandState::Accepted;
     snapshot.server_capabilities.clear();

@@ -38,6 +38,7 @@ class IntentHistoryComposerTest {
                     )
                 Column {
                     ComposerBody(
+                        AndroidComposerPlatform,
                         text.field,
                         state,
                         remember { FocusRequester() },
@@ -48,7 +49,7 @@ class IntentHistoryComposerTest {
                         {},
                         {},
                     )
-                    ComposerActions(state, { sent.add(it) }, {})
+                    ComposerActions(AndroidComposerPlatform, state, { sent.add(it) }, {})
                 }
             }
         }
@@ -81,6 +82,7 @@ class IntentHistoryComposerTest {
         compose.setContent {
             YoloTheme {
                 ComposerActions(
+                    AndroidComposerPlatform,
                     IntentHistoryPolicy.composer(
                         ComposerUiState(deliveryMenu = true),
                         IntentHistoryPolicy.Mode.INTERJECT,

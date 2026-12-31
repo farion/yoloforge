@@ -33,7 +33,7 @@ fn long_native_messages_have_no_hidden_text_sections() {
 fn assert_native_prompt_visible(text: &str, spec: &factory_core::AgentSpec) {
     use super::*;
     let mut app = crate::tests::fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let command = &mut snapshot.commands[0];
     command.agent_spec = Some(spec.clone());
     let id = command.id;
@@ -317,7 +317,7 @@ fn native_prompt_and_unknown_parts_are_visible_without_metadata_or_disclosure_cl
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
         for deferred in [false, true] {
             let mut app = crate::tests::fixture();
-            let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+            let snapshot = app.fixture_snapshot_mut();
             let command = &mut snapshot.commands[0];
             let id = command.id;
             let spec = command.agent_spec.as_mut().unwrap();

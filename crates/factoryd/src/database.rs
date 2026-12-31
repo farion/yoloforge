@@ -20,6 +20,7 @@ mod transaction;
 use driver::wait;
 pub use parameters::{bytea_array, params, Params, ToValue, Value};
 pub use pool::Pool;
+pub(crate) use rows::ColumnIndex;
 pub use rows::{OptionalExtension, Row, RowStream, Rows};
 pub use transaction::{Transaction, TransactionBehavior};
 

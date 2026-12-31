@@ -188,7 +188,7 @@ fn selected_intent_poll_updates_and_clears_offline_restart() {
 #[test]
 fn skeleton_selection_gate_rejects_delayed_views_and_keeps_background_content() {
     let mut app = crate::tests::fixture();
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
+    app.fixture_snapshot_mut()
         .server_capabilities
         .push(factory_protocol::desktop_reads::CAPABILITY.into());
     let ctx = app.backend.context().clone();
@@ -225,9 +225,7 @@ fn skeleton_selection_gate_rejects_delayed_views_and_keeps_background_content() 
             _ => {
                 let mut project = snapshot.projects[0].clone();
                 project.id = ProjectId::new();
-                std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
-                    .projects
-                    .push(project.clone());
+                app.fixture_snapshot_mut().projects.push(project.clone());
                 app.set_project(Some(project.id));
             }
         }
@@ -586,8 +584,7 @@ fn failed_chat_view(query: desktop_reads::ViewQuery, code: Option<ErrorCode>) ->
 
 #[test]
 fn restored_missing_chat_returns_to_previous_page_without_retrying_or_deleting_other_tabs() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     let id = CommandId::new();
     let other = CommandId::new();
     app.open_direct_tab(project, other, None, "Other".into());

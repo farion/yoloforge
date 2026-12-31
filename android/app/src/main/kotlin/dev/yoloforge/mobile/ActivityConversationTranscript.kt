@@ -463,7 +463,7 @@ internal fun ActivityConversation.renderMessages() {
                     )
                 } else if (IntentSessionContext.integrationPending(snapshot, ticket)) {
                     messages.addView(
-                        ContentSkeleton(owner, ContentSkeleton.Kind.HISTORY),
+                        ContentSkeleton(owner, SkeletonKind.HISTORY),
                         android.widget.LinearLayout.LayoutParams(-1, dp(144)),
                     )
                 } else {

@@ -7,8 +7,7 @@ fn intent_integrator_uses_one_project_task_with_its_owned_native_history() {
         egui::vec2(1440.0, 1000.0),
     ] {
         let mut app = fixture();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        snapshot.questions.clear();
+        let snapshot = app.fixture_without_questions();
         let ticket = snapshot.tickets[0].id;
         let mut git = snapshot.commands[0].clone();
         let source = git.id;
@@ -108,8 +107,7 @@ fn intent_integrator_uses_one_project_task_with_its_owned_native_history() {
         // left by the previously loaded view.
         app.tabs[app.active_tab - 1].merger_preparing = true;
         app.tabs[app.active_tab - 1].merger_blocker = Some("target_checkout".into());
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status =
-            TicketState::TargetMainConfirmed;
+        app.fixture_snapshot_mut().tickets[0].status = TicketState::TargetMainConfirmed;
         let visible_text = |output: egui::FullOutput| frame_text(&output);
         let _ = draw(&mut app, vec![]);
         let text = visible_text(draw(&mut app, vec![]));
@@ -157,7 +155,7 @@ fn intent_integrator_uses_one_project_task_with_its_owned_native_history() {
             "no parallel Factory event-log request"
         );
 
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
         agent.id = CommandId::new();
         agent.created_unix_ms += 1;
         agent.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
@@ -188,8 +186,7 @@ fn opencode_tab_switches_runs_without_opening_another_tab() {
         (egui::vec2(1440.0, 1000.0), false),
     ] {
         let mut app = fixture();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        snapshot.questions.clear();
+        let snapshot = app.fixture_without_questions();
         let root = snapshot.commands[0].id;
         let intent = snapshot.tickets[0].id;
         snapshot.tickets[0].key = "PARITY-42".into();
@@ -395,8 +392,7 @@ fn opencode_tab_switches_runs_without_opening_another_tab() {
 fn intent_tab_title_does_not_expose_other_legacy_intents() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
         let mut app = fixture();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        snapshot.questions.clear();
+        let snapshot = app.fixture_without_questions();
         let root = snapshot.commands[0].id;
         snapshot.commands[0].state = CommandState::Succeeded;
         snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
@@ -434,7 +430,7 @@ fn intent_tab_title_does_not_expose_other_legacy_intents() {
 #[test]
 fn read_only_task_dialog_preserves_private_drafts_and_journal_and_rejects_drops() {
     let mut app = fixture();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     let ticket = &mut s.tickets[0];
     ticket.prompt = Some("Gespeicherter Auftrag\nGrüße 界".into());
     ticket.intent_title = Some("Gespeicherter Auftrag".into());
@@ -515,7 +511,7 @@ fn read_only_task_dialog_preserves_private_drafts_and_journal_and_rejects_drops(
 fn read_only_task_shows_prompt_offline_and_loads_deferred_attachments_without_writes() {
     let mut app = fixture();
     app.online = false;
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.payloads_deferred = true;
     let ticket = &mut s.tickets[0];
     ticket.files.push(PromptFile {
@@ -575,7 +571,7 @@ fn intent_title_shows_a_static_placeholder_until_generated_without_replacing_the
 fn intent_result_stays_out_of_the_overview_and_is_short_in_the_intent_history() {
     let mut app = fixture();
     app.settings.page = Page::Tasks;
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let ticket = &mut snapshot.tickets[0];
     ticket.title = "Originalauftrag".into();
     ticket.intent_title = Some("Kurzer Auftrag".into());
@@ -619,7 +615,7 @@ fn intent_result_stays_out_of_the_overview_and_is_short_in_the_intent_history() 
     let text = draw(&mut app);
     assert!(text.iter().any(|text| text == "Kurzer Auftrag"));
     assert!(!text.iter().any(|text| text.contains("Ergebnis der Arbeit")));
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let Some(CommandOutput::Agent { agent }) = &mut snapshot.commands[0].result else {
         unreachable!()
     };
@@ -636,7 +632,7 @@ fn intent_result_stays_out_of_the_overview_and_is_short_in_the_intent_history() 
     assert!(!text.iter().any(
         |text| text.contains(PUBLICATION_CONFIRMED_PREFIX) || text.contains("interne Details")
     ));
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let Some(CommandOutput::Agent { agent }) = &mut snapshot.commands[0].result else {
         unreachable!()
     };

@@ -167,9 +167,7 @@ fn devices_show_only_active_accesses_and_revoke_without_raw_management_forms() {
 #[test]
 fn project_delete_only_asks_for_name_and_closes_with_a_toast_after_confirmation() {
     let mut app = fixture();
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .commands
-        .clear();
+    app.fixture_snapshot_mut().commands.clear();
     let mut project = app.snapshot.as_ref().unwrap().projects[0].clone();
     let mut dialog = Dialog::form(
         crate::tr!("Projekt löschen"),
@@ -487,8 +485,7 @@ fn sidebar_settings_open_a_trimmed_dialog_and_keep_navigation_when_reopened() {
 #[test]
 fn retried_git_intent_is_only_archived_after_user_acceptance() {
     let mut app = fixture();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    s.questions.clear();
+    let s = app.fixture_without_questions();
     s.tickets[0].status = TicketState::RecoveryQueued;
     s.commands[0].kind = CommandKind::TargetGit;
     s.commands[0].state = CommandState::Failed;

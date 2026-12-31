@@ -420,9 +420,7 @@ fn onboarding_reuses_key_and_oauth_completion_and_opens_only_the_first_project_w
             app.models.prompted = true;
             app.dialog = Some(crate::dialogs::Dialog::ModelSetupRequired);
             if !existing_projects {
-                std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
-                    .projects
-                    .clear();
+                app.fixture_snapshot_mut().projects.clear();
                 app.settings.project = None;
                 app.settings.cached_projects.clear();
             }

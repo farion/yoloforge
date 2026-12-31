@@ -1,3 +1,5 @@
+#[path = "../runner_command.rs"]
+mod runner_command;
 use super::*;
 
 #[test]
@@ -6,20 +8,7 @@ fn location_routing_preserves_native_nuls_and_detects_real_location_changes() {
     let mut db = store.0.get().unwrap();
     let tx = db.transaction().unwrap();
     tx.execute_batch("SET CONSTRAINTS ALL DEFERRED").unwrap();
-    let command = RunnerCommand {
-        id: CommandId::new(),
-        stream_id: StreamId::new(),
-        runner_id: RunnerId::new(),
-        intent_key: None,
-        ownership_epoch: 1,
-        kind: CommandKind::RunAgent,
-        state: CommandState::Succeeded,
-        result: None,
-        workspace_spec: None,
-        agent_spec: None,
-        agent_progress: None,
-        created_unix_ms: 1,
-    };
+    let command = runner_command::command(CommandKind::RunAgent, CommandState::Succeeded);
     super::command_storage::insert(&tx, &command).unwrap();
     for (index, (message, changed)) in [
         (serde_json::json!({"type":"assistant","content":[{"text":"U\u{0000}T\u{0000}F\u{0000}"}]}), false),

@@ -3,20 +3,10 @@ const SERVER: &str = "http://operations.invalid";
 
 fn example(journal: &Journal, runner: RunnerId) -> Record {
     let mut record = journal
-        .receive(RunnerCommand {
-            id: CommandId::new(),
-            stream_id: StreamId::new(),
-            runner_id: runner,
-            intent_key: None,
-            ownership_epoch: 1,
-            kind: CommandKind::RunAgent,
-            state: CommandState::Pending,
-            result: None,
-            workspace_spec: None,
-            agent_spec: None,
-            agent_progress: None,
-            created_unix_ms: 1,
-        })
+        .receive(crate::dispatch_tests::agent_command(
+            runner,
+            CommandState::Pending,
+        ))
         .unwrap();
     record.container_actions.insert(
         RequestId::new(),
@@ -74,9 +64,7 @@ fn example(journal: &Journal, runner: RunnerId) -> Record {
 #[test]
 fn current_operations_preserve_all_variants_original_scalars_and_recovery_evidence() {
     let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("runner.db");
-    let runner = RunnerId::new();
-    let journal = Journal::open(&path, SERVER, runner).unwrap();
+    let (path, runner, journal) = Journal::test_db(&temp, SERVER);
     let record = example(&journal, runner);
     journal.save(&record).unwrap();
     drop(journal);
@@ -118,8 +106,7 @@ fn current_operations_preserve_all_variants_original_scalars_and_recovery_eviden
 #[test]
 fn immutable_evidence_stale_saves_and_cross_command_request_reuse_are_rejected_atomically() {
     let temp = tempfile::tempdir().unwrap();
-    let runner = RunnerId::new();
-    let journal = Journal::open(&temp.path().join("runner.db"), SERVER, runner).unwrap();
+    let (_, runner, journal) = Journal::test_db(&temp, SERVER);
     let original = example(&journal, runner);
     journal.save(&original).unwrap();
     let mut changed = original.clone();

@@ -33,8 +33,7 @@ fn title_explains_automatic_tag_and_keeps_existing_tags() {
 
 #[test]
 fn historical_pages_do_not_replace_live_admission_state_or_resurrect_cancelled_selection() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     let before = RequestId::new();
     app.releases.overviews.insert(
         project,
@@ -66,8 +65,7 @@ fn historical_pages_do_not_replace_live_admission_state_or_resurrect_cancelled_s
 fn engineer_timeline_excludes_integrations_without_removing_integrator_records() {
     use crate::project_merger_view::{timeline_steps, TimelineStep};
     use factory_protocol::project_checks::{Handoff, HandoffReason::*, Run};
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     let runner = app.snapshot.as_ref().unwrap().runners[0].id;
     let release = |id| Release {
         id,
@@ -161,7 +159,7 @@ fn engineer_timeline_excludes_integrations_without_removing_integrator_records()
 #[test]
 fn overview_explicit_read_failure_is_inline_and_clears_after_recovery() {
     let mut app = crate::tests::fixture();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.protocol_version = factory_protocol::PROTOCOL_VERSION;
     snapshot.server_capabilities.push(CAPABILITY.into());
     let project = app.settings.project.unwrap();
@@ -222,8 +220,7 @@ fn overview_explicit_read_failure_is_inline_and_clears_after_recovery() {
 fn release_output_has_a_large_black_console_even_for_a_short_log() {
     let log = "Compiling release\nDone";
     for (window, expected_width) in [((500.0, 360.0), 436.0), ((1440.0, 900.0), 1100.0)] {
-        let mut app = crate::tests::fixture();
-        let project = app.settings.project.unwrap();
+        let (mut app, project) = crate::tests::project_fixture();
         let id = RequestId::new();
         let runner = app.snapshot.as_ref().unwrap().runners[0].id;
         app.releases.details.insert(
@@ -332,7 +329,7 @@ fn release_script_hint_is_left_of_new_chat_only_on_releases() {
 
 #[test]
 fn project_menu_has_no_agent_links_with_or_without_cached_direct() {
-    use factory_protocol::directs::{Direct, DirectState};
+    use factory_protocol::directs::Direct;
     for page in [
         Page::Tasks,
         Page::Overview,
@@ -343,27 +340,14 @@ fn project_menu_has_no_agent_links_with_or_without_cached_direct() {
             let mut app = crate::tests::fixture();
             app.settings.page = page;
             let project = app.settings.project.unwrap();
-            let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+            let snapshot = app.fixture_snapshot_mut();
             snapshot.server_capabilities.push(CAPABILITY.into());
             snapshot.directs.clear();
             let command = &snapshot.commands[0];
             let direct = Direct {
-                deferred_release_command_id: None,
-                follow_ups: Default::default(),
-                checkout_sync: None,
-                queue_wait: None,
-                decision_pending: false,
-                id: factory_core::CommandId::new(),
-                project_id: project,
                 release_agent: true,
-                reference: None,
-                state: DirectState::Open,
-                created_unix_ms: 1,
                 stream_id: Some(command.stream_id),
-                selection: None,
-                root_command_id: Some(command.id),
-                current_command_id: Some(command.id),
-                preparation_failed: false,
+                ..crate::tests::fixture_chat(project, Some(command.id))
             };
             if cached {
                 snapshot.directs.push(direct.clone());
@@ -427,12 +411,11 @@ fn project_menu_has_no_agent_links_with_or_without_cached_direct() {
 #[test]
 fn engineer_animates_while_starting_and_marks_the_prompt_on_receipt() {
     use factory_core::{AgentPhase, CommandKind, CommandState};
-    use factory_protocol::directs::{Direct, DirectState};
+    use factory_protocol::directs::Direct;
     let mut app = crate::tests::fixture();
     app.online = true;
     let project = app.settings.project.unwrap();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     let command = &mut snapshot.commands[0];
     command.kind = CommandKind::RunAgent;
     command.state = CommandState::Accepted;
@@ -441,22 +424,9 @@ fn engineer_animates_while_starting_and_marks_the_prompt_on_receipt() {
         command, "session", "",
     ));
     let direct = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        id: factory_core::CommandId::new(),
-        project_id: project,
         release_agent: true,
-        reference: None,
-        state: DirectState::Open,
-        created_unix_ms: 1,
         stream_id: Some(command.stream_id),
-        selection: None,
-        root_command_id: Some(id),
-        current_command_id: Some(id),
-        preparation_failed: false,
+        ..crate::tests::fixture_chat(project, Some(id))
     };
     snapshot.directs.push(direct.clone());
     app.open_direct(&direct);
@@ -479,7 +449,7 @@ fn engineer_animates_while_starting_and_marks_the_prompt_on_receipt() {
         crate::conversation::PENDING_PROMPT_MARKER
     );
 
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0]
+    app.fixture_snapshot_mut().commands[0]
         .agent_progress
         .as_mut()
         .unwrap()
@@ -497,7 +467,7 @@ fn release_navigation_gear_tracks_the_selected_project_from_other_pages() {
     let mut app = crate::tests::fixture();
     app.settings.page = Page::Tasks;
     let project = app.settings.project.unwrap();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.protocol_version = factory_protocol::PROTOCOL_VERSION;
     snapshot.server_capabilities.push(CAPABILITY.into());
     let mut other_project = snapshot.projects[0].clone();

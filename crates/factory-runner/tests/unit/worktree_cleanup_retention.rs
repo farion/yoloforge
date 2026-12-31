@@ -504,16 +504,7 @@ async fn factory_denial_unavailability_and_local_stream_claims_never_delete_work
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let runner = RunnerId::new();
-    let args = Args::parse_from([
-        "factory-runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--workspace-root",
-        f.root.to_str().unwrap(),
-    ]);
+    let args = f.args();
     let client = FactoryClient::new(&url, &"t".repeat(32)).unwrap();
     let reg = RegistrationId::new();
     let health = crate::health::Health::default();

@@ -147,7 +147,7 @@ fn accepted_manual_image_message_stays_visible_until_its_native_message_arrives(
         1,
         "{text:?}"
     );
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let command = snapshot.commands.iter_mut().find(|c| c.id == root).unwrap();
     command.state = CommandState::Succeeded;
     command.agent_spec.as_mut().unwrap().manual_turn = true;

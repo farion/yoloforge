@@ -47,7 +47,16 @@ class FeatureKotlinMigration(unittest.TestCase):
 
     def test_common_business_logic_and_ui_are_platform_independent(self):
         shared = ANDROID / "shared/src/commonMain/kotlin"
-        for name in ("IntentState", "IntentHistoryPolicy"):
+        for name in (
+            "IntentState",
+            "IntentHistoryPolicy",
+            "YoloTheme",
+            "ConnectionDetailsScreen",
+            "ProjectChooserScreen",
+            "ProjectLogoScreen",
+            "ProjectFactoryMenu",
+            "NavigationContent",
+        ):
             self.assertTrue((shared / PACKAGE / f"{name}.kt").is_file(), name)
             self.assertFalse((ROOT / "kotlin" / PACKAGE / f"{name}.kt").exists(), name)
         for path in shared.rglob("*.kt"):
@@ -79,6 +88,8 @@ class FeatureKotlinMigration(unittest.TestCase):
             ("InfoTooltipContent", "InfoTooltipScreen"),
             ("OnboardingScreen", "LoginScreen"),
             ("ProjectChooserScreen", "ProjectChooserScreen"),
+            ("ProjectFactoryMenu", "ProjectFactoryMenuScreen"),
+            ("ProjectLogoScreen", "ProjectLogoScreen"),
             ("WorkCardView", "WorkCardScreen"),
             ("NavigationContent", "NavigationRowScreen"),
             ("SyncContent", "SyncTileScreen"),
@@ -155,7 +166,10 @@ class FeatureKotlinMigration(unittest.TestCase):
         source = (ROOT / "kotlin" / PACKAGE / "ActivityOnboarding.kt").read_text(encoding="utf-8")
         for forbidden in ("EditText", "TextView", "ImageView", "onboardingTile", "factoryArtwork"):
             self.assertNotIn(forbidden, source)
-        form = (ROOT / "kotlin" / PACKAGE / "LoginFormState.kt").read_text(encoding="utf-8")
+        shared = ANDROID / "shared/src/commonMain/kotlin" / PACKAGE
+        form = (shared / "LoginFormState.kt").read_text(encoding="utf-8")
+        screen = (shared / "OnboardingScreen.kt").read_text(encoding="utf-8")
+        self.assertNotIn("rememberSaveable(", screen)
         self.assertNotIn("rememberSaveable(", form)
         self.assertNotIn("data class LoginRequest", form)
 

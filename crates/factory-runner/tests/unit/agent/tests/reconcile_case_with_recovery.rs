@@ -123,33 +123,11 @@ async fn reconcile_case_with_recovery(
     let journal = Journal::open(&path, "http://localhost:7432", runner).unwrap();
     let mut record = journal.receive(command).unwrap();
     let args = Args {
-        no_intents: false,
-        instance_id: None,
-        control_file: None,
-        open_session: None,
-        fetch_repository: None,
-        session_readiness: false,
-        inspect_model: None,
-        publish_review: None,
-        hosting_config: None,
-        archive_source_root: Vec::new(),
-        rescan_archive_files: None,
-        watch_publications: None,
-        publish_result: None,
-        record_integrated_snapshot: None,
-        review_image: None,
-        review_docker_socket: "/var/run/docker.sock".into(),
-        containment: None,
         server: "http://localhost:7432".into(),
-        id: runner,
-        name: "test".into(),
-        location: crate::Location::Local,
         opencode_registration: Some(registration),
-        managed_opencode: None,
-        replace_managed_opencode: false,
         journal: Some(path),
-        repositories: None,
         workspace_root: Some(PathBuf::from("/prepared")),
+        ..Args::for_test(runner, &[])
     };
     record.command.agent_progress = Some(progress(
         &record.command,

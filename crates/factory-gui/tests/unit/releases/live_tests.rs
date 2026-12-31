@@ -236,7 +236,7 @@ fn detail_completion_updates_list_but_keeps_project_pause_and_other_running_rele
     );
     assert!(is_running(&app, run.project));
     assert!(app.releases.overviews[&run.project].busy);
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
+    app.fixture_snapshot_mut()
         .projects
         .iter_mut()
         .find(|p| p.id == run.project)

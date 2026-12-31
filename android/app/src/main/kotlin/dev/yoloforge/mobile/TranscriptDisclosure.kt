@@ -8,82 +8,10 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.core.view.OneShotPreDrawListener
 import androidx.core.view.isEmpty
-
-internal data class TranscriptDisclosureState(
-    val caption: AnnotatedString,
-    val open: Boolean,
-    val factory: Boolean,
-    val active: Boolean,
-    val result: Int?,
-    val tooltip: String,
-    val middleEllipsis: Boolean = false,
-    val activityGroup: Boolean = false,
-) {
-    val color: Int
-        get() = if (factory) FactoryStyle.PETROL else FactoryStyle.MUTED
-
-    val working: Boolean
-        get() = if (activityGroup) active else result?.let { it == 0 } ?: active
-
-    val icon: Int
-        get() =
-            when {
-                activityGroup -> if (open) R.drawable.ic_minus else R.drawable.ic_plus
-                result == 2 -> R.drawable.ic_clock
-                result != null && result > 0 -> R.drawable.ic_check_circle
-                result != null && result < 0 -> R.drawable.ic_x
-                open -> R.drawable.ic_minus
-                else -> R.drawable.ic_plus
-            }
-
-    val iconColor: Int
-        get() =
-            when {
-                activityGroup -> color
-                result == 2 -> FactoryStyle.AMBER
-                result != null && result > 0 -> FactoryStyle.GREEN
-                result != null && result < 0 -> FactoryStyle.RED
-                else -> color
-            }
-
-    val statusDescription: String
-        get() =
-            when {
-                working -> "arbeitet"
-                activityGroup -> if (open) "ausgeklappt" else "eingeklappt"
-                result == 2 -> "wartet"
-                result != null && result > 0 -> "abgeschlossen"
-                result != null && result < 0 -> "fehlgeschlagen"
-                open -> "ausgeklappt"
-                else -> "eingeklappt"
-            }
-
-    fun description(): String = caption.text + if (open) " · einklappen" else " · ausklappen"
-}
-
-/** Expansion policy is independent of widgets and uses the existing per-activity stable keys. */
-internal class TranscriptDisclosureExpansion(
-    private val saved: MutableSet<String>,
-    private val keys: List<String>,
-) {
-    var open: Boolean = keys.any { it in saved }
-        private set
-
-    init {
-        if (open) saved.addAll(keys)
-    }
-
-    fun toggle(): Boolean {
-        open = !open
-        if (open) saved.addAll(keys) else saved.removeAll(keys.toSet())
-        return open
-    }
-}
 
 /**
  * Only placement and lazy native-child ownership remain here; the disclosure control is Compose.

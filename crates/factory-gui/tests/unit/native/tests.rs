@@ -377,7 +377,7 @@ fn native_wheel_scrolls_overview_consistently_on_both_axes() {
         let mut app = crate::tests::fixture();
         app.settings.page = crate::model::Page::Overview;
         app.factory_flow.motion = false;
-        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         let mut ticket = snapshot.tickets[0].clone();
         ticket.status = factory_core::TicketState::WaitingAcceptance;
         snapshot.tickets = (0..8)

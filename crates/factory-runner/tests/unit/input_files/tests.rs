@@ -234,11 +234,7 @@ fn queued_originals_survive_restart_cleanup_and_reopening() {
     let state = tempfile::tempdir().unwrap();
     let path = state.path().join("journal.db");
     let runner = RunnerId::new();
-    let command: RunnerCommand = serde_json::from_value(serde_json::json!({
-        "id": CommandId::new(), "stream_id": StreamId::new(), "runner_id": runner,
-        "ownership_epoch": 1, "kind": "run_agent", "state": "pending", "created_unix_ms": 1
-    }))
-    .unwrap();
+    let command = crate::dispatch_tests::agent_command(runner, CommandState::Pending);
     let files = vec![PromptFile::from_bytes("clip.mkv".into(), b"queued video").unwrap()];
     let journal = Journal::open(&path, "http://localhost", runner).unwrap();
     let mut record = journal.receive(command.clone()).unwrap();

@@ -1,31 +1,14 @@
 #[test]
 fn retired_engineer_is_absent_from_agent_cards_even_with_cached_sessions() {
-    use factory_protocol::directs::{Direct, DirectState};
+    use factory_protocol::directs::Direct;
     use factory_protocol::project_agents::{AgentSession, ProjectAgents};
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = project_fixture();
     let root = CommandId::new();
     let direct = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        id: CommandId::new(),
-        reference: None,
-        project_id: project,
         release_agent: true,
-        state: DirectState::Open,
-        created_unix_ms: 1,
-        stream_id: None,
-        selection: None,
-        root_command_id: Some(root),
-        current_command_id: Some(root),
-        preparation_failed: false,
+        ..crate::tests::fixture_chat(project, Some(root))
     };
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .directs
-        .push(direct.clone());
+    app.fixture_snapshot_mut().directs.push(direct.clone());
     let stale = CommandId::new();
     crate::project_agents::set_test_data(
         &mut app,
@@ -61,28 +44,13 @@ fn retired_engineer_is_absent_from_agent_cards_even_with_cached_sessions() {
 #[test]
 fn engineer_survives_partial_snapshots_and_ignores_delayed_pre_clear_roots() {
     use crate::backend::Event;
-    use factory_protocol::directs::{Direct, DirectState};
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
+    use factory_protocol::directs::Direct;
+    let (mut app, project) = project_fixture();
     let direct = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        id: CommandId::new(),
-        reference: None,
-        project_id: project,
         release_agent: true,
-        state: DirectState::Open,
-        created_unix_ms: 1,
-        stream_id: None,
-        selection: None,
-        root_command_id: None,
-        current_command_id: None,
-        preparation_failed: false,
+        ..crate::tests::fixture_chat(project, None)
     };
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.event_cursor = 10;
     snapshot.directs.push(direct.clone());
     app.open_direct(&direct);
@@ -115,8 +83,7 @@ fn agent_cleanup_rejections_are_visible_and_preserve_the_conversation() {
     use crate::backend::{Event, Failure};
     use factory_protocol::project_agents::DeleteSessions;
     for role in ["merger", "orchestrator", "memorizer", "supervisor"] {
-        let mut app = fixture();
-        let project = app.settings.project.unwrap();
+        let (mut app, project) = project_fixture();
         let root = CommandId::new();
         app.push_session_tab(project, root, role.into(), None);
         let error = "Factory HTTP 403: Projektzugriff verweigert.";
@@ -164,8 +131,7 @@ fn agent_cleanup_rejections_are_visible_and_preserve_the_conversation() {
 fn agent_cleanup_transport_failure_keeps_the_saved_request_for_automatic_retry() {
     use crate::backend::{Event, Failure};
     use factory_protocol::project_agents::DeleteSessions;
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = project_fixture();
     let request = app.write(
         "Integrator-Verlauf leeren",
         "POST",
@@ -202,31 +168,15 @@ fn agent_cleanup_transport_failure_keeps_the_saved_request_for_automatic_retry()
 
 #[test]
 fn engineer_cleanup_snapshot_switches_the_open_tab_to_an_empty_session() {
-    use factory_protocol::directs::{Direct, DirectState};
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
+    use factory_protocol::directs::Direct;
+    let (mut app, project) = project_fixture();
     let root = CommandId::new();
     let mut direct = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        id: CommandId::new(),
-        reference: None,
-        project_id: project,
         release_agent: true,
-        state: DirectState::Open,
         created_unix_ms: 10,
-        stream_id: None,
-        selection: None,
-        root_command_id: Some(root),
-        current_command_id: Some(root),
-        preparation_failed: false,
+        ..crate::tests::fixture_chat(project, Some(root))
     };
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .directs
-        .push(direct.clone());
+    app.fixture_snapshot_mut().directs.push(direct.clone());
     app.open_direct(&direct);
     assert_eq!(app.tabs[app.active_tab - 1].root, root);
     app.tabs[0].archives.insert(
@@ -252,7 +202,7 @@ fn engineer_cleanup_snapshot_switches_the_open_tab_to_an_empty_session() {
         .any(|text| text.contains("Alter Engineer-Verlauf")));
     direct.root_command_id = None;
     direct.current_command_id = None;
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).directs = vec![direct.clone()];
+    app.fixture_snapshot_mut().directs = vec![direct.clone()];
     assert!(
         !draw(&mut app)
             .iter()
@@ -474,7 +424,7 @@ fn agents_dashboard_counts_working_directs_and_opens_the_selected_session() {
 #[test]
 fn legacy_activity_list_filters_the_selected_background_role() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let mut add = |role: &str| {
         let mut run = snapshot.commands[0].clone();
         run.id = CommandId::new();
@@ -566,7 +516,7 @@ fn legacy_activity_list_filters_the_selected_background_role() {
 fn legacy_indexed_activity_list_shows_totals_only_for_its_scope() {
     let mut app = fixture();
     app.set_page(Page::ProjectActivity);
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot
         .server_capabilities
         .push(factory_protocol::desktop_reads::CAPABILITY.into());
@@ -623,7 +573,7 @@ fn legacy_indexed_activity_list_shows_totals_only_for_its_scope() {
 
     // The next scoped response contains only the archive page, not the open runs.
     run.state = CommandState::Succeeded;
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).commands = vec![run];
+    app.fixture_snapshot_mut().commands = vec![run];
     app.desktop_window = Some((
         factory_protocol::desktop_reads::ViewQuery {
             closed: true,
@@ -647,7 +597,7 @@ fn indexed_directs_show_both_server_totals_even_on_an_empty_page() {
 
     let mut app = fixture();
     app.set_page(Page::Sessions);
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.server_capabilities.push(CAPABILITY.into());
     snapshot.directs.clear();
     let query = ViewQuery {

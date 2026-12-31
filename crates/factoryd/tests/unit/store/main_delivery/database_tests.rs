@@ -1,3 +1,5 @@
+#[path = "../new_task.rs"]
+mod new_task;
 use super::*;
 
 #[test]
@@ -214,21 +216,8 @@ fn check_intent_completion(repair_legacy: bool) {
         .unwrap();
     let mut ticket = store
         .submit_task(SubmitTask {
-            runner_selection: None,
             include_project_knowledge: Some(false),
-            grill_me: None,
-            task: SaveTask {
-                request_id: RequestId::new(),
-                id: None,
-                expected_revision: Revision(0),
-                project_id: project.id,
-                requested_session: None,
-                prompt: "Implement this change".into(),
-                images: vec![],
-            },
-            draft: false,
-            edit_token: None,
-            files: vec![],
+            ..new_task::submission(project.id, "Implement this change")
         })
         .unwrap();
     let owner = store

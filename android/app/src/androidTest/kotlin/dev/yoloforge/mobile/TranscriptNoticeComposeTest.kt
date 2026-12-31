@@ -98,7 +98,7 @@ class TranscriptNoticeComposeTest {
             )
         }
         val heading = context.getString(R.string.open_code_retry_scheduled, 2L)
-        val line = noticeLine(heading, detail)
+        val line = "$heading · $detail"
         assertEquals(Color(FactoryStyle.AMBER), layout(line).layoutInput.style.color)
         assertEquals(1, layout(line).lineCount)
         compose.onNodeWithText("provider.transport", substring = true).assertDoesNotExist()
@@ -169,7 +169,7 @@ class TranscriptNoticeComposeTest {
                         else if (index == 0) R.string.open_code_model_request_failed
                         else R.string.open_code_turn_failed
                     )
-                val line = if (interrupted) heading else noticeLine(heading, detail)
+                val line = if (interrupted) heading else "$heading · $detail"
                 assertEquals(
                     Color(if (interrupted) FactoryStyle.MUTED else FactoryStyle.RED),
                     layout(line).layoutInput.style.color,

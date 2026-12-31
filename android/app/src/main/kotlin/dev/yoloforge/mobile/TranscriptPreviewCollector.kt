@@ -41,22 +41,12 @@ internal object TranscriptPreviewCollector {
                 collect(view.getChildAt(index), result)
             }
         } else if (view is TextView) {
-            val text = view.text
-            var end = text.length
-            while (end > 0 && result.size < 3) {
-                var start = end
-                while (start > 0 && text[start - 1] != '\n' && text[start - 1] != '\r') start--
-                val line = text.subSequence(start, end)
-                if (!TextPolicy.blank(line.toString())) {
-                    result.addFirst(
-                        OpenCodeTranscript.PreviewLine(
-                            line,
-                            view.currentTextColor,
-                            start == 0 && OpenCodeRowActivity.active(view),
-                        )
-                    )
-                }
-                end = start - 1
+            result.prependTranscriptLines(view.text) { line, first ->
+                OpenCodeTranscript.PreviewLine(
+                    line,
+                    view.currentTextColor,
+                    first && OpenCodeRowActivity.active(view),
+                )
             }
         }
     }

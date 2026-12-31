@@ -1,7 +1,7 @@
 #[test]
 fn task_tabs_show_project_counts_active_selection_and_separate_lists() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let mut draft = snapshot.tickets[0].clone();
     draft.id = TicketId::new();
     draft.title = "Nur im Draft-Tab".into();
@@ -100,7 +100,7 @@ fn task_tabs_show_project_counts_active_selection_and_separate_lists() {
         [Some(2), Some(1), Some(1)],
         "Tab counts must not shrink with the search query"
     );
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let completed = snapshot
         .tickets
         .iter()

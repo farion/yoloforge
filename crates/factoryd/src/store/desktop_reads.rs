@@ -141,10 +141,7 @@ impl Store {
                         |r| {
                             Ok((
                                 Project {
-                                    id: r
-                                        .get::<_, String>(0)?
-                                        .parse()
-                                        .map_err(|_| pg::Error::Conversion)?,
+                                    id: relational::parsed(r, 0)?,
                                     revision: Revision(r.get(1)?),
                                     name: r.get(2)?,
                                     key: r.get(3)?,
@@ -487,19 +484,8 @@ impl Store {
                 .map(|direct| direct.id.to_string())
                 .collect::<Vec<_>>();
             snapshot.session_titles = super::directs::session_titles(&tx, Some(&direct_ids))?;
-            snapshot.streams = super::relational::streams_for_ids(
-                &tx,
-                &snapshot
-                    .commands
-                    .iter()
-                    .map(|c| c.stream_id)
-                    .collect::<Vec<_>>(),
-            )?;
-            let command_ids = snapshot
-                .commands
-                .iter()
-                .map(|c| c.id.to_string())
-                .collect::<Vec<_>>();
+            snapshot.streams = command_streams(&tx, &snapshot.commands)?;
+            let command_ids = command_ids(&snapshot.commands);
             if query.view == "intent" && query.intent.is_none() && selected_root.is_some() {
                 // A session opened directly still needs its owning Intent's action rules.
                 list_rows = intent_rows(
@@ -738,6 +724,17 @@ use pages::session_page;
 
 mod selection;
 use selection::*;
+
+fn command_ids(commands: &[RunnerCommand]) -> Vec<String> {
+    commands.iter().map(|c| c.id.to_string()).collect()
+}
+
+fn command_streams(tx: &Transaction<'_>, commands: &[RunnerCommand]) -> Result<Vec<Workstream>> {
+    relational::streams_for_ids(
+        tx,
+        &commands.iter().map(|c| c.stream_id).collect::<Vec<_>>(),
+    )
+}
 
 fn shared_cursor(query: &ViewQuery, cursor: u64) -> Option<u64> {
     query.shared_since.filter(|after| {

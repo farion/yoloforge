@@ -1,20 +1,9 @@
+#[path = "../runner_command.rs"]
+mod runner_command;
 use super::*;
 
 fn command(kind: CommandKind) -> RunnerCommand {
-    RunnerCommand {
-        id: CommandId::new(),
-        stream_id: StreamId::new(),
-        runner_id: RunnerId::new(),
-        ownership_epoch: 1,
-        intent_key: None,
-        kind,
-        state: CommandState::Pending,
-        result: None,
-        workspace_spec: None,
-        agent_spec: None,
-        agent_progress: None,
-        created_unix_ms: 1,
-    }
+    runner_command::command(kind, CommandState::Pending)
 }
 
 fn agent(role: &str) -> RunnerCommand {

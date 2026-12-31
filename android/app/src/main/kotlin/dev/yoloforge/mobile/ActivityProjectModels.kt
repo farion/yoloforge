@@ -51,16 +51,17 @@ internal fun MainActivity.projectModelOptions(project: JSONObject) {
                             if (index < 0 && selected != null) {
                                 models.add(
                                     DirectOptions.Model(
-                                        ModelLabels.label(selected, "access_id", options.accesses),
+                                        options
+                                            .access(selected)
+                                            ?.label(selected.optString("model_id"))
+                                            ?: ModelLabels.label(selected, "access_id", null),
                                         selected,
                                     )
                                 )
                                 index = models.lastIndex
                             }
                             if (index < 0) index = 0
-                            options.effectiveModel =
-                                options.factorySettings?.optJSONObject("roles")?.optJSONObject(role)
-                                    ?: options.factorySettings?.optJSONObject("default_model")
+                            options.effectiveModel = options.factoryModel(role)
                             val preference =
                                 settings.optJSONObject("reasoning")?.optJSONObject(role)
                                     ?: ReasoningOptions.inherit()

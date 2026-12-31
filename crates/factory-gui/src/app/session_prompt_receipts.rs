@@ -1,23 +1,72 @@
 use super::*;
+use serde::Deserialize;
+
+fn invalid_prompt_receipt() -> Failure {
+    Failure {
+        message: crate::tr!("Session-Prompt nicht eindeutig bestätigt.").into(),
+        uncertain: true,
+    }
+}
+
+fn clear_attachment_data(images: &mut [PromptImage], files: &mut [PromptFile]) {
+    for image in images {
+        image.data.clear();
+    }
+    for file in files {
+        file.data.clear();
+    }
+}
 
 impl App {
+    pub(super) fn remove_submitted_prompt(&mut self, request: &PendingWrite) -> Option<CommandId> {
+        let mut first_session = None;
+        self.settings.session_prompts.retain(|saved| {
+            if saved.draft.server != request.server
+                || serde_json::json!(saved.id) != request.body["request_id"]
+            {
+                return true;
+            }
+            first_session.get_or_insert(saved.draft.requested_session);
+            false
+        });
+        first_session.flatten()
+    }
+
+    fn accept_command_prompt(
+        &mut self,
+        request: &PendingWrite,
+        root: CommandId,
+        command: CommandId,
+        steerable: Option<RequestId>,
+    ) {
+        if request.server != self.server {
+            return;
+        }
+        if let Some(mut prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body)
+        {
+            if let Some(id) = steerable {
+                prompt.native_message_id = Some(queued_prompt_message_id(id));
+                prompt.steering = Some((command, id));
+            }
+            self.queued_session_prompts
+                .insert((root, request.id), (None, Some(command), prompt));
+            crate::tab_activity::prompt_accepted(self, root);
+        }
+    }
+
     pub(super) fn session_prompt_receipts(
         &mut self,
-        id: u64,
+        pending: Option<&PendingWrite>,
         toast_project: Option<ProjectId>,
         mut result: Result<Value, Failure>,
         mut task_notice: Option<String>,
     ) -> (Result<Value, Failure>, Option<String>) {
-        if let Some((request, intent, implementation)) = self
-            .settings
-            .pending
-            .iter()
-            .find(|r| r.id == id)
-            .and_then(|r| {
-                completed_prompt_target(r)
-                    .map(|(intent, implementation)| (r.clone(), intent, implementation))
-            })
-        {
+        let Some(request) = pending else {
+            return (result, task_notice);
+        };
+        let id = request.id;
+        let path = request.path.as_str();
+        if let Some((intent, implementation)) = completed_prompt_target(request) {
             if let Ok(value) = &result {
                 if let Some(mut ticket) = serde_json::from_value::<Ticket>(value.clone())
                     .ok()
@@ -30,19 +79,7 @@ impl App {
                             }
                     })
                 {
-                    let saved_root = self
-                        .settings
-                        .session_prompts
-                        .iter()
-                        .find(|saved| {
-                            saved.draft.server == request.server
-                                && serde_json::json!(saved.id) == request.body["request_id"]
-                        })
-                        .and_then(|saved| saved.draft.requested_session);
-                    self.settings.session_prompts.retain(|saved| {
-                        saved.draft.server != request.server
-                            || serde_json::json!(saved.id) != request.body["request_id"]
-                    });
+                    let saved_root = self.remove_submitted_prompt(request);
                     if request.server == self.server {
                         if let Some(tab) = self
                             .tabs
@@ -70,12 +107,7 @@ impl App {
                                 .iter_mut()
                                 .find(|t| t.id == intent && t.revision.0 < ticket.revision.0)
                             {
-                                for image in &mut ticket.images {
-                                    image.data.clear();
-                                }
-                                for file in &mut ticket.files {
-                                    file.data.clear();
-                                }
+                                clear_attachment_data(&mut ticket.images, &mut ticket.files);
                                 *current = ticket;
                             }
                         }
@@ -100,25 +132,13 @@ impl App {
                     self.write_failure_notice(error, toast_project,
                                     if implementation { crate::tr!("Folgeprompt konnte nicht eingereiht werden. Der Entwurf bleibt erhalten.") }
                                     else { crate::tr!("Diskussionsprompt konnte nicht gesendet werden. Der Entwurf bleibt erhalten.") });
-                    self.action_errors
-                        .push((crate::overview::now_ms(), error.message.clone()));
-                    if self.action_errors.len() > 50 {
-                        self.action_errors.remove(0);
-                    }
+                    self.record_action_error(error.message.clone());
                 }
             }
         }
-        if let Some(request) = self
-            .settings
-            .pending
-            .iter()
-            .find(|r| {
-                r.id == id
-                    && r.server == self.server
-                    && r.path.starts_with("/v1/tasks/")
-                    && r.path.ends_with("/discussion")
-            })
-            .cloned()
+        if request.server == self.server
+            && path.starts_with("/v1/tasks/")
+            && path.ends_with("/discussion")
         {
             if let Ok(value) = &result {
                 let ticket_id = request
@@ -169,21 +189,13 @@ impl App {
                                 crate::tr!("Diskussionsaktion abgelehnt. Prüfe, ob die laufende Antwort abgeschlossen ist."));
             }
         }
-        if let Some(request) = self
-            .settings
-            .pending
-            .iter()
-            .find(|r| {
-                r.id == id
-                    && r.server == self.server
-                    && r.path.starts_with("/v1/commands/")
-                    && r.path.ends_with("/steer-prompt")
-            })
-            .cloned()
+        if request.server == self.server
+            && path.starts_with("/v1/commands/")
+            && path.ends_with("/steer-prompt")
         {
             if let Ok(value) = &result {
                 if *value == request.body {
-                    let target = serde_json::from_value::<SteerSessionPrompt>(request.body)
+                    let target = SteerSessionPrompt::deserialize(&request.body)
                         .ok()
                         .map(|r| (r.command_id, r.prompt_request_id));
                     for (_, _, prompt) in self.queued_session_prompts.values_mut() {
@@ -192,35 +204,18 @@ impl App {
                         }
                     }
                 } else {
-                    result = Err(Failure {
-                        message: crate::tr!("Session-Prompt nicht eindeutig bestätigt.").into(),
-                        uncertain: true,
-                    });
+                    result = Err(invalid_prompt_receipt());
                 }
             }
             if let Err(error) = &result {
                 if !error.uncertain || !self.delivery_retry_after.contains_key(&id) {
                     self.write_failure_notice(error, toast_project,
                                     crate::tr!("Jetzt senden war nicht möglich. Die normale Zustellung bleibt unverändert."));
-                    self.action_errors
-                        .push((crate::overview::now_ms(), error.message.clone()));
-                    if self.action_errors.len() > 50 {
-                        self.action_errors.remove(0);
-                    }
+                    self.record_action_error(error.message.clone());
                 }
             }
         }
-        if let Some(request) = self
-            .settings
-            .pending
-            .iter()
-            .find(|r| {
-                r.id == id
-                    && r.path.starts_with("/v1/commands/")
-                    && r.path.ends_with("/queued-prompt")
-            })
-            .cloned()
-        {
+        if path.starts_with("/v1/commands/") && path.ends_with("/queued-prompt") {
             if let Ok(value) = &result {
                 match serde_json::from_value::<QueuedPromptReceipt>(value.clone()) {
                     Ok(receipt)
@@ -229,46 +224,22 @@ impl App {
                             && request.body["request_id"]
                                 == serde_json::json!(receipt.request_id) =>
                     {
-                        if request.server == self.server {
-                            if let Some(mut prompt) =
-                                crate::conversation::SubmittedPrompt::from_request(&request.body)
-                            {
-                                if !receipt.continuation {
-                                    prompt.native_message_id =
-                                        Some(queued_prompt_message_id(receipt.request_id));
-                                    prompt.steering =
-                                        Some((receipt.command_id, receipt.request_id));
-                                }
-                                self.queued_session_prompts.insert(
-                                    (receipt.root, id),
-                                    (None, Some(receipt.command_id), prompt),
-                                );
-                                crate::tab_activity::prompt_accepted(self, receipt.root);
-                            }
-                        }
+                        self.accept_command_prompt(
+                            request,
+                            receipt.root,
+                            receipt.command_id,
+                            (!receipt.continuation).then_some(receipt.request_id),
+                        );
                         self.settings.session_prompts.retain(|saved| {
                             saved.draft.server != request.server || saved.id != receipt.request_id
                         });
                     }
-                    _ => {
-                        result = Err(Failure {
-                            message: crate::tr!("Session-Prompt nicht eindeutig bestätigt.").into(),
-                            uncertain: true,
-                        })
-                    }
+                    _ => result = Err(invalid_prompt_receipt()),
                 }
             }
         }
-        if let Some(request) = self
-            .settings
-            .pending
-            .iter()
-            .find(|r| {
-                r.id == id
-                    && r.path.starts_with("/v1/commands/")
-                    && (r.path.ends_with("/manual") || r.path.ends_with("/manual-prompt"))
-            })
-            .cloned()
+        if path.starts_with("/v1/commands/")
+            && (path.ends_with("/manual") || path.ends_with("/manual-prompt"))
         {
             let is_prompt = request.path.ends_with("/manual-prompt");
             let root = request
@@ -292,19 +263,8 @@ impl App {
                                     .is_some_and(|s| s.manual_turn)
                         })
                     {
-                        if request.server == self.server {
-                            if let Some(prompt) =
-                                crate::conversation::SubmittedPrompt::from_request(&request.body)
-                            {
-                                self.queued_session_prompts
-                                    .insert((root, id), (None, Some(cmd.id), prompt));
-                                crate::tab_activity::prompt_accepted(self, root);
-                            }
-                        }
-                        self.settings.session_prompts.retain(|saved| {
-                            saved.draft.server != request.server
-                                || serde_json::json!(saved.id) != request.body["request_id"]
-                        });
+                        self.accept_command_prompt(request, root, cmd.id, None);
+                        self.remove_submitted_prompt(request);
                         if let Some(s) = self
                             .snapshot
                             .as_mut()
@@ -312,12 +272,7 @@ impl App {
                         {
                             let s = std::sync::Arc::make_mut(s);
                             if let Some(spec) = cmd.agent_spec.as_mut() {
-                                for image in &mut spec.images {
-                                    image.data.clear();
-                                }
-                                for file in &mut spec.files {
-                                    file.data.clear();
-                                }
+                                clear_attachment_data(&mut spec.images, &mut spec.files);
                             }
                             if let Some(previous) = cmd
                                 .agent_spec
@@ -355,10 +310,7 @@ impl App {
                             }
                         }
                     } else {
-                        result = Err(Failure {
-                            message: crate::tr!("Session-Prompt nicht eindeutig bestätigt.").into(),
-                            uncertain: true,
-                        });
+                        result = Err(invalid_prompt_receipt());
                     }
                 } else if let (Some(manual), Some(s)) = (
                     value.as_bool(),
@@ -389,19 +341,15 @@ impl App {
     }
     pub(super) fn apply_session_prompt_receipt(
         &mut self,
-        id: u64,
+        pending: Option<&PendingWrite>,
         toast_project: Option<ProjectId>,
         mut result: Result<Value, Failure>,
     ) -> Result<Value, Failure> {
-        if let Some(request) = self
-            .settings
-            .pending
-            .iter()
-            .find(|r| {
-                r.id == id && r.path.starts_with("/v1/commands/") && r.path.ends_with("/prompt")
-            })
-            .cloned()
-        {
+        let Some(request) = pending else {
+            return result;
+        };
+        let id = request.id;
+        if request.path.starts_with("/v1/commands/") && request.path.ends_with("/prompt") {
             if let Ok(value) = &result {
                 match serde_json::from_value::<Ticket>(value.clone()) {
                     Ok(mut ticket)
@@ -420,20 +368,12 @@ impl App {
                             if let Ok(request_id) =
                                 serde_json::from_value(request.body["request_id"].clone())
                             {
-                                for image in &mut ticket.images {
-                                    image.data.clear();
-                                }
-                                for file in &mut ticket.files {
-                                    file.data.clear();
-                                }
+                                clear_attachment_data(&mut ticket.images, &mut ticket.files);
                                 self.confirmed_session_prompts
                                     .insert(request_id, ticket.clone());
                             }
                         }
-                        self.settings.session_prompts.retain(|saved| {
-                            saved.draft.server != request.server
-                                || serde_json::json!(saved.id) != request.body["request_id"]
-                        });
+                        self.remove_submitted_prompt(request);
                         if request.server == self.server {
                             let root = ticket.requested_session.unwrap();
                             if let Some(prompt) =
@@ -453,32 +393,16 @@ impl App {
                             }
                         }
                     }
-                    _ => {
-                        result = Err(Failure {
-                            message: crate::tr!("Session-Prompt nicht eindeutig bestätigt.").into(),
-                            uncertain: true,
-                        })
-                    }
+                    _ => result = Err(invalid_prompt_receipt()),
                 }
             }
         }
         if let Err(error) = &result {
-            if let Some(request) = self
-                .settings
-                .pending
-                .iter()
-                .find(|r| r.id == id && session_prompt_target(r).is_some())
-            {
-                self.action_errors.push((
-                    crate::overview::now_ms(),
-                    format!(
-                        "Session-Prompt ({} · {}): {}",
-                        request.server, request.path, error.message
-                    ),
+            if session_prompt_target(request).is_some() {
+                self.record_action_error(format!(
+                    "Session-Prompt ({} · {}): {}",
+                    request.server, request.path, error.message
                 ));
-                if self.action_errors.len() > 50 {
-                    self.action_errors.remove(0);
-                }
                 if !error.uncertain || !self.delivery_retry_after.contains_key(&id) {
                     self.write_failure_notice(
                         error,

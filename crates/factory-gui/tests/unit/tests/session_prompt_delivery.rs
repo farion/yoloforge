@@ -1,7 +1,7 @@
 #[test]
 fn intent_prompt_delivery_sends_attachments_once_at_the_next_model_step() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let project = snapshot.projects[0].id;
     let command = &mut snapshot.commands[0];
     command.workspace_spec = Some(WorkspaceSpec {
@@ -127,7 +127,7 @@ fn intent_prompt_delivery_sends_attachments_once_at_the_next_model_step() {
         let _ = draw(&mut app, vec![]);
         assert!(app.settings.pending.is_empty());
     }
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.commands[0].state = CommandState::Succeeded;
     snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
     snapshot.manual_sessions.push(root);
@@ -158,7 +158,7 @@ fn terminal_prompt_deliveries_never_reappear_as_pending_after_history_window_cha
     let root = app.snapshot.as_ref().unwrap().commands[0].session_root();
     app.open_session(app.settings.project.unwrap(), root);
     let requests: Vec<_> = (0..3).map(|_| RequestId::new()).collect();
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).prompt_deliveries = requests
+    app.fixture_snapshot_mut().prompt_deliveries = requests
         .iter()
         .enumerate()
         .map(|(index, &request_id)| PromptDeliveryState {
@@ -180,7 +180,7 @@ fn terminal_prompt_deliveries_never_reappear_as_pending_after_history_window_cha
         3,
         "Restore genuinely queued input after restart"
     );
-    for state in &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).prompt_deliveries {
+    for state in &mut app.fixture_snapshot_mut().prompt_deliveries {
         state.actual = "delivered".into();
     }
     assert!(
@@ -228,20 +228,19 @@ fn terminal_prompt_delivery_retires_local_receipts_and_unacknowledged_requests()
             json!({"request_id":request_id,"prompt":"weiter"}),
         );
         assert_eq!(app.submitted_session_prompts(0).len(), 1);
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).prompt_deliveries =
-            vec![PromptDeliveryState {
-                sequence: 1,
-                prompt: "weiter".into(),
-                attachments: vec![],
-                command_id: root,
-                prompt_request_id: request_id,
-                operation_id: RequestId::new(),
-                requested: PromptDelivery::Cancel,
-                actual: actual.into(),
-                pending: true,
-                error: Some("Action receipt delayed".into()),
-                interrupt_dispatched: false,
-            }];
+        app.fixture_snapshot_mut().prompt_deliveries = vec![PromptDeliveryState {
+            sequence: 1,
+            prompt: "weiter".into(),
+            attachments: vec![],
+            command_id: root,
+            prompt_request_id: request_id,
+            operation_id: RequestId::new(),
+            requested: PromptDelivery::Cancel,
+            actual: actual.into(),
+            pending: true,
+            error: Some("Action receipt delayed".into()),
+            interrupt_dispatched: false,
+        }];
         assert!(
             app.submitted_session_prompts(0).is_empty(),
             "A delayed HTTP receipt cannot undo {actual}"
@@ -291,7 +290,7 @@ fn prompt_delivery_restarts_restore_waiting_input_and_withdrawal_never_removes_h
         error: None,
         interrupt_dispatched: false,
     };
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).prompt_deliveries = vec![state];
+    app.fixture_snapshot_mut().prompt_deliveries = vec![state];
     app.open_session(app.settings.project.unwrap(), root);
     assert!(
         app.queued_session_prompts.is_empty(),
@@ -302,7 +301,7 @@ fn prompt_delivery_restarts_restore_waiting_input_and_withdrawal_never_removes_h
     let prompt = &restored.values().next().unwrap().0;
     assert_eq!(prompt.native_message_id.as_deref(), Some(id.as_str()));
     assert_eq!(prompt.steering, Some((root, request_id)));
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).prompt_deliveries[0].actual = "cancelled".into();
+    app.fixture_snapshot_mut().prompt_deliveries[0].actual = "cancelled".into();
     assert!(app.submitted_session_prompts(0).is_empty());
     app.tabs[0].archives.insert(
         root,
@@ -313,7 +312,7 @@ fn prompt_delivery_restarts_restore_waiting_input_and_withdrawal_never_removes_h
             message: json!({"id":id,"type":"user","text":"durable follow-up"}),
         })],
     );
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).prompt_deliveries[0].actual = "delivered".into();
+    app.fixture_snapshot_mut().prompt_deliveries[0].actual = "delivered".into();
     assert!(app.submitted_session_prompts(0).is_empty());
     assert_eq!(
         app.tabs[0].archives[&root].len(),
@@ -325,9 +324,7 @@ fn prompt_delivery_restarts_restore_waiting_input_and_withdrawal_never_removes_h
 #[test]
 fn queued_session_prompt_is_rendered_in_the_transcript_before_archive_arrives() {
     let mut app = fixture();
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .questions
-        .clear();
+    app.fixture_snapshot_mut().questions.clear();
     app.online = true;
     let root = app.snapshot.as_ref().unwrap().commands[0].session_root();
     let project = app.settings.project.unwrap();
@@ -363,10 +360,8 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
         backend::{ArchiveRead, Event},
     };
     let mut app = fixture();
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .questions
-        .clear();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    app.fixture_snapshot_mut().questions.clear();
+    let snapshot = app.fixture_snapshot_mut();
     let root = snapshot.commands[0].session_root();
     snapshot.manual_sessions.push(root);
     snapshot.commands[0].state = CommandState::Succeeded;
@@ -480,7 +475,7 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
     assert_eq!(app.notices.len(), notices);
     assert!(!app.delivery_waiting(request));
 
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
+    app.fixture_snapshot_mut()
         .commands
         .iter_mut()
         .find(|cmd| cmd.id == command)
@@ -569,8 +564,7 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
 fn settled_manual_prompts_remain_in_history_after_later_turns_and_gui_restart() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
         let mut app = fixture();
-        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        s.questions.clear();
+        let s = app.fixture_without_questions();
         let root = s.commands[0].id;
         s.commands[0].state = CommandState::Succeeded;
         let mut failed = manual_command_receipt(&s.commands[0], "los");

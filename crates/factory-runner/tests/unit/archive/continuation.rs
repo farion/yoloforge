@@ -4,7 +4,6 @@ use axum::{
     routing::{get, put},
     Json, Router,
 };
-use clap::Parser;
 use serde_json::json;
 use std::{
     collections::BTreeMap,
@@ -74,16 +73,10 @@ async fn waiting_continuation_mirrors_its_existing_session_without_admitting_or_
         json!({"url":endpoint,"password":"test"}).to_string(),
     )
     .unwrap();
-    let args = Args::try_parse_from([
-        "factory-runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--opencode-registration",
-        service.to_str().unwrap(),
-    ])
-    .unwrap();
+    let args = Args::for_test(
+        runner,
+        &["--opencode-registration", service.to_str().unwrap()],
+    );
     let journal = Journal::open(&dir.path().join("journal"), &endpoint, runner).unwrap();
     let mut record = journal
         .receive(

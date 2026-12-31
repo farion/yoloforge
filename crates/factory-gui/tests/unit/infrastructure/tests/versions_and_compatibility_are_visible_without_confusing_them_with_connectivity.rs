@@ -1,8 +1,9 @@
+use std::sync::Arc;
 #[test]
 fn versions_and_compatibility_are_visible_without_confusing_them_with_connectivity() {
     let mut app = live_fixture();
     app.settings.page = crate::model::Page::Infrastructure;
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.server_version = "0.1.5".into();
     snapshot.server_capabilities = vec![TARGET_GIT_CAPABILITY.into()];
     snapshot.runners[0].version = "0.1.5".into();
@@ -71,7 +72,7 @@ fn versions_and_compatibility_are_visible_without_confusing_them_with_connectivi
 #[test]
 fn cached_versions_remain_visible_but_compatibility_turns_unknown_offline() {
     let mut app = live_fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.server_version = "0.1.5".into();
     snapshot.runners[0].version = "0.1.4".into();
     app.online = false;
@@ -112,7 +113,7 @@ fn opencode_status_distinguishes_missing_configuration_from_unavailable_service(
             "OpenCode: bereit",
         ),
     ] {
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].opencode = status;
+        app.fixture_snapshot_mut().runners[0].opencode = status;
         assert_eq!(
             workers(&app, None, false, now_ms()).columns[0].1[0]
                 .service
@@ -204,9 +205,7 @@ fn owned_runner_restart_icon_opens_a_distinct_confirmation_without_process_actio
         !restart.intersects(remove),
         "Restart and removal must have separate hit targets"
     );
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .server_capabilities
-        .clear();
+    app.fixture_snapshot_mut().server_capabilities.clear();
     let _ = render(&mut app, crate::tests::click_events(restart.center()));
     assert!(
         matches!(app.dialog, Some(crate::dialogs::Dialog::RestartLocalRunner { id: selected, .. }) if selected == id)
@@ -277,8 +276,7 @@ fn restart_replaces_only_the_target_card_until_local_and_factory_confirmation() 
     };
 
     let snapshot = app.snapshot.clone();
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection =
-        ConnectionState::Unreachable;
+    app.fixture_snapshot_mut().runners[0].connection = ConnectionState::Unreachable;
     app.restore_local_runners_at = Some(std::time::Instant::now());
     assert_eq!(runner_loading(&app, now_ms()).len(), 2);
     app.restore_local_runners_at = None;
@@ -320,7 +318,7 @@ fn restart_replaces_only_the_target_card_until_local_and_factory_confirmation() 
     assert!(draw(&mut app).2.is_none());
 
     let expected = InstanceId::new();
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].instance_id = Some(InstanceId::new());
+    app.fixture_snapshot_mut().runners[0].instance_id = Some(InstanceId::new());
     for result in [Ok(None), Err("restart timed out".into())] {
         app.local_runners_busy = true;
         app.restarting_runner = Some(id);
@@ -376,7 +374,7 @@ fn restart_replaces_only_the_target_card_until_local_and_factory_confirmation() 
                 spinner.is_some(),
                 "An old Online row must not confirm the new process"
             );
-            let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+            let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
             snapshot.runners[0].connection = ConnectionState::Unreachable;
             snapshot.runners[0].starting = true;
             crate::local_runners::reconcile(&mut app.local_runners, &app.server, &snapshot.runners);
@@ -397,7 +395,7 @@ fn restart_replaces_only_the_target_card_until_local_and_factory_confirmation() 
                 labels.iter().any(|label| label.contains("HTTP 403")),
                 "{labels:?}"
             );
-            let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+            let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
             snapshot.runners[0].instance_id = Some(expected);
             snapshot.runners[0].starting = false;
             snapshot.runners[0].connection = ConnectionState::Online;
@@ -416,8 +414,7 @@ fn restart_replaces_only_the_target_card_until_local_and_factory_confirmation() 
                 .1
                 .iter()
                 .any(|label| label.contains("alten Startversuchs")));
-            Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection =
-                ConnectionState::Unreachable;
+            app.fixture_snapshot_mut().runners[0].connection = ConnectionState::Unreachable;
             assert!(
                 draw(&mut app).2.is_none(),
                 "Ordinary offline is not a new startup"
@@ -435,7 +432,7 @@ fn restart_confirmation_is_independent_of_work_server_connection_role_and_capabi
         device_id: None,
         runner_id: None,
     });
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.commands[0].state = CommandState::Pending;
     snapshot.commands[0].agent_progress = None;
     snapshot.streams[0].status = StreamState::Queued;
@@ -457,7 +454,7 @@ fn restart_confirmation_is_independent_of_work_server_connection_role_and_capabi
         } else {
             DeviceRole::Operator
         };
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         snapshot.runners[0].connection = runner_connection;
         snapshot.commands[0].state = if running {
             CommandState::Accepted
@@ -480,9 +477,7 @@ fn restart_confirmation_is_independent_of_work_server_connection_role_and_capabi
         );
     }
     app.access.as_mut().unwrap().role = DeviceRole::Admin;
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .runners
-        .clear();
+    app.fixture_snapshot_mut().runners.clear();
     let _ = ctx.run(egui::RawInput::default(), |ctx| {
         assert!(!dialog.show(ctx, &mut app));
     });
@@ -490,9 +485,7 @@ fn restart_confirmation_is_independent_of_work_server_connection_role_and_capabi
         ctx.data(|d| d.get_temp::<bool>(egui::Id::new("test-runner-restart-confirm-enabled"))),
         Some(true)
     );
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .server_capabilities
-        .clear();
+    app.fixture_snapshot_mut().server_capabilities.clear();
     let _ = ctx.run(egui::RawInput::default(), |ctx| {
         assert!(!dialog.show(ctx, &mut app));
     });
@@ -506,7 +499,7 @@ fn restart_confirmation_is_independent_of_work_server_connection_role_and_capabi
         StreamState::Pausing,
         StreamState::Blocked,
     ] {
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).streams[0].status = state;
+        app.fixture_snapshot_mut().streams[0].status = state;
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             assert!(!dialog.show(ctx, &mut app));
         });
@@ -528,7 +521,7 @@ fn restart_confirmation_stays_compact_and_keeps_footer_visible_with_long_content
         device_id: None,
         runner_id: None,
     });
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.commands[0].state = CommandState::Pending;
     snapshot.streams[0].status = StreamState::Queued;
     let ctx = app.backend.context().clone();

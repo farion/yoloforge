@@ -4,7 +4,7 @@ fn task_list_shows_only_one_tooltip_for_elided_title_and_prompt() {
     app.online = true;
     let title = "Ein langer Titel für die Intentliste. ".repeat(12);
     let prompt = "Ein langer Prompt mit normalem Text. ".repeat(20);
-    let ticket = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0];
+    let ticket = &mut app.fixture_snapshot_mut().tickets[0];
     ticket.intent_title = Some(title.clone());
     ticket.prompt = Some(prompt.clone());
 
@@ -57,18 +57,17 @@ fn task_list_shows_full_width_prompt_and_metadata_without_footer_actions() {
 
 fn check_task_list_layout(size: egui::Vec2) {
     let mut app = fixture();
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status =
-        TicketState::ImplementationNeedsReply;
+    app.fixture_snapshot_mut().tickets[0].status = TicketState::ImplementationNeedsReply;
     app.online = true;
     let prompt = format!(
         "{}\nLetzte Zeile",
         "Ein langer Prompt mit normalem Text. ".repeat(30)
     );
-    let ticket = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0];
+    let ticket = &mut app.fixture_snapshot_mut().tickets[0];
     ticket.key = "TEST-1".into();
     ticket.intent_title = Some("Aufgabe Grüße".into());
     ticket.prompt = Some(prompt.clone());
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let command = snapshot.commands[0].id;
     snapshot.tickets[0].execution_command = Some(command);
     snapshot.token_totals.by_execution.insert(command, 1234);
@@ -184,7 +183,7 @@ fn check_task_list_layout(size: egui::Vec2) {
         if r.rect == card && r.corner_radius == egui::CornerRadius::same(10) && r.stroke == egui::Stroke::new(1.0_f32, border))));
     assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
         if r.rect.left() == card.left() && r.rect.top() == card.top() + 12.0 && r.rect.width() == 3.0 && r.fill == border)));
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.commands.clear();
     s.streams.clear();
     s.questions.clear();
@@ -248,7 +247,7 @@ fn check_intent_trash(state: CommandState) {
     let publication_blocked = state == CommandState::Succeeded;
     let mut app = fixture();
     app.online = true;
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     if publication_blocked {
         s.server_capabilities
             .push(factory_protocol::DELETE_INACTIVE_TASK_CAPABILITY.into());
@@ -309,7 +308,7 @@ fn check_intent_trash(state: CommandState) {
         assert!(app.dialog.is_none());
         assert!(app.settings.pending.is_empty());
         assert_eq!(app.tabs.len(), 1);
-        Arc::make_mut(app.snapshot.as_mut().unwrap())
+        app.fixture_snapshot_mut()
             .server_capabilities
             .push(DELETE_FAILED_TASK_CAPABILITY.into());
         let delete_id = egui::Id::new(("test-task-detail-delete", id));
@@ -362,7 +361,7 @@ fn task_buckets_open_the_intent_view_or_draft_editor() {
     ] {
         let mut app = fixture();
         app.online = true;
-        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let s = app.fixture_snapshot_mut();
         let id = s.tickets[0].id;
         let draft = state == TicketState::Draft;
         let no_run = matches!(

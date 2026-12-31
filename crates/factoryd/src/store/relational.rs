@@ -503,17 +503,23 @@ pub(super) use streams::stream_status;
 pub(super) use streams::streams_for_ids;
 
 /// Text projections preserve the full unsigned range of IDs, revisions and counters.
-pub(super) fn parsed<T: std::str::FromStr>(row: &pg::Row, column: &str) -> pg::Result<T> {
+pub(super) fn parsed<T: std::str::FromStr>(
+    row: &pg::Row,
+    column: impl pg::ColumnIndex,
+) -> pg::Result<T> {
     row.get::<_, String>(column)?
         .parse()
         .map_err(|_| pg::Error::Conversion)
 }
-pub(super) fn opt_id<T: std::str::FromStr>(row: &pg::Row, column: &str) -> pg::Result<Option<T>> {
+pub(super) fn opt_id<T: std::str::FromStr>(
+    row: &pg::Row,
+    column: impl pg::ColumnIndex,
+) -> pg::Result<Option<T>> {
     row.get::<_, Option<String>>(column)?
         .map(|s| s.parse().map_err(|_| pg::Error::Conversion))
         .transpose()
 }
-pub(super) fn integer(row: &pg::Row, column: &str) -> pg::Result<u64> {
+pub(super) fn integer(row: &pg::Row, column: impl pg::ColumnIndex) -> pg::Result<u64> {
     parsed(row, column)
 }
 pub(super) fn text(row: &pg::Row, column: &str) -> pg::Result<String> {

@@ -1,14 +1,8 @@
 #[test]
 fn sync_header_integrator_uses_factory_agent_activity_not_sync_work() {
     use factory_protocol::project_agents::{AgentSession, ProjectAgents};
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .project_sync
-        .get_mut(&project)
-        .unwrap()
-        .integration
-        .working = true;
+    let (mut app, project) = project_fixture();
+    sync_state(&mut app, project).integration.working = true;
     app.factory_flow.motion = false;
     for state in [
         "accepted",
@@ -70,9 +64,8 @@ fn sync_header_integrator_uses_factory_agent_activity_not_sync_work() {
 
 #[test]
 fn general_integrator_and_stale_history_never_animate_confirmed_sync() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let (mut app, project) = project_fixture();
+    let snapshot = app.fixture_snapshot_mut();
     snapshot
         .project_sync
         .get_mut(&project)
@@ -119,12 +112,7 @@ fn general_integrator_and_stale_history_never_animate_confirmed_sync() {
     );
     let size = egui::vec2(1000.0, 800.0);
     for working in [true, false] {
-        Arc::make_mut(app.snapshot.as_mut().unwrap())
-            .project_sync
-            .get_mut(&project)
-            .unwrap()
-            .integrator
-            .working = working;
+        sync_state(&mut app, project).integrator.working = working;
         assert_eq!(summary(&app), Status::Current);
         let output = frame(&mut app, size, vec![]);
         let (tile, color) = app
@@ -146,18 +134,10 @@ fn general_integrator_and_stale_history_never_animate_confirmed_sync() {
             if tile.contains(text.pos) && text.galley.job.text==egui_phosphor::regular::GEAR_SIX)));
     }
     // Candidate adoption is Integrator work, not checkout synchronization.
-    let state = Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .project_sync
-        .get_mut(&project)
-        .unwrap();
+    let state = sync_state(&mut app, project);
     state.integration.waiting = 1;
     assert_eq!(summary(&app), Status::Current);
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .project_sync
-        .get_mut(&project)
-        .unwrap()
-        .integration
-        .working = true;
+    sync_state(&mut app, project).integration.working = true;
     assert_eq!(summary(&app), Status::Current);
     frame(&mut app, size, vec![]);
     let (_, color) = app
@@ -175,12 +155,8 @@ fn general_integrator_and_stale_history_never_animate_confirmed_sync() {
 
 #[test]
 fn merger_activity_does_not_drive_navigation_but_local_blockers_do() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let state = Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .project_sync
-        .get_mut(&project)
-        .unwrap();
+    let (mut app, project) = project_fixture();
+    let state = sync_state(&mut app, project);
     state.integration = wire::IntegrationActivity {
         waiting: 1,
         working: true,
@@ -188,16 +164,10 @@ fn merger_activity_does_not_drive_navigation_but_local_blockers_do() {
         ..Default::default()
     };
     assert_eq!(summary(&app), Status::Current);
-    let state = Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .project_sync
-        .get_mut(&project)
-        .unwrap();
+    let state = sync_state(&mut app, project);
     state.integration.working = false;
     assert_eq!(summary(&app), Status::Current);
-    let state = Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .project_sync
-        .get_mut(&project)
-        .unwrap();
+    let state = sync_state(&mut app, project);
     state.integration = Default::default();
     state.local_targets = wire::LocalTargetActivity {
         waiting: 1,
@@ -213,12 +183,8 @@ fn merger_activity_does_not_drive_navigation_but_local_blockers_do() {
 
 #[test]
 fn merger_input_and_pause_do_not_hide_actual_transfers_or_sync_errors() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot
-        .server_capabilities
-        .push(wire::STATUS_CAPABILITY.into());
+    let (mut app, project) = project_fixture();
+    let snapshot = status_snapshot(&mut app);
     snapshot
         .projects
         .iter_mut()
@@ -284,9 +250,8 @@ fn merger_input_and_pause_do_not_hide_actual_transfers_or_sync_errors() {
 #[test]
 fn local_copy_is_one_target_with_one_submit_action_in_small_and_large_windows() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 900.0)] {
-        let mut app = fixture();
-        let project = app.settings.project.unwrap();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let (mut app, project) = project_fixture();
+        let snapshot = app.fixture_snapshot_mut();
         snapshot.server_capabilities.extend([
             wire::INTEGRATION_CAPABILITY.into(),
             wire::TARGETS_CAPABILITY.into(),
@@ -426,11 +391,7 @@ fn local_copy_is_one_target_with_one_submit_action_in_small_and_large_windows() 
                 );
             }
         }
-        Arc::make_mut(app.snapshot.as_mut().unwrap())
-            .project_sync
-            .get_mut(&project)
-            .unwrap()
-            .head = Some("b".repeat(40));
+        sync_state(&mut app, project).head = Some("b".repeat(40));
         app.local_copy_status.get_mut(&project).unwrap().phase = wire::TargetPhase::Current;
         let output = frame(&mut app, size, vec![]);
         assert!(!shows(&output, crate::tr!("Warte auf Integration")));
@@ -444,8 +405,8 @@ fn local_copy_is_one_target_with_one_submit_action_in_small_and_large_windows() 
 
 #[test]
 fn reintegration_is_the_same_intent_state_in_list_and_overview_even_if_source_runner_is_offline() {
-    let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let (mut app, _) = project_fixture();
+    let snapshot = app.fixture_snapshot_mut();
     // The reviewed source is historical, not a live execution waiting for
     // its offline Runner. Integration is queued independently of it.
     snapshot.commands[0].state = CommandState::Succeeded;

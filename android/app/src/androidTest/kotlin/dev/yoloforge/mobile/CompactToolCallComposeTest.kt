@@ -39,7 +39,9 @@ class CompactToolCallComposeTest {
                 )
             )
         compose.setContent {
-            Box(Modifier.width(300.dp)) { YoloTheme { TranscriptDisclosureScreen(state.value) {} } }
+            Box(Modifier.width(300.dp)) {
+                YoloTheme { TranscriptDisclosureScreen(AndroidTranscriptPlatform, state.value) {} }
+            }
         }
         val original =
             compose
@@ -77,6 +79,7 @@ class CompactToolCallComposeTest {
                     YoloTheme {
                         Column {
                             TranscriptDisclosureScreen(
+                                AndroidTranscriptPlatform,
                                 TranscriptDisclosureState(
                                     AnnotatedString("1 Tool"),
                                     true,
@@ -85,9 +88,10 @@ class CompactToolCallComposeTest {
                                     null,
                                     "",
                                     activityGroup = true,
-                                )
+                                ),
                             ) {}
                             CompactToolCallScreen(
+                                AndroidTranscriptPlatform,
                                 CompactToolCall("shell", "check", "completed"),
                                 false,
                                 open = {},
@@ -128,6 +132,7 @@ class CompactToolCallComposeTest {
             Box(Modifier.width(width.value.dp)) {
                 YoloTheme {
                     CompactToolCallScreen(
+                        AndroidTranscriptPlatform,
                         call.value,
                         call.value.status == "running",
                         open = { opened++ },

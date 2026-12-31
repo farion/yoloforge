@@ -110,7 +110,7 @@ internal class StatisticsDialog(
                 failure?.let { Text(it, color = Color(FactoryStyle.RED)) }
                 if (result == null && failure == null) {
                     Box(Modifier.fillMaxWidth().height(240.dp)) {
-                        SkeletonScreen(ContentSkeleton.Kind.ROWS)
+                        SkeletonScreen(SkeletonKind.ROWS)
                     }
                 }
                 val rows = result?.optJSONArray("rows")

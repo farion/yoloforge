@@ -162,7 +162,7 @@ fn workspace_context_uses_selected_execution_not_project_or_another_run() {
     );
     app.session_workspaces.insert(other, "/other-worker".into());
     assert_eq!(path(&app, 0), Some("/other-worker"));
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
+    app.fixture_snapshot_mut()
         .execution_workspaces
         .insert(other, "/current-worker".into());
     assert_eq!(

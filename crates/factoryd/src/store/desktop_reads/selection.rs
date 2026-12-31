@@ -18,6 +18,34 @@ pub(super) const SHARED_VALIDATION_SQL:&str="WITH recent AS MATERIALIZED (
     SELECT kind FROM factory_event_feed WHERE sequence>$1 AND sequence<=$2 ORDER BY sequence LIMIT 257)
     SELECT count(*)>256 OR COALESCE(bool_or(kind<>ALL($3::text[])),false) FROM recent";
 
+pub(super) enum ContextSelection {
+    Session,
+    Intent,
+    Document,
+}
+
+impl ContextSelection {
+    pub(super) fn select(
+        self,
+        mut rows: Vec<(u64, String)>,
+    ) -> Result<(Vec<CommandId>, Option<u64>)> {
+        let next_before = if !matches!(self, Self::Document) && rows.len() > PAGE_SIZE {
+            rows.pop();
+            rows.last().map(|(id, _)| *id)
+        } else {
+            None
+        };
+        let ids = rows
+            .into_iter()
+            .map(|(_, id)| id.parse().map_err(|_| StoreError::Internal));
+        let selected = match self {
+            Self::Session => ids.rev().collect::<Result<_>>()?,
+            Self::Intent | Self::Document => ids.collect::<Result<_>>()?,
+        };
+        Ok((selected, next_before))
+    }
+}
+
 /// Legacy Intents may only retain their delivery command as the execution pin.
 /// Load its explicit source chain, never unrelated commands from the stream.
 pub(super) fn extend_command_selection(
@@ -112,14 +140,8 @@ pub(super) fn intent_row(row: &pg::Row) -> pg::Result<IntentRow> {
     let routing_note: String = row.get("routing_note")?;
     Ok(IntentRow {
         keep_active: row.get("keep_active")?,
-        id: row
-            .get::<_, String>("id")?
-            .parse()
-            .map_err(|_| pg::Error::Conversion)?,
-        project_id: row
-            .get::<_, String>("project_id")?
-            .parse()
-            .map_err(|_| pg::Error::Conversion)?,
+        id: relational::parsed(row, "id")?,
+        project_id: relational::parsed(row, "project_id")?,
         revision: Revision(row.get("revision")?),
         key: row.get("key")?,
         title: row.get("title")?,
@@ -130,18 +152,9 @@ pub(super) fn intent_row(row: &pg::Row) -> pg::Result<IntentRow> {
             .map_err(|_| pg::Error::Conversion)?,
         state_changed_unix_ms: row.get("state_changed_ms")?,
         draft: row.get("draft")?,
-        execution_command: row
-            .get::<_, Option<String>>("execution_command")?
-            .map(|id| id.parse().map_err(|_| pg::Error::Conversion))
-            .transpose()?,
-        requested_session: row
-            .get::<_, Option<String>>("requested_session")?
-            .map(|id| id.parse().map_err(|_| pg::Error::Conversion))
-            .transpose()?,
-        requested_runner: row
-            .get::<_, Option<String>>("requested_runner")?
-            .map(|id| id.parse().map_err(|_| pg::Error::Conversion))
-            .transpose()?,
+        execution_command: relational::opt_id(row, "execution_command")?,
+        requested_session: relational::opt_id(row, "requested_session")?,
+        requested_runner: relational::opt_id(row, "requested_runner")?,
         routing_note: super::super::routing::visible_note(&routing_note)
             .unwrap_or_default()
             .into(),

@@ -29,8 +29,7 @@ impl Fixture {
             ],
         )
         .unwrap();
-        let runner = RunnerId::new();
-        let journal = Journal::open(&dir.path().join("journal"), "http://test", runner).unwrap();
+        let (_, runner, journal) = Journal::test_db(&dir, "http://test");
         Self {
             path: git_path.into(),
             _dir: dir,
@@ -59,14 +58,7 @@ impl Fixture {
     }
 
     fn finish(&self, mut record: Record, phase: AgentPhase) -> CommandId {
-        record.result = Some(CommandOutput::Agent {
-            agent: AgentProgress {
-                session_id: record.command.session_id(),
-                message_id: agent_message_id(record.command.id),
-                phase,
-                summary: "Done".into(),
-            },
-        });
+        record.result = Some(crate::agent::test_result(&record.command, phase, "Done"));
         self.journal.save(&record).unwrap();
         self.observe(); // The independent background observer captures completion.
         record.command.id
@@ -291,14 +283,11 @@ fn restart_does_not_release_a_still_running_native_chat() {
             .unwrap()
             .active
     );
-    record.result = Some(CommandOutput::Agent {
-        agent: AgentProgress {
-            session_id: record.command.session_id(),
-            message_id: agent_message_id(record.command.id),
-            phase: AgentPhase::Succeeded,
-            summary: "Completed after restart".into(),
-        },
-    });
+    record.result = Some(crate::agent::test_result(
+        &record.command,
+        AgentPhase::Succeeded,
+        "Completed after restart",
+    ));
     journal.save(&record).unwrap();
     let ended = checkout_turns(journal.path(), &f.path, &lock, false).unwrap();
     assert!(!ended.active);

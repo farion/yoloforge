@@ -153,7 +153,7 @@ internal fun ComponentLogScreen(state: ComponentLogUiState, select: (String) -> 
             when {
                 state.initial ->
                     Box(Modifier.fillMaxWidth().height(144.dp)) {
-                        SkeletonScreen(ContentSkeleton.Kind.HISTORY)
+                        SkeletonScreen(SkeletonKind.HISTORY)
                     }
                 state.rows.isEmpty() ->
                     Text(

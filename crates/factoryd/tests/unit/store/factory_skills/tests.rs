@@ -1,3 +1,5 @@
+#[path = "../new_task.rs"]
+mod new_task;
 use super::*;
 
 #[test]
@@ -55,21 +57,8 @@ fn imports_are_immutable_and_project_approval_pins_an_exact_version() {
     grant(0, v1.reference.clone());
     let ticket = store
         .submit_task(SubmitTask {
-            runner_selection: None,
             include_project_knowledge: Some(false),
-            grill_me: None,
-            edit_token: None,
-            draft: false,
-            files: vec![],
-            task: SaveTask {
-                request_id: RequestId::new(),
-                id: None,
-                expected_revision: Revision(0),
-                project_id: p.id,
-                prompt: "Review".into(),
-                images: vec![],
-                requested_session: None,
-            },
+            ..new_task::submission(p.id, "Review")
         })
         .unwrap();
     let v2 = store.import_factory_skill(body(1, "Version two")).unwrap();

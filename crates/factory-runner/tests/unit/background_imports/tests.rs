@@ -67,20 +67,8 @@ fn caught_up_statistics_park_until_an_input_changes_without_retiring_their_curso
         runner,
     )
     .unwrap();
-    let command = RunnerCommand {
-        id: CommandId::new(),
-        stream_id: StreamId::new(),
-        runner_id: runner,
-        ownership_epoch: 1,
-        kind: CommandKind::CheckOpenCode,
-        state: CommandState::Pending,
-        created_unix_ms: 1,
-        intent_key: None,
-        result: None,
-        workspace_spec: None,
-        agent_spec: None,
-        agent_progress: None,
-    };
+    let command =
+        crate::dispatch_tests::command(runner, CommandKind::CheckOpenCode, CommandState::Pending);
     let record = journal.receive(command.clone()).unwrap();
     journal.statistics_discover().unwrap();
     journal
@@ -153,7 +141,6 @@ fn caught_up_statistics_park_until_an_input_changes_without_retiring_their_curso
 
 #[test]
 fn historical_discovery_drains_existing_commands_without_an_idle_timer_or_native_history_reads() {
-    use clap::Parser;
     let directory = tempfile::tempdir().unwrap();
     let runner = factory_core::RunnerId::new();
     let journal = Journal::open(
@@ -162,15 +149,7 @@ fn historical_discovery_drains_existing_commands_without_an_idle_timer_or_native
         runner,
     )
     .unwrap();
-    let args = Args::parse_from([
-        "runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--server",
-        "http://factory",
-    ]);
+    let args = Args::for_test(runner, &["--server", "http://factory"]);
     assert!(journal.import_registrations(&args).unwrap().is_empty());
     assert!(journal.archive_backfill_deadline().unwrap().is_none());
     for _ in 0..17 {

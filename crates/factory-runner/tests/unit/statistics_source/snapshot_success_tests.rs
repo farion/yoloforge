@@ -10,11 +10,7 @@ async fn statistics_paths_wait_for_projection_on_one_sse_receive_instead_of_poll
         http::HeaderMap,
         response::sse::{Event, Sse},
     };
-    let command: RunnerCommand = serde_json::from_value(json!({
-        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
-        "ownership_epoch":1,"kind":"run_agent","state":"succeeded","created_unix_ms":1
-    }))
-    .unwrap();
+    let command = crate::dispatch_tests::agent_command(RunnerId::new(), CommandState::Succeeded);
     let entered = Arc::new(tokio::sync::Notify::new());
     let projected = Arc::new(tokio::sync::Notify::new());
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -65,7 +61,6 @@ async fn statistics_paths_wait_for_projection_on_one_sse_receive_instead_of_poll
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unfinished_final_page_is_rescheduled_before_an_absent_native_source_can_retire_it() {
-    use clap::Parser;
     let temp = tempfile::tempdir().unwrap();
     let repo = temp.path().join("repo");
     std::fs::create_dir(&repo).unwrap();
@@ -87,11 +82,7 @@ async fn unfinished_final_page_is_rescheduled_before_an_absent_native_source_can
     )
     .unwrap();
     let oid = git(&repo, &["rev-parse", "HEAD"]).unwrap();
-    let command: RunnerCommand = serde_json::from_value(json!({
-        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
-        "ownership_epoch":1,"kind":"run_agent","state":"succeeded","created_unix_ms":1
-    }))
-    .unwrap();
+    let command = crate::dispatch_tests::agent_command(RunnerId::new(), CommandState::Succeeded);
     let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let count = requests.clone();
     let app=Router::new().route("/v1/runners/{runner}/commands/{id}/statistics-source",
@@ -149,15 +140,7 @@ async fn unfinished_final_page_is_rescheduled_before_an_absent_native_source_can
     journal
         .statistics_progress(&session, &record, 0, 0, &[], None, 100)
         .unwrap();
-    let args = Args::parse_from([
-        "runner",
-        "--id",
-        &command.runner_id.to_string(),
-        "--name",
-        "test",
-        "--server",
-        &endpoint,
-    ]);
+    let args = Args::for_test(command.runner_id, &["--server", &endpoint]);
     let client =
         FactoryClient::new(&endpoint, "test-snapshot-pagination-token-at-least-32").unwrap();
     step(&client, &journal, &args, RegistrationId::new())
@@ -199,11 +182,7 @@ async fn final_snapshot_ignores_external_paths_and_reads_literal_git_paths_at_it
     )
     .unwrap();
     let snapshot = git(&repo, &["rev-parse", "HEAD"]).unwrap();
-    let command: RunnerCommand = serde_json::from_value(json!({
-        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
-        "ownership_epoch":1,"kind":"run_agent","state":"succeeded","created_unix_ms":1
-    }))
-    .unwrap();
+    let command = crate::dispatch_tests::agent_command(RunnerId::new(), CommandState::Succeeded);
     let bodies = Arc::new(Mutex::new(Vec::<ReportNativeStatistics>::new()));
     let captured = bodies.clone();
     let app=Router::new().route("/v1/runners/{runner}/commands/{id}/statistics-source",

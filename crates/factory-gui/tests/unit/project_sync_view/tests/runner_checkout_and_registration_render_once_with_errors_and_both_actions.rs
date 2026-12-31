@@ -1,15 +1,10 @@
 use super::*;
 use crate::app::RED;
-use std::sync::Arc;
 
 #[test]
 fn runner_checkout_and_registration_render_once_with_errors_and_both_actions() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot
-        .server_capabilities
-        .push(wire::STATUS_CAPABILITY.into());
+    let (mut app, project) = project_fixture();
+    let snapshot = status_snapshot(&mut app);
     let runner = snapshot.runners[0].id;
     let name = snapshot.runners[0].name.clone();
     let mut state = snapshot.project_sync[&project].clone();
@@ -142,12 +137,8 @@ fn runner_checkout_states_render_takeover_only_for_pending_local_work() {
             Status::Offline,
         ),
     ] {
-        let mut app = fixture();
-        let project = app.settings.project.unwrap();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        snapshot
-            .server_capabilities
-            .push(wire::STATUS_CAPABILITY.into());
+        let (mut app, project) = project_fixture();
+        let snapshot = status_snapshot(&mut app);
         let runner = snapshot.runners[0].id;
         snapshot.runners[0].connection = if connected {
             ConnectionState::Online
@@ -234,13 +225,9 @@ fn runner_checkout_states_render_takeover_only_for_pending_local_work() {
 #[test]
 fn online_remote_runner_checkout_action_does_not_depend_on_a_local_runner() {
     for size in [egui::vec2(820.0, 720.0), egui::vec2(1440.0, 1000.0)] {
-        let mut app = fixture();
-        let project = app.settings.project.unwrap();
+        let (mut app, project) = project_fixture();
         let runner = RunnerId::new();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        snapshot
-            .server_capabilities
-            .push(wire::STATUS_CAPABILITY.into());
+        let snapshot = status_snapshot(&mut app);
         let mut remote = snapshot.runners[0].clone();
         remote.id = runner;
         remote.name = "Remote Runner".into();
@@ -422,12 +409,8 @@ fn integrator_header_distinguishes_automatic_repair_from_user_input() {
 
 #[test]
 fn sync_skeleton_stops_on_failure_and_preserves_a_matching_background_view() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot
-        .server_capabilities
-        .push(wire::STATUS_CAPABILITY.into());
+    let (mut app, project) = project_fixture();
+    let snapshot = status_snapshot(&mut app);
     let view = wire::StatusView {
         copies: None,
         boot_id: snapshot.boot_id,
@@ -459,12 +442,8 @@ fn sync_skeleton_stops_on_failure_and_preserves_a_matching_background_view() {
 
 #[test]
 fn integrator_header_uses_authoritative_input_requirement() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot
-        .server_capabilities
-        .push(wire::STATUS_CAPABILITY.into());
+    let (mut app, project) = project_fixture();
+    let snapshot = status_snapshot(&mut app);
     let mut state = snapshot.project_sync.remove(&project).unwrap();
     state.integration.working = true;
     state.integration.blocked = true;
@@ -493,9 +472,8 @@ fn integrator_header_uses_authoritative_input_requirement() {
 
 #[test]
 fn sync_read_failures_are_inline_preserve_data_and_clear_after_retry() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let (mut app, project) = project_fixture();
+    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.server_capabilities.extend([
         wire::TARGETS_CAPABILITY.into(),
         wire::FACTORY_MERGER_CAPABILITY.into(),

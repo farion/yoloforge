@@ -4,7 +4,7 @@ fn agents_menu_counter_renders_in_both_sidebar_modes_and_clears_stale_totals() {
 
     for collapsed in [false, true] {
         let mut app = fixture();
-        Arc::make_mut(app.snapshot.as_mut().unwrap())
+        app.fixture_snapshot_mut()
             .server_capabilities
             .push(factory_protocol::desktop_reads::CAPABILITY.into());
         app.settings.page = Page::Overview;

@@ -554,15 +554,7 @@ fn sync_changes_preserve_assigned_work_but_fence_conflicting_checkout_state() {
                 )
                 .unwrap();
             let ticket = store
-                .submit_task(task_submission(SaveTask {
-                    request_id: RequestId::new(),
-                    id: None,
-                    expected_revision: Revision(0),
-                    project_id: project.id,
-                    requested_session: None,
-                    prompt: "Keep my work".into(),
-                    images: vec![],
-                }))
+                .submit_task(new_task::submission(project.id, "Keep my work"))
                 .unwrap();
             let owner = store
                 .create_stream(CreateStream {

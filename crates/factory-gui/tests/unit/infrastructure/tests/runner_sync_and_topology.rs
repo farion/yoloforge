@@ -26,7 +26,7 @@ fn runner_sync_labels_follow_git_state_while_header_color_shows_availability() {
     .into_iter()
     .enumerate()
     {
-        let runner = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0];
+        let runner = &mut app.fixture_snapshot_mut().runners[0];
         runner.project_sync = Some(RunnerStatus {
             projects: 3,
             behind,
@@ -80,7 +80,7 @@ fn runner_sync_labels_follow_git_state_while_header_color_shows_availability() {
             "{label}"
         );
     }
-    let runner = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0];
+    let runner = &mut app.fixture_snapshot_mut().runners[0];
     runner.connection = ConnectionState::Unreachable;
     assert_eq!(
         workers(&app, None, false, now_ms()).columns[0].1[0]
@@ -204,7 +204,7 @@ fn runner_columns_and_ports_preserve_remote_and_local_routes() {
     app.settings.page = crate::model::Page::Infrastructure;
     app.server = "https://factory.example".into();
     app.server_peer = Some("8.8.8.8".parse().unwrap());
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
     let mut hosted = snapshot.runners[0].clone();
     hosted.id = RunnerId::new();
     hosted.location = RunnerLocation::Server;
@@ -329,7 +329,7 @@ fn registered_local_runner_stays_left_when_factory_is_opened_at_another_url() {
     app.settings.page = crate::model::Page::Infrastructure;
     app.server = "https://factory.example".into();
     let alternate_url = "http://192.168.1.20:7432";
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let local = snapshot.runners[0].id;
     let mut remote = snapshot.runners[0].clone();
     remote.id = RunnerId::new();
@@ -432,7 +432,7 @@ fn desktop_clients_show_their_own_operating_system() {
 fn runner_and_desktop_show_ips_without_desktop_id_and_leave_name_clearance() {
     let mut app = live_fixture();
     app.settings.page = crate::model::Page::Infrastructure;
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.runners[0].ip = Some("2001:db8::42".parse().unwrap());
     let runner = runner_key(s.runners[0].id);
     let graph = infrastructure(&app, now_ms());

@@ -1,6 +1,8 @@
 package dev.yoloforge.mobile
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import org.json.JSONObject
 
 /** JSON and encrypted local storage are confined to this interoperability boundary. */
@@ -18,35 +20,33 @@ internal class LegacyConnectionDetailsSource(
     private var role: String? = null
     private var nextRoleRead = Long.MIN_VALUE
 
-    override fun read(): ConnectionDetails {
+    override suspend fun load(): ConnectionDetails {
         val pending =
-            try {
+            optional<Int?>(null) {
                 val record = pendingRecord()
                 if (record != null && record.optString("base") == endpoint) 1 else 0
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (interrupted: InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw interrupted
-            } catch (_: Exception) {
-                null
             }
         val now = clock()
         if (now >= nextRoleRead) {
+            // Only commit the cache after returning to the active caller's dispatcher.
+            role = optional(role) { roleRequest().takeIf { it.isNotEmpty() } }
             nextRoleRead = now + 60_000
-            try {
-                role = roleRequest().takeIf { it.isNotEmpty() }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (interrupted: InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw interrupted
-            } catch (_: Exception) {
-                // Optional access detail; neither connection nor message delivery depends on it.
-            }
         }
         return ConnectionDetails(pending, role)
     }
+
+    private suspend fun <T> optional(fallback: T, read: () -> T): T =
+        runInterruptible(Dispatchers.IO) {
+            try {
+                read()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (interrupted: InterruptedException) {
+                throw interrupted
+            } catch (_: Exception) {
+                fallback
+            }
+        }
 
     companion object {
         private fun detachedRoleReader(client: Api): () -> String {

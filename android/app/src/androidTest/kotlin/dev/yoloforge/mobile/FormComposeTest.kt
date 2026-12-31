@@ -1,13 +1,11 @@
 package dev.yoloforge.mobile
 
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.json.JSONArray
 import org.junit.Assert.*
 import org.junit.Rule
@@ -29,10 +27,7 @@ class FormComposeTest {
                 ),
                 null,
             )
-        compose.setContent {
-            val fields by form.state.collectAsStateWithLifecycle()
-            YoloTheme { FormScreen(fields, form::text, form::check, form::select) }
-        }
+        compose.setContent { YoloTheme { FormScreen(form.state) } }
         compose.onNodeWithContentDescription("conditional").assertDoesNotExist()
         compose.onNodeWithContentDescription("count").performTextReplacement("9")
         compose.onNodeWithContentDescription("conditional").assertIsDisplayed()
@@ -58,10 +53,7 @@ class FormComposeTest {
                 ),
                 null,
             )
-        compose.setContent {
-            val fields by form.state.collectAsStateWithLifecycle()
-            YoloTheme { FormScreen(fields, form::text, form::check, form::select) }
-        }
+        compose.setContent { YoloTheme { FormScreen(form.state) } }
         compose.onNodeWithText("Maussteuerung").performClick()
         compose.onNodeWithContentDescription("features").performTextReplacement("own\nmouse")
         compose.onNodeWithContentDescription("Selection").performClick()

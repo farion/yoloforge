@@ -252,15 +252,8 @@ pub(in super::super) fn direct_turns(
                     needs_input: row.get(6)?,
                 };
                 let direct = DirectAssignment {
-                    id: row
-                        .get::<_, String>(7)?
-                        .parse()
-                        .map_err(|_| pg::Error::Conversion)?,
-                    root: row
-                        .get::<_, Option<String>>(8)?
-                        .map(|root| root.parse())
-                        .transpose()
-                        .map_err(|_| pg::Error::Conversion)?,
+                    id: relational::parsed(row, 7)?,
+                    root: relational::opt_id(row, 8)?,
                     reference: row.get(9)?,
                     title: None,
                 };

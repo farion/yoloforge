@@ -1,25 +1,28 @@
 package dev.yoloforge.mobile
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
 class ConnectionDetailsSourceTest {
     @Test
-    fun localPendingRecordBelongsOnlyToItsOriginalServer() {
+    fun localPendingRecordBelongsOnlyToItsOriginalServer() = runBlocking {
         var pending: JSONObject? = JSONObject().put("base", "https://first.example")
         val source =
             LegacyConnectionDetailsSource("https://first.example", { pending }, { "operator" })
-        assertEquals(1, source.read().pendingCount)
+        assertEquals(1, source.load().pendingCount)
         pending = JSONObject().put("base", "https://other.example")
-        assertEquals(0, source.read().pendingCount)
+        assertEquals(0, source.load().pendingCount)
         pending = null
-        assertEquals(0, source.read().pendingCount)
+        assertEquals(0, source.load().pendingCount)
     }
 
     @Test
-    fun roleUpdatesAreBackgroundBoundedButDoNotStayStaleForEntireSession() {
+    fun roleUpdatesAreBackgroundBoundedButDoNotStayStaleForEntireSession() = runBlocking {
         var now = -100L
         var requests = 0
         var role = "operator"
@@ -33,18 +36,18 @@ class ConnectionDetailsSourceTest {
                 },
                 { now },
             )
-        assertEquals("operator", source.read().role)
+        assertEquals("operator", source.load().role)
         role = "viewer"
         now += 59_999
-        assertEquals("operator", source.read().role)
+        assertEquals("operator", source.load().role)
         assertEquals(1, requests)
         now++
-        assertEquals("viewer", source.read().role)
+        assertEquals("viewer", source.load().role)
         assertEquals(2, requests)
     }
 
     @Test
-    fun unavailableVaultAndOptionalRoleDoNotPreventBackgroundObservation() {
+    fun unavailableVaultAndOptionalRoleDoNotPreventBackgroundObservation() = runBlocking {
         var roleRequests = 0
         val source =
             LegacyConnectionDetailsSource(
@@ -56,7 +59,7 @@ class ConnectionDetailsSourceTest {
                 },
                 { 0 },
             )
-        repeat(3) { assertEquals(ConnectionDetails(null, null), source.read()) }
+        repeat(3) { assertEquals(ConnectionDetails(null, null), source.load()) }
         assertEquals(1, roleRequests)
     }
 
@@ -71,7 +74,7 @@ class ConnectionDetailsSourceTest {
                     ""
                 },
             )
-        assertThrows(CancellationException::class.java) { source.read() }
+        assertThrows(CancellationException::class.java) { runBlocking { source.load() } }
     }
 
     @Test
@@ -85,11 +88,29 @@ class ConnectionDetailsSourceTest {
                     ""
                 },
             )
-        try {
-            assertThrows(InterruptedException::class.java) { source.read() }
-            assertTrue(Thread.currentThread().isInterrupted)
-        } finally {
-            Thread.interrupted()
-        }
+        assertThrows(CancellationException::class.java) { runBlocking { source.load() } }
+    }
+
+    @Test
+    fun cancelledRoleResponseCannotPopulateCacheOrDelayNextRead() = runBlocking {
+        lateinit var refresh: Job
+        var requests = 0
+        val source =
+            LegacyConnectionDetailsSource(
+                "https://factory.example",
+                { null },
+                {
+                    if (++requests == 1) {
+                        refresh.cancel()
+                        "operator"
+                    } else "viewer"
+                },
+                { 0 },
+            )
+        refresh = launch { source.load() }
+        refresh.join()
+        assertTrue(refresh.isCancelled)
+        assertEquals("viewer", source.load().role)
+        assertEquals(2, requests)
     }
 }

@@ -273,9 +273,7 @@ fn managed_factory_offers_setup_upfront_and_retains_new_task_model_override() {
 fn empty_factory_has_one_primary_project_action_and_disables_all_project_navigation() {
     for default_model in [true, false] {
         let mut app = fixture();
-        Arc::make_mut(app.snapshot.as_mut().unwrap())
-            .projects
-            .clear();
+        app.fixture_snapshot_mut().projects.clear();
         app.settings.project = None;
         app.settings.cached_projects.clear();
         app.access = Some(AccessView {

@@ -1,3 +1,5 @@
+#[path = "../new_task.rs"]
+mod new_task;
 use super::*;
 
 #[test]
@@ -44,21 +46,8 @@ fn approvals_are_sorted_revisioned_and_pinned_at_submission() {
     );
     let ticket = store
         .submit_task(SubmitTask {
-            runner_selection: None,
             include_project_knowledge: Some(false),
-            grill_me: None,
-            task: SaveTask {
-                request_id: RequestId::new(),
-                id: None,
-                project_id: project.id,
-                expected_revision: Revision(0),
-                prompt: "Work".into(),
-                images: vec![],
-                requested_session: None,
-            },
-            edit_token: None,
-            files: vec![],
-            draft: false,
+            ..new_task::submission(project.id, "Work")
         })
         .unwrap();
     assert!(matches!(

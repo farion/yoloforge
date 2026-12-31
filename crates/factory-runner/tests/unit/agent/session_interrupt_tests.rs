@@ -5,7 +5,6 @@ use axum::{
     response::IntoResponse,
     Json, Router,
 };
-use clap::Parser;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
@@ -270,25 +269,12 @@ async fn cancellation_case(mode: &'static str) {
         journal.save(&record).unwrap();
     }
     let mut args = if mode == "missing-registration" {
-        Args::try_parse_from([
-            "factory-runner",
-            "--id",
-            &runner.to_string(),
-            "--name",
-            "test",
-        ])
-        .unwrap()
+        Args::for_test(runner, &[])
     } else {
-        Args::try_parse_from([
-            "factory-runner",
-            "--id",
-            &runner.to_string(),
-            "--name",
-            "test",
-            "--opencode-registration",
-            registration.to_str().unwrap(),
-        ])
-        .unwrap()
+        Args::for_test(
+            runner,
+            &["--opencode-registration", registration.to_str().unwrap()],
+        )
     };
     args.workspace_root = Some(root);
     let factory = FactoryClient::new(&endpoint, &"t".repeat(32)).unwrap();
@@ -559,8 +545,7 @@ async fn interrupt_transport_reconnect_keeps_the_current_registration() {
     let registration = RegistrationId::new();
     let directory = tempfile::tempdir().unwrap();
     let journal = Journal::open(&directory.path().join("journal"), &endpoint, runner).unwrap();
-    let args =
-        Args::try_parse_from(["runner", "--id", &runner.to_string(), "--name", "test"]).unwrap();
+    let args = Args::for_test(runner, &[]);
     let factory = FactoryClient::new(&endpoint, &"t".repeat(32)).unwrap();
     let run = interrupts(&factory, &journal, &args, registration);
     tokio::pin!(run);

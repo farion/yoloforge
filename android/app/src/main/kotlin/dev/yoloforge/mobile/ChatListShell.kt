@@ -33,7 +33,7 @@ internal class ChatListShell(private val context: Context, private val select: (
     fun loading() {
         rows.removeAllViews()
         rows.addView(
-            ContentSkeleton(context, ContentSkeleton.Kind.CHATS),
+            ContentSkeleton(context, SkeletonKind.CHATS),
             LinearLayout.LayoutParams(-1, FactoryStyle.dp(context, 448)),
         )
     }

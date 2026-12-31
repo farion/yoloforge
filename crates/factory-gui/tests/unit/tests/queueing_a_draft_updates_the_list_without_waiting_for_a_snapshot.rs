@@ -13,7 +13,7 @@ fn queueing_a_draft_updates_the_list_without_waiting_for_a_snapshot() {
         let mut app = fixture();
         app.set_page(Page::Tasks);
         app.task_filter = TaskBucket::Draft.index();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         snapshot.payloads_deferred = true;
         snapshot.commands.clear();
         snapshot.streams.clear();
@@ -55,7 +55,7 @@ fn queueing_a_draft_updates_the_list_without_waiting_for_a_snapshot() {
                 _ => draft.prompt = Some("Neu auf dem Server".into()),
             }
             if scenario != "server-only" {
-                Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].revision = draft.revision;
+                app.fixture_snapshot_mut().tickets[0].revision = draft.revision;
             }
         }
         saved.persist(&mut app);
@@ -93,7 +93,7 @@ fn queueing_a_draft_updates_the_list_without_waiting_for_a_snapshot() {
         assert!(app.snapshot.as_ref().unwrap().tickets[0].draft);
 
         let request = if scenario == "server-only" {
-            Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].revision = draft.revision;
+            app.fixture_snapshot_mut().tickets[0].revision = draft.revision;
             app.backend.emit_for_test(Event::Request(
                 request,
                 Err(Failure {
@@ -335,7 +335,7 @@ fn reopening_an_uncertain_task_save_reconciles_the_original_request_not_a_new_ed
 #[test]
 fn offline_runner_keeps_its_routing_run_in_the_active_orchestrator_view() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.runners[0].connection = ConnectionState::Unreachable;
     let command = &mut snapshot.commands[0];
     command.runner_id = snapshot.runners[0].id;

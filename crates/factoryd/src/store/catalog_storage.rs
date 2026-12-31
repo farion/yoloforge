@@ -260,6 +260,7 @@ pub(super) use models::load_factory_models;
 pub(super) use models::load_oauth_outcome;
 pub(super) use models::load_project_models;
 pub(super) use models::load_task_models;
+pub(super) use models::read_selection;
 pub(super) use models::save_factory_models;
 pub(super) use models::save_oauth_outcome;
 pub(super) use models::save_project_models;

@@ -2,7 +2,7 @@
 fn overview_cards_are_in_place_on_reflow_and_on_return() {
     let mut app = crate::tests::fixture();
     app.settings.page = Page::Overview;
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.commands.clear();
     snapshot.questions.clear();
     let ticket = &mut snapshot.tickets[0];
@@ -23,9 +23,7 @@ fn overview_cards_are_in_place_on_reflow_and_on_return() {
     let first = card_rect(id);
 
     let preceding_id = preceding.id;
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .tickets
-        .push(preceding);
+    app.fixture_snapshot_mut().tickets.push(preceding);
     frame(&mut app, size, vec![]);
     let second = card_rect(id);
     assert!(second.top() > first.top());
@@ -33,7 +31,7 @@ fn overview_cards_are_in_place_on_reflow_and_on_return() {
 
     app.settings.page = Page::Tasks;
     frame(&mut app, size, vec![]);
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::Validating;
+    app.fixture_snapshot_mut().tickets[0].status = TicketState::Validating;
     app.settings.page = Page::Overview;
     frame(&mut app, size, vec![]);
     let validation: Rect = ctx
@@ -55,7 +53,7 @@ fn acceptance_card_opens_the_indexed_session_without_accepting() {
     let mut app = crate::tests::fixture();
     app.settings.page = Page::Overview;
     app.factory_flow.motion = false;
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.server_capabilities.push(desktop_reads::CAPABILITY.into());
     s.server_capabilities
         .push(factory_protocol::INTENT_ACTION_CAPABILITY.into());
@@ -142,7 +140,7 @@ fn acceptance_card_opens_the_indexed_session_without_accepting() {
 fn optimistic_close_reflows_immediately_and_reverses_with_a_visible_error() {
     let mut app = crate::tests::fixture();
     app.settings.page = Page::Overview;
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot
         .server_capabilities
         .push(factory_protocol::INTENT_ACTION_CAPABILITY.into());
@@ -319,7 +317,7 @@ fn acceptance_checkmark_submits_once_from_overview_and_list_without_opening_the_
         let mut app = crate::tests::fixture();
         app.settings.page = page;
         app.factory_flow.motion = false;
-        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let s = app.fixture_snapshot_mut();
         s.server_capabilities
             .push(factory_protocol::INTENT_ACTION_CAPABILITY.into());
         s.tickets[0].status = TicketState::WaitingAcceptance;
@@ -446,7 +444,7 @@ fn overview_sidebar_replaces_clock_when_only_acceptance_cards_remain() {
     let mut app = crate::tests::fixture();
     app.settings.page = Page::Overview;
     app.factory_flow.motion = false;
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     complete(s);
     s.tickets[0].status = TicketState::TargetMainConfirmed;
     s.tickets[0].state_changed_unix_ms = now_ms();
@@ -479,8 +477,7 @@ fn overview_sidebar_replaces_clock_when_only_acceptance_cards_remain() {
     );
     assert!(!text.iter().any(|s| s == icons::QUESTION));
 
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].status =
-        TicketState::WaitingAcceptance;
+    app.fixture_snapshot_mut().tickets[1].status = TicketState::WaitingAcceptance;
     let text = sidebar_icons(&mut app);
     assert!(
         text.iter().any(|s| s == design::ACCEPTANCE_ICON),
@@ -488,14 +485,13 @@ fn overview_sidebar_replaces_clock_when_only_acceptance_cards_remain() {
     );
     assert!(!text.iter().any(|s| s == icons::CLOCK));
 
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].status =
-        TicketState::ImplementationNeedsReply;
+    app.fixture_snapshot_mut().tickets[1].status = TicketState::ImplementationNeedsReply;
     let text = sidebar_icons(&mut app);
     assert!(text.iter().any(|s| s == icons::QUESTION), "{text:?}");
     assert!(!text.iter().any(|s| s == design::ACCEPTANCE_ICON));
 
     // After the last card is accepted, neither badge remains.
-    for ticket in &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets {
+    for ticket in &mut app.fixture_snapshot_mut().tickets {
         ticket.status = TicketState::Accepted;
     }
     let s = app.snapshot.as_ref().unwrap();
@@ -511,8 +507,7 @@ fn overview_sidebar_and_cards_follow_the_selected_project() {
     app.settings.page = Page::Overview;
     app.factory_flow.motion = false;
     app.settings.hide_overview_session_activity = false;
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    s.questions.clear();
+    let s = app.fixture_without_questions();
     s.tickets[0].routing_note = factory_protocol::DISCUSSION_OPEN_NOTE.into();
     s.tickets[0].status = TicketState::DiscussionNeedsDecision;
     let discussion = s.commands[0].agent_spec.as_mut().unwrap();
@@ -599,7 +594,7 @@ fn overview_sidebar_and_cards_follow_the_selected_project() {
         egui::Shape::Text(t) if t.galley.job.text == preview)));
     assert!(has_icon(&output, icons::GEAR_SIX, BLUE));
 
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.commands[1].state = CommandState::Failed;
     s.tickets
         .iter_mut()

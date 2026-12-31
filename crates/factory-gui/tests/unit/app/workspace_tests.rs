@@ -1,5 +1,4 @@
 use super::*;
-use std::sync::Arc;
 
 #[test]
 fn workspace_round_trip_restores_order_selection_views_and_all_tab_kinds_without_history() {
@@ -110,7 +109,7 @@ fn workspace_restore_bounds_selection_and_reads_archived_destinations_once() {
     app.settings.workspaces[0].active_tab = usize::MAX;
     app.restore_workspace();
     assert_eq!(app.active_tab, 1);
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
+    app.fixture_snapshot_mut()
         .server_capabilities
         .push(desktop_reads::CAPABILITY.into());
     app.load_active_workspace_context();

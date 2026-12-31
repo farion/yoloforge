@@ -103,7 +103,7 @@ fn intent_delete_dialog_fits_its_content_and_only_scrolls_on_overflow() {
 fn offline_intent_restart_is_only_in_the_session_header_menu() {
     use factory_protocol::desktop_reads::{IntentContext, IntentRow, CAPABILITY};
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.server_capabilities.push(CAPABILITY.into());
     snapshot.runners[0].connection = ConnectionState::Unreachable;
     let ticket = snapshot.tickets[0].id;
@@ -147,7 +147,7 @@ fn offline_intent_restart_is_only_in_the_session_header_menu() {
         .data(|d| d.get_temp(egui::Id::new("test-session-more")))
         .unwrap();
     row.revision = Revision(revision.0 + 1);
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].revision = row.revision;
+    app.fixture_snapshot_mut().tickets[0].revision = row.revision;
     draw(&mut app, click_events(more.center()));
     assert!(!draw(&mut app, vec![]).iter().any(|line| line == label));
     assert!(ctx.data(|d| d.get_temp::<egui::Rect>(button)).is_none());
@@ -337,9 +337,7 @@ fn confirmed_project_is_available_in_the_dropdown_without_a_snapshot_refresh() {
 #[test]
 fn project_delete_dialog_keeps_its_action_close_to_the_content() {
     let mut app = fixture();
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .commands
-        .clear();
+    app.fixture_snapshot_mut().commands.clear();
     let project = app.project().unwrap().clone();
     let mut dialog = Dialog::form(
         "Projekt löschen",
@@ -402,8 +400,7 @@ fn project_delete_dialog_keeps_its_action_close_to_the_content() {
 #[test]
 fn orchestrator_settings_live_in_project_settings_not_above_the_list() {
     use crate::project_settings::ProjectSection;
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = project_fixture();
     app.set_page(Page::Orchestrator);
     let ctx = app.backend.context().clone();
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
@@ -466,7 +463,7 @@ fn orchestrator_settings_live_in_project_settings_not_above_the_list() {
 #[test]
 fn queued_intent_list_keeps_routing_metadata_out_of_the_row() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.commands.clear();
     snapshot.streams.clear();
     snapshot.questions.clear();

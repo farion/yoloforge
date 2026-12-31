@@ -2,7 +2,7 @@
 fn opencode_question_controls_follow_the_whole_virtual_history() {
     for from_intent in [false, true] {
         let mut app = fixture();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         let root = snapshot.commands[0].session_root();
         let ticket = snapshot.tickets[0].id;
         snapshot.tickets[0].execution_command = Some(root);
@@ -113,7 +113,7 @@ fn opencode_radio_question_previews_choices_and_keeps_a_separate_custom_draft() 
         (egui::vec2(1100.0, 800.0), false),
     ] {
         let mut app = fixture();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         let root = snapshot.commands[0].session_root();
         snapshot.manual_sessions.push(root);
         snapshot.questions.truncate(1);
@@ -268,7 +268,7 @@ fn opencode_radio_question_previews_choices_and_keeps_a_separate_custom_draft() 
             Ok(json!(question)),
         ));
         app.receive();
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
+        app.fixture_snapshot_mut().commands[0].state = CommandState::Succeeded;
         let text = render(&mut app, vec![]);
         assert!(!opencode_indicator(&ctx).1);
         assert!(ctx
@@ -356,7 +356,7 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
 {
     let mut app = fixture();
     app.online = true;
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot
         .server_capabilities
         .push(factory_protocol::QUESTION_ANSWER_IMAGES_CAPABILITY.into());
@@ -608,7 +608,7 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
 fn opencode_transcript_always_contains_human_and_automatic_question_answers_without_archives() {
     let mut app = fixture();
     app.online = false;
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let root = snapshot.commands[0].session_root();
     snapshot.questions.truncate(2);
     for (index, q) in snapshot.questions.iter_mut().enumerate() {
@@ -661,7 +661,7 @@ fn opencode_transcript_always_contains_human_and_automatic_question_answers_with
 #[test]
 fn opencode_keeps_answered_forms_before_the_response_even_when_tool_and_form_ids_differ() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let command = &snapshot.commands[0];
     let root = command.session_root();
     snapshot.questions.truncate(1);

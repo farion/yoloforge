@@ -1,6 +1,5 @@
 use super::*;
 use axum::{http::StatusCode, response::IntoResponse, routing::get, Json, Router};
-use clap::Parser;
 use serde_json::json;
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -55,15 +54,7 @@ async fn purge_retry_policy_missing_journal_stops_without_deleting_or_claiming_s
     let state = tempfile::tempdir().unwrap();
     let runner = RunnerId::new();
     let path = state.path().join("runner.sqlite3");
-    let args = Args::parse_from([
-        "factory-runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--journal",
-        path.to_str().unwrap(),
-    ]);
+    let args = Args::for_test(runner, &["--journal", path.to_str().unwrap()]);
     let journal = Journal::open(&path, "http://factory", runner).unwrap();
     let command = CommandId::new();
     let spool = state.path().join("archive-blobs").join(command.to_string());
@@ -256,17 +247,15 @@ async fn original_purge_is_fenced_restart_safe_and_erases_inputs_without_rebuild
     .unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let db_path = state.path().join("runner.sqlite3");
-    let args = Args::parse_from([
-        "factory-runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--journal",
-        db_path.to_str().unwrap(),
-        "--opencode-registration",
-        registration.to_str().unwrap(),
-    ]);
+    let args = Args::for_test(
+        runner,
+        &[
+            "--journal",
+            db_path.to_str().unwrap(),
+            "--opencode-registration",
+            registration.to_str().unwrap(),
+        ],
+    );
     let journal = Journal::open(&db_path, "http://factory", runner).unwrap();
     let mut record = journal.receive(command.clone()).unwrap();
     record.agent = Some(

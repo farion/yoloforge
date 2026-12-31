@@ -3,7 +3,7 @@ use super::*;
 fn app() -> App {
     let mut app = crate::tests::fixture();
     app.online = true;
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
+    app.fixture_snapshot_mut()
         .server_capabilities
         .push(CAPABILITY.into());
     app

@@ -158,8 +158,7 @@ fn runner_header_icon_shows_only_availability_without_work_animation() {
     let (bounds, waiting_color) = icon_at(&app, 0.0);
     assert_eq!(icon_at(&app, 0.7), (bounds, waiting_color));
 
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     assert_eq!(icon_at(&app, 1.4), (bounds, GREEN));
     assert_eq!(icon_at(&app, 2.1), (bounds, GREEN));
@@ -172,14 +171,14 @@ fn runner_header_icon_shows_only_availability_without_work_animation() {
     assert_eq!(icon_at(&app, 4.9), (bounds, GREEN));
 
     ctx.style_mut(|style| style.animation_time = animation_time);
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
+    app.fixture_snapshot_mut().commands[0].state = CommandState::Succeeded;
     assert_eq!(icon_at(&app, 6.3), (bounds, GREEN));
 }
 
 #[test]
 fn runner_header_keeps_release_activity_separate_from_availability() {
     let mut app = crate::tests::fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.commands.clear();
     let mut runners = snapshot.runners.clone();
     let assigned = runners[0].id;
@@ -247,7 +246,7 @@ fn runner_header_keeps_release_activity_separate_from_availability() {
 #[test]
 fn unreachable_runner_header_is_gray_even_with_cached_work_and_errors() {
     let mut app = crate::tests::fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let runner = &mut snapshot.runners[0];
     runner.connection = ConnectionState::Unreachable;
     runner.release_running = true;
@@ -269,7 +268,7 @@ fn unreachable_runner_header_is_gray_even_with_cached_work_and_errors() {
 #[test]
 fn runner_header_never_flashes_red_during_automatic_recovery() {
     let mut app = crate::tests::fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.commands.clear();
     snapshot.runners[0].opencode = OpenCodeStatus::Ready {
         version: "1.0".into(),
@@ -278,26 +277,23 @@ fn runner_header_never_flashes_red_during_automatic_recovery() {
     for retrying in [None, Some(true)] {
         for operation in ["Command receive", "Command wait 123", "Command 123"] {
             for _ in 0..10 {
-                Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].issues =
+                app.fixture_snapshot_mut().runners[0].issues =
                     vec![factory_protocol::RunnerIssue {
                         operation: operation.into(),
                         message: "Factory nicht erreichbar".into(),
                         retrying,
                     }];
                 assert_eq!(read(&app), GREEN);
-                Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0]
-                    .issues
-                    .clear();
+                app.fixture_snapshot_mut().runners[0].issues.clear();
                 assert_ne!(read(&app), RED);
             }
         }
     }
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].opencode = OpenCodeStatus::Unavailable;
+    app.fixture_snapshot_mut().runners[0].opencode = OpenCodeStatus::Unavailable;
     assert_eq!(read(&app), GREEN);
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].opencode =
-        OpenCodeStatus::Unsupported {
-            version: "0.0".into(),
-        };
+    app.fixture_snapshot_mut().runners[0].opencode = OpenCodeStatus::Unsupported {
+        version: "0.0".into(),
+    };
     assert_eq!(read(&app), GREEN);
 }
 
@@ -307,7 +303,7 @@ fn runner_header_health_is_global_while_sync_bars_remain_project_scoped() {
     let current = app.settings.project.unwrap();
     let pending = ProjectId::new();
     let blocked = ProjectId::new();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.commands.clear();
     let mut presence = DesktopPresence {
         connected_desktops: None,
@@ -531,7 +527,7 @@ fn runner_header_omits_technical_diagnostics_without_removing_them_from_runner_d
 #[test]
 fn runner_header_marks_a_checkpoint_and_sync_in_another_project() {
     let mut app = crate::tests::fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.tickets.clear();
     snapshot.questions.clear();
     let command = &mut snapshot.commands[0];
@@ -546,11 +542,11 @@ fn runner_header_marks_a_checkpoint_and_sync_in_another_project() {
     };
     assert_eq!(read(&app).0, GREEN);
 
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.commands[0].state = CommandState::Succeeded;
     assert_eq!(read(&app).0, GREEN);
 
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.runners[0].project_sync_status.insert(
         ProjectId::new(),
         project_sync::ProjectStatus {
@@ -570,8 +566,7 @@ fn runner_header_marks_a_checkpoint_and_sync_in_another_project() {
 
 #[test]
 fn header_sync_survives_view_snapshots_without_mixing_projects() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     let other = ProjectId::new();
     let head = "a".repeat(40);
     let mut overview = (**app.snapshot.as_ref().unwrap()).clone();

@@ -8,18 +8,14 @@ internal object ModelLabels {
     fun execution(
         selection: JSONObject?,
         providerKey: String,
-        accesses: JSONArray?,
+        providerName: String?,
         reasoning: String?,
         modelDefault: String = "Modellstandard",
     ): String {
         if (selection == null) return ""
         val id = selection.optString("model_id", "")
         val identity = selection.optString(providerKey)
-        val provider =
-            IntentFlow.records(accesses)
-                .firstOrNull { it.optString("id") == identity }
-                ?.optString("name", identity)
-                ?: identity.takeUnless { it.startsWith("factory-") }.orEmpty()
+        val provider = providerName ?: identity.takeUnless { it.startsWith("factory-") }.orEmpty()
         return listOf(id, reasoning ?: modelDefault, provider)
             .filter { it.isNotEmpty() }
             .joinToString(" / ")

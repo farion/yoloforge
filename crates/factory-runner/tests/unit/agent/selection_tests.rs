@@ -81,11 +81,7 @@ async fn delivery_case(confirm: bool) {
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let factory = FactoryClient::new(&endpoint, &"t".repeat(32)).unwrap();
     let client = OpenCodeClient::from_credentials(endpoint, "test".into()).unwrap();
-    let command: RunnerCommand = serde_json::from_value(json!({
-        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
-        "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1
-    }))
-    .unwrap();
+    let command = crate::dispatch_tests::agent_command(RunnerId::new(), CommandState::Accepted);
     deliver_selection(
         &factory,
         RegistrationId::new(),

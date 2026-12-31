@@ -1,3 +1,4 @@
+use super::event_reads::idle;
 use super::*;
 use factory_core::{CommandId, TicketState};
 
@@ -12,22 +13,8 @@ fn prompt_waits_and_work_have_short_labels_and_matching_colors() {
     command.state = CommandState::Accepted;
     command.agent_spec.as_mut().unwrap().role = directs::ROLE.into();
     let mut direct = directs::Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        id: CommandId::new(),
-        project_id: snapshot.projects[0].id,
-        state: directs::DirectState::Open,
         stream_id: Some(command.stream_id),
-        created_unix_ms: 1,
-        root_command_id: Some(command.id),
-        current_command_id: Some(command.id),
-        reference: None,
-        selection: None,
-        preparation_failed: false,
-        release_agent: false,
+        ..crate::tests::fixture_chat(snapshot.projects[0].id, Some(command.id))
     };
     for (phase, summary, label, color, working) in [
         (
@@ -111,7 +98,7 @@ fn prompt_waits_and_work_have_short_labels_and_matching_colors() {
 }
 
 pub(super) fn ready_read(app: &mut App) -> u64 {
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
+    app.fixture_snapshot_mut()
         .server_capabilities
         .push(TAB_STATUS_CAPABILITY.into());
     let ctx = app.backend.context().clone();
@@ -137,7 +124,7 @@ fn presence_recolors_background_tabs_without_replacing_glyphs_labels_or_timers()
     app.view_intent(intent);
     let request = ready_read(&mut app);
     let key = app.tab_activity.tabs[0];
-    let s = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     let runner_id = Some(s.runners[0].id);
     s.commands.clear();
     s.tickets.clear();
@@ -166,8 +153,7 @@ fn presence_recolors_background_tabs_without_replacing_glyphs_labels_or_timers()
         );
         let before = icon(&app, 0);
         assert_eq!(before.1, expected, "{state:?}");
-        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection =
-            Unreachable;
+        app.fixture_snapshot_mut().runners[0].connection = Unreachable;
         let offline = icon(&app, 0);
         assert_eq!(
             (offline.0, offline.2, &offline.3),
@@ -181,7 +167,7 @@ fn presence_recolors_background_tabs_without_replacing_glyphs_labels_or_timers()
                 MUTED
             }
         );
-        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection = Online;
+        app.fixture_snapshot_mut().runners[0].connection = Online;
         assert_eq!(icon(&app, 0), before);
         assert_eq!(app.tab_activity.request, request);
     }
@@ -189,36 +175,29 @@ fn presence_recolors_background_tabs_without_replacing_glyphs_labels_or_timers()
 
 #[test]
 fn foreground_and_background_tabs_keep_the_same_complete_status() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     let first = app.snapshot.as_ref().unwrap().commands[0].id;
     app.open_session(project, first);
     app.push_session_tab(project, CommandId::new(), "Queued".into(), None);
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let mut queued_ticket = snapshot.tickets[0].clone();
     queued_ticket.id = factory_core::TicketId::new();
     queued_ticket.status = TicketState::Backlog;
     queued_ticket.execution_command = None;
-    app.tabs[1].intent = Some(queued_ticket.id);
+    let queued_id = queued_ticket.id;
     snapshot.tickets.push(queued_ticket);
+    app.tabs[1].intent = Some(queued_id);
     let request = ready_read(&mut app);
     let active = target(&app, &app.tabs[0], server(&app));
     let queued = target(&app, &app.tabs[1], server(&app));
     let running = TabStatus {
-        runner_id: None,
-        intent_state_changed_unix_ms: 0,
-        direct: None,
-        intent_status: None,
-        awaiting_title: false,
         session: TabSessionStatus::Working,
+        ..idle()
     };
     let waiting = TabStatus {
-        runner_id: None,
-        intent_state_changed_unix_ms: 0,
-        direct: None,
         intent_status: Some(TicketState::Backlog),
         awaiting_title: true,
-        session: TabSessionStatus::Idle,
+        ..idle()
     };
     receive(
         &mut app,
@@ -231,7 +210,7 @@ fn foreground_and_background_tabs_keep_the_same_complete_status() {
     assert!(!before[1].2);
 
     // The indexed view can replace both its command and Intent lists when switching tabs.
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.commands.clear();
     snapshot.tickets.clear();
     app.active_tab = 1;
@@ -259,11 +238,9 @@ fn foreground_and_background_tabs_keep_the_same_complete_status() {
 #[test]
 fn switching_intent_phases_keeps_the_top_tab_status_and_poll_target() {
     use factory_core::{AgentPhase, CommandState, TicketState};
-    use std::sync::Arc;
 
     let mut app = crate::tests::fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     let implementation = snapshot.commands[0].clone();
     let mut discussion = implementation.clone();
@@ -283,12 +260,9 @@ fn switching_intent_phases_keeps_the_top_tab_status_and_poll_target() {
     let status_target = app.tab_activity.tabs[0];
     assert_eq!(status_target.root, CommandId(intent.0));
     let running = TabStatus {
-        runner_id: None,
-        intent_state_changed_unix_ms: 0,
-        direct: None,
         intent_status: Some(TicketState::InProgress),
-        awaiting_title: false,
         session: TabSessionStatus::Working,
+        ..idle()
     };
     receive(&mut app, request, vec![(status_target, running.clone())]);
     let before = icon(&app, 0);
@@ -305,7 +279,7 @@ fn switching_intent_phases_keeps_the_top_tab_status_and_poll_target() {
 
     // A scoped snapshot can temporarily contain only the viewed transcript.
     app.switch_intent_run(0, &snapshot, intent, &discussion);
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
+    app.fixture_snapshot_mut()
         .commands
         .retain(|c| c.id == discussion.id);
     poll(&mut app, &ctx);
@@ -324,8 +298,7 @@ fn switching_intent_phases_keeps_the_top_tab_status_and_poll_target() {
 
 #[test]
 fn a_replaced_tab_does_not_inherit_stale_status() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     app.push_session_tab(project, CommandId::new(), "Session".into(), None);
     let old_request = ready_read(&mut app);
     let old = target(&app, &app.tabs[0], server(&app));
@@ -335,12 +308,8 @@ fn a_replaced_tab_does_not_inherit_stale_status() {
     poll(&mut app, &ctx);
     let request = app.tab_activity.request;
     let working = TabStatus {
-        runner_id: None,
-        intent_state_changed_unix_ms: 0,
-        direct: None,
-        intent_status: None,
-        awaiting_title: false,
         session: TabSessionStatus::Working,
+        ..idle()
     };
     receive(&mut app, old_request, vec![(old, working.clone())]);
     assert!(app.tab_activity.statuses.is_empty());
@@ -350,29 +319,15 @@ fn a_replaced_tab_does_not_inherit_stale_status() {
 
 #[test]
 fn indexed_direct_status_tracks_server_responses_not_stale_snapshot_commands() {
-    use factory_protocol::directs::{Direct, DirectState};
+    use factory_protocol::directs::Direct;
     let mut app = crate::tests::fixture();
-    let s = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
-    s.questions.clear();
+    let s = app.fixture_without_questions();
     let command = &mut s.commands[0];
     command.state = CommandState::Pending;
     let direct = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        id: CommandId::new(),
-        project_id: s.projects[0].id,
-        state: DirectState::Open,
         stream_id: Some(command.stream_id),
-        created_unix_ms: 1,
-        root_command_id: Some(command.id),
-        current_command_id: Some(command.id),
-        reference: None,
-        selection: None,
-        preparation_failed: false,
         release_agent: true,
+        ..crate::tests::fixture_chat(s.projects[0].id, Some(command.id))
     };
     s.directs.push(direct.clone());
     app.open_direct(&direct);
@@ -414,15 +369,12 @@ fn indexed_direct_status_tracks_server_responses_not_stale_snapshot_commands() {
             vec![(
                 key,
                 TabStatus {
-                    runner_id: None,
-                    intent_state_changed_unix_ms: 0,
                     direct: Some(factory_protocol::desktop_reads::DirectTabActivity {
                         command_id: direct.current_command_id,
                         state,
                     }),
-                    intent_status: None,
-                    awaiting_title: false,
                     session,
+                    ..idle()
                 },
             )],
         );
@@ -437,7 +389,7 @@ fn indexed_direct_status_tracks_server_responses_not_stale_snapshot_commands() {
             let snapshot = app.snapshot.as_deref().unwrap();
             let composer = app.direct_current_activity(snapshot, &snapshot.directs[0], Some(0));
             assert_eq!((composer.working, composer.color), (working, color));
-            let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+            let snapshot = app.fixture_snapshot_mut();
             snapshot.session_states.insert(
                 direct.current_command_id.unwrap(),
                 if working {
@@ -459,7 +411,7 @@ fn indexed_direct_status_tracks_server_responses_not_stale_snapshot_commands() {
             );
         }
     }
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot
         .runner_names
         .insert(snapshot.commands[0].runner_id, "Windows".into());
@@ -469,15 +421,12 @@ fn indexed_direct_status_tracks_server_responses_not_stale_snapshot_commands() {
         vec![(
             key,
             TabStatus {
-                runner_id: None,
-                intent_state_changed_unix_ms: 0,
                 direct: Some(factory_protocol::desktop_reads::DirectTabActivity {
                     command_id: direct.current_command_id,
                     state: factory_protocol::interactive::InteractiveState::Preparing,
                 }),
-                intent_status: None,
-                awaiting_title: false,
                 session: TabSessionStatus::WaitingRunner,
+                ..idle()
             },
         )],
     );
@@ -499,7 +448,7 @@ fn indexed_direct_status_tracks_server_responses_not_stale_snapshot_commands() {
         "Wartet auf die Freigabe des Worktrees",
         "Wartet auf die Freigabe des Git-/Worktree-Zugriffs",
     ] {
-        let command = &mut std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+        let command = &mut app.fixture_snapshot_mut().commands[0];
         command.agent_progress = Some(factory_protocol::directs::startup_progress(
             command,
             "runner_wait",
@@ -511,15 +460,12 @@ fn indexed_direct_status_tracks_server_responses_not_stale_snapshot_commands() {
             vec![(
                 key,
                 TabStatus {
-                    runner_id: None,
-                    intent_state_changed_unix_ms: 0,
                     direct: Some(factory_protocol::desktop_reads::DirectTabActivity {
                         command_id: direct.current_command_id,
                         state: factory_protocol::interactive::InteractiveState::Paused,
                     }),
-                    intent_status: None,
-                    awaiting_title: false,
                     session: TabSessionStatus::Queued,
+                    ..idle()
                 },
             )],
         );
@@ -532,7 +478,7 @@ fn indexed_direct_status_tracks_server_responses_not_stale_snapshot_commands() {
         TabSessionStatus::Done,
         TabSessionStatus::Working,
     ] {
-        let s = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let s = app.fixture_snapshot_mut();
         s.directs[0].queue_wait = Some(factory_protocol::directs::DirectQueueWait::Publication);
         receive(
             &mut app,
@@ -540,15 +486,12 @@ fn indexed_direct_status_tracks_server_responses_not_stale_snapshot_commands() {
             vec![(
                 key,
                 TabStatus {
-                    runner_id: None,
-                    intent_state_changed_unix_ms: 0,
                     direct: Some(factory_protocol::desktop_reads::DirectTabActivity {
                         command_id: direct.current_command_id,
                         state: factory_protocol::interactive::InteractiveState::Finalizing,
                     }),
-                    intent_status: None,
-                    awaiting_title: false,
                     session,
+                    ..idle()
                 },
             )],
         );
@@ -570,65 +513,51 @@ fn indexed_direct_status_tracks_server_responses_not_stale_snapshot_commands() {
         ),
     ] {
         question.external.kind = kind;
-        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).questions = vec![question.clone()];
+        app.fixture_snapshot_mut().questions = vec![question.clone()];
         receive(
             &mut app,
             request,
             vec![(
                 key,
                 TabStatus {
-                    runner_id: None,
-                    intent_state_changed_unix_ms: 0,
                     direct: Some(factory_protocol::desktop_reads::DirectTabActivity {
                         command_id: direct.current_command_id,
                         state: factory_protocol::interactive::InteractiveState::NeedsInput,
                     }),
-                    intent_status: None,
-                    awaiting_title: false,
                     session: TabSessionStatus::NeedsAnswer,
+                    ..idle()
                 },
             )],
         );
         assert_eq!(icon(&app, 0).3.as_deref(), Some(label));
     }
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .questions
-        .clear();
+    app.fixture_snapshot_mut().questions.clear();
     receive(
         &mut app,
         request,
         vec![(
             key,
             TabStatus {
-                runner_id: None,
-                intent_state_changed_unix_ms: 0,
                 direct: Some(factory_protocol::desktop_reads::DirectTabActivity {
                     command_id: None,
                     state: factory_protocol::interactive::InteractiveState::Idle,
                 }),
-                intent_status: None,
-                awaiting_title: false,
                 session: TabSessionStatus::Idle,
+                ..idle()
             },
         )],
     );
     assert_eq!(icon(&app, 0).1, MUTED);
     assert_eq!(icon(&app, 0).3.as_deref(), Some(crate::tr!("Neuer Chat")));
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .directs
-        .clear();
+    app.fixture_snapshot_mut().directs.clear();
     receive(
         &mut app,
         request,
         vec![(
             key,
             TabStatus {
-                runner_id: None,
-                intent_state_changed_unix_ms: 0,
-                direct: None,
-                intent_status: None,
-                awaiting_title: false,
                 session: TabSessionStatus::Done,
+                ..idle()
             },
         )],
     );
@@ -684,11 +613,9 @@ fn wait_summary_carries_time_and_stays_a_clock_on_every_selected_tab() {
                     key,
                     TabStatus {
                         intent_status: Some(state),
-                        runner_id: None,
                         intent_state_changed_unix_ms: since,
-                        awaiting_title: false,
                         session: TabSessionStatus::Working,
-                        direct: None,
+                        ..idle()
                     },
                 )],
             );

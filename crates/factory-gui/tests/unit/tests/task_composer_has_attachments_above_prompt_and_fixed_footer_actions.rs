@@ -139,7 +139,7 @@ fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
     ] {
         let direct = action.starts_with("chat-").then(CommandId::new);
         let mut app = fixture();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         snapshot
             .server_capabilities
             .push(INTENT_RUNNER_CAPABILITY.into());
@@ -453,7 +453,7 @@ fn question_groups_and_read_only_session_tabs_keep_stable_identity() {
 fn deferred_attachments_cannot_be_edited_or_resubmitted_as_empty_files() {
     let mut app = fixture();
     app.online = false;
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.payloads_deferred = true;
     let ticket = &mut snapshot.tickets[0];
     ticket.files.push(PromptFile {

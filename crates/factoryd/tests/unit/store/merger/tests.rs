@@ -1,3 +1,5 @@
+#[path = "../new_task.rs"]
+mod new_task;
 use super::*;
 use factory_protocol::models::{
     FactoryModelSettings, ModelAccess, ModelSelection, RoleModels, SetFactoryModels,
@@ -28,6 +30,18 @@ fn unpublished_merger_gets_one_recovery_run() {
 #[test]
 fn committed_merger_with_overlapping_target_edits_is_not_rerun() {
     check_merger_recovery(false, MergerBlock::TargetOverlap);
+}
+
+fn status_update(expected_revision: Revision, status: TicketState) -> UpdateTicket {
+    UpdateTicket {
+        request_id: RequestId::new(),
+        expected_revision,
+        title: None,
+        description: None,
+        acceptance_criteria: None,
+        priority: None,
+        status: Some(status),
+    }
 }
 
 fn check_merger_recovery(success: bool, block: MergerBlock) {
@@ -76,21 +90,8 @@ fn check_merger_recovery(success: bool, block: MergerBlock) {
     for reason in [PUBLICATION_BLOCKED_PREFIX, PUBLICATION_CONFLICT_PREFIX] {
         let mut ticket = store
             .submit_task(SubmitTask {
-                runner_selection: None,
                 include_project_knowledge: Some(false),
-                grill_me: None,
-                task: SaveTask {
-                    request_id: RequestId::new(),
-                    id: None,
-                    expected_revision: Revision(0),
-                    project_id: project.id,
-                    requested_session: None,
-                    prompt: "Implement change".into(),
-                    images: vec![],
-                },
-                draft: false,
-                edit_token: None,
-                files: vec![],
+                ..new_task::submission(project.id, "Implement change")
             })
             .unwrap();
         let owner = store
@@ -281,15 +282,7 @@ fn check_merger_recovery(success: bool, block: MergerBlock) {
     store
         .update_ticket(
             blocked.id,
-            UpdateTicket {
-                request_id: RequestId::new(),
-                expected_revision: blocked.revision,
-                title: None,
-                description: None,
-                acceptance_criteria: None,
-                priority: None,
-                status: Some(TicketState::Cancelled),
-            },
+            status_update(blocked.revision, TicketState::Cancelled),
         )
         .unwrap();
     assert_eq!(
@@ -438,15 +431,7 @@ fn check_merger_recovery(success: bool, block: MergerBlock) {
             store
                 .update_ticket(
                     blocked.id,
-                    UpdateTicket {
-                        request_id: RequestId::new(),
-                        expected_revision: blocked.revision,
-                        title: None,
-                        description: None,
-                        acceptance_criteria: None,
-                        priority: None,
-                        status: Some(TicketState::Done),
-                    }
+                    status_update(blocked.revision, TicketState::Done)
                 )
                 .is_err(),
             "Public updates cannot manufacture completion"
@@ -454,15 +439,7 @@ fn check_merger_recovery(success: bool, block: MergerBlock) {
         let done = store
             .update_ticket(
                 blocked.id,
-                UpdateTicket {
-                    request_id: RequestId::new(),
-                    expected_revision: blocked.revision,
-                    title: None,
-                    description: None,
-                    acceptance_criteria: None,
-                    priority: None,
-                    status: Some(TicketState::Cancelled),
-                },
+                status_update(blocked.revision, TicketState::Cancelled),
             )
             .unwrap();
         assert_eq!(done.status, TicketState::Cancelled);

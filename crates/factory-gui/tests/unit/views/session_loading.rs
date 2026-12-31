@@ -40,8 +40,7 @@ fn switching_native_session_shows_only_skeleton_until_initial_read_completes() {
 
 fn assert_initial_history_replaces_preview(awaiting_session: bool) {
     let mut app = crate::tests::fixture();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     let id = snapshot.tickets[0].id;
     let root = snapshot.commands[0].session_root();
     app.view_intent(id);

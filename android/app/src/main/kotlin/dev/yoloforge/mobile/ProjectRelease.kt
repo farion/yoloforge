@@ -89,44 +89,8 @@ internal object ProjectRelease {
         return refreshed
     }
 
-    fun value(field: JSONObject, raw: Any?): Any {
-        val kind = field.optString("kind")
-        if (
-            raw == null ||
-                raw == JSONObject.NULL ||
-                (raw is String && raw.trim { it <= ' ' }.isEmpty() && kind != "choice")
-        ) {
-            require(!field.optBoolean("required")) { "Pflichtfeld" }
-            return JSONObject.NULL
-        }
-        when (kind) {
-            "checkbox" -> if (raw is Boolean) return raw
-            "text" ->
-                if (
-                    raw is String &&
-                        raw.toByteArray(Charsets.UTF_8).size <= 4096 &&
-                        '\u0000' !in raw
-                )
-                    return raw
-            "number" ->
-                try {
-                    val text = raw.toString().trim { it <= ' ' }
-                    if (text.matches(Regex("[+-]?\\d+"))) return text.toLong()
-                    if (
-                        text.matches(Regex("[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?"))
-                    ) {
-                        val number = text.toDouble()
-                        if (number.isFinite()) return number
-                    }
-                } catch (_: NumberFormatException) {}
-            "choice" -> {
-                val options = field.optJSONArray("options")
-                if (options != null)
-                    for (i in 0 until options.length()) if (options.optString(i) == raw) return raw
-            }
-        }
-        throw IllegalArgumentException("Ungültiger Wert")
-    }
+    fun value(field: JSONObject, raw: Any?): Any =
+        field.releaseField().validate(if (raw === JSONObject.NULL) null else raw) ?: JSONObject.NULL
 
     fun status(release: JSONObject?): String =
         when (IntentFlow.field(release, "status")) {

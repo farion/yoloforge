@@ -1,6 +1,5 @@
 use super::*;
 use axum::{routing::get, Json, Router};
-use clap::Parser;
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 
@@ -115,15 +114,7 @@ async fn restart_closes_blocked_chat_after_native_idle_and_releases_only_its_che
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let mut args = Args::parse_from([
-        "runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--server",
-        &url,
-    ]);
+    let mut args = Args::for_test(runner, &["--server", &url]);
     let registration = temp.path().join("registration.json");
     std::fs::write(
         &registration,
@@ -177,19 +168,8 @@ async fn restart_closes_blocked_chat_after_native_idle_and_releases_only_its_che
 }
 #[test]
 fn terminal_ack_confirms_server_state_without_discarding_an_existing_local_result() {
-    let command: RunnerCommand = serde_json::from_value(json!({
-        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
-        "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1
-    }))
-    .unwrap();
-    let local = CommandOutput::Agent {
-        agent: AgentProgress {
-            session_id: command.session_id(),
-            message_id: agent_message_id(command.id),
-            phase: AgentPhase::Succeeded,
-            summary: "Retained local work".into(),
-        },
-    };
+    let command = crate::dispatch_tests::agent_command(RunnerId::new(), CommandState::Accepted);
+    let local = crate::agent::test_result(&command, AgentPhase::Succeeded, "Retained local work");
     let mut record: Record =
         serde_json::from_value(json!({"command":command,"ack_request":RequestId::new(),
         "result_request":RequestId::new(),"result":local,"reported":false}))
@@ -197,14 +177,11 @@ fn terminal_ack_confirms_server_state_without_discarding_an_existing_local_resul
     assert!(!terminal_ack(&mut record, &command));
     let mut completed = command;
     completed.state = CommandState::Failed;
-    completed.result = Some(CommandOutput::Agent {
-        agent: AgentProgress {
-            session_id: completed.session_id(),
-            message_id: agent_message_id(completed.id),
-            phase: AgentPhase::Failed,
-            summary: "Command closed by Factory".into(),
-        },
-    });
+    completed.result = Some(crate::agent::test_result(
+        &completed,
+        AgentPhase::Failed,
+        "Command closed by Factory",
+    ));
     assert!(terminal_ack(&mut record, &completed));
     assert_eq!(record.result, Some(local));
     assert_eq!(record.command.result, completed.result);
@@ -270,15 +247,7 @@ async fn pausing_git_only_merger_is_held_without_start_publication_or_native_req
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let args = Args::parse_from([
-        "runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--server",
-        &endpoint,
-    ]);
+    let args = Args::for_test(runner, &["--server", &endpoint]);
     let path = temp.path().join("journal");
     let journal = Journal::open(&path, &endpoint, runner).unwrap();
     let mut record = journal.receive(command.clone()).unwrap();
@@ -288,14 +257,11 @@ async fn pausing_git_only_merger_is_held_without_start_publication_or_native_req
     let factory = FactoryClient::new(&endpoint, "test-command-control-token-at-least-32").unwrap();
     for result in [
         None,
-        Some(CommandOutput::Agent {
-            agent: AgentProgress {
-                session_id: command.session_id(),
-                message_id: agent_message_id(command.id),
-                phase: AgentPhase::Succeeded,
-                summary: "Locally saved result".into(),
-            },
-        }),
+        Some(crate::agent::test_result(
+            &command,
+            AgentPhase::Succeeded,
+            "Locally saved result",
+        )),
     ] {
         record.result = result.clone();
         journal.save(&record).unwrap();

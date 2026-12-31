@@ -34,7 +34,7 @@ fn intent_composer_shares_chat_surface_without_panel_background_or_divider() {
     for size in [egui::vec2(800.0, 600.0), egui::vec2(1360.0, 900.0)] {
         for state in [TicketState::InProgress, TicketState::WaitingAcceptance] {
             let (mut app, _, _) = setup();
-            Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = state;
+            app.fixture_snapshot_mut().tickets[0].status = state;
             let ctx = app.backend.context().clone();
             for _ in 0..2 {
                 let output = crate::tests::shell_frame(&mut app, size, vec![]);

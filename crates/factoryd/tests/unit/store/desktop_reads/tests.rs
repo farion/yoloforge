@@ -1,3 +1,5 @@
+#[path = "../new_task.rs"]
+mod new_task;
 #[test]
 fn stateless_validation_log_preview_does_not_split_unicode() {
     let text = "a".repeat(4095) + "ö remaining output";
@@ -52,6 +54,29 @@ fn stateless_overview_pill_ranks_put_work_and_waiting_before_acceptance_but_afte
 }
 
 use super::*;
+
+#[test]
+fn stateless_context_lookahead_preserves_command_order_and_full_history() {
+    let ids = (0..26).map(|_| CommandId::new()).collect::<Vec<_>>();
+    let rows = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| (200 - 3 * i as u64, id.to_string()))
+        .collect::<Vec<_>>();
+    let (session, cursor) = ContextSelection::Session.select(rows.clone()).unwrap();
+    assert_eq!(cursor, Some(128));
+    assert_eq!(session, ids[..25].iter().rev().copied().collect::<Vec<_>>());
+    let (intent, cursor) = ContextSelection::Intent.select(rows.clone()).unwrap();
+    assert_eq!(cursor, Some(128));
+    assert_eq!(intent, ids[..25]);
+    let (full, cursor) = ContextSelection::Document.select(rows.clone()).unwrap();
+    assert_eq!(cursor, None);
+    assert_eq!(full, ids);
+    let (_, cursor) = ContextSelection::Session
+        .select(rows[..25].to_vec())
+        .unwrap();
+    assert_eq!(cursor, None);
+}
 
 #[test]
 fn project_activity_totals_follow_project_role_and_search_not_pagination() {
@@ -489,21 +514,9 @@ fn navigation_totals_are_project_scoped_and_independent_of_pages_filters_and_sea
     }
     store
         .submit_task(SubmitTask {
-            runner_selection: None,
             include_project_knowledge: Some(false),
-            grill_me: None,
-            edit_token: None,
             draft: true,
-            files: vec![],
-            task: SaveTask {
-                request_id: RequestId::new(),
-                id: None,
-                expected_revision: Revision(0),
-                project_id: selected.id,
-                requested_session: None,
-                prompt: "Unsent draft".into(),
-                images: vec![],
-            },
+            ..new_task::submission(selected.id, "Unsent draft")
         })
         .unwrap();
     let expected = NavigationCounts {

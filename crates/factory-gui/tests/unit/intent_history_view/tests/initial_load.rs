@@ -198,7 +198,7 @@ fn initial_question_details_are_part_of_publication_and_failure_is_actionable() 
     }]});
     let mut metadata = full.clone();
     metadata.external.payload = json!({"_factory_metadata_only":true});
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).questions = vec![metadata];
+    app.fixture_snapshot_mut().questions = vec![metadata];
     for _ in 0..4 {
         draw(&mut app, vec![]);
     }

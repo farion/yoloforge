@@ -6,7 +6,6 @@ use axum::{
     routing::{get, put},
     Json, Router,
 };
-use clap::Parser;
 use factory_protocol::ReportArchive;
 use serde_json::json;
 use std::{
@@ -51,14 +50,11 @@ fn record(journal: &Journal, runner: RunnerId, endpoint: &str) -> Record {
         }))
         .unwrap(),
     );
-    record.result = Some(CommandOutput::Agent {
-        agent: AgentProgress {
-            session_id: record.command.session_id(),
-            message_id: agent_message_id(record.command.id),
-            phase: AgentPhase::Succeeded,
-            summary: "Done".into(),
-        },
-    });
+    record.result = Some(crate::agent::test_result(
+        &record.command,
+        AgentPhase::Succeeded,
+        "Done",
+    ));
     record
 }
 
@@ -115,16 +111,13 @@ async fn local_capture_releases_conversation_while_transfer_fails_and_restarts_w
     )
     .unwrap();
     let runner = RunnerId::new();
-    let args = Args::try_parse_from([
-        "factory-runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--opencode-registration",
-        registration_file.to_str().unwrap(),
-    ])
-    .unwrap();
+    let args = Args::for_test(
+        runner,
+        &[
+            "--opencode-registration",
+            registration_file.to_str().unwrap(),
+        ],
+    );
     let journal = Journal::open(&path, &endpoint, runner).unwrap();
     let mut record = record(&journal, runner, &endpoint);
     *root_id.lock().unwrap() = record.command.id;
@@ -206,14 +199,7 @@ async fn unsent_failure_captures_empty_archive_without_reading_an_older_native_t
     .unwrap();
     let mut record = record(&journal, runner, "http://127.0.0.1:1");
     record.agent.as_mut().unwrap().prompt_attempted = false;
-    let args = Args::try_parse_from([
-        "factory-runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-    ])
-    .unwrap();
+    let args = Args::for_test(runner, &[]);
     capture(&journal, &mut record, &args).await.unwrap();
     let sessions = journal.conversation_archive(record.command.id).unwrap();
     assert!(batch(&sessions[0]).unwrap().messages.is_empty());

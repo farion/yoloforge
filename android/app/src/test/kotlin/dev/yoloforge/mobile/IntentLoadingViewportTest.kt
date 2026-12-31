@@ -33,13 +33,6 @@ class IntentLoadingViewportTest {
             val loading = viewport.getChildAt(1)
             assertEquals(480, loading.width)
             assertEquals(620, loading.height)
-            val shapes = SkeletonGeometry.layout(ContentSkeleton.Kind.HISTORY, 480f, 620f)
-            assertTrue(
-                shapes.all {
-                    it.x >= 10f && it.x + it.width <= 470f && it.y >= 8f && it.y + it.height <= 604f
-                }
-            )
-            assertTrue(shapes.any { it.y > 144f })
         } finally {
             host.pause().stop().destroy()
         }

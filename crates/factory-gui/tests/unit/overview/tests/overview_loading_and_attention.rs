@@ -250,7 +250,7 @@ fn overview_opens_only_the_selected_lane_stack_without_page_navigation() {
     assert!(rendered(&app));
     assert!(text_rect(&output, "1 weitere Intents").is_none());
 
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let template = snapshot.tickets[0].clone();
     snapshot.tickets.push(Ticket {
         id: TicketId::new(),
@@ -281,7 +281,7 @@ fn overview_capacity_header_does_not_count_or_hide_waiting_session_cards() {
     app.settings.page = Page::Overview;
     app.factory_flow.motion = false;
     let project = app.settings.project.unwrap();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let template = snapshot.tickets[0].clone();
     snapshot.tickets = (0..4)
         .map(|i| Ticket {

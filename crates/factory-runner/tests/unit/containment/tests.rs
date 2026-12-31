@@ -61,20 +61,7 @@ async fn control_failure_reports_its_concrete_cause_without_starting_another_run
 async fn control_report_case(replaced: bool) {
     let dir = tempfile::tempdir().unwrap();
     let runner = RunnerId::new();
-    let command = RunnerCommand {
-        intent_key: None,
-        id: CommandId::new(),
-        stream_id: StreamId::new(),
-        runner_id: runner,
-        ownership_epoch: 1,
-        kind: CommandKind::RunAgent,
-        state: CommandState::Accepted,
-        result: None,
-        created_unix_ms: 1,
-        workspace_spec: None,
-        agent_spec: None,
-        agent_progress: None,
-    };
+    let command = crate::dispatch_tests::agent_command(runner, CommandState::Accepted);
     let original = StreamControl {
         retry: None,
         action: ControlAction::Resume,
@@ -301,18 +288,8 @@ while True: time.sleep(1)
     ])
     .unwrap();
     let command = RunnerCommand {
-        intent_key: None,
-        id: CommandId::new(),
         stream_id: stream,
-        runner_id: runner,
-        ownership_epoch: 1,
-        kind: CommandKind::RunAgent,
-        state: CommandState::Accepted,
-        result: None,
-        created_unix_ms: 1,
-        workspace_spec: None,
-        agent_spec: None,
-        agent_progress: None,
+        ..crate::dispatch_tests::agent_command(runner, CommandState::Accepted)
     };
     let runtime = bind(&args, &command, &endpoint, work.to_str().unwrap())
         .await

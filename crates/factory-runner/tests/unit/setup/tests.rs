@@ -12,7 +12,6 @@ fn workspace_diagnostics_fit_the_single_line_wire_limit_in_bytes() {
 }
 #[tokio::test(flavor = "multi_thread")]
 async fn chat_resolves_runner_main_and_preserves_changes_across_turns_and_restart() {
-    use clap::Parser;
     use serde_json::json;
     let dir = tempfile::tempdir().unwrap();
     let root = dir
@@ -44,16 +43,7 @@ async fn chat_resolves_runner_main_and_preserves_changes_across_turns_and_restar
         "workspace_spec":{"project_id":project,"branch":factory_protocol::directs::CHECKOUT_WORKSPACE,
             "base_branch":"main"}
     })).unwrap()).unwrap();
-    let args = Args::try_parse_from([
-        "factory-runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--workspace-root",
-        root.to_str().unwrap(),
-    ])
-    .unwrap();
+    let args = Args::for_test(runner, &["--workspace-root", root.to_str().unwrap()]);
     let output = prepare(
         &journal,
         &mut record,

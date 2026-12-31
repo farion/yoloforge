@@ -55,23 +55,6 @@ internal fun MainActivity.contentLoading(reason: String?) {
     FactoryStyle.actionAvailability(loading!!, reason, null)
 }
 
-internal fun contentSkeletonKind(title: String?): ContentSkeleton.Kind =
-    when (title) {
-        "Intents" -> ContentSkeleton.Kind.INTENTS
-        "Chats" -> ContentSkeleton.Kind.CHATS
-        "Overview",
-        "Projektaktivität" -> ContentSkeleton.Kind.OVERVIEW
-        "Infrastructure" -> ContentSkeleton.Kind.INFRASTRUCTURE
-        "Agenten" -> ContentSkeleton.Kind.AGENTS
-        "Synchronisierung" -> ContentSkeleton.Kind.CARDS
-        "Projekteinstellungen" -> ContentSkeleton.Kind.FORM
-        "OpenCode",
-        "Intent",
-        "Archiv",
-        "Log" -> ContentSkeleton.Kind.HISTORY
-        else -> ContentSkeleton.Kind.ROWS
-    }
-
 internal fun MainActivity.message(value: String?) {
     loading(false)
     if (value == null || !value.isEmpty())

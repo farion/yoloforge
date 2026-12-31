@@ -51,7 +51,7 @@ fn session_options_initial_read_uses_form_skeleton_and_failure_removes_it() {
 }
 
 fn unused_chat(app: &mut App) -> Direct {
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot
         .server_capabilities
         .push(EMPTY_DELETE_CAPABILITY.into());
@@ -128,7 +128,7 @@ fn leaving_chat_preserves_drafts_pending_prompts_and_concurrent_work() {
             );
         }
         if protection == "work" {
-            std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
+            app.fixture_snapshot_mut()
                 .directs
                 .iter_mut()
                 .find(|d| d.id == direct.id)
@@ -219,9 +219,7 @@ fn scoped_read_omitting_active_chat_does_not_count_as_navigation() {
     let mut app = crate::tests::fixture();
     let direct = unused_chat(&mut app);
     leave_unused_chat(&mut app);
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .directs
-        .clear();
+    app.fixture_snapshot_mut().directs.clear();
     leave_unused_chat(&mut app);
     assert!(app.settings.pending.is_empty());
     app.active_tab = 0;
@@ -253,8 +251,7 @@ fn closing_window_discards_untouched_chat_but_preserves_draft() {
 #[test]
 fn failed_seeded_chat_creation_keeps_retry_context_only_for_delivery_retries() {
     for uncertain in [false, true] {
-        let mut app = crate::tests::fixture();
-        let project = app.settings.project.unwrap();
+        let (mut app, project) = crate::tests::project_fixture();
         create_with_prompt(&mut app, project, "Fix\nlog".into());
         let request = app.chat_creation.unwrap().0;
         app.backend.emit_for_test(crate::backend::Event::Request(
@@ -331,7 +328,7 @@ fn chat_intent_and_draft_confirmations_only_submit_the_requested_save() {
     for enqueue in [false, true] {
         let mut app = crate::tests::fixture();
         app.online = true;
-        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         snapshot.server_capabilities.push(CAPABILITY.into());
         let mut question = snapshot.questions[0].clone();
         question.external.kind = QuestionKind::Permission;
@@ -382,7 +379,7 @@ fn saved_chat_intents_and_drafts_have_visible_open_actions() {
     for draft in [false, true] {
         let mut app = crate::tests::fixture();
         app.online = true;
-        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         snapshot
             .server_capabilities
             .retain(|c| c != factory_protocol::desktop_reads::CAPABILITY);
@@ -433,7 +430,7 @@ fn saved_chat_intents_and_drafts_have_visible_open_actions() {
 #[test]
 fn engineer_starts_on_factory_with_all_runners_offline_and_no_checkout_binding() {
     let mut app = crate::tests::fixture();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot
         .server_capabilities
         .push(factory_protocol::releases::FACTORY_ENGINEER_CAPABILITY.into());
@@ -442,22 +439,8 @@ fn engineer_starts_on_factory_with_all_runners_offline_and_no_checkout_binding()
     }
     snapshot.projects[0].runner_bindings.clear();
     let direct = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        reference: None,
         release_agent: true,
-        id: CommandId::new(),
-        project_id: snapshot.projects[0].id,
-        state: DirectState::Open,
-        created_unix_ms: 1,
-        stream_id: None,
-        selection: None,
-        root_command_id: None,
-        current_command_id: None,
-        preparation_failed: false,
+        ..crate::tests::fixture_chat(snapshot.projects[0].id, None)
     };
     snapshot.directs.push(direct.clone());
     app.open_direct(&direct);
@@ -473,7 +456,7 @@ fn engineer_starts_on_factory_with_all_runners_offline_and_no_checkout_binding()
 #[test]
 fn new_chat_can_select_a_server_runner_without_checkout_binding() {
     let mut app = crate::tests::fixture();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let project_id = snapshot.projects[0].id;
     let source = snapshot.runners[0].id;
     snapshot.runners[0].connection = ConnectionState::Online;
@@ -495,24 +478,7 @@ fn new_chat_can_select_a_server_runner_without_checkout_binding() {
         },
     )]
     .into();
-    let direct = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        reference: None,
-        release_agent: false,
-        id: CommandId::new(),
-        project_id,
-        state: DirectState::Open,
-        created_unix_ms: 1,
-        stream_id: None,
-        selection: None,
-        root_command_id: None,
-        current_command_id: None,
-        preparation_failed: false,
-    };
+    let direct = crate::tests::fixture_chat(project_id, None);
     snapshot.directs.push(direct.clone());
     app.open_direct(&direct);
     let index = app.active_tab - 1;
@@ -524,20 +490,17 @@ fn new_chat_can_select_a_server_runner_without_checkout_binding() {
         .runner_bindings
         .contains_key(&server_id));
 
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
+    app.fixture_snapshot_mut()
         .runners
         .last_mut()
         .unwrap()
         .connection = ConnectionState::Unreachable;
     assert!(initial_choices(None, &mut app, index, &direct).is_none());
-    let runner = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .runners
-        .last_mut()
-        .unwrap();
+    let runner = app.fixture_snapshot_mut().runners.last_mut().unwrap();
     runner.connection = ConnectionState::Online;
     runner.opencode = OpenCodeStatus::Unavailable;
     assert!(initial_choices(None, &mut app, index, &direct).is_none());
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
+    app.fixture_snapshot_mut()
         .runners
         .last_mut()
         .unwrap()

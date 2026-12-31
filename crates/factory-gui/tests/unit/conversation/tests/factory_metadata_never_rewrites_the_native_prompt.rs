@@ -93,7 +93,7 @@ fn submitted_prompt_delivery_row_stays_compact_at_every_viewport_height() {
     for size in [egui::vec2(420.0, 320.0), egui::vec2(1040.0, 900.0)] {
         for actual in ["preparing", "queue", "steer", "interrupting"] {
             let mut app = crate::tests::fixture();
-            let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+            let snapshot = app.fixture_snapshot_mut();
             let command = snapshot.commands[0].id;
             let request = RequestId::new();
             snapshot.prompt_deliveries = vec![factory_protocol::PromptDeliveryState {
@@ -215,7 +215,7 @@ fn metadata_prompt_placeholders_cannot_hide_native_messages() {
 fn archived_handoff_parts_fold_only_factory_text_at_both_window_sizes() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
         let mut app = crate::tests::fixture();
-        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         let command = &mut snapshot.commands[0];
         let id = command.id;
         let spec = command.agent_spec.as_mut().unwrap();

@@ -4,20 +4,10 @@ const SERVER: &str = "http://observations.invalid";
 
 fn example(journal: &Journal, runner: RunnerId) -> Record {
     let mut record = journal
-        .receive(RunnerCommand {
-            id: CommandId::new(),
-            stream_id: StreamId::new(),
-            runner_id: runner,
-            intent_key: None,
-            ownership_epoch: 1,
-            kind: CommandKind::RunAgent,
-            state: CommandState::Pending,
-            result: None,
-            workspace_spec: None,
-            agent_spec: None,
-            agent_progress: None,
-            created_unix_ms: 1,
-        })
+        .receive(crate::dispatch_tests::agent_command(
+            runner,
+            CommandState::Pending,
+        ))
         .unwrap();
     record.excerpt = Some(SessionExcerpt {
         session_id: record.command.session_id(),
@@ -48,9 +38,7 @@ fn example(journal: &Journal, runner: RunnerId) -> Record {
 fn current_observations_retain_order_duplicates_empty_shapes_and_full_range_scalars() {
     for empty in [false, true] {
         let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("journal");
-        let runner = RunnerId::new();
-        let journal = Journal::open(&path, SERVER, runner).unwrap();
+        let (path, runner, journal) = Journal::test_db(&temp, SERVER);
         let mut record = example(&journal, runner);
         if empty {
             let excerpt = record.excerpt.as_mut().unwrap();
@@ -99,9 +87,7 @@ fn current_observations_retain_order_duplicates_empty_shapes_and_full_range_scal
 #[test]
 fn stale_revisions_and_partial_message_writes_cannot_replace_a_committed_observation() {
     let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("journal");
-    let runner = RunnerId::new();
-    let journal = Journal::open(&path, SERVER, runner).unwrap();
+    let (path, runner, journal) = Journal::test_db(&temp, SERVER);
     let mut original = example(&journal, runner);
     original.excerpt.as_mut().unwrap().revision = Revision(1);
     journal.save(&original).unwrap();

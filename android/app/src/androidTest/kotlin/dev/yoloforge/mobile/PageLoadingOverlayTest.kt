@@ -19,7 +19,7 @@ class PageLoadingOverlayTest {
         InstrumentationRegistry.getInstrumentation()
             .runOnMainSync({
                 val context = host.context()
-                for (kind in ContentSkeleton.Kind.values()) {
+                for (kind in SkeletonKind.values()) {
                     val frame = FrameLayout(context)
                     val surface = LinearLayout(context)
                     surface.setOrientation(LinearLayout.VERTICAL)

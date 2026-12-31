@@ -42,6 +42,7 @@ class ComposerFooterSpacingTest {
                         )
                     )
                     ComposerActions(
+                        AndroidComposerPlatform,
                         ComposerUiState(sendLabel = "Request rework", deliveryMenu = split.value),
                         send = { calls.add(it) },
                         attach = { calls.add("attach") },

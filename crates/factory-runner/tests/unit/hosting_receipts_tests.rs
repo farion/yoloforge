@@ -33,17 +33,11 @@ fn seed_current(path: &Path, receipt: &Receipt) {
     journal
         .receive(RunnerCommand {
             id: receipt.identity.review,
-            stream_id: StreamId::new(),
-            runner_id: receipt.identity.runner,
-            intent_key: None,
-            ownership_epoch: 1,
-            kind: CommandKind::ReviewCheckpoint,
-            state: CommandState::Pending,
-            result: None,
-            workspace_spec: None,
-            agent_spec: None,
-            agent_progress: None,
-            created_unix_ms: 1,
+            ..crate::dispatch_tests::command(
+                receipt.identity.runner,
+                CommandKind::ReviewCheckpoint,
+                CommandState::Pending,
+            )
         })
         .unwrap();
 }

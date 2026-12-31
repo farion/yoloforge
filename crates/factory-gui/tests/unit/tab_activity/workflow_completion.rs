@@ -1,3 +1,4 @@
+use super::event_reads::idle;
 use super::*;
 use factory_core::TicketState;
 
@@ -25,11 +26,8 @@ fn completed_agent_turn_cannot_complete_an_active_intent_tab() {
                     key,
                     TabStatus {
                         intent_status: Some(state),
-                        runner_id: None,
-                        intent_state_changed_unix_ms: 0,
-                        awaiting_title: false,
                         session,
-                        direct: None,
+                        ..idle()
                     },
                 )],
             );
@@ -59,11 +57,9 @@ fn completed_agent_turn_cannot_complete_an_active_intent_tab() {
                 key,
                 TabStatus {
                     intent_status: Some(state),
-                    runner_id: None,
                     intent_state_changed_unix_ms: crate::overview::now_ms(),
-                    awaiting_title: false,
                     session: TabSessionStatus::Done,
-                    direct: None,
+                    ..idle()
                 },
             )],
         );
@@ -96,11 +92,8 @@ fn active_workflow_keeps_real_session_interruptions_visible() {
                 key,
                 TabStatus {
                     intent_status: Some(TicketState::InProgress),
-                    runner_id: None,
-                    intent_state_changed_unix_ms: 0,
-                    awaiting_title: false,
                     session,
-                    direct: None,
+                    ..idle()
                 },
             )],
         );
@@ -119,8 +112,7 @@ fn active_workflow_keeps_real_session_interruptions_visible() {
 #[test]
 fn fallback_header_keeps_workflow_active_after_implementation_finishes() {
     let mut app = crate::tests::fixture();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     snapshot.commands[0].state = CommandState::Succeeded;
     snapshot.commands[0].agent_progress.as_mut().unwrap().phase =
         factory_core::AgentPhase::Succeeded;
@@ -133,7 +125,7 @@ fn fallback_header_keeps_workflow_active_after_implementation_finishes() {
         TicketState::IntegrationRetry,
         TicketState::TargetMainPending,
     ] {
-        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = state;
+        app.fixture_snapshot_mut().tickets[0].status = state;
         let status = app.top_tab_status(0);
         assert_eq!((status.color, status.working), (BLUE, true), "{state:?}");
         assert_eq!(

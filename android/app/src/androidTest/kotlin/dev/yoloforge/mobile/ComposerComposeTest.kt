@@ -5,6 +5,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -30,6 +33,7 @@ class ComposerComposeTest {
         compose.setContent {
             YoloTheme {
                 ComposerBody(
+                    AndroidComposerPlatform,
                     text.field,
                     ComposerUiState(),
                     remember { FocusRequester() },
@@ -70,6 +74,7 @@ class ComposerComposeTest {
         compose.setContent {
             YoloTheme {
                 ComposerActions(
+                    AndroidComposerPlatform,
                     ComposerUiState(blocked = "Offline", deliveryMenu = true),
                     { fail("Blocked prompt was sent") },
                     {},
@@ -92,6 +97,7 @@ class ComposerComposeTest {
             YoloTheme {
                 Column {
                     ComposerBody(
+                        AndroidComposerPlatform,
                         first.field,
                         ComposerUiState(),
                         remember { FocusRequester() },
@@ -104,6 +110,7 @@ class ComposerComposeTest {
                         focusChanged = { focused = it },
                     )
                     ComposerBody(
+                        AndroidComposerPlatform,
                         other.field,
                         ComposerUiState(),
                         remember { FocusRequester() },
@@ -137,6 +144,7 @@ class ComposerComposeTest {
             YoloTheme {
                 Column {
                     ComposerBody(
+                        AndroidComposerPlatform,
                         text.field,
                         state.value,
                         remember { FocusRequester() },
@@ -147,7 +155,7 @@ class ComposerComposeTest {
                         {},
                         {},
                     )
-                    ComposerActions(state.value, { sent.add(it) }, {})
+                    ComposerActions(AndroidComposerPlatform, state.value, { sent.add(it) }, {})
                 }
             }
         }
@@ -181,6 +189,7 @@ class ComposerComposeTest {
         compose.setContent {
             YoloTheme {
                 ComposerBody(
+                    AndroidComposerPlatform,
                     text.field,
                     ComposerUiState(answering = true),
                     remember { FocusRequester() },
@@ -215,6 +224,7 @@ class ComposerComposeTest {
         compose.setContent {
             YoloTheme {
                 ComposerBody(
+                    AndroidComposerPlatform,
                     text.field,
                     ComposerUiState(),
                     remember { FocusRequester() },
@@ -259,6 +269,7 @@ class ComposerComposeTest {
                     )
                 Column {
                     ComposerBody(
+                        AndroidComposerPlatform,
                         text.field,
                         state,
                         remember { FocusRequester() },
@@ -270,6 +281,7 @@ class ComposerComposeTest {
                         {},
                     )
                     ComposerActions(
+                        AndroidComposerPlatform,
                         state,
                         { fail("Unexpected send") },
                         { fail("Unexpected attachment picker") },
@@ -277,10 +289,43 @@ class ComposerComposeTest {
                 }
             }
         }
-        compose.onNodeWithContentDescription("OpenCode-Prompt").assertIsNotEnabled()
-        compose.onNodeWithContentDescription("Prompt senden").assertIsNotEnabled()
-        compose.onNodeWithContentDescription("Bilder und Dateien hinzufügen").assertIsNotEnabled()
+        val reason =
+            SemanticsMatcher.expectValue(
+                SemanticsProperties.StateDescription,
+                "Keine Verbindung zur Factory.",
+            )
+        for (label in listOf("OpenCode-Prompt", "Prompt senden", "Bilder und Dateien hinzufügen")) {
+            compose.onNodeWithContentDescription(label).assertIsNotEnabled().assert(reason)
+        }
         assertEquals("retained", text.text())
+    }
+
+    @Test
+    fun transferringImagesRemainPreviewableButLockedFilesCannotBeRemoved() {
+        val previews = mutableListOf<Int>()
+        compose.setContent {
+            YoloTheme {
+                ComposerAttachments(
+                    AndroidComposerPlatform,
+                    listOf(ComposerAttachment(7, "Screenshot")),
+                    listOf(ComposerAttachment(8, "notes.txt")),
+                    false,
+                    previews::add,
+                    { fail("Unexpected removal") },
+                    transferring = true,
+                )
+            }
+        }
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        compose
+            .onNodeWithContentDescription(
+                context.getString(R.string.prompt_transferring),
+                useUnmergedTree = true,
+            )
+            .assertExists()
+        compose.onNodeWithContentDescription("Datei entfernen: notes.txt").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Bild vergrößern: Screenshot").performClick()
+        compose.runOnIdle { assertEquals(listOf(7), previews) }
     }
 
     @Test
@@ -289,6 +334,7 @@ class ComposerComposeTest {
         compose.setContent {
             YoloTheme {
                 ComposerAttachments(
+                    AndroidComposerPlatform,
                     listOf(ComposerAttachment(7, "Screenshot")),
                     listOf(ComposerAttachment(8, "notes.txt")),
                     true,

@@ -18,7 +18,7 @@ internal object TranscriptPreview {
             if (result.size >= 3) break
             when (block) {
                 is RichTranscriptBlock.Prose ->
-                    prepend(result, prose(block.runs), FactoryStyle.TEXT)
+                    result.prependPreview(prose(block.runs), FactoryStyle.TEXT)
                 is RichTranscriptBlock.Code ->
                     for (line in block.lines.asReversed()) {
                         if (result.size >= 3) break
@@ -29,7 +29,7 @@ internal object TranscriptPreview {
                             token.end,
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
                         )
-                        prepend(result, styled, codeColor(line.tone, block.base))
+                        result.prependPreview(styled, codeColor(line.tone, block.base))
                     }
                 is RichTranscriptBlock.TableRow ->
                     for ((label, value) in block.cells.asReversed()) {
@@ -38,7 +38,7 @@ internal object TranscriptPreview {
                             SpannableStringBuilder(prose(label.map { it.copy(strong = true) }))
                                 .append(": ")
                                 .append(prose(value))
-                        prepend(result, styled, FactoryStyle.TEXT)
+                        result.prependPreview(styled, FactoryStyle.TEXT)
                     }
             }
         }
@@ -95,20 +95,14 @@ internal object TranscriptPreview {
         }
         return result
     }
+}
 
-    private fun prepend(
-        result: ArrayDeque<OpenCodeTranscript.PreviewLine>,
-        text: CharSequence,
-        color: Int,
-    ) {
-        var end = text.length
-        while (end > 0 && result.size < 3) {
-            var start = end
-            while (start > 0 && text[start - 1] != '\n' && text[start - 1] != '\r') start--
-            val line = text.subSequence(start, end)
-            if (!TextPolicy.blank(line.toString()))
-                result.addFirst(OpenCodeTranscript.PreviewLine(line, color, false))
-            end = start - 1
-        }
+internal fun ArrayDeque<OpenCodeTranscript.PreviewLine>.prependPreview(
+    text: CharSequence,
+    color: Int,
+    active: Boolean = false,
+) {
+    prependTranscriptLines(text) { line, first ->
+        OpenCodeTranscript.PreviewLine(line, color, first && active)
     }
 }

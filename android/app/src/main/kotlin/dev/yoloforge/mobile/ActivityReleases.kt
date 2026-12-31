@@ -242,16 +242,9 @@ internal fun MainActivity.releaseEditor(
     if (manifest == null || runners.isEmpty()) return
     val attributes: MutableList<JSONObject> = records(manifest.optJSONArray("attributes"))
     val form =
-        ReleaseFormState(
-            attributes,
-            runners,
-            manifest.optBoolean("runner_selection"),
-            preferredRunner,
-        )
+        releaseForm(attributes, runners, manifest.optBoolean("runner_selection"), preferredRunner)
     changed = form::hasChanges
-    collectionContent(labels = attributes.map { it.optString("label", it.optString("key")) }) {
-        ReleaseFormScreen(form)
-    }
+    collectionContent(labels = form.attributes.map { it.label }) { ReleaseFormScreen(form) }
     val submit: () -> Unit = submit@{
         try {
             val values = form.values() ?: return@submit

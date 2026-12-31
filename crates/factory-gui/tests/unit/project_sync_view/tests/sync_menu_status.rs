@@ -2,13 +2,9 @@
 fn sync_menu_stays_green_in_intents_and_sync_with_offline_runner_history() {
     assert_eq!(Status::Offline.runner_label(), crate::tr!("Offline"));
     assert_eq!(Status::Offline.color(), MUTED);
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = project_fixture();
     let offline = RunnerId::new();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot
-        .server_capabilities
-        .push(wire::STATUS_CAPABILITY.into());
+    let snapshot = status_snapshot(&mut app);
     let mut state = snapshot.project_sync.remove(&project).unwrap();
     state
         .blocked
@@ -109,8 +105,7 @@ fn sync_menu_stays_green_in_intents_and_sync_with_offline_runner_history() {
 
 #[test]
 fn menu_uses_check_clock_warning_and_upload_for_the_actual_project_status() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = project_fixture();
     let ctx = app.backend.context().clone();
     let draw = |app: &App, time| {
         let output = ctx.run(
@@ -165,11 +160,7 @@ fn menu_uses_check_clock_warning_and_upload_for_the_actual_project_status() {
     app.local_copy_status.remove(&project);
     app.settings.local_copies.clear();
 
-    let targets = &mut Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .project_sync
-        .get_mut(&project)
-        .unwrap()
-        .local_targets;
+    let targets = &mut sync_state(&mut app, project).local_targets;
     *targets = wire::LocalTargetActivity {
         waiting: 1,
         ..Default::default()
@@ -179,22 +170,14 @@ fn menu_uses_check_clock_warning_and_upload_for_the_actual_project_status() {
         egui_phosphor::regular::CHECK_CIRCLE,
         GREEN
     ));
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .project_sync
-        .get_mut(&project)
-        .unwrap()
-        .local_targets = Default::default();
+    sync_state(&mut app, project).local_targets = Default::default();
     assert!(contains(
         &draw(&app, 0.0),
         egui_phosphor::regular::CHECK_CIRCLE,
         GREEN
     ));
 
-    let targets = &mut Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .project_sync
-        .get_mut(&project)
-        .unwrap()
-        .local_targets;
+    let targets = &mut sync_state(&mut app, project).local_targets;
     *targets = wire::LocalTargetActivity {
         waiting: 1,
         local_changes: true,
@@ -205,27 +188,15 @@ fn menu_uses_check_clock_warning_and_upload_for_the_actual_project_status() {
         egui_phosphor::regular::CHECK_CIRCLE,
         GREEN
     ));
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .project_sync
-        .get_mut(&project)
-        .unwrap()
-        .local_targets
-        .blocked = true;
+    sync_state(&mut app, project).local_targets.blocked = true;
     assert!(contains(
         &draw(&app, 0.0),
         egui_phosphor::regular::CHECK_CIRCLE,
         GREEN
     ));
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .project_sync
-        .get_mut(&project)
-        .unwrap()
-        .local_targets = Default::default();
+    sync_state(&mut app, project).local_targets = Default::default();
 
-    let evidence = Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0]
-        .project_sync_status
-        .get_mut(&project)
-        .unwrap();
+    let evidence = checkout_status(&mut app, project);
     evidence.confirmed = false;
     evidence.syncing = true;
     let first = draw(&app, 0.0);
@@ -249,10 +220,7 @@ fn menu_uses_check_clock_warning_and_upload_for_the_actual_project_status() {
     app.factory_flow.motion = false;
     assert_eq!(angle(&draw(&app, 0.5)), Some(0.0));
     let runner = app.snapshot.as_ref().unwrap().runners[0].id;
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .project_sync
-        .get_mut(&project)
-        .unwrap()
+    sync_state(&mut app, project)
         .blocked
         .insert(runner.to_string(), "conflict".into());
     assert_eq!(
@@ -269,12 +237,8 @@ fn menu_uses_check_clock_warning_and_upload_for_the_actual_project_status() {
 
 #[test]
 fn sync_conflict_remains_an_error_while_unrelated_integration_work_runs() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot
-        .server_capabilities
-        .push(wire::STATUS_CAPABILITY.into());
+    let (mut app, project) = project_fixture();
+    let snapshot = status_snapshot(&mut app);
     let mut state = snapshot.project_sync.remove(&project).unwrap();
     state.conflict.push("b".repeat(40));
     state.integration.blocked = true;
@@ -317,8 +281,7 @@ fn sync_conflict_remains_an_error_while_unrelated_integration_work_runs() {
 
 #[test]
 fn user_blockers_take_priority_but_automatic_retries_do_not_hide_sync() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = project_fixture();
     register_test_copy(&mut app, project);
     app.local_copy_status.insert(
         project,
@@ -331,32 +294,14 @@ fn user_blockers_take_priority_but_automatic_retries_do_not_hide_sync() {
         },
     );
     assert_eq!(summary(&app), Status::LocalChanges);
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .project_sync
-        .get_mut(&project)
-        .unwrap()
-        .integration
-        .waiting = 1;
+    sync_state(&mut app, project).integration.waiting = 1;
     assert_eq!(summary(&app), Status::LocalChanges);
-    let state = Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .project_sync
-        .get_mut(&project)
-        .unwrap();
+    let state = sync_state(&mut app, project);
     state.integration.working = true;
     assert_eq!(summary(&app), Status::LocalChanges);
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .project_sync
-        .get_mut(&project)
-        .unwrap()
-        .integration
-        .blocked = true;
+    sync_state(&mut app, project).integration.blocked = true;
     assert_eq!(summary(&app), Status::LocalChanges);
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .project_sync
-        .get_mut(&project)
-        .unwrap()
-        .local_targets
-        .blocked = true;
+    sync_state(&mut app, project).local_targets.blocked = true;
     assert_eq!(
         summary(&app),
         Status::LocalChanges,
@@ -368,7 +313,7 @@ fn user_blockers_take_priority_but_automatic_retries_do_not_hide_sync() {
         Status::LocalChanges.icon(),
         egui_phosphor::regular::BOX_ARROW_UP
     );
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot
         .project_sync
         .get_mut(&project)
@@ -392,9 +337,8 @@ fn user_blockers_take_priority_but_automatic_retries_do_not_hide_sync() {
 
 #[test]
 fn waiting_integration_is_not_sync_work_but_runner_errors_are_red() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let (mut app, project) = project_fixture();
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.server_capabilities.extend([
         wire::INTEGRATION_CAPABILITY.into(),
         wire::FACTORY_MERGER_CAPABILITY.into(),
@@ -421,7 +365,7 @@ fn waiting_integration_is_not_sync_work_but_runner_errors_are_red() {
     assert!(!shows(&output, crate::tr!("Wartet auf Integration")));
     assert_eq!(Status::Retrying.color(), RED);
     assert_eq!(Status::Queued.color(), BLUE);
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let runner = snapshot.runners[0].id;
     snapshot
         .project_sync
@@ -430,16 +374,14 @@ fn waiting_integration_is_not_sync_work_but_runner_errors_are_red() {
         .blocked
         .insert(runner.to_string(), "Earlier Git attempt".into());
     assert_eq!(rows(&app, project)[0].status, Status::Retrying);
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection =
-        ConnectionState::Unreachable;
+    app.fixture_snapshot_mut().runners[0].connection = ConnectionState::Unreachable;
     assert_eq!(rows(&app, project)[0].status, Status::Offline);
 }
 
 #[test]
 fn queued_repair_does_not_claim_running_sync_work() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let (mut app, project) = project_fixture();
+    let snapshot = app.fixture_snapshot_mut();
     let runner = snapshot.runners[0].id;
     snapshot
         .project_sync
@@ -460,11 +402,7 @@ fn queued_repair_does_not_claim_running_sync_work() {
         .reason(),
         crate::tr!("Warte auf Runner-Start für Sync-Reparatur.")
     );
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0]
-        .project_sync_status
-        .get_mut(&project)
-        .unwrap()
-        .syncing = true;
+    checkout_status(&mut app, project).syncing = true;
     assert_eq!(summary(&app), Status::Syncing);
     assert!(progress(&app, project, &rows(&app, project))
         .unwrap()

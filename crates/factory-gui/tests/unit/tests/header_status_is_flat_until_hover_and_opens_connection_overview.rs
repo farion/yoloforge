@@ -43,9 +43,7 @@ fn header_local_copy_opens_for_the_visible_project_and_stays_open_offline() {
     let mut second = app.project().unwrap().clone();
     second.id = ProjectId::new();
     second.name = "Zweites Projekt".into();
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .projects
-        .push(second.clone());
+    app.fixture_snapshot_mut().projects.push(second.clone());
     let snapshot = app.snapshot.as_ref().unwrap().clone();
     app.view_intent_question(&snapshot, &snapshot.tickets[0], &snapshot.commands[0]);
     let tab = app.active_tab;
@@ -115,7 +113,7 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
 
     let mut app = fixture();
     let ctx = app.backend.context().clone();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.server_version = "0.2.13".into();
     let local_id = snapshot.runners[0].id;
     let full_name = "Büro: sehr langer Runner-Name ohne Auslassungszeichen";
@@ -351,7 +349,7 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
             MUTED,
         ),
     ] {
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         snapshot.runners[0].project_sync_status.clear();
         snapshot.runners[0].connection = connection;
         snapshot.runners[0].opencode = service;
@@ -369,7 +367,7 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
     }
 
     for (blocked, expected) in [(false, GREEN), (true, AMBER)] {
-        let runner = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0];
+        let runner = &mut app.fixture_snapshot_mut().runners[0];
         runner.connection = ConnectionState::Online;
         runner.project_sync_status.insert(
             project,
@@ -556,9 +554,8 @@ fn sidebar_version_opens_about_with_current_version_and_github_link() {
 
 #[test]
 fn header_arrows_scroll_continuously_and_fill_the_available_width() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let (mut app, project) = project_fixture();
+    let snapshot = app.fixture_snapshot_mut();
     let template = snapshot.commands[0].clone();
     for _ in 0..5 {
         snapshot.commands.push(RunnerCommand {

@@ -29,7 +29,7 @@ class ReleaseContextTest {
         )
         assertTrue(ProjectRelease.sameDefinition(source, next))
         val fields = next.getJSONObject("manifest").getJSONArray("attributes")
-        return ReleaseFormState(
+        return releaseForm(
             (0 until fields.length()).map { fields.getJSONObject(it) },
             emptyList(),
             false,
@@ -52,7 +52,7 @@ class ReleaseContextTest {
         assertTrue(values.getBoolean("DEPLOY_RUNNER_LOCAL"))
         assertFalse(values.getBoolean("DEPLOY_PLAY_INTERNAL"))
         assertFalse(values.getBoolean("SKIP_TESTS"))
-        form.choices["DEPLOY_RS9TM"] = false
+        form.checks["DEPLOY_RS9TM"] = false
         assertFalse(requireNotNull(form.values()).getBoolean("DEPLOY_RS9TM"))
     }
 

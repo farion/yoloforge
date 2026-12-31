@@ -2,11 +2,9 @@
 fn open_session_prompt_uses_the_task_editor_and_submits_a_manual_turn() {
     use sdl3::keyboard::{Keycode, Mod};
     let mut app = fixture();
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .questions
-        .clear();
+    app.fixture_snapshot_mut().questions.clear();
     app.online = true;
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let root = snapshot.commands[0].session_root();
     snapshot.manual_sessions.push(root);
     snapshot.commands[0].state = CommandState::Succeeded;
@@ -423,7 +421,7 @@ fn starting_session_accepts_multiple_native_followups_without_waiting_for_runner
 
 fn session_accepts_multiple_native_followups(state: CommandState, phase: Option<AgentPhase>) {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let project = snapshot.projects[0].id;
     let command = &mut snapshot.commands[0];
     command.workspace_spec = Some(WorkspaceSpec {
@@ -471,8 +469,7 @@ fn session_accepts_multiple_native_followups(state: CommandState, phase: Option<
         .enumerate()
     {
         if index == 1 {
-            Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status =
-                TicketState::HandoffPending;
+            app.fixture_snapshot_mut().tickets[0].status = TicketState::HandoffPending;
         }
         let _ = draw(&mut app, vec![]);
         app.session_prompts.get_mut(&root).unwrap().draft.prompt = text.into();

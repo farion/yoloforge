@@ -124,9 +124,7 @@ fn failed_question_detail_read_is_retryable_without_requesting_on_every_frame() 
     question.state = QuestionState::Pending;
     question.external.payload = json!({"_factory_metadata_only":true});
     let id = question.id;
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .questions
-        .push(question);
+    app.fixture_snapshot_mut().questions.push(question);
     app.tabs[0].question_details_failed = true;
     for _ in 0..4 {
         draw(&mut app, vec![]);

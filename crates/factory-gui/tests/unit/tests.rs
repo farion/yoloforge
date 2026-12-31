@@ -35,6 +35,64 @@ pub(crate) fn frame_text(output: &egui::FullOutput) -> Vec<String> {
     text
 }
 
+pub(crate) fn project_fixture() -> (App, ProjectId) {
+    let app = fixture();
+    let project = app.settings.project.unwrap();
+    (app, project)
+}
+
+impl App {
+    pub(crate) fn fixture_snapshot_mut(&mut self) -> &mut Snapshot {
+        Arc::make_mut(self.snapshot.as_mut().unwrap())
+    }
+
+    pub(crate) fn fixture_without_questions(&mut self) -> &mut Snapshot {
+        let snapshot = self.fixture_snapshot_mut();
+        snapshot.questions.clear();
+        snapshot
+    }
+}
+
+pub(crate) fn fixture_chat(
+    project_id: ProjectId,
+    root: Option<CommandId>,
+) -> factory_protocol::directs::Direct {
+    factory_protocol::directs::Direct {
+        id: CommandId::new(),
+        project_id,
+        state: factory_protocol::directs::DirectState::Open,
+        created_unix_ms: 1,
+        root_command_id: root,
+        current_command_id: root,
+        stream_id: None,
+        reference: None,
+        selection: None,
+        preparation_failed: false,
+        release_agent: false,
+        deferred_release_command_id: None,
+        follow_ups: Default::default(),
+        checkout_sync: None,
+        queue_wait: None,
+        decision_pending: false,
+    }
+}
+
+pub(crate) fn fixture_runner_chat(
+    project: ProjectId,
+    command: &factory_core::RunnerCommand,
+    root: Option<CommandId>,
+) -> factory_protocol::directs::Direct {
+    let mut chat = fixture_chat(project, root);
+    chat.stream_id = Some(command.stream_id);
+    chat.selection = Some(factory_protocol::directs::DirectSelection {
+        reasoning: Default::default(),
+        runner_id: command.runner_id,
+        model: None,
+        optional_mcps: None,
+    });
+    chat
+}
+
 include!("tests/click_events.rs");
 include!("tests/composer_controls_and_offline_shell.rs");
 include!("tests/log_is_reachable_without_a_connection_and_stays_open_on_connection_loss.rs");

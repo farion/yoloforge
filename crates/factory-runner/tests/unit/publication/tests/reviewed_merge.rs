@@ -306,17 +306,15 @@ async fn factory_managed_results_advance_the_base_without_resetting_the_worktree
     let runner = RunnerId::new();
     let project = ProjectId::new();
     let stream = StreamId::new();
-    let args = Args::parse_from([
-        "runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--journal",
-        journal_path.to_str().unwrap(),
-        "--workspace-root",
-        root.to_str().unwrap(),
-    ]);
+    let args = Args::for_test(
+        runner,
+        &[
+            "--journal",
+            journal_path.to_str().unwrap(),
+            "--workspace-root",
+            root.to_str().unwrap(),
+        ],
+    );
     let command: RunnerCommand = serde_json::from_value(serde_json::json!({
         "id":CommandId::new(),"stream_id":stream,"runner_id":runner,
         "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1,

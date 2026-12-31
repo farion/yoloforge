@@ -23,8 +23,7 @@ fn intent_details_never_offer_manual_pause_or_resume_in_either_language() {
             ] {
                 let mut app = crate::tests::fixture();
                 crate::i18n::set_language(language);
-                let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
-                snapshot.questions.clear();
+                let snapshot = app.fixture_without_questions();
                 snapshot.tickets[0].status = state;
                 let (project, id) = (snapshot.tickets[0].project_id, snapshot.tickets[0].id);
                 app.navigate(Target::IntentProblem(project, id));
@@ -49,7 +48,7 @@ fn intent_details_never_offer_manual_pause_or_resume_in_either_language() {
 #[test]
 fn intent_details_show_current_failure_or_factory_note() {
     let mut app = crate::tests::fixture();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let id = snapshot.tickets[0].id;
     let command = snapshot.commands[0].id;
     let reason = "OpenCode: model provider returned HTTP 503";
@@ -70,8 +69,7 @@ fn intent_details_show_current_failure_or_factory_note() {
     let ctx = app.backend.context().clone();
     for (execution, expected, other) in [(command, reason, note), (CommandId::new(), note, reason)]
     {
-        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].execution_command =
-            Some(execution);
+        app.fixture_snapshot_mut().tickets[0].execution_command = Some(execution);
         let frame = ctx.run(
             crate::tests::frame_input(egui::vec2(1000.0, 700.0), vec![]),
             |ctx| {
@@ -511,8 +509,7 @@ fn excerpts_do_not_split_unicode_and_are_marked() {
 fn archive_rows_stay_virtualized_and_append_without_moving_the_viewport() {
     use crate::intent_archive::tests::row;
     for size in [egui::vec2(760.0, 460.0), egui::vec2(1440.0, 900.0)] {
-        let mut app = crate::tests::fixture();
-        let project = app.settings.project.unwrap();
+        let (mut app, project) = crate::tests::project_fixture();
         let ctx = app.backend.context().clone();
         let snapshot = app.snapshot.clone().unwrap();
         let summary = IntentArchiveSummary {

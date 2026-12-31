@@ -64,7 +64,7 @@ fn acceptance_intent_opens_from_overview_when_phase_context_fails() {
     let mut app = crate::tests::fixture();
     app.settings.page = Page::Overview;
     app.factory_flow.motion = false;
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot
         .server_capabilities
         .push(desktop_reads::CAPABILITY.into());
@@ -111,7 +111,7 @@ fn acceptance_intent_opens_from_overview_when_phase_context_fails() {
 #[test]
 fn failed_intent_context_does_not_open_a_different_explicit_execution() {
     let mut app = crate::tests::fixture();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot
         .server_capabilities
         .push(desktop_reads::CAPABILITY.into());
@@ -212,7 +212,7 @@ fn completed_reviewer_from_compact_poll_remains_selectable_in_opencode() {
 #[test]
 fn indexed_list_preview_without_attachments_still_requires_full_intent_read() {
     let mut app = crate::tests::fixture();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot
         .server_capabilities
         .push(desktop_reads::CAPABILITY.into());

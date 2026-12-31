@@ -266,8 +266,7 @@ fn schema_has_no_record_tree_or_independent_header_projection() {
 #[test]
 fn statistics_queue_preserves_full_unsigned_values_and_ordering() {
     let dir = tempfile::tempdir().unwrap();
-    let runner = RunnerId::new();
-    let journal = Journal::open(&dir.path().join("journal.db"), "http://test", runner).unwrap();
+    let (_, runner, journal) = Journal::test_db(&dir, "http://test");
     let mut record = journal.receive(command(runner)).unwrap();
     record.agent = Some(execution(record.command.stream_id));
     journal.save(&record).unwrap();
@@ -341,19 +340,14 @@ fn statistics_queue_preserves_full_unsigned_values_and_ordering() {
 #[test]
 fn worker_session_lost_preserves_incomplete_archive_and_does_not_starve_other_backfills() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("journal.db");
-    let runner = RunnerId::new();
-    let journal = Journal::open(&path, "http://test", runner).unwrap();
+    let (path, runner, journal) = Journal::test_db(&dir, "http://test");
     let mut lost = journal.receive(command(runner)).unwrap();
     lost.agent = Some(execution(lost.command.stream_id));
-    lost.result = Some(CommandOutput::Agent {
-        agent: AgentProgress {
-            session_id: lost.command.session_id(),
-            message_id: agent_message_id(lost.command.id),
-            phase: AgentPhase::Failed,
-            summary: WORKER_SESSION_LOST.into(),
-        },
-    });
+    lost.result = Some(crate::agent::test_result(
+        &lost.command,
+        AgentPhase::Failed,
+        WORKER_SESSION_LOST,
+    ));
     lost.reported = true;
     journal.save(&lost).unwrap();
     let mut repairable = journal.receive(command(runner)).unwrap();
@@ -419,8 +413,7 @@ fn completed_chats_with_only_a_live_prefix_are_repaired_before_history_backlogs(
 #[test]
 fn chat_files_never_schedule_terminal_intent_probes() {
     let dir = tempfile::tempdir().unwrap();
-    let runner = RunnerId::new();
-    let journal = Journal::open(&dir.path().join("journal.db"), "http://test", runner).unwrap();
+    let (_, runner, journal) = Journal::test_db(&dir, "http://test");
     let mut chat = command(runner);
     chat.agent_spec.as_mut().unwrap().role = "direct".into();
     chat.intent_key = None;
@@ -446,9 +439,7 @@ fn chat_files_never_schedule_terminal_intent_probes() {
 #[test]
 fn execution_roundtrip_reopen_and_full_unsigned_sql_boundaries() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("journal.db");
-    let runner = RunnerId::new();
-    let journal = Journal::open(&path, "http://test", runner).unwrap();
+    let (path, runner, journal) = Journal::test_db(&dir, "http://test");
     let mut record = journal.receive(command(runner)).unwrap();
     record.agent = Some(execution(record.command.stream_id));
     record.result = Some(OpenCodeStatus::NotConfigured.into());
@@ -552,8 +543,7 @@ fn execution_roundtrip_reopen_and_full_unsigned_sql_boundaries() {
 #[test]
 fn input_source_cursor_and_neighbor_probe_do_not_load_unrelated_details() {
     let dir = tempfile::tempdir().unwrap();
-    let runner = RunnerId::new();
-    let journal = Journal::open(&dir.path().join("journal.db"), "http://test", runner).unwrap();
+    let (_, runner, journal) = Journal::test_db(&dir, "http://test");
     let mut ids = Vec::new();
     for _ in 0..3 {
         let mut record = journal.receive(command(runner)).unwrap();
@@ -666,8 +656,7 @@ fn supported_journals_preserve_all_domains_and_uncertain_git_boundary() {
 #[test]
 fn result_outbox_is_a_bounded_metadata_page_and_advances_only_after_acknowledgement() {
     let root = tempfile::tempdir().unwrap();
-    let runner = RunnerId::new();
-    let journal = Journal::open(&root.path().join("journal.db"), "http://test", runner).unwrap();
+    let (_, runner, journal) = Journal::test_db(&root, "http://test");
     for _ in 0..40 {
         let mut input = command(runner);
         input.agent_spec.as_mut().unwrap().prompt = "large original input\n".repeat(4096);

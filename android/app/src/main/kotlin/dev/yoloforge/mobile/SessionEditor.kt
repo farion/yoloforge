@@ -86,6 +86,7 @@ internal class SessionEditor(
         container.addView(
             compose(context) {
                 ComposerBody(
+                    AndroidComposerPlatform,
                     textState.field,
                     ui,
                     focus,
@@ -103,6 +104,7 @@ internal class SessionEditor(
         footer.addView(
             compose(context) {
                 ComposerActions(
+                    AndroidComposerPlatform,
                     ui,
                     ::send,
                     attach = { if (ui.attachBlocked == null) attach() },

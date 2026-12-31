@@ -1,7 +1,7 @@
 #[test]
 fn ticket_numbers_use_overview_pills_are_searchable_and_never_change_the_prompt() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.projects[0].key = "WOAI".into();
     snapshot.tickets[0].key = "WOAI-7".into();
     let original = snapshot.tickets[0].clone();
@@ -198,10 +198,9 @@ fn session_intents_sort_by_creation_not_execution_and_exclude_other_sessions() {
 #[test]
 fn legacy_shared_session_has_no_sidebar_or_cross_intent_selector() {
     let mut app = fixture();
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status =
-        TicketState::ImplementationNeedsReply;
+    app.fixture_snapshot_mut().tickets[0].status = TicketState::ImplementationNeedsReply;
     let project = app.settings.project.unwrap();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.tickets[0].title = "Auftrag dieser Session".into();
     s.questions[0].external.payload["title"] = json!("Schon beantwortete Frage");
     s.questions[0].state = QuestionState::Answered;
@@ -266,8 +265,7 @@ fn opencode_loads_context_before_showing_controls_and_only_invites_writable_empt
     for role in ["", "orchestrator", "reviewer", "supervisor", "memorizer"] {
         let mut app = fixture();
         app.online = true;
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        snapshot.questions.clear();
+        let snapshot = app.fixture_without_questions();
         let command = &mut snapshot.commands[0];
         command.state = CommandState::Succeeded;
         command.agent_spec.as_mut().unwrap().role = role.into();
@@ -326,8 +324,7 @@ fn opencode_does_not_flash_the_initial_skeleton_during_archive_retries() {
 
     let mut app = fixture();
     app.online = true;
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     snapshot.commands[0].state = CommandState::Succeeded;
     let root = snapshot.commands[0].session_root();
     app.open_session(app.settings.project.unwrap(), root);
@@ -417,7 +414,7 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_ol
     let mut app = fixture();
     app.online = true;
     let project = app.settings.project.unwrap();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let root = snapshot.commands[0].session_root();
     let ticket = snapshot.tickets[0].id;
     snapshot.commands[0].state = CommandState::Succeeded;

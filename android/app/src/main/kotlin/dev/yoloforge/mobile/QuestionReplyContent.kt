@@ -1,9 +1,11 @@
 package dev.yoloforge.mobile
 
 import android.widget.LinearLayout
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /**
@@ -27,5 +29,18 @@ internal class QuestionReplyContent(
             },
             LinearLayout.LayoutParams(-1, -2),
         )
+    }
+}
+
+@Composable
+internal fun QuestionReplyScreen(state: QuestionReplyUiState?, events: QuestionReplyEvents) {
+    QuestionReplyScreen(state, events) { tab ->
+        val readiness =
+            when (tab.state) {
+                QuestionReplyUiState.Readiness.READY -> R.string.question_reply_ready
+                QuestionReplyUiState.Readiness.OPEN -> R.string.question_reply_open
+                QuestionReplyUiState.Readiness.OPTIONAL -> R.string.question_reply_optional
+            }
+        stringResource(R.string.question_reply_title, stringResource(readiness), tab.title)
     }
 }

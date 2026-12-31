@@ -51,7 +51,7 @@ fn archived_factory_conflict_has_a_concrete_heading_and_keeps_full_prompt_access
     .to_string();
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
         let mut app = crate::tests::fixture();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         let command = &mut snapshot.commands[0];
         let id = command.id;
         let spec = command.agent_spec.as_mut().unwrap();

@@ -4,7 +4,7 @@ use super::*;
 fn native_orchestrator_reply_uses_the_readable_projection_and_retains_the_archive() {
     let mut app = crate::tests::fixture();
     let command = {
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         let spec = snapshot.commands[0].agent_spec.as_mut().unwrap();
         spec.role = "orchestrator".into();
         spec.prompt = factory_core::embedded_prompt!(

@@ -1,6 +1,5 @@
 #[tokio::test(flavor = "multi_thread")]
 async fn chat_directory_errors_are_terminal_before_native_startup_for_new_and_accepted_prompts() {
-    use clap::Parser;
     let dir = tempfile::tempdir().unwrap();
     let runner = RunnerId::new();
     let missing = dir.path().join("missing-project");
@@ -8,16 +7,7 @@ async fn chat_directory_errors_are_terminal_before_native_startup_for_new_and_ac
     let journal = Journal::open(&dir.path().join("journal"), "http://127.0.0.1:1", runner).unwrap();
     // No service registration: the directory failure must not be hidden
     // behind OpenCode readiness, Factory preparation or a retry loop.
-    let args = Args::try_parse_from([
-        "factory-runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--workspace-root",
-        root.to_str().unwrap(),
-    ])
-    .unwrap();
+    let args = Args::for_test(runner, &["--workspace-root", root.to_str().unwrap()]);
     for state in ["pending", "accepted"] {
         let command: RunnerCommand = serde_json::from_value(json!({
             "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
@@ -46,7 +36,6 @@ async fn chat_directory_errors_are_terminal_before_native_startup_for_new_and_ac
 #[tokio::test(flavor = "multi_thread")]
 async fn new_chat_resolves_runner_main_and_delivers_without_intent_preparation_or_factory_metadata()
 {
-    use clap::Parser;
     use std::sync::Mutex;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap().join("runner root");
@@ -152,18 +141,15 @@ async fn new_chat_resolves_runner_main_and_delivers_without_intent_preparation_o
     let main = crate::workspace::chat_workspace(&journal, &record.command, &root).unwrap();
     let checkout = std::path::Path::new(&main.path);
     std::fs::write(checkout.join("dirty.txt"), "existing changes").unwrap();
-    let args = Args::try_parse_from([
-        "factory-runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--workspace-root",
-        root.to_str().unwrap(),
-        "--opencode-registration",
-        registration.to_str().unwrap(),
-    ])
-    .unwrap();
+    let args = Args::for_test(
+        runner,
+        &[
+            "--workspace-root",
+            root.to_str().unwrap(),
+            "--opencode-registration",
+            registration.to_str().unwrap(),
+        ],
+    );
     let mut checked = None;
     let startup = crate::startup::Updates::default();
     let mut observed = Vec::new();

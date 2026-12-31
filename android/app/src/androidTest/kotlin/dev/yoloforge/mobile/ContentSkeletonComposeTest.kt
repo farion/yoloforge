@@ -27,7 +27,7 @@ class ContentSkeletonComposeTest {
 
     @Test
     fun listCardsRetainPillsFooterIconsAndThinTitlesInRealComposeContent() {
-        var kind by mutableStateOf(ContentSkeleton.Kind.INTENTS)
+        var kind by mutableStateOf(SkeletonKind.INTENTS)
         var width by mutableStateOf(96)
         var density = 1f
         compose.mainClock.autoAdvance = false
@@ -37,8 +37,7 @@ class ContentSkeletonComposeTest {
                 SkeletonScreen(kind)
             }
         }
-        for (nextKind in
-            listOf(ContentSkeleton.Kind.INTENTS, ContentSkeleton.Kind.CHATS)) for (nextWidth in
+        for (nextKind in listOf(SkeletonKind.INTENTS, SkeletonKind.CHATS)) for (nextWidth in
             listOf(96, 240)) {
             compose.runOnIdle {
                 kind = nextKind
@@ -47,11 +46,11 @@ class ContentSkeletonComposeTest {
             compose.mainClock.advanceTimeByFrame()
             val pixels = compose.onNodeWithTag("skeleton").captureToImage().toPixelMap()
             assertEquals(
-                if (nextKind == ContentSkeleton.Kind.INTENTS) 1 else 2,
+                if (nextKind == SkeletonKind.INTENTS) 1 else 2,
                 segments(pixels, density, nextWidth, 43),
             )
             assertEquals(
-                if (nextKind == ContentSkeleton.Kind.INTENTS) 5 else 0,
+                if (nextKind == SkeletonKind.INTENTS) 5 else 0,
                 segments(pixels, density, nextWidth, 100),
             )
             assertEquals(

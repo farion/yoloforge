@@ -34,7 +34,7 @@ fn draw(app: &mut App, direct: &Direct, events: Vec<egui::Event>) -> egui::FullO
 fn release_later_persists_only_the_decision_then_offers_optional_archive() {
     let mut app = crate::tests::fixture();
     app.online = true;
-    let s = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.server_capabilities
         .extend([DEFER_RELEASE_CAPABILITY.into(), ARCHIVE_CAPABILITY.into()]);
     let mut direct = chat(&app);

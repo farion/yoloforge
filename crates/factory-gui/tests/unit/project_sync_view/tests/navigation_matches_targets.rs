@@ -1,7 +1,6 @@
 #[test]
 fn stateless_sync_order_is_independent_of_owner_and_stale_receipts_do_not_count() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = project_fixture();
     register_test_copy(&mut app, project);
     let own = app.backend.desktop_id.unwrap();
     let state = state(&app, project).unwrap().clone();
@@ -67,8 +66,7 @@ fn stateless_sync_order_is_independent_of_owner_and_stale_receipts_do_not_count(
 
 #[test]
 fn navigation_and_remote_copy_use_the_same_status_color_and_wait_icon() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = project_fixture();
     let state = state(&app, project).unwrap().clone();
     let target = wire::LocalTarget {
         error: None,
@@ -157,14 +155,8 @@ fn navigation_and_remote_copy_use_the_same_status_color_and_wait_icon() {
 
 #[test]
 fn stale_aggregate_wait_cannot_make_navigation_blue_without_a_blue_row() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .project_sync
-        .get_mut(&project)
-        .unwrap()
-        .local_targets
-        .waiting = 1;
+    let (mut app, project) = project_fixture();
+    sync_state(&mut app, project).local_targets.waiting = 1;
     assert_eq!(summary(&app), Status::Current);
     assert!(
         matches!(rail_indicator(&app), design::RowIndicator::Status(icon, color, _)
@@ -174,12 +166,8 @@ fn stale_aggregate_wait_cannot_make_navigation_blue_without_a_blue_row() {
 
 #[test]
 fn transport_presence_keeps_unchanged_remote_copy_online_and_updates_both_projections() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot
-        .server_capabilities
-        .push(wire::STATUS_CAPABILITY.into());
+    let (mut app, project) = project_fixture();
+    let snapshot = status_snapshot(&mut app);
     let desktop = RequestId::new();
     let mut view = wire::StatusView {
         boot_id: snapshot.boot_id,

@@ -1,5 +1,4 @@
 use super::*;
-use clap::Parser;
 use factory_core::{CommandId, RunnerId, StreamId};
 use serde_json::json;
 
@@ -96,17 +95,15 @@ async fn cleanup_without_journal_recovers_scope_and_completes_missing_sessions_s
     )
     .unwrap();
     let command = command();
-    let args = Args::parse_from([
-        "factory-runner",
-        "--id",
-        &command.runner_id.to_string(),
-        "--name",
-        "test",
-        "--opencode-registration",
-        registration.to_str().unwrap(),
-        "--workspace-root",
-        dir.path().to_str().unwrap(),
-    ]);
+    let args = Args::for_test(
+        command.runner_id,
+        &[
+            "--opencode-registration",
+            registration.to_str().unwrap(),
+            "--workspace-root",
+            dir.path().to_str().unwrap(),
+        ],
+    );
     let job = SessionDeletion {
         root: command.id,
         execution: command.id,

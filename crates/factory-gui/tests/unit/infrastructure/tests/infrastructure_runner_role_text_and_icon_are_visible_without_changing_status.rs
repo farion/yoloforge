@@ -1,6 +1,5 @@
 use super::*;
 use factory_protocol::{ClientPresence, OpenCodeInstance};
-use std::sync::Arc;
 
 #[test]
 fn infrastructure_runner_role_text_and_icon_are_visible_without_changing_status() {
@@ -8,7 +7,7 @@ fn infrastructure_runner_role_text_and_icon_are_visible_without_changing_status(
         for online in [false, true] {
             let mut app = live_fixture();
             app.online = online;
-            let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+            let snapshot = app.fixture_snapshot_mut();
             let runner = &mut snapshot.runners[0];
             runner.capabilities = if no_intents {
                 vec![factory_protocol::NO_INTENTS_CAPABILITY.into()]
@@ -190,7 +189,7 @@ fn factory_and_runner_resource_lines_are_visible_inside_their_nodes() {
     for size in [Vec2::new(820.0, 560.0), Vec2::new(1360.0, 900.0)] {
         let mut app = live_fixture();
         let sample = resource_sample();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         snapshot.server_resources = Some(sample.clone());
         snapshot.runners[0].resources = Some(sample.clone());
         let runner = runner_key(snapshot.runners[0].id);
@@ -256,7 +255,7 @@ fn live_fixture() -> App {
     let mut app = crate::tests::fixture();
     app.online = true;
     let now = now_ms();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.runners[0].last_seen_unix_ms = now;
     app.instances = vec![OpenCodeInstance {
         id: "instance-one".into(),
@@ -282,7 +281,7 @@ fn live_fixture() -> App {
 #[test]
 fn runner_details_summarize_duplicate_opencode_read_failures_and_keep_other_errors() {
     let mut app = live_fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let id = snapshot.runners[0].id;
     snapshot.runners[0].issues = vec![
         factory_protocol::RunnerIssue {
@@ -364,7 +363,7 @@ fn runner_details_summarize_duplicate_opencode_read_failures_and_keep_other_erro
             .any(|line| line.contains("OpenCode read transport unavailable")),
         "{visible:?}"
     );
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0]
+    app.fixture_snapshot_mut().runners[0]
         .issues
         .retain(|issue| !is_result_delivery_issue(issue));
     let output = render(&mut app);
@@ -389,7 +388,7 @@ fn runner_details_summarize_duplicate_opencode_read_failures_and_keep_other_erro
 #[test]
 fn runner_operational_failure_preserves_the_reason_without_changing_availability() {
     let mut app = live_fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let id = snapshot.runners[0].id;
     snapshot.runners[0].issues = vec![factory_protocol::RunnerIssue {
         retrying: Some(false),
@@ -410,9 +409,7 @@ fn runner_operational_failure_preserves_the_reason_without_changing_availability
         .iter()
         .any(|(problem, _)| problem.contains("Workspace storage full")));
     assert!(node.detail.contains("Command 123: Workspace storage full"));
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0]
-        .issues
-        .clear();
+    app.fixture_snapshot_mut().runners[0].issues.clear();
     let graph = workers(&app, app.settings.project, false, now_ms());
     let node = graph
         .columns
@@ -426,7 +423,7 @@ fn runner_operational_failure_preserves_the_reason_without_changing_availability
 #[test]
 fn pending_delivery_preserves_availability_and_clears_only_its_diagnostics() {
     let mut app = live_fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let id = snapshot.runners[0].id;
     snapshot.runners[0].issues = vec![
         RunnerIssue {
@@ -457,7 +454,7 @@ fn pending_delivery_preserves_availability_and_clears_only_its_diagnostics() {
         .problems
         .iter()
         .any(|(problem, _)| problem.contains("Result delivery 123: Factory nicht erreichbar")));
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0]
+    app.fixture_snapshot_mut().runners[0]
         .issues
         .push(RunnerIssue {
             retrying: Some(false),
@@ -466,14 +463,10 @@ fn pending_delivery_preserves_availability_and_clears_only_its_diagnostics() {
         });
     assert_eq!(read(&app).color, GREEN);
     assert!(read(&app).detail.contains("Workspace storage full"));
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0]
-        .issues
-        .remove(0);
+    app.fixture_snapshot_mut().runners[0].issues.remove(0);
     assert_eq!(read(&app).color, GREEN);
     assert!(read(&app).detail.contains("Workspace storage full"));
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0]
-        .issues
-        .clear();
+    app.fixture_snapshot_mut().runners[0].issues.clear();
     assert_eq!(read(&app).color, GREEN);
     assert_eq!(read(&app).status, "Online");
 }
@@ -541,15 +534,13 @@ fn retry_recovery_cycles_never_show_a_red_runner() {
         ("New retry operation", Some(true)),
     ] {
         for _ in 0..10 {
-            Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].issues = vec![RunnerIssue {
+            app.fixture_snapshot_mut().runners[0].issues = vec![RunnerIssue {
                 operation: operation.into(),
                 message: "Factory nicht erreichbar".into(),
                 retrying,
             }];
             assert_eq!(read(&app), GREEN);
-            Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0]
-                .issues
-                .clear();
+            app.fixture_snapshot_mut().runners[0].issues.clear();
             assert_eq!(read(&app), GREEN);
         }
     }
@@ -558,7 +549,7 @@ fn retry_recovery_cycles_never_show_a_red_runner() {
 #[test]
 fn runner_storage_failure_is_a_diagnostic_not_a_connection_state() {
     let mut app = live_fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
     let id = snapshot.runners[0].id;
     let project = app.settings.project;
     let mut usage = resource_sample();

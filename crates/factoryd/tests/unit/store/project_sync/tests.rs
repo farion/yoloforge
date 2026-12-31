@@ -1,7 +1,6 @@
-#[path = "../../../support/task_submission.rs"]
-mod task_submission_support;
+#[path = "../new_task.rs"]
+mod new_task;
 use super::*;
-use task_submission_support::task_submission;
 
 #[test]
 fn stateless_sync_discovery_respects_other_assignments_and_confirmed_heads() {

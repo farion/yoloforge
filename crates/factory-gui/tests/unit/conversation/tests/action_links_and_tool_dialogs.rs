@@ -4,25 +4,8 @@ fn action_lifecycle_keeps_previous_offers_and_archived_receipts() {
     use factory_protocol::directs::{Direct, DirectState};
     let mut app = crate::tests::fixture();
     let command = app.snapshot.as_ref().unwrap().commands[0].id;
-    let direct = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        reference: None,
-        release_agent: false,
-        id: CommandId::new(),
-        project_id: app.settings.project.unwrap(),
-        state: DirectState::Open,
-        created_unix_ms: 1,
-        stream_id: None,
-        selection: None,
-        root_command_id: Some(command),
-        current_command_id: Some(command),
-        preparation_failed: false,
-    };
-    let current = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+    let direct = crate::tests::fixture_chat(app.settings.project.unwrap(), Some(command));
+    let current = &mut app.fixture_snapshot_mut().commands[0];
     current.state = CommandState::Accepted;
     current.agent_progress = Some(AgentProgress {
         session_id: current.session_id(),
@@ -30,12 +13,8 @@ fn action_lifecycle_keeps_previous_offers_and_archived_receipts() {
         phase: AgentPhase::Finalizing,
         summary: "Snapshot wird gespeichert".into(),
     });
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .questions
-        .clear();
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .directs
-        .push(direct.clone());
+    app.fixture_snapshot_mut().questions.clear();
+    app.fixture_snapshot_mut().directs.push(direct.clone());
     assert!(
         crate::directs::status(app.snapshot.as_ref().unwrap(), &direct, true, false, false).working
     );
@@ -117,20 +96,18 @@ fn action_lifecycle_keeps_previous_offers_and_archived_receipts() {
     .unwrap();
     assert_eq!(restored.follow_ups["answer"].ticket_id, ticket);
     assert!(!restored.follow_ups.contains_key("next"));
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0] = restored;
+    app.fixture_snapshot_mut().directs[0] = restored;
     for state in [DirectState::Open, DirectState::Archived] {
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0].state = state;
+        app.fixture_snapshot_mut().directs[0].state = state;
         let output = texts(&draw(&mut app));
         assert!(output.contains(egui_phosphor::regular::CHECK));
         assert!(output.contains(crate::tr!("Folge-Intent erstellt ·")));
         assert!(output.contains("Fix A"));
         assert!(!output.contains(crate::tr!("Folge-Intent erstellen …")));
     }
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0]
-        .follow_ups
-        .clear();
+    app.fixture_snapshot_mut().directs[0].follow_ups.clear();
     app.tabs[index].archives.get_mut(&command).unwrap().pop();
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0].state = DirectState::Archived;
+    app.fixture_snapshot_mut().directs[0].state = DirectState::Archived;
     let output = draw(&mut app);
     assert!(texts(&output).contains("Briefing bleibt sichtbar."));
     assert!(!texts(&output).contains("Folge-Intent"));

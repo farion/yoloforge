@@ -1,9 +1,7 @@
 #[test]
 fn completed_intent_shows_its_result_without_the_followup_working_indicator() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let (mut app, project) = project_fixture();
+    let snapshot = app.fixture_without_questions();
     let command = &mut snapshot.commands[0];
     let root = command.id;
     let mut followup = command.clone();
@@ -87,10 +85,8 @@ fn completed_intent_shows_its_result_without_the_followup_working_indicator() {
 #[test]
 fn published_intent_opens_the_implementer_history_and_can_page_back() {
     use crate::backend::{ArchiveRead, Event};
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    s.questions.clear();
+    let (mut app, project) = project_fixture();
+    let s = app.fixture_without_questions();
     let root = s.commands[0].id;
     s.commands[0].state = CommandState::Succeeded;
     s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
@@ -241,7 +237,7 @@ fn published_intent_opens_the_implementer_history_and_can_page_back() {
     );
     assert!(app.settings.pending.is_empty());
 
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     let mut merger = delivery.clone();
     merger.id = CommandId::new();
     merger.agent_spec.as_mut().unwrap().prompt =
@@ -263,7 +259,7 @@ fn published_intent_opens_the_implementer_history_and_can_page_back() {
     app.view_intent(ticket);
     assert_eq!(app.tabs[0].selected_execution, None);
 
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.tickets[0].status = TicketState::RecoveryQueued;
     s.tickets[0].routing_note = INTEGRATION_CHECKOUT_BLOCKED_NOTE.into();
     let Some(CommandOutput::Agent { agent }) = &mut s.commands.last_mut().unwrap().result else {
@@ -310,8 +306,7 @@ fn published_intent_opens_the_implementer_history_and_can_page_back() {
 #[test]
 fn copying_transcript_text_and_escape_outside_the_composer_leave_the_running_chat_alone() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     snapshot.commands[0].state = CommandState::Accepted;
     snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     snapshot
@@ -414,8 +409,7 @@ fn opencode_selects_past_both_viewport_edges_without_drag_scrolling_inside() {
     };
     for sign in [-1.0, 1.0] {
         let mut app = fixture();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        snapshot.questions.clear();
+        let snapshot = app.fixture_without_questions();
         snapshot.commands[0].state = CommandState::Succeeded;
         let root = snapshot.commands[0].id;
         app.open_session(app.settings.project.unwrap(), root);
@@ -521,8 +515,7 @@ fn opencode_selects_past_both_viewport_edges_without_drag_scrolling_inside() {
 #[test]
 fn opencode_tool_calls_open_details_from_the_expanded_transcript() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     let root = snapshot.commands[0].id;
     snapshot.commands[0].state = CommandState::Succeeded;
     app.open_session(app.settings.project.unwrap(), root);
@@ -578,8 +571,7 @@ fn opencode_tool_calls_open_details_from_the_expanded_transcript() {
 #[test]
 fn opening_opencode_activity_reveals_its_end_without_jumping_to_the_latest_message() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     let root = snapshot.commands[0].id;
     snapshot.commands[0].state = CommandState::Succeeded;
     app.open_session(app.settings.project.unwrap(), root);

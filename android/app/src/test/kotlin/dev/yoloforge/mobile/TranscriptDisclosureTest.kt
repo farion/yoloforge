@@ -31,9 +31,12 @@ class TranscriptDisclosureTest {
                 "",
                 activityGroup = true,
             )
-        assertEquals(R.drawable.ic_plus, state.icon)
+        assertEquals(R.drawable.ic_plus, AndroidTranscriptPlatform.drawable(state.icon))
         assertEquals(state.icon, state.copy(active = true).icon)
-        assertEquals(R.drawable.ic_minus, state.copy(open = true).icon)
+        assertEquals(
+            R.drawable.ic_minus,
+            AndroidTranscriptPlatform.drawable(state.copy(open = true).icon),
+        )
         for (result in listOf(-1, 1, 2)) {
             assertEquals(state.icon, state.copy(result = result).icon)
             assertEquals(FactoryStyle.MUTED, state.copy(result = result).iconColor)
@@ -72,17 +75,17 @@ class TranscriptDisclosureTest {
         val waiting = state.copy(result = 2)
         assertFalse(waiting.working)
         assertEquals("wartet", waiting.statusDescription)
-        assertEquals(R.drawable.ic_clock, waiting.icon)
+        assertEquals(R.drawable.ic_clock, AndroidTranscriptPlatform.drawable(waiting.icon))
         assertEquals(FactoryStyle.AMBER, waiting.iconColor)
         val success = state.copy(result = 1)
         assertFalse(success.working)
         assertEquals("abgeschlossen", success.statusDescription)
-        assertEquals(R.drawable.ic_check_circle, success.icon)
+        assertEquals(R.drawable.ic_check_circle, AndroidTranscriptPlatform.drawable(success.icon))
         assertEquals(FactoryStyle.GREEN, success.iconColor)
         val failure = state.copy(result = -1)
         assertFalse(failure.working)
         assertEquals("fehlgeschlagen", failure.statusDescription)
-        assertEquals(R.drawable.ic_x, failure.icon)
+        assertEquals(R.drawable.ic_x, AndroidTranscriptPlatform.drawable(failure.icon))
         assertEquals(FactoryStyle.RED, failure.iconColor)
         assertTrue(state.copy(active = false, result = 0).working)
     }
@@ -100,10 +103,10 @@ class TranscriptDisclosureTest {
             )
         assertEquals(FactoryStyle.PETROL, prompt.color)
         assertEquals(FactoryStyle.PETROL, prompt.iconColor)
-        assertEquals(R.drawable.ic_plus, prompt.icon)
+        assertEquals(R.drawable.ic_plus, AndroidTranscriptPlatform.drawable(prompt.icon))
         assertEquals("Factory Prompt · ausklappen", prompt.description())
         val open = prompt.copy(open = true)
-        assertEquals(R.drawable.ic_minus, open.icon)
+        assertEquals(R.drawable.ic_minus, AndroidTranscriptPlatform.drawable(open.icon))
         assertEquals("Factory Prompt · einklappen", open.description())
         assertEquals(
             FactoryStyle.PETROL,

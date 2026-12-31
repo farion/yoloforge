@@ -1,5 +1,17 @@
 use super::*;
 
+impl Journal {
+    pub(super) fn test_db(
+        dir: &tempfile::TempDir,
+        server: &str,
+    ) -> (std::path::PathBuf, RunnerId, Self) {
+        let runner = RunnerId::new();
+        let path = dir.path().join("journal.db");
+        let journal = Self::open(&path, server, runner).unwrap();
+        (path, runner, journal)
+    }
+}
+
 #[tokio::test]
 async fn journal_wakes_other_lanes_only_after_a_changed_transaction_commits() {
     let temp = tempfile::tempdir().unwrap();
@@ -10,20 +22,8 @@ async fn journal_wakes_other_lanes_only_after_a_changed_transaction_commits() {
         runner,
     )
     .unwrap();
-    let command = RunnerCommand {
-        intent_key: None,
-        id: CommandId::new(),
-        stream_id: StreamId::new(),
-        runner_id: runner,
-        ownership_epoch: 1,
-        kind: CommandKind::CheckOpenCode,
-        state: CommandState::Pending,
-        result: None,
-        created_unix_ms: 1,
-        workspace_spec: None,
-        agent_spec: None,
-        agent_progress: None,
-    };
+    let command =
+        crate::dispatch_tests::command(runner, CommandKind::CheckOpenCode, CommandState::Pending);
     journal.receive(command.clone()).unwrap();
     let writer = journal.maintenance_lane().unwrap();
     let channel = journal.changed();
@@ -68,20 +68,8 @@ fn restart_keeps_receipts_and_results_and_rejects_payload_changes() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("runner.db");
     let runner = RunnerId::new();
-    let command = RunnerCommand {
-        intent_key: None,
-        id: CommandId::new(),
-        stream_id: StreamId::new(),
-        runner_id: runner,
-        ownership_epoch: 1,
-        kind: CommandKind::CheckOpenCode,
-        state: CommandState::Pending,
-        result: None,
-        created_unix_ms: 1,
-        workspace_spec: None,
-        agent_spec: None,
-        agent_progress: None,
-    };
+    let command =
+        crate::dispatch_tests::command(runner, CommandKind::CheckOpenCode, CommandState::Pending);
     let journal = Journal::open(&path, "http://127.0.0.1:7432", runner).unwrap();
     assert!(Journal::open(&path, "http://127.0.0.1:7432", runner).is_err());
     let mut record = journal.receive(command.clone()).unwrap();
@@ -108,11 +96,7 @@ fn lost_accepted_write_journal_is_quarantined_durably_but_lost_ack_is_not() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("runner.db");
     let runner = RunnerId::new();
-    let mut command: RunnerCommand = serde_json::from_value(serde_json::json!({
-        "id": CommandId::new(), "stream_id": StreamId::new(), "runner_id": runner,
-        "ownership_epoch": 1, "kind": "run_agent", "state": "pending", "created_unix_ms": 1
-    }))
-    .unwrap();
+    let mut command = crate::dispatch_tests::agent_command(runner, CommandState::Pending);
     let journal = Journal::open(&path, "http://factory.invalid", runner).unwrap();
     let original = journal.receive(command.clone()).unwrap();
     assert!(!original.recovery_required);

@@ -8,7 +8,7 @@ use std::sync::Arc;
 #[test]
 fn preview_metadata_receipts_never_replace_native_text_with_a_permanent_loader() {
     let mut app = crate::tests::fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let root = snapshot.commands[0].id;
     snapshot.questions.truncate(1);
     let question = &mut snapshot.questions[0];
@@ -79,7 +79,7 @@ fn finished_realtime_motion_does_not_keep_repainting_after_an_offline_pause() {
 fn resting_overview_cards_do_not_request_continuous_animation_frames() {
     for count in [0, 1, 25] {
         let mut app = crate::tests::fixture();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         snapshot.server_capabilities.clear();
         snapshot.questions.clear();
         snapshot.commands[0].state = CommandState::Succeeded;
@@ -122,7 +122,7 @@ fn resting_overview_cards_do_not_request_continuous_animation_frames() {
 #[test]
 fn working_overview_still_requests_animation_frames() {
     let mut app = crate::tests::fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.server_capabilities.clear();
     snapshot.questions.clear();
     snapshot.tickets[0].status = TicketState::InProgress;
@@ -213,9 +213,8 @@ fn fixed_runner_is_shown_during_orchestration_without_overriding_actual_executio
 
 #[test]
 fn validation_notice_uses_the_factory_script_not_the_legacy_test_command() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).projects[0]
+    let (mut app, project) = crate::tests::project_fixture();
+    app.fixture_snapshot_mut().projects[0]
         .profile
         .test_command
         .clear();
@@ -236,9 +235,7 @@ fn validation_notice_uses_the_factory_script_not_the_legacy_test_command() {
         .unwrap()
         .validation_script = Some(false);
     assert!(missing_validation(&app, project));
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).projects[0]
-        .profile
-        .test_command = "cargo test".into();
+    app.fixture_snapshot_mut().projects[0].profile.test_command = "cargo test".into();
     assert!(
         missing_validation(&app, project),
         "A legacy test command does not create validate.sh"

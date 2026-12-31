@@ -1,8 +1,7 @@
 #[test]
 fn tasks_have_their_own_surface_and_a_single_status_colored_pill() {
     let mut app = crate::tests::fixture();
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status =
-        TicketState::ImplementationNeedsReply;
+    app.fixture_snapshot_mut().tickets[0].status = TicketState::ImplementationNeedsReply;
     app.settings.page = Page::Overview;
     let output = frame(&mut app, egui::vec2(1800.0, 1000.0), vec![]);
     let fills: Vec<_> = output
@@ -88,7 +87,7 @@ fn overview_offers_the_rightmost_header_activity_toggle() {
     let mut app = crate::tests::fixture();
     app.settings.page = Page::Overview;
     let selected = app.settings.project;
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     let mut other = s.tickets[0].clone();
     other.id = TicketId::new();
     other.project_id = ProjectId::new();
@@ -138,8 +137,7 @@ fn tile_tooltip_shows_prompt_metadata_and_ten_clipped_log_rows_without_headings(
         app.factory_flow.motion = false;
         let ctx = app.backend.context().clone();
         ctx.style_mut(|style| style.interaction.tooltip_delay = 0.0);
-        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        s.questions.clear();
+        let s = app.fixture_without_questions();
         let ticket = &mut s.tickets[0];
         ticket.key = "WOAI-7".into();
         ticket.routing_note = routing_note.into();
@@ -320,8 +318,7 @@ fn session_activity_uses_three_text_rows_and_the_checkbox_restores_compact_cards
     let mut app = crate::tests::fixture();
     app.settings.page = Page::Overview;
     app.factory_flow.motion = false;
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     let ticket = snapshot.tickets[0].id;
     let root = snapshot.commands[0].id;
     let archive = |app: &mut App, revision, messages: Vec<serde_json::Value>| {
@@ -459,7 +456,7 @@ fn indexed_overview_follows_the_active_agent_and_ignores_server_captions() {
     app.settings.page = Page::Overview;
     app.settings.hide_overview_session_activity = false;
     app.factory_flow.motion = false;
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot
         .server_capabilities
         .push(factory_protocol::desktop_reads::CAPABILITY.into());
@@ -495,7 +492,7 @@ fn indexed_overview_follows_the_active_agent_and_ignores_server_captions() {
     assert!(text.iter().any(|t| t == "Implementation output"));
     assert!(!text.iter().any(|t| t == caption));
 
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::Validating;
+    app.fixture_snapshot_mut().tickets[0].status = TicketState::Validating;
     assert!(!texts(&mut app).iter().any(|t| t == "Implementation output"));
     seed(&mut app, reviewer, "Review output");
     let text = texts(&mut app);
@@ -507,7 +504,7 @@ fn indexed_overview_follows_the_active_agent_and_ignores_server_captions() {
 fn server_rollback_clears_the_preview_and_ignores_an_in_flight_archive() {
     use crate::backend::Event;
     let mut app = crate::tests::fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.event_cursor = 10;
     let root = snapshot.commands[0].id;
     let mut rolled_back = snapshot.clone();

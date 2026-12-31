@@ -25,14 +25,11 @@ async fn worker_session_lost_reports_durably_without_native_reads_or_a_fake_arch
         }))
         .unwrap(),
     );
-    record.result = Some(CommandOutput::Agent {
-        agent: AgentProgress {
-            session_id: record.command.session_id(),
-            message_id: agent_message_id(record.command.id),
-            phase: AgentPhase::Failed,
-            summary: WORKER_SESSION_LOST.into(),
-        },
-    });
+    record.result = Some(crate::agent::test_result(
+        &record.command,
+        AgentPhase::Failed,
+        WORKER_SESSION_LOST,
+    ));
     let retained = dir.path().join("retained-user-edit.txt");
     std::fs::write(&retained, "User changes and completed implementation").unwrap();
     let pending = ArchiveBatch {
@@ -102,14 +99,7 @@ async fn worker_session_lost_reports_durably_without_native_reads_or_a_fake_arch
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let client = FactoryClient::new(&endpoint, "test-loss-token-0123456789abcdef01").unwrap();
-    let args = Args::try_parse_from([
-        "factory-runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-    ])
-    .unwrap();
+    let args = Args::for_test(runner, &[]);
     let registration = RegistrationId::new();
     journal.save(&record).unwrap();
     assert!(report(&client, &journal, registration, record, &args)

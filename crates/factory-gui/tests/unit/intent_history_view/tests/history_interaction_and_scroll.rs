@@ -45,7 +45,7 @@ fn pending_native_form_in_unified_intent_can_be_selected_and_submitted_after_det
     }]});
     let mut metadata = question.clone();
     metadata.external.payload = json!({"_factory_metadata_only":true});
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.tickets[0].status = TicketState::ImplementationNeedsReply;
     snapshot.questions = vec![metadata];
     app.tabs[0]
@@ -137,7 +137,7 @@ fn stale_form_details_reload_once_and_failed_loads_do_not_loop_or_render_an_inva
     let mut current = old.clone();
     current.update_seq = Revision(old.update_seq.0 + 1);
     current.external.payload = json!({"_factory_metadata_only":true});
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).questions = vec![current.clone()];
+    app.fixture_snapshot_mut().questions = vec![current.clone()];
     app.tabs[0].question_details.insert(old.id, old);
     draw(&mut app, vec![]);
     assert!(
@@ -209,7 +209,7 @@ fn unified_phase_composer_locks_only_sending_and_keeps_one_draft() {
                 false,
             ),
         ] {
-            Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = phase;
+            app.fixture_snapshot_mut().tickets[0].status = phase;
             let text = draw(&mut app, vec![]);
             assert!(text.iter().any(|t| t == label), "{phase:?}: {text:?}");
             let ctx = app.backend.context();
@@ -256,7 +256,7 @@ fn unified_phase_composer_locks_only_sending_and_keeps_one_draft() {
                 );
             }
         }
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::Validating;
+        app.fixture_snapshot_mut().tickets[0].status = TicketState::Validating;
         draw(&mut app, vec![]);
         let rect = app
             .backend
@@ -280,7 +280,7 @@ fn unified_phase_composer_locks_only_sending_and_keeps_one_draft() {
 #[test]
 fn supplement_before_any_native_session_has_a_durable_intent_target() {
     let (mut app, intent, _) = setup();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.tickets[0].status = TicketState::Ready;
     s.tickets[0].execution_command = None;
     s.commands.clear();
@@ -649,7 +649,7 @@ fn full_history_keeps_factory_events_before_the_first_execution() {
 #[test]
 fn unified_history_keeps_intent_settings_and_recovery_controls() {
     let (mut app, intent, command) = setup();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.commands[0].agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
     s.commands[0].state = CommandState::Failed;
     s.tickets[0].status = TicketState::MergerExhausted;

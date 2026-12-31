@@ -13,7 +13,7 @@ fn six_follow_up_links_open_their_own_forms_and_restore_receipts_in_any_order() 
         "preparation_failed":false
     }))
     .unwrap();
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).directs = vec![direct.clone()];
+    app.fixture_snapshot_mut().directs = vec![direct.clone()];
     app.open_direct(&direct);
     let link = "[Folge-Intent erstellen](yoloforge://direct/follow-up)";
     let entries = [0, 1].map(|n| {
@@ -88,7 +88,7 @@ fn six_follow_up_links_open_their_own_forms_and_restore_receipts_in_any_order() 
             &key,
             &json!({"id":ticket,"title":format!("Ticket {i}")}),
         );
-        let chat = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).directs[0];
+        let chat = &mut app.fixture_snapshot_mut().directs[0];
         *chat = serde_json::from_value(serde_json::to_value(&*chat).unwrap()).unwrap();
         assert_eq!(chat.follow_ups[&key.2].ticket_id, ticket);
         remaining.remove(slot);

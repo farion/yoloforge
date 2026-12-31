@@ -102,12 +102,12 @@ fn local_copy_details_remove_only_the_selected_registration_after_confirmation()
             (egui::vec2(820.0, 560.0), false, true),
             (egui::vec2(820.0, 560.0), true, false),
         ] {
-            let mut app = fixture();
+            let (mut app, _) = project_fixture();
             crate::i18n::set_language(language);
             let project = app.settings.project.unwrap();
             let old = RequestId::new();
             let current = RequestId::new();
-            let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+            let snapshot = app.fixture_snapshot_mut();
             snapshot
                 .server_capabilities
                 .push(wire::TARGETS_CAPABILITY.into());
@@ -262,9 +262,8 @@ fn local_target_removal_path_requires_exact_project_and_desktop_ids() {
 #[test]
 fn factory_then_local_copy_then_runner_with_ip_and_normal_runner_click() {
     let size = egui::vec2(1250.0, 900.0);
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let (mut app, project) = project_fixture();
+    let snapshot = app.fixture_snapshot_mut();
     snapshot
         .server_capabilities
         .push(wire::TARGETS_CAPABILITY.into());
@@ -427,15 +426,12 @@ fn sync_tiles_fill_the_width_with_integrator_only_in_the_header() {
         .into_iter()
         .flat_map(|size| [false, true].map(move |confirmed| (size, confirmed)))
     {
-        let mut app = fixture();
-        let project = app.settings.project.unwrap();
-        Arc::make_mut(app.snapshot.as_mut().unwrap())
-            .server_capabilities
-            .extend([
-                wire::INTEGRATION_CAPABILITY.into(),
-                wire::TARGETS_CAPABILITY.into(),
-                wire::MAIN_DELIVERY_CAPABILITY.into(),
-            ]);
+        let (mut app, project) = project_fixture();
+        app.fixture_snapshot_mut().server_capabilities.extend([
+            wire::INTEGRATION_CAPABILITY.into(),
+            wire::TARGETS_CAPABILITY.into(),
+            wire::MAIN_DELIVERY_CAPABILITY.into(),
+        ]);
         app.sync_details=Details {project:Some(project),generation:app.backend.generation,
             boot:Some(app.snapshot.as_ref().unwrap().boot_id),
             head:Some("a".repeat(40)),page:Some(wire::IntegrationPage {

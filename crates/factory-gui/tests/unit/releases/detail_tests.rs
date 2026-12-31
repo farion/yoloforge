@@ -20,12 +20,10 @@ fn failed_release(app: &App) -> Release {
 #[test]
 fn failed_release_fix_button_is_right_aligned_and_loads_log_without_opening_output() {
     let mut app = crate::tests::fixture();
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .server_capabilities
-        .extend([
-            CAPABILITY.into(),
-            factory_protocol::directs::CAPABILITY.into(),
-        ]);
+    app.fixture_snapshot_mut().server_capabilities.extend([
+        CAPABILITY.into(),
+        factory_protocol::directs::CAPABILITY.into(),
+    ]);
     let mut release = failed_release(&app);
     release.tag =
         Some("v1.2.3-with-a-long-release-title-that-must-not-overlap-the-agent-button".into());
@@ -167,8 +165,7 @@ fn fix_chat_requires_matching_failed_release_and_includes_full_log() {
 
 #[test]
 fn completed_release_duration_is_visible_in_list_and_output() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     app.settings.page = Page::Releases;
     let id = RequestId::new();
     let release = Release {
@@ -242,8 +239,7 @@ fn completed_release_duration_is_visible_in_list_and_output() {
 
 #[test]
 fn running_release_shows_a_standard_pill_before_the_runner() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     let runner = &app.snapshot.as_ref().unwrap().runners[0];
     let runner_name = runner.name.clone();
     let id = RequestId::new();

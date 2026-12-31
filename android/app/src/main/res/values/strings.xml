@@ -85,7 +85,6 @@
     <string name="overview_missing_validation">Kein Validate-Script vorhanden.</string>
     <string name="overview_create_validation">In einem neuen Chat erstellen</string>
     <string name="count_value" translatable="false">%1$d</string>
-    <string name="required_field_title">%1$s *</string>
     <string name="overview_lane_count">%1$s (%2$d)</string>
     <plurals name="overview_lane_count_limit">
         <item quantity="one">%1$s (%2$d Intent) · Limit %3$d</item>

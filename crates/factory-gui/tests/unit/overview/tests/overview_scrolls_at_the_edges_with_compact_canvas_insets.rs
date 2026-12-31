@@ -4,8 +4,7 @@ fn acceptance_cards_show_colored_net_lines_and_tokens_once() {
         let mut app = crate::tests::fixture();
         app.settings.page = page;
         app.factory_flow.motion = false;
-        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        s.questions.clear();
+        let s = app.fixture_without_questions();
         s.tickets[0].status = TicketState::WaitingAcceptance;
         let id = s.tickets[0].id;
         s.token_totals.by_intent.insert(id, 987654);
@@ -43,7 +42,7 @@ fn overview_scrolls_at_the_edges_with_compact_canvas_insets() {
             let mut app = crate::tests::fixture();
             app.settings.page = Page::Overview;
             app.factory_flow.motion = false;
-            let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+            let snapshot = app.fixture_snapshot_mut();
             let mut ticket = snapshot.tickets[0].clone();
             ticket.status = TicketState::WaitingAcceptance;
             snapshot.tickets = (0..8)
@@ -182,7 +181,7 @@ fn overview_widens_cards_without_stretching_connectors() {
 fn overview_reuses_the_intent_tab_when_the_target_session_changes() {
     let mut app = crate::tests::fixture();
     app.factory_flow.motion = false;
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     let intent = s.tickets[0].id;
     let first = s.commands[0].id;
     let mut next = s.commands[0].clone();
@@ -213,7 +212,7 @@ fn overview_reuses_the_intent_tab_when_the_target_session_changes() {
     app.tabs[0].sidebar_visible = true;
     app.tabs[0].initialized.insert(first);
 
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.tickets[0].execution_command = Some(second);
     s.intent_routing_commands.insert(intent, second);
     reopen(&mut app);
@@ -229,7 +228,7 @@ fn overview_reuses_the_intent_tab_when_the_target_session_changes() {
     );
 
     // A question can send the card back to an earlier session of the same Intent.
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.tickets[0].execution_command = Some(first);
     s.questions = questions;
     reopen(&mut app);
@@ -243,7 +242,7 @@ fn overview_uses_one_implementation_lane_and_keeps_intents_clickable() {
     app.settings.page = Page::Overview;
     app.factory_flow.motion = false;
     let size = egui::vec2(1340.0, 1100.0);
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
     s.projects
         .iter_mut()
         .find(|p| Some(p.id) == app.settings.project)
@@ -438,8 +437,7 @@ fn validation_renders_distinct_review_and_merger_statuses_in_one_column() {
     let mut app = crate::tests::fixture();
     app.settings.page = Page::Overview;
     app.factory_flow.motion = false;
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    s.questions.clear();
+    let s = app.fixture_without_questions();
     let command = &mut s.commands[0];
     command.agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
     command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
@@ -488,7 +486,7 @@ fn stack_click_expands_and_collapses_without_mutating_tasks() {
     let mut app = crate::tests::fixture();
     app.settings.page = Page::Overview;
     app.factory_flow.motion = false;
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     for _ in 0..design::FLOW_VISIBLE_CARDS {
         let mut t = s.tickets[0].clone();
         t.id = TicketId::new();

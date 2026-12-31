@@ -4,7 +4,7 @@ use super::*;
 fn delivery_feedback_replaces_controls_in_click_frame_without_resizing() {
     let mut app = crate::tests::fixture();
     let ctx = app.backend.context().clone();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let command = snapshot.commands[0].id;
     let request = RequestId::new();
     snapshot.prompt_deliveries = vec![PromptDeliveryState {

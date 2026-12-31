@@ -16,6 +16,19 @@ die gemeinsamen und Android-spezifischen Unit-Tests aus. Unter macOS mit Xcode
 kompiliert `./gradlew :shared:compileKotlinIosArm64 :shared:iosSimulatorArm64Test`
 das gemeinsame Modul für iOS-Geräte und testet es im Simulator.
 
+### Zuständigkeiten der mobilen Module
+
+- `:shared` stellt unter anderem Eingabe- und Formularzustände, die gemeinsame
+  Compose-Darstellung, Modellkatalog und Ereignisverarbeitung bereit. Der
+  Android-Host bindet native Views, Ressourcen und Berechtigungen an.
+- `HttpTransport.kt` legt die gemeinsamen Regeln für Ktor fest. `AndroidHttp.kt`
+  stellt den OkHttp-Client bereit. Factory-Zugangsdaten gehören ausschließlich
+  an den jeweiligen Factory-Request; Update-Downloads prüfen Weiterleitungen
+  separat und erhalten keine Factory-Zugangsdaten.
+- Der Modellkatalog wird mit `kotlinx.serialization` dekodiert. Bei dynamischen
+  OpenCode-Inhalten muss die vollständige Nutzlast erhalten bleiben. Der
+  Ereignisstrom setzt über `Last-Event-ID` am letzten verarbeiteten Cursor fort.
+
 ## Funktionsumfang
 
 Anmeldung mit Factory-Adresse und Zugangsschlüssel wie am Desktop. Intents und

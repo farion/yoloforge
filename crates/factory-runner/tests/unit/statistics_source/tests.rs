@@ -42,11 +42,7 @@ fn idle_statistics_pages_stop_after_the_first_receipt_without_suppressing_new_wo
 async fn statistics_413_splits_actual_serialized_measurements_without_repeating_the_same_page() {
     use factory_core::statistics_measurements::FileMeasurement;
     use factory_protocol::statistics::MeasuredEvent;
-    let command: RunnerCommand = serde_json::from_value(json!({
-        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
-        "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1
-    }))
-    .unwrap();
+    let command = crate::dispatch_tests::agent_command(RunnerId::new(), CommandState::Accepted);
     let attempts = Arc::new(Mutex::new(Vec::new()));
     let receipts = Arc::new(Mutex::new(std::collections::BTreeMap::new()));
     let sent = attempts.clone();
@@ -132,14 +128,9 @@ async fn statistics_413_splits_actual_serialized_measurements_without_repeating_
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn statistics_irreducible_413_keeps_cursor_and_durable_error_until_registration_renewal() {
-    use clap::Parser;
     let directory = tempfile::tempdir().unwrap();
     let runner = RunnerId::new();
-    let command: RunnerCommand = serde_json::from_value(json!({
-        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
-        "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1
-    }))
-    .unwrap();
+    let command = crate::dispatch_tests::agent_command(runner, CommandState::Accepted);
     let source = command.session_id();
     let denied = Arc::new(AtomicBool::new(true));
     let deny = denied.clone();
@@ -167,15 +158,7 @@ async fn statistics_irreducible_413_keeps_cursor_and_durable_error_until_registr
         json!({"url":endpoint,"password":"test"}).to_string(),
     )
     .unwrap();
-    let mut args = Args::parse_from([
-        "runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--server",
-        &endpoint,
-    ]);
+    let mut args = Args::for_test(runner, &["--server", &endpoint]);
     args.opencode_registration = Some(registration);
     let path = directory.path().join("journal");
     let journal = Journal::open(&path, &endpoint, runner).unwrap();
@@ -209,14 +192,9 @@ async fn statistics_irreducible_413_keeps_cursor_and_durable_error_until_registr
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn absent_native_source_is_retired_only_after_its_remaining_events_are_received() {
-    use clap::Parser;
     let directory = tempfile::tempdir().unwrap();
     let runner = RunnerId::new();
-    let command: RunnerCommand = serde_json::from_value(json!({
-        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
-        "ownership_epoch":1,"kind":"run_agent","state":"succeeded","created_unix_ms":1
-    }))
-    .unwrap();
+    let command = crate::dispatch_tests::agent_command(runner, CommandState::Succeeded);
     let session = command.session_id();
     let source = session.clone();
     let receipts = Arc::new(Mutex::new(Vec::new()));
@@ -242,15 +220,7 @@ async fn absent_native_source_is_retired_only_after_its_remaining_events_are_rec
         json!({"url":endpoint,"password":"test"}).to_string(),
     )
     .unwrap();
-    let mut args = Args::parse_from([
-        "runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--server",
-        &endpoint,
-    ]);
+    let mut args = Args::for_test(runner, &["--server", &endpoint]);
     args.opencode_registration = Some(registration);
     let path = directory.path().join("journal");
     let journal = Journal::open(&path, &endpoint, runner).unwrap();
@@ -339,20 +309,7 @@ fn snapshot_paths_never_pass_external_captures_to_git_on_either_platform() {
 }
 #[tokio::test]
 async fn statistics_source_flush_does_not_acknowledge_before_the_durable_receipt() {
-    let command = RunnerCommand {
-        id: CommandId::new(),
-        intent_key: None,
-        stream_id: StreamId::new(),
-        runner_id: RunnerId::new(),
-        ownership_epoch: 1,
-        kind: CommandKind::RunAgent,
-        state: CommandState::Succeeded,
-        result: None,
-        workspace_spec: None,
-        agent_spec: None,
-        agent_progress: None,
-        created_unix_ms: 1,
-    };
+    let command = crate::dispatch_tests::agent_command(RunnerId::new(), CommandState::Succeeded);
     let session = command.session_id();
     let native_session = session.clone();
     let receipts = Arc::new(Mutex::new(Vec::new()));

@@ -429,7 +429,7 @@ internal fun ActivityConversation.renderUnifiedHistory(anchor: TranscriptAnchors
         for (loaded in listOf(state.detailsLoaded, state.inputsLoaded, state.eventsLoaded)) {
             if (!loaded)
                 messages.addView(
-                    ContentSkeleton(this, ContentSkeleton.Kind.HISTORY),
+                    ContentSkeleton(this, SkeletonKind.HISTORY),
                     LinearLayout.LayoutParams(-1, dp(112)),
                 )
         }

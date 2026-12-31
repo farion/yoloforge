@@ -5,8 +5,7 @@ const SERVER: &str = "http://question-receipts.invalid";
 
 fn prepared() -> (Journal, RunnerId, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
-    let runner = RunnerId::new();
-    let journal = Journal::open(&dir.path().join("journal"), SERVER, runner).unwrap();
+    let (_, runner, journal) = Journal::test_db(&dir, SERVER);
     let exists: bool = journal
         .db
         .query_row(
@@ -21,22 +20,18 @@ fn prepared() -> (Journal, RunnerId, tempfile::TempDir) {
     (journal, runner, dir)
 }
 
+fn reopen(journal: Journal) -> Connection {
+    let path = journal.path.clone();
+    drop(journal);
+    Connection::open(path).unwrap()
+}
+
 fn record(journal: &Journal, runner: RunnerId) -> Record {
     journal
-        .receive(RunnerCommand {
-            intent_key: None,
-            id: CommandId::new(),
-            stream_id: StreamId::new(),
-            runner_id: runner,
-            ownership_epoch: 1,
-            kind: CommandKind::RunAgent,
-            state: CommandState::Pending,
-            result: None,
-            workspace_spec: None,
-            agent_spec: None,
-            agent_progress: None,
-            created_unix_ms: 1,
-        })
+        .receive(crate::dispatch_tests::agent_command(
+            runner,
+            CommandState::Pending,
+        ))
         .unwrap()
 }
 
@@ -364,7 +359,7 @@ thread_local! {
 
 #[test]
 fn metadata_disk_reopen_preserves_presence_nul_and_immutable_receipts() {
-    let (journal, runner, dir) = prepared();
+    let (journal, runner, _dir) = prepared();
     let mut record = record(&journal, runner);
     let session = record.command.session_id();
     record.question_snapshot = Some(Vec::new());
@@ -411,8 +406,7 @@ fn metadata_disk_reopen_preserves_presence_nul_and_immutable_receipts() {
                 .contains("restore the original receipt"));
         }
     }
-    drop(journal);
-    let db = Connection::open(dir.path().join("journal")).unwrap();
+    let db = reopen(journal);
     let (snapshot, replies) = load(&db, record.command.id).unwrap();
     assert_eq!(
         exact(&snapshot).unwrap(),
@@ -433,7 +427,7 @@ fn metadata_disk_reopen_preserves_presence_nul_and_immutable_receipts() {
 
 #[test]
 fn signed_zero_survives_disk_reopen_in_every_numeric_slot() {
-    let (journal, runner, dir) = prepared();
+    let (journal, runner, _dir) = prepared();
     let mut record = record(&journal, runner);
     let session = record.command.session_id();
     let request = RequestId::new();
@@ -478,8 +472,7 @@ fn signed_zero_survives_disk_reopen_in_every_numeric_slot() {
             "{path}: {error:#}"
         );
     }
-    drop(journal);
-    let db = Connection::open(dir.path().join("journal")).unwrap();
+    let db = reopen(journal);
     let (snapshot, replies) = load(&db, record.command.id).unwrap();
     let actual = serde_json::json!({"snapshot":snapshot,"replies":replies});
     let expected =

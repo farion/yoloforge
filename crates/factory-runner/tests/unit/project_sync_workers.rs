@@ -1,5 +1,4 @@
 use super::*;
-use clap::Parser;
 use factory_platform::checkout as git_checkout;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -38,14 +37,7 @@ fn paused_checkout(runner: RunnerId) -> Input {
 }
 
 fn chat_only_runner(runner: RunnerId, root: &Path) -> Args {
-    let mut args = Args::parse_from([
-        "factory-runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--no-intents",
-    ]);
+    let mut args = Args::for_test(runner, &["--no-intents"]);
     args.workspace_root = Some(root.to_owned());
     args
 }

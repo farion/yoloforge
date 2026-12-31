@@ -1,0 +1,116 @@
+package dev.yoloforge.mobile
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import kotlin.io.encoding.Base64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable
+fun ComposerAttachments(
+    platform: ComposerPlatform<*>,
+    images: List<ComposerAttachment>,
+    files: List<ComposerAttachment>,
+    editable: Boolean,
+    preview: (Int) -> Unit,
+    removeFile: (Int) -> Unit,
+    transferring: Boolean = false,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        if (images.isNotEmpty()) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(bottom = 6.dp),
+            ) {
+                items(images, key = { it.id }) { image ->
+                    ComposerThumbnail(platform, image, transferring) { preview(image.id) }
+                }
+            }
+        }
+        for (file in files) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(file.name, Modifier.weight(1f), color = Color(FactoryColors.MUTED))
+                IconButton(onClick = { removeFile(file.id) }, enabled = editable) {
+                    Icon(platform.trash(), "Datei entfernen: ${file.name}")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComposerThumbnail(
+    platform: ComposerPlatform<*>,
+    image: ComposerAttachment,
+    transferring: Boolean,
+    open: () -> Unit,
+) {
+    val size = with(LocalDensity.current) { 80.dp.roundToPx() }
+    val loaded by
+        produceState<Pair<Boolean, ImageBitmap?>>(false to null, image.data, size) {
+            value =
+                true to
+                    withContext(Dispatchers.Default) {
+                        composerThumbnailBytes(image.data)?.let {
+                            platform.decodeThumbnail(it, size)
+                        }
+                    }
+        }
+    val bitmap = loaded.second
+    val modifier =
+        Modifier.size(80.dp)
+            .background(Color(FactoryColors.CELL))
+            .clickable(onClick = open)
+            .padding(4.dp)
+    val description = "Bild vergrößern: ${image.name}"
+    val loadingDescription = platform.loadingLabel(transferring)
+    Box(modifier) {
+        if (bitmap == null) Icon(platform.paperclip(), description, Modifier.fillMaxSize())
+        else Image(bitmap, description, Modifier.fillMaxSize())
+        if (!loaded.first || transferring)
+            LinearProgressIndicator(
+                Modifier.fillMaxWidth().align(Alignment.BottomCenter).semantics {
+                    contentDescription = loadingDescription
+                },
+                color = Color(FactoryColors.BLUE),
+            )
+    }
+}
+
+internal fun composerThumbnailBytes(encoded: String): ByteArray? {
+    return try {
+        val limit = 4 * 1024 * 1024
+        if (encoded.length > limit * 4 / 3 + 4) return null
+        val bytes = Base64.Mime.withPadding(Base64.PaddingOption.PRESENT_OPTIONAL).decode(encoded)
+        if (bytes.size > limit) return null
+        bytes
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+}

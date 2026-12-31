@@ -34,8 +34,7 @@ fn intent_mcp_names_load_catalog_and_preserve_saved_selection() {
 
 #[test]
 fn task_mcp_menu_does_not_offer_required_mcp_as_revoked() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     app.mcp_settings.projects.entry(project).or_default().saved = Some(ProjectLocalMcps {
         revision: Revision(2),
         required: vec!["promoted".into()],
@@ -68,8 +67,7 @@ fn task_mcp_menu_does_not_offer_required_mcp_as_revoked() {
 
 #[test]
 fn task_mcp_menu_is_in_the_footer_and_defaults_to_all_project_grants() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = crate::tests::project_fixture();
     app.mcp_settings.projects.entry(project).or_default().saved = Some(ProjectLocalMcps {
         revision: Revision(0),
         required: vec!["required".into()],
@@ -253,7 +251,7 @@ fn runner_assignment_explains_the_inherited_save_lock() {
 #[test]
 fn runner_assignment_hides_confirmed_removals_but_keeps_offline_runners() {
     let mut app = crate::tests::fixture();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.runners[0].name = "Vorhandener Runner".into();
     snapshot.runners[0]
         .capabilities

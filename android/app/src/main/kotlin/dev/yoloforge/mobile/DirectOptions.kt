@@ -4,34 +4,34 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Stable selection IDs; MCP catalog loading is independent of starting a chat. */
-internal class DirectOptions {
+internal class DirectOptions(
+    val factorySettings: FactoryModelSettings? = null,
+    val projectSettings: JSONObject? = null,
+) {
     data class Model(val label: String, val value: JSONObject?)
 
-    val models = ArrayList<Model>().apply { add(Model("Default Modell", null)) }
+    val models = buildList {
+        add(Model("Default Modell", null))
+        for (access in factorySettings?.accesses.orEmpty()) {
+            for (id in access.models) {
+                add(Model(access.label(id), ModelSelection(access.id, id).requestValue()))
+            }
+        }
+    }
     val mcps = ArrayList<McpChoice>()
     var mcpsAvailable = true
-    val accesses = JSONArray()
-    var effectiveModel: JSONObject? = null
-    var factorySettings: JSONObject? = null
-    var projectSettings: JSONObject? = null
+    var effectiveModel =
+        projectSettings?.optJSONObject("roles")?.optJSONObject("implementer")
+            ?: factoryModel("implementer")
 
-    fun variants(model: JSONObject?): List<String> =
-        ReasoningOptions.variants(accesses, model ?: effectiveModel)
+    fun factoryModel(role: String) = factorySettings?.model(role)?.requestValue()
 
-    fun addModels(access: JSONObject) {
-        accesses.put(access)
-        val id = access.getString("id")
-        val name = access.optString("name", id)
-        val items = access.getJSONArray("models")
-        for (i in 0 until items.length()) {
-            val model = items.getString(i)
-            val title =
-                access.optJSONObject("details")?.optJSONObject(model)?.optString("name", model)
-                    ?: model
-            models.add(
-                Model("$title / $name", JSONObject().put("access_id", id).put("model_id", model))
-            )
-        }
+    fun access(model: JSONObject?) =
+        factorySettings?.accesses?.firstOrNull { it.id == model?.optString("access_id") }
+
+    fun variants(model: JSONObject?): List<String> {
+        val selected = model ?: effectiveModel ?: return emptyList()
+        return access(selected)?.details?.get(selected.optString("model_id"))?.variants.orEmpty()
     }
 
     fun addMcps(grants: JSONObject, choices: JSONArray) {
@@ -99,23 +99,13 @@ internal class DirectOptions {
         }
 
         fun load(api: Api, project: String): DirectOptions {
-            val options = DirectOptions()
-            if (optionalObject(api, "/v1/model-settings/setup").optBoolean("managed")) {
-                val settings = optionalObject(api, "/v1/model-settings")
-                options.factorySettings = settings
-                val projectSettings = optionalObject(api, "/v1/projects/$project/models")
-                options.projectSettings = projectSettings
-                options.effectiveModel =
-                    projectSettings.optJSONObject("roles")?.optJSONObject("implementer")
-                        ?: settings.optJSONObject("roles")?.optJSONObject("implementer")
-                        ?: settings.optJSONObject("default_model")
-                for (access in IntentFlow.records(settings.optJSONArray("accesses"))) {
-                    options.addModels(access)
-                }
+            val setup = optional { api.request("GET", "/v1/model-settings/setup", null) }
+            if (setup?.optBoolean("managed") != true) return DirectOptions()
+            val settings = optional { api.modelSettings() }
+            val projectSettings = optional {
+                api.request("GET", "/v1/projects/$project/models", null)
             }
-            // Catalog observation runs in its own lifecycle coroutine after controls are usable.
-            // Even a hanging/unreachable optional MCP route cannot delay chat creation.
-            return options
+            return DirectOptions(settings, projectSettings ?: JSONObject())
         }
 
         fun loadMcps(api: Api, project: String): DirectOptions {
@@ -134,12 +124,12 @@ internal class DirectOptions {
             return options
         }
 
-        private fun optionalObject(api: Api, path: String): JSONObject =
+        private fun <T> optional(read: () -> T): T? =
             try {
-                api.request("GET", path, null)
+                read()
             } catch (failure: Api.HttpFailure) {
                 if (failure.status != 404 && failure.status != 405) throw failure
-                JSONObject()
+                null
             }
 
         fun mcpNames(selected: JSONArray?, choices: JSONArray?): List<String> {
@@ -154,3 +144,6 @@ internal class DirectOptions {
         }
     }
 }
+
+private fun ModelSelection.requestValue() =
+    JSONObject().put("access_id", accessId).put("model_id", modelId)

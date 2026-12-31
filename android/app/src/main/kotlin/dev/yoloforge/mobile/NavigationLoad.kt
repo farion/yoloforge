@@ -1,6 +1,5 @@
 package dev.yoloforge.mobile
 
-import java.net.HttpURLConnection
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -12,7 +11,6 @@ import kotlinx.coroutines.runInterruptible
 /** A read's cancellation boundary. Delivery writes and other clients never inherit it. */
 internal class NavigationLoad(private val io: CoroutineDispatcher = Dispatchers.IO) {
     private var isCancelled = false
-    private var connection: HttpURLConnection? = null
     private var task: Job? = null
 
     fun start(scope: CoroutineScope, read: () -> Unit) {
@@ -36,16 +34,11 @@ internal class NavigationLoad(private val io: CoroutineDispatcher = Dispatchers.
         pending.start()
     }
 
+    // runInterruptible interrupts only this reader; runBlocking propagates it to its Ktor call.
+    @Synchronized
     fun cancel() {
-        val active =
-            synchronized(this) {
-                isCancelled = true
-                task?.cancel()
-                connection.also { connection = null }
-            }
-        // A socket's I/O lock may delay disconnect; never take that lock on the UI thread.
-        // Cleanup must survive cancellation/destruction of the read's Activity scope.
-        if (active != null) CoroutineScope(io).launch { active.disconnect() }
+        isCancelled = true
+        task?.cancel()
     }
 
     @Synchronized fun cancelled(): Boolean = isCancelled || task?.isCancelled == true
@@ -59,20 +52,9 @@ internal class NavigationLoad(private val io: CoroutineDispatcher = Dispatchers.
             return { if (owner == null || !owner.cancelled()) action() }
         }
 
-        fun opened(connection: HttpURLConnection) {
-            val load = current.get() ?: return
-            synchronized(load) {
-                if (load.cancelled()) {
-                    connection.disconnect()
-                    throw InterruptedException("Navigation cancelled")
-                }
-                load.connection = connection
-            }
-        }
-
-        fun closed(connection: HttpURLConnection) {
-            val load = current.get() ?: return
-            synchronized(load) { if (load.connection === connection) load.connection = null }
+        fun checkActive() {
+            if (current.get()?.cancelled() == true)
+                throw InterruptedException("Navigation cancelled")
         }
     }
 }

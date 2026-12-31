@@ -17,7 +17,7 @@ class ReleaseFormComposeTest {
     @Test
     fun renderedControlsKeepNullBooleansRunnerChoiceAndLastTextUntilExplicitValidatedSubmission() {
         val form =
-            ReleaseFormState(
+            releaseForm(
                 listOf(
                     JSONObject("""{"key":"title","label":"Titel","kind":"text","required":true}"""),
                     JSONObject("""{"key":"flag","label":"Flag","kind":"checkbox"}"""),
@@ -43,7 +43,7 @@ class ReleaseFormComposeTest {
         }
         compose.runOnIdle {
             assertTrue(submissions.isEmpty())
-            assertEquals(JSONObject.NULL, form.choices["flag"])
+            assertNull(form.checks.getValue("flag"))
         }
         compose.onNodeWithText("Release starten").performClick()
         compose.onNodeWithText("Pflichtfeld").assertExists()

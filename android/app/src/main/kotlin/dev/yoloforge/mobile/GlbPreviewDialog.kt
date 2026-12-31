@@ -77,7 +77,7 @@ internal class GlbPreviewDialog(
                                     Text(failure, color = Color(FactoryStyle.RED))
                                 } else if (data == null) {
                                     Box(Modifier.fillMaxWidth().weight(1f)) {
-                                        SkeletonScreen(ContentSkeleton.Kind.HISTORY)
+                                        SkeletonScreen(SkeletonKind.HISTORY)
                                     }
                                 } else {
                                     Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -97,7 +97,7 @@ internal class GlbPreviewDialog(
                                             },
                                             modifier = Modifier.fillMaxSize(),
                                         )
-                                        if (!ready) SkeletonScreen(ContentSkeleton.Kind.HISTORY)
+                                        if (!ready) SkeletonScreen(SkeletonKind.HISTORY)
                                     }
                                 }
                             }

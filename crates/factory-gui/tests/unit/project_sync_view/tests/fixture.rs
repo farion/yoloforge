@@ -1,8 +1,29 @@
-fn fixture() -> App {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
+fn status_snapshot(app: &mut App) -> &mut factory_protocol::Snapshot {
+    let snapshot = app.fixture_snapshot_mut();
+    snapshot
+        .server_capabilities
+        .push(wire::STATUS_CAPABILITY.into());
+    snapshot
+}
+
+fn sync_state(app: &mut App, project: ProjectId) -> &mut wire::State {
+    app.fixture_snapshot_mut()
+        .project_sync
+        .get_mut(&project)
+        .unwrap()
+}
+
+fn checkout_status(app: &mut App, project: ProjectId) -> &mut wire::ProjectStatus {
+    app.fixture_snapshot_mut().runners[0]
+        .project_sync_status
+        .get_mut(&project)
+        .unwrap()
+}
+
+fn project_fixture() -> (App, ProjectId) {
+    let (mut app, project) = crate::tests::project_fixture();
     app.settings.page = Page::Synchronization;
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.server_capabilities.push(wire::REPAIR_CAPABILITY.into());
     s.questions.clear();
     s.project_sync.insert(
@@ -24,13 +45,12 @@ fn fixture() -> App {
             ..Default::default()
         },
     );
-    app
+    (app, project)
 }
 
 #[test]
 fn validation_and_repairs_do_not_change_checkout_navigation_or_factory_reference() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = project_fixture();
     for phase in [
         "queued",
         "running",
@@ -40,11 +60,7 @@ fn validation_and_repairs_do_not_change_checkout_navigation_or_factory_reference
         "succeeded",
     ] {
         for repair in ["pending", "accepted", "failed", "succeeded", ""] {
-            let activity = &mut Arc::make_mut(app.snapshot.as_mut().unwrap())
-                .project_sync
-                .get_mut(&project)
-                .unwrap()
-                .integration;
+            let activity = &mut sync_state(&mut app, project).integration;
             *activity = wire::IntegrationActivity {
                 waiting: 7,
                 working: true,
@@ -122,12 +138,8 @@ fn validation_and_repairs_do_not_change_checkout_navigation_or_factory_reference
 
 #[test]
 fn integrator_questions_and_checks_do_not_override_status_view_checkout_receipts() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot
-        .server_capabilities
-        .push(wire::STATUS_CAPABILITY.into());
+    let (mut app, project) = project_fixture();
+    let snapshot = status_snapshot(&mut app);
     let mut view = wire::StatusView {
         copies: None,
         boot_id: snapshot.boot_id,
@@ -185,8 +197,7 @@ fn integrator_questions_and_checks_do_not_override_status_view_checkout_receipts
 
 #[test]
 fn pending_local_checkout_keeps_navigation_status_without_the_top_warning() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = project_fixture();
     register_test_copy(&mut app, project);
     app.local_copy_status.insert(
         project,
@@ -231,11 +242,7 @@ fn pending_local_checkout_keeps_navigation_status_without_the_top_warning() {
     assert_eq!(summary(&app), Status::LocalChanges);
     app.local_copy_status.get_mut(&project).unwrap().phase = wire::TargetPhase::Current;
     assert_eq!(summary(&app), Status::Current);
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .project_sync
-        .get_mut(&project)
-        .unwrap()
-        .local_targets = wire::LocalTargetActivity {
+    sync_state(&mut app, project).local_targets = wire::LocalTargetActivity {
         waiting: 1,
         local_changes: true,
         ..Default::default()
@@ -280,8 +287,7 @@ fn all_button(app: &App) -> (egui::Rect, bool) {
 #[test]
 fn personal_header_requires_a_matching_checkout_and_confirmed_factory_commit() {
     use crate::connection_info::SyncBar;
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = project_fixture();
     app.settings
         .local_copies
         .push(crate::persistence::LocalCopy {
@@ -348,59 +354,36 @@ fn personal_header_requires_a_matching_checkout_and_confirmed_factory_commit() {
 
 #[test]
 fn project_sync_status_requires_receipts_and_prioritizes_live_recovery_over_old_errors() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = project_fixture();
     let runner = app.snapshot.as_ref().unwrap().runners[0].id;
     assert_eq!(summary(&app), Status::Current);
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .project_sync
-        .insert(
-            ProjectId::new(),
-            wire::State {
-                conflict: vec!["b".repeat(40)],
-                ..Default::default()
-            },
-        );
+    app.fixture_snapshot_mut().project_sync.insert(
+        ProjectId::new(),
+        wire::State {
+            conflict: vec!["b".repeat(40)],
+            ..Default::default()
+        },
+    );
     assert_eq!(
         summary(&app),
         Status::Current,
         "Other projects must not change this project's menu status"
     );
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0]
-        .project_sync_status
-        .get_mut(&project)
-        .unwrap()
-        .confirmed = false;
+    checkout_status(&mut app, project).confirmed = false;
     assert_eq!(
         summary(&app),
         Status::Unknown,
         "A matching observed tip is not a checkout receipt"
     );
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0]
-        .project_sync_status
-        .get_mut(&project)
-        .unwrap()
-        .syncing = true;
+    checkout_status(&mut app, project).syncing = true;
     assert_eq!(summary(&app), Status::Syncing);
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .project_sync
-        .get_mut(&project)
-        .unwrap()
+    sync_state(&mut app, project)
         .blocked
         .insert(runner.to_string(), "conflict".into());
     assert_eq!(summary(&app), Status::Syncing);
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0]
-        .project_sync_status
-        .get_mut(&project)
-        .unwrap()
-        .syncing = false;
+    checkout_status(&mut app, project).syncing = false;
     assert_eq!(summary(&app), Status::Retrying);
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .project_sync
-        .get_mut(&project)
-        .unwrap()
-        .blocked
-        .clear();
+    sync_state(&mut app, project).blocked.clear();
     app.online = false;
     assert_eq!(summary(&app), Status::Offline);
 }
@@ -408,9 +391,8 @@ fn project_sync_status_requires_receipts_and_prioritizes_live_recovery_over_old_
 #[test]
 fn sync_view_precedes_agents_and_repairs_all_in_one_request_without_render_side_effects() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 900.0)] {
-        let mut app = fixture();
-        let project = app.settings.project.unwrap();
-        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let (mut app, project) = project_fixture();
+        let s = app.fixture_snapshot_mut();
         let runner = s.runners[0].id;
         s.project_sync
             .get_mut(&project)
@@ -481,9 +463,8 @@ fn sync_view_precedes_agents_and_repairs_all_in_one_request_without_render_side_
 fn offline_runner_waits_for_runner_initiated_connection_without_connect_action() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 900.0)] {
         for pending in [false, true] {
-            let mut app = fixture();
-            let project = app.settings.project.unwrap();
-            let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+            let (mut app, project) = project_fixture();
+            let snapshot = app.fixture_snapshot_mut();
             let runner = snapshot.runners[0].id;
             snapshot.runners[0].connection = ConnectionState::Unreachable;
             if pending {
@@ -512,9 +493,8 @@ fn offline_runner_waits_for_runner_initiated_connection_without_connect_action()
 #[test]
 fn single_runner_action_is_scoped_and_sync_view_requires_factory_connection() {
     let size = egui::vec2(1100.0, 760.0);
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let (mut app, project) = project_fixture();
+    let s = app.fixture_snapshot_mut();
     let runner = s.runners[0].id;
     s.project_sync
         .get_mut(&project)
@@ -581,9 +561,8 @@ fn single_runner_action_is_scoped_and_sync_view_requires_factory_connection() {
 fn loading_follows_the_receipt_and_runner_activity_without_waiting_for_offline_runners() {
     use crate::backend::Event;
     let size = egui::vec2(1100.0, 760.0);
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let (mut app, project) = project_fixture();
+    let snapshot = app.fixture_snapshot_mut();
     let runner = snapshot.runners[0].id;
     let mut other = snapshot.runners[0].clone();
     other.id = RunnerId::new();
@@ -615,7 +594,7 @@ fn loading_follows_the_receipt_and_runner_activity_without_waiting_for_offline_r
     ));
     assert!(!all_button(&app).1);
 
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.runners[0]
         .project_sync_status
         .get_mut(&project)
@@ -632,7 +611,7 @@ fn loading_follows_the_receipt_and_runner_activity_without_waiting_for_offline_r
     ));
     assert!(!all_button(&app).1);
 
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot.runners[0]
         .project_sync_status
         .get_mut(&project)
@@ -658,10 +637,7 @@ fn loading_follows_the_receipt_and_runner_activity_without_waiting_for_offline_r
         crate::tr!("Reparatur bleibt eingereiht und wird automatisch erneut versucht.")
     ));
 
-    let state = Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .project_sync
-        .get_mut(&project)
-        .unwrap();
+    let state = sync_state(&mut app, project);
     state.revision += 1;
     state.repairs.remove(&runner.to_string());
     state.blocked.clear();
@@ -672,7 +648,7 @@ fn loading_follows_the_receipt_and_runner_activity_without_waiting_for_offline_r
         crate::tr!("Reparatur gespeichert. Der Runner führt sie nach der Wiederverbindung aus.")
     ));
 
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let mut unrelated = snapshot.runners[0].clone();
     unrelated.id = RunnerId::new();
     unrelated.project_sync_status.clear();
@@ -688,9 +664,8 @@ fn loading_follows_the_receipt_and_runner_activity_without_waiting_for_offline_r
 fn uncertain_delivery_keeps_loading_but_a_definitive_error_unlocks_the_view() {
     use crate::backend::Event;
     let size = egui::vec2(1100.0, 760.0);
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let (mut app, project) = project_fixture();
+    let snapshot = app.fixture_snapshot_mut();
     let runner = snapshot.runners[0].id;
     snapshot
         .project_sync
@@ -729,9 +704,8 @@ fn uncertain_delivery_keeps_loading_but_a_definitive_error_unlocks_the_view() {
 #[test]
 fn old_runners_hide_unavailable_repairs_without_sending_unsafe_fallbacks() {
     let size = egui::vec2(1100.0, 760.0);
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let (mut app, project) = project_fixture();
+    let s = app.fixture_snapshot_mut();
     let runner = s.runners[0].id;
     s.runners[0].capabilities.clear();
     s.project_sync

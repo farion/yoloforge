@@ -19,7 +19,7 @@ class LoadingChromeComposeTest {
             scenario.onActivity { activity ->
                 val container = ActivityContainer(activity, true, false)
                 container.frame.setPadding(5, 20, 5, 12)
-                for (kind in ContentSkeleton.Kind.entries + listOf(null)) {
+                for (kind in SkeletonKind.entries + listOf(null)) {
                     val overlay =
                         PageLoadingOverlay(
                             container.frame,
@@ -83,7 +83,7 @@ class LoadingChromeComposeTest {
                         container.surface,
                         container.header,
                         container.header.navigation,
-                        ContentSkeleton.Kind.CHATS,
+                        SkeletonKind.CHATS,
                     )
             }
             awaitDraw(container.frame)

@@ -132,7 +132,7 @@ fn historical_implementer_keeps_receiving_the_final_native_archive() {
     app.view_intent_run(snapshot.tickets[0].id, Some(command.id));
     app.tabs[0].remember_phases([command.clone()]);
     // The compact poll now contains the Reviewer/Integrator, not this run.
-    let compact = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let compact = app.fixture_snapshot_mut();
     compact.commands.clear();
     compact.tickets[0].status = TicketState::WaitingAcceptance;
     let tool = |status| {
@@ -190,8 +190,7 @@ fn historical_implementer_keeps_receiving_the_final_native_archive() {
 #[test]
 fn open_intent_follows_continuation_for_both_answer_and_composer() {
     let mut app = crate::tests::fixture();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     let source = &mut snapshot.commands[0];
     source.state = CommandState::Succeeded;
     source.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
@@ -222,9 +221,7 @@ fn open_intent_follows_continuation_for_both_answer_and_composer() {
         root_command_id: source.session_root(),
         previous_command_id: source.id,
     });
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
-        .commands
-        .push(next.clone());
+    app.fixture_snapshot_mut().commands.push(next.clone());
     app.tabs[0].archives.insert(next.id, vec![std::sync::Arc::new(ArchivedMessage {
         sequence: 10, sample_revision: 1, captured_unix_ms: 10,
         message: serde_json::json!({"id":"next-prompt","type":"user","text":"Continue with header widgets"}),
@@ -268,7 +265,7 @@ fn open_intent_follows_continuation_for_both_answer_and_composer() {
                 .iter()
                 .position(|text| text == "Continue with header widgets")
     );
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let next = snapshot
         .commands
         .iter_mut()
@@ -349,8 +346,7 @@ fn phase_continuation_preserves_attempt_phase_and_scroll_selection() {
 #[test]
 fn phase_refresh_updates_the_execution_used_by_the_activity_display() {
     let mut app = crate::tests::fixture();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     let source = snapshot.commands[0].clone();
     let intent = snapshot.tickets[0].clone();
@@ -384,8 +380,7 @@ fn phase_refresh_updates_the_execution_used_by_the_activity_display() {
     let mut ended = source.clone();
     ended.state = CommandState::Succeeded;
     ended.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status =
-        TicketState::WaitingAcceptance;
+    app.fixture_snapshot_mut().tickets[0].status = TicketState::WaitingAcceptance;
     assert!(
         working(&mut app),
         "Acceptance must not merely hide a genuinely active native turn"
@@ -427,7 +422,7 @@ fn intent_tabs_keep_empty_phases_visible_and_disabled() {
         let source = app.snapshot.as_ref().unwrap().commands[0].clone();
         app.view_intent(ticket);
         app.tabs[0].phase_commands.clear();
-        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         snapshot.commands.clear();
         snapshot.tickets[0].execution_command = None;
         snapshot.tickets[0].draft = draft;
@@ -498,7 +493,7 @@ fn phase_refresh_restores_implementer_tab_and_cache_keeps_each_role() {
     app.tabs[0].selected_execution = Some(merger.id);
     app.tabs[0].phase_commands.clear();
     app.tabs[0].remember_phases([merger.clone()]);
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands = vec![merger.clone()];
+    app.fixture_snapshot_mut().commands = vec![merger.clone()];
     app.backend.emit_for_test(Event::IntentPhaseRefresh(
         intent.id,
         Ok(Box::new(desktop_reads::IntentContext {
@@ -551,7 +546,7 @@ fn compact_poll_preserves_answer_receipts_and_rejects_stale_question_details() {
     answered.update_seq.0 += 1;
     answered.answer = Some(serde_json::json!({"color":"blue"}));
     // This is the state after a successful answer receipt, before a poll.
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).questions[0] = answered.clone();
+    app.fixture_snapshot_mut().questions[0] = answered.clone();
     compact.questions.clear();
     app.backend.emit_for_test(Event::Snapshot(Ok(compact)));
     app.receive();

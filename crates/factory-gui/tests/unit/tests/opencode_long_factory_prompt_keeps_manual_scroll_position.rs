@@ -1,8 +1,7 @@
 #[test]
 fn opencode_long_factory_prompt_keeps_manual_scroll_position() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     let root = snapshot.commands[0].id;
     snapshot.commands[0].state = CommandState::Succeeded;
     snapshot.commands[0].agent_spec.as_mut().unwrap().role = "reviewer".into();
@@ -115,8 +114,7 @@ fn opencode_long_factory_prompt_keeps_manual_scroll_position() {
 #[test]
 fn opencode_live_growth_above_the_reader_preserves_the_visible_message() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     let root = snapshot.commands[0].id;
     snapshot.commands[0].state = CommandState::Succeeded;
     snapshot.tickets[0].execution_command = Some(root);
@@ -191,8 +189,7 @@ fn opencode_live_growth_above_the_reader_preserves_the_visible_message() {
 #[test]
 fn opencode_transcript_wraps_long_lines_inside_the_intent_tab() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     let root = snapshot.commands[0].id;
     snapshot.manual_sessions.push(root);
     snapshot.commands[0].state = CommandState::Succeeded;
@@ -318,8 +315,7 @@ fn opencode_transcript_wraps_long_lines_inside_the_intent_tab() {
 #[test]
 fn opencode_shows_the_last_answer_without_a_completion_status() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     let command = &mut snapshot.commands[0];
     command.state = CommandState::Succeeded;
     command.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;

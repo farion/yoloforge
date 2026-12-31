@@ -1,29 +1,13 @@
 #[test]
 fn legacy_directs_indicator_prioritizes_input_in_the_selected_project() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
-    let s = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
-    s.questions.clear();
+    let (mut app, project) = crate::tests::project_fixture();
+    let s = app.fixture_without_questions();
     let command = &mut s.commands[0];
     command.agent_spec.as_mut().unwrap().role = ROLE.into();
     command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     let manual = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        reference: None,
-        release_agent: false,
-        id: CommandId::new(),
-        project_id: project,
-        state: DirectState::Open,
-        created_unix_ms: 1,
         stream_id: Some(command.stream_id),
-        selection: None,
-        root_command_id: Some(command.id),
-        current_command_id: Some(command.id),
-        preparation_failed: false,
+        ..crate::tests::fixture_chat(project, Some(command.id))
     };
     s.directs.extend([
         manual.clone(),
@@ -93,9 +77,8 @@ fn legacy_directs_indicator_prioritizes_input_in_the_selected_project() {
 
 #[test]
 fn indexed_chat_badge_uses_project_total_and_hides_zero_or_missing_totals() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
-    let s = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let (mut app, project) = crate::tests::project_fixture();
+    let s = app.fixture_snapshot_mut();
     s.server_capabilities.push(desktop_reads::CAPABILITY.into());
     let mut counts = NavigationCounts {
         project_id: project,
@@ -125,29 +108,11 @@ fn indexed_chat_badge_uses_project_total_and_hides_zero_or_missing_totals() {
 
 #[test]
 fn directs_list_excludes_intent_work_and_plus_opens_the_confirmed_direct() {
-    let mut app = crate::tests::fixture();
-    let project = app.settings.project.unwrap();
-    let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let (mut app, project) = crate::tests::project_fixture();
+    let snapshot = app.fixture_snapshot_mut();
     let worker = snapshot.commands[0].session_root();
     snapshot.server_capabilities.push(CAPABILITY.into());
-    let manual = Direct {
-        deferred_release_command_id: None,
-        follow_ups: Default::default(),
-        checkout_sync: None,
-        queue_wait: None,
-        decision_pending: false,
-        reference: None,
-        release_agent: false,
-        id: CommandId::new(),
-        project_id: project,
-        state: DirectState::Open,
-        created_unix_ms: 1,
-        stream_id: None,
-        selection: None,
-        root_command_id: None,
-        current_command_id: None,
-        preparation_failed: false,
-    };
+    let manual = crate::tests::fixture_chat(project, None);
     let archived = Direct {
         id: CommandId::new(),
         state: DirectState::Archived,
@@ -248,7 +213,7 @@ fn directs_list_excludes_intent_work_and_plus_opens_the_confirmed_direct() {
     let _ = draw(&mut app, crate::tests::click_events(trash_center()));
     assert!(app.dialog.is_none());
 
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
+    app.fixture_snapshot_mut()
         .server_capabilities
         .extend([DELETE_CAPABILITY.into(), ARCHIVE_CAPABILITY.into()]);
     for _ in 0..3 {
@@ -384,7 +349,7 @@ fn navigation_plus_buttons_use_primary_fill_and_hover_above_the_row() {
     let mut app = crate::tests::fixture();
     app.online = true;
     app.set_page(Page::Tasks);
-    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap())
+    app.fixture_snapshot_mut()
         .server_capabilities
         .push(CAPABILITY.into());
     let ctx = app.backend.context().clone();

@@ -1,3 +1,5 @@
+#[path = "../runner_command.rs"]
+mod runner_command;
 use super::*;
 use crate::database::Connection;
 
@@ -143,15 +145,7 @@ fn large_intent_archive_is_paged_searchable_and_absent_from_regular_ticket_data(
             id: linked.requested_session.unwrap(),
             stream_id: owner.id,
             runner_id: owner.runner_id,
-            intent_key: None,
-            ownership_epoch: 1,
-            kind: CommandKind::RunAgent,
-            state: CommandState::Succeeded,
-            result: None,
-            workspace_spec: None,
-            agent_spec: None,
-            agent_progress: None,
-            created_unix_ms: 1,
+            ..runner_command::command(CommandKind::RunAgent, CommandState::Succeeded)
         },
     )
     .unwrap();

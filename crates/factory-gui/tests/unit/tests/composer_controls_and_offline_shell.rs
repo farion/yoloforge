@@ -1,7 +1,7 @@
 #[test]
 fn task_advanced_toggle_hides_choices_and_second_divider_by_default() {
     let mut app = fixture();
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
+    app.fixture_snapshot_mut()
         .server_capabilities
         .push(INTENT_RUNNER_CAPABILITY.into());
     let project = app.settings.project.unwrap();
@@ -224,8 +224,7 @@ fn checkboxes_have_a_global_comfortable_gap_before_their_labels() {
 
 #[test]
 fn task_action_checkboxes_persist_and_offline_has_one_action_without_mcps() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
+    let (mut app, project) = project_fixture();
     let mut dialog = Dialog::task(app.server.clone(), project, None);
     let Dialog::Task(task) = &dialog else {
         unreachable!()
@@ -302,7 +301,7 @@ fn task_action_checkboxes_persist_and_offline_has_one_action_without_mcps() {
 #[test]
 fn task_advanced_options_use_two_rows_without_widening_the_dialog() {
     let mut app = fixture();
-    Arc::make_mut(app.snapshot.as_mut().unwrap())
+    app.fixture_snapshot_mut()
         .server_capabilities
         .push(INTENT_RUNNER_CAPABILITY.into());
     crate::model_settings::seed(&mut app, true);

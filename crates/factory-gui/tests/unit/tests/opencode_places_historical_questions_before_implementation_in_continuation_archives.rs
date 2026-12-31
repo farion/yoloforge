@@ -2,7 +2,7 @@
 fn opencode_places_historical_questions_before_implementation_in_continuation_archives() {
     use crate::conversation::{ordered_messages, transcript_rows, TranscriptRow};
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let root = snapshot.commands[0].session_root();
     snapshot.questions.truncate(1);
     let question = &mut snapshot.questions[0];
@@ -81,7 +81,7 @@ fn websearch_provider_consent_precedes_search_results_and_final_reply_after_arch
     use std::collections::BTreeMap;
     for collection in ["content", "parts"] {
         let mut app = fixture();
-        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let snapshot = app.fixture_snapshot_mut();
         let command = snapshot.commands[0].clone();
         let root = command.session_root();
         snapshot.questions.truncate(1);
@@ -165,7 +165,7 @@ fn websearch_provider_consent_precedes_search_results_and_final_reply_after_arch
 #[test]
 fn discussion_followup_archives_keep_answered_questions_before_the_agent_reply() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let root = snapshot.commands[0].session_root();
     snapshot.questions.truncate(1);
     let question = &mut snapshot.questions[0];
@@ -217,7 +217,7 @@ fn discussion_followup_archives_keep_answered_questions_before_the_agent_reply()
 #[test]
 fn opencode_question_rows_are_execution_scoped_stable_and_invalidate_on_answer_updates() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let root = snapshot.commands[0].session_root();
     let command = snapshot.commands[0].id;
     snapshot.questions.truncate(1);
@@ -358,10 +358,8 @@ fn opencode_question_answers_show_pending_delivery_and_permissions_without_hidde
 
 #[test]
 fn opencode_shows_the_runner_failure_but_recovery_only_appears_in_intent_details() {
-    let mut app = fixture();
-    let project = app.settings.project.unwrap();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let (mut app, project) = project_fixture();
+    let snapshot = app.fixture_without_questions();
     let command = &mut snapshot.commands[0];
     let root = command.session_root();
     let mut agent = command.agent_progress.clone().unwrap();
@@ -427,8 +425,7 @@ fn opencode_points_stay_visible_after_work_and_archived_errors_are_readable() {
     let mut app = fixture();
     app.online = true;
     let command = app.snapshot.as_ref().unwrap().commands[0].id;
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
+    let snapshot = app.fixture_without_questions();
     snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     app.open_session(app.settings.project.unwrap(), command);
     complete_session_archive_reads(&mut app);
@@ -451,16 +448,14 @@ fn opencode_points_stay_visible_after_work_and_archived_errors_are_readable() {
     let _ = frame(&mut app, vec![]);
     let (dots, active) = opencode_indicator(&ctx);
     assert!(active);
-    let progress = Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0]
-        .agent_progress
-        .take();
+    let progress = app.fixture_snapshot_mut().commands[0].agent_progress.take();
     let _ = frame(&mut app, vec![]);
     assert_eq!(
         opencode_indicator(&ctx),
         (dots, true),
         "Missing progress does not prove completion"
     );
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_progress = progress;
+    app.fixture_snapshot_mut().commands[0].agent_progress = progress;
     let message = |sequence, body| {
         Arc::new(ArchivedMessage {
             sequence,

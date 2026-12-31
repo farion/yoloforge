@@ -1,7 +1,7 @@
 fn archive_delivery_fixture(unified: bool) -> (App, CommandId) {
     let (mut app, _, command) = setup();
     if !unified {
-        Arc::make_mut(app.snapshot.as_mut().unwrap())
+        app.fixture_snapshot_mut()
             .server_capabilities
             .retain(|capability| capability != factory_protocol::intent_history::CAPABILITY);
     }

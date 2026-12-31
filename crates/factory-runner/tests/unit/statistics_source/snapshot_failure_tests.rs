@@ -1,16 +1,11 @@
 use super::*;
-use clap::Parser;
 use std::sync::atomic::AtomicUsize;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unreadable_local_snapshot_never_polls_factory_paths_and_preserves_a_recoverable_cursor() {
     let directory = tempfile::tempdir().unwrap();
     let runner = RunnerId::new();
-    let command: RunnerCommand = serde_json::from_value(json!({
-        "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":runner,
-        "ownership_epoch":1,"kind":"run_agent","state":"succeeded","created_unix_ms":1
-    }))
-    .unwrap();
+    let command = crate::dispatch_tests::agent_command(runner, CommandState::Succeeded);
     let requests = Arc::new(AtomicUsize::new(0));
     let count = requests.clone();
     let app = Router::new().fallback(move || {
@@ -58,15 +53,7 @@ async fn unreadable_local_snapshot_never_polls_factory_paths_and_preserves_a_rec
     journal
         .statistics_import_blocked(&session.id, registration, &error.to_string())
         .unwrap();
-    let args = Args::parse_from([
-        "runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-        "--server",
-        &endpoint,
-    ]);
+    let args = Args::for_test(runner, &["--server", &endpoint]);
     step(&factory, &journal, &args, registration).await.unwrap();
     assert_eq!(requests.load(Ordering::SeqCst), 0);
     assert!(

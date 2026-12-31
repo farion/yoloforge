@@ -5,7 +5,6 @@ use axum::{
     routing::{get, post, put},
     Json, Router,
 };
-use clap::Parser;
 use factory_platform::checkout;
 use std::collections::BTreeMap;
 
@@ -28,14 +27,11 @@ async fn compact_checkout_completion_notifies_only_the_command_project() {
     })).unwrap());
     let expected = journal.checkout_events.for_project(project);
     let other = journal.checkout_events.for_project(ProjectId::new());
-    record.result = Some(CommandOutput::Agent {
-        agent: AgentProgress {
-            session_id: record.command.session_id(),
-            message_id: agent_message_id(record.command.id),
-            phase: AgentPhase::Succeeded,
-            summary: "Implemented".into(),
-        },
-    });
+    record.result = Some(crate::agent::test_result(
+        &record.command,
+        AgentPhase::Succeeded,
+        "Implemented",
+    ));
     journal.save(&record).unwrap();
     tokio::select! {
         biased;
@@ -226,14 +222,7 @@ async fn completed_chat_wakes_existing_worker_and_submits_glb_edit_without_a_man
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let client =
         FactoryClient::new(&url, "chat-sync-test-token-at-least-thirty-two-bytes").unwrap();
-    let mut args = Args::try_parse_from([
-        "factory-runner",
-        "--id",
-        &runner.to_string(),
-        "--name",
-        "test",
-    ])
-    .unwrap();
+    let mut args = Args::for_test(runner, &[]);
     args.workspace_root = Some(root);
     let path = journal.path().to_owned();
     let changed = journal.checkout_events.clone();
@@ -259,14 +248,11 @@ async fn completed_chat_wakes_existing_worker_and_submits_glb_edit_without_a_man
     assert!(checkout::git(&main, &["diff", "--cached", "--name-only"])
         .unwrap()
         .is_empty());
-    record.result = Some(CommandOutput::Agent {
-        agent: AgentProgress {
-            session_id: record.command.session_id(),
-            message_id: agent_message_id(record.command.id),
-            phase: AgentPhase::Succeeded,
-            summary: "Implemented".into(),
-        },
-    });
+    record.result = Some(crate::agent::test_result(
+        &record.command,
+        AgentPhase::Succeeded,
+        "Implemented",
+    ));
     let completed = std::time::Instant::now();
     journal.save(&record).unwrap(); // Ordinary completion notification; no manual sync.
     let oid = tokio::time::timeout(std::time::Duration::from_secs(8), offers.recv())

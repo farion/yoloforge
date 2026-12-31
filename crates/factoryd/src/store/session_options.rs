@@ -48,10 +48,7 @@ pub(super) fn reasonings(
     let rows = db
         .prepare(&sql)?
         .query_map(roots.map_or_else(Vec::new, |roots| params![roots]), |row| {
-            let id = row
-                .get::<_, String>(0)?
-                .parse()
-                .map_err(|_| pg::Error::Conversion)?;
+            let id = relational::parsed(row, 0)?;
             Ok((id, Reasoning::from_stored(row.get(1)?)))
         })?
         .collect::<pg::Result<_>>()?;

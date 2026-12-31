@@ -1,7 +1,6 @@
-#[path = "../../../support/task_submission.rs"]
-mod task_submission_support;
+#[path = "../new_task.rs"]
+mod new_task;
 use super::*;
-use task_submission_support::task_submission;
 
 #[test]
 fn model_removal_clears_project_roles_but_protects_open_intents() {
@@ -45,15 +44,7 @@ fn model_removal_clears_project_roles_but_protects_open_intents() {
         )
         .unwrap();
     let task = store
-        .submit_task(task_submission(SaveTask {
-            request_id: RequestId::new(),
-            id: None,
-            expected_revision: Revision(0),
-            project_id: project.id,
-            prompt: "Test access pin".into(),
-            requested_session: None,
-            images: vec![],
-        }))
+        .submit_task(new_task::submission(project.id, "Test access pin"))
         .unwrap();
     assert!(matches!(
         store.remove_model_access(&access.id),

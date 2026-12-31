@@ -48,7 +48,7 @@ fn assert_document_visible_within_budget(
     assert!(document.is_complete());
     let mut app = crate::tests::fixture();
     let id = document.payload.id;
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     snapshot
         .server_capabilities
         .push(factory_protocol::intent_history::CAPABILITY.into());

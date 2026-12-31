@@ -5,7 +5,7 @@ fn archive_menu_restores_chats_and_moves_closed_intents_without_requeueing() {
     for chat in [true, false] {
         let mut app = fixture();
         app.online = true;
-        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let s = app.fixture_snapshot_mut();
         s.server_capabilities.extend([
             INTENT_ACTION_CAPABILITY.into(),
             factory_protocol::UNARCHIVE_CAPABILITY.into(),
@@ -17,22 +17,9 @@ fn archive_menu_restores_chats_and_moves_closed_intents_without_requeueing() {
         s.tickets[0].execution_command = Some(root);
         let mut ticket = s.tickets[0].clone();
         let mut direct = Direct {
-            deferred_release_command_id: None,
-            follow_ups: Default::default(),
-            checkout_sync: None,
-            queue_wait: None,
-            decision_pending: false,
-            id: CommandId::new(),
-            project_id: ticket.project_id,
             state: DirectState::Archived,
             stream_id: Some(s.commands[0].stream_id),
-            created_unix_ms: 1,
-            root_command_id: Some(root),
-            current_command_id: Some(root),
-            reference: None,
-            selection: None,
-            preparation_failed: false,
-            release_agent: false,
+            ..crate::tests::fixture_chat(ticket.project_id, Some(root))
         };
         if chat {
             s.commands[0].agent_spec.as_mut().unwrap().role =
@@ -111,7 +98,7 @@ fn session_intent_actions_confirm_in_compact_dialogs_before_sending() {
         ] {
             let mut app = fixture();
             app.online = true;
-            let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+            let s = app.fixture_snapshot_mut();
             s.server_capabilities.push(INTENT_ACTION_CAPABILITY.into());
             s.questions.clear();
             let command = &mut s.commands[0];
@@ -247,7 +234,7 @@ fn session_intent_actions_confirm_in_compact_dialogs_before_sending() {
 #[test]
 fn accepted_draft_reset_moves_the_problem_to_archive_before_runner_confirmation() {
     let mut app = fixture();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.tickets[0].status = TicketState::RecoveryQueued;
     s.streams[0].status = StreamState::Blocked;
     s.questions.clear();
@@ -306,7 +293,7 @@ fn list_scroll_anchors_are_scoped_before_a_new_server_page_arrives() {
 #[test]
 fn intent_and_session_lists_show_neutral_observed_token_badges() {
     let mut app = fixture();
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let snapshot = app.fixture_snapshot_mut();
     let worker = snapshot.commands[0].clone();
     snapshot.tickets[0].execution_command = Some(worker.id);
     snapshot.token_totals.by_execution.insert(worker.id, 1);
@@ -383,9 +370,7 @@ fn intent_and_session_lists_show_neutral_observed_token_badges() {
     }
     app.set_page(Page::Tasks);
     for tokens in [None, Some(0)] {
-        let totals = &mut Arc::make_mut(app.snapshot.as_mut().unwrap())
-            .token_totals
-            .by_intent;
+        let totals = &mut app.fixture_snapshot_mut().token_totals.by_intent;
         totals.remove(&ticket_id);
         totals.extend(tokens.map(|tokens| (ticket_id, tokens)));
         let _ = draw(&mut app);
@@ -399,8 +384,7 @@ fn intent_and_session_lists_show_neutral_observed_token_badges() {
 fn completed_intent_lists_keep_lifetime_tokens_without_an_execution_pointer() {
     for status in [TicketState::Done, TicketState::Cancelled] {
         let mut app = fixture();
-        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        s.questions.clear();
+        let s = app.fixture_without_questions();
         s.tickets[0].status = status;
         s.tickets[0].execution_command = None;
         let id = s.tickets[0].id;
@@ -644,7 +628,7 @@ fn failed_attempt_does_not_label_the_intent_as_failed() {
 #[test]
 fn orchestrator_preparation_failure_is_listed_without_a_native_session() {
     let mut app = fixture();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     let project = s.projects[0].id;
     s.streams[0].goal = "Orchestrator".into();
     let c = &mut s.commands[0];
@@ -708,7 +692,7 @@ fn orchestrator_archive_button_moves_only_project_failures_independent_of_search
     app.set_page(Page::Orchestrator);
     app.sessions_closed = false;
     app.query = "absichtlich kein Treffer".into();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let s = app.fixture_snapshot_mut();
     s.streams[0].goal = "Orchestrator".into();
     let now = crate::overview::now_ms();
     let mut running = s.commands[0].clone();

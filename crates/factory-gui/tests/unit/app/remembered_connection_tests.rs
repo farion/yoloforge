@@ -287,8 +287,7 @@ fn model_task_delivery_retries_the_original_nested_request_after_timeout_or_rest
         (false, egui::vec2(1360.0, 900.0)),
         (true, egui::vec2(1360.0, 900.0)),
     ] {
-        let mut app = crate::tests::fixture();
-        let project = app.settings.project.unwrap();
+        let (mut app, project) = crate::tests::project_fixture();
         let request_id = RequestId::new();
         let body = serde_json::json!({
             "submission": {
