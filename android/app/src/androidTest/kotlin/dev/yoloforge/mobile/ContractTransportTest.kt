@@ -185,7 +185,9 @@ class ContractTransportTest : ContractFixture() {
         )
         assertTrue(notices.observe("factory-a", fresh, "demo").isEmpty())
         assertTrue(notices.observe("factory-a", fresh, "other").isEmpty())
-        assertTrue(notices.observe("factory-a", releaseSnapshot("boot-a", 13, 13), "demo").isEmpty())
+        assertTrue(
+            notices.observe("factory-a", releaseSnapshot("boot-a", 13, 13), "demo").isEmpty()
+        )
         assertEquals(
             1,
             notices.observe("factory-a", releaseSnapshot("boot-b", 16, 16), "demo").size.toLong(),
